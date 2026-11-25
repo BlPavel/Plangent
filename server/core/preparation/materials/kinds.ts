@@ -24,143 +24,184 @@ The document is free-form Markdown. Read it with get_material and save its compl
 
 export const ARCHITECTURE_TEMPLATE = `# How to write an architecture document
 
-Write in Russian for developers who need to understand the design without reading the implementation. Describe the outcome, the current system, how the proposed system behaves, which parts own the work and the data, and which decisions shape the design. Use the level of detail needed to explain boundaries and public contracts. Leave private implementation, tests and the order of work to the implementation plan.
+Write in Russian for developers who need to understand the target design without reading the implementation. Explain the outcome, the relevant current state, the structure and interactions of the target system, its public contracts, code layout and architectural decisions.
 
-Keep the order below and scale the outline to the change. A narrow change may need one short scenario and a few lines on dependencies. Include sections and diagrams where they answer a question a reader needs answered.
+Prefer diagrams and precise contracts over long prose. A diagram should show structure or interaction; a short note should explain only what the diagram cannot express. Leave implementation steps, test strategy and work sequencing to the implementation plan. Do not include private implementation details unless they define an important boundary or guarantee.
+
+Scale the detail to the change, but keep the section order below. Use several design sections when they answer different questions; do not collect the whole design into one long narrative.
+
+## Document structure
+
+1. \`# <Название изменения>\`
+2. \`## Цель\`
+3. \`## Текущая ситуация\`
+4. One or more \`## <Аспект устройства или взаимодействия>\` sections, primarily based on diagrams
+5. \`## Контракты\`
+6. \`## Файловая структура\`
+7. \`## Архитектурные решения\`
+8. \`## Открытые вопросы\` — only when unresolved questions remain
+
+Use these Russian headings. Choose meaningful names for the design sections instead of a generic «Архитектура» heading. Add subsections inside «Контракты» when several modules or services have separate public APIs.
 
 ## Цель
 
-In one or two sentences, name who or what starts the operation, what capability the change adds, and what observable result it delivers. State a scope boundary here if it shapes the solution. Link to the analysis or requirements where available.
+In one to three sentences, state what capability appears or changes, who uses it and what observable result it provides. Include a scope boundary when it materially shapes the design. Link to requirements or analysis when available. Do not put implementation steps or a list of decisions here.
 
 ## Текущая ситуация
 
-Describe the parts of the existing system that matter to the change. Identify available entry points, reusable behavior and public contracts, and the current gap the design must close. Verify facts against code and other sources available for the task. Link to the source of a constraint or contract when it affects a design decision. If a prototype informs the design, identify its branch or revision where known and distinguish its behavior from the current implementation and the target design.
+Describe only the existing parts that affect the design: current responsibilities, entry points, reusable components, public contracts, dependencies and constraints. State the gap or limitation that requires the change. Verify these facts against the current code and documentation, and link to sources when they define an important constraint.
 
-## <Название сценария>
+For a new system or module, state that the corresponding part does not exist and describe the environment and constraints it must fit. If a prototype informs the design, distinguish the prototype, the current implementation and the target design. Keep this section about the present; do not repeat the target diagrams here. Use a small current-state diagram only when existing relationships are difficult to understand without one.
 
-A scenario starts at an entry point of the system being described and ends with an outcome that a caller, user, downstream component or operator can observe. Frame it at the boundary of this change. The same capability can start at a button in a frontend document and at \`POST /links\` in a backend document. In a design that spans both, follow the full path once and expand a component's part of the flow when its contract or failure behavior needs detail.
+## Design sections: structure and interactions
 
-| Scope | Example trigger | Example observable result |
-| --- | --- | --- |
-| Frontend | The user selects «Добавить ссылку» | The draft contains the link, or the user sees why it could not be added |
-| Backend | A client sends \`POST /links\` | The API returns the URL after saving the link, or returns a documented error |
-| Worker or scheduler | A message arrives or a scheduled run starts | The job records a result, publishes an event or leaves work eligible for another attempt, according to its delivery contract |
-| Library or CLI | A caller invokes a public method or runs a command | The call returns a value, or the command produces output and an exit status |
+After «Текущая ситуация», add the sections needed to explain the target design. Each section answers one question and normally contains one focused Mermaid diagram followed by short explanatory text.
 
-Give each major end-to-end scenario a section at the same level as «Цель» and «Зависимости». Name it after the operation, for example «Создание ссылки», «Выбор существующей ссылки» or «Отправка приглашения». An independent operation with its own trigger or result merits a separate section. Keep validation errors, fallback paths and recovery steps with the operation they belong to. If several entry points lead to a shared flow, describe the shared part once and spell out what each entry point changes.
+Choose sections such as:
 
-Describe what the reader needs to follow the flow.
-
-1. **Entry point and preconditions.** Name the initiator, the input at the boundary and any prior state the operation depends on.
-2. **Main path.** Show which parts act, what moves across each significant boundary, and where the result or side effect is produced. For asynchronous work, say when the caller gets an acknowledgement and what marks completion.
-3. **Other material paths.** Explain what the caller observes and what happens to data when a condition changes the path or a step fails. Cover cancellation, retry, duplicate delivery, concurrency, partial success or an unknown outcome when the operation has those guarantees or risks.
-4. **Outcome.** Identify the returned value, changed state, published event or other observable result. Include the actor that owns it.
-
-For a technical change with the same public behavior, describe the affected operation where it helps explain the design. State the invariant and show where responsibility, data flow or a guarantee moves. When a change is purely structural and a flow adds no information, use the dependencies section.
-
-## Зависимости
-
-Describe the target parts and what each owns. Identify existing, changed and new parts where that distinction matters. Name the intended location of a new part where it helps explain ownership. Show dependencies and boundaries between the relevant applications, modules, services, data stores or external systems. Make clear who uses whose contract, who owns shared state, and how interactions cross process, runtime or deployment boundaries that affect the design.
-
-### Контракты и состояние
-
-Place a contract used by several scenarios here. A contract specific to one scenario can live under that scenario. For each significant boundary, identify the caller and owner, the operation or event, relevant inputs, outputs and failure behavior. Name actual public methods, endpoints, events, keys or fields when their exact identity matters to consumers. For persisted or shared state, name the owner and describe its lifecycle, scope and relevant consistency guarantees. Include field-level detail where it determines interoperability.
-
-## Архитектурные решения
-
-Record choices that have meaningful alternatives. Give each decision a stable identifier, such as **D1**. State what was chosen, the reason in this system and the consequence for the design. Include an alternative and its trade-off when that explains the choice. Record approved departures from existing boundaries with their rationale when applicable.
-
-## Открытые вопросы
-
-List unresolved questions that could change a scenario, contract, boundary or decision. For each, say what is unknown and what design choice depends on the answer. Include the owner or source of confirmation if known. Omit the section when there are no open questions.
-
-## How to draw the diagrams
-
-Place each diagram next to the section it explains and give it one question. A scenario diagram answers «Что происходит от запуска до результата?». A dependency diagram answers «Кто от кого зависит и через какую границу?».
-
-### Choose the diagram by the question
-
-| What the reader must follow | Mermaid diagram |
+| Example heading | Question the section answers |
 | --- | --- |
-| Conditional paths, fallback and terminal outcomes | \`flowchart TD\` |
-| Order of calls, responses or callbacks, and the timing of acknowledgements or side effects | \`sequenceDiagram\` |
-| Stable dependencies, contracts and component boundaries | \`flowchart TB\` or \`flowchart LR\` |
+| \`## Устройство модуля\` | Which internal parts exist, what does each own and how do they depend on one another? |
+| \`## Потребители\` | Which existing or external consumers use the module or service, and through which entry point or adapter? |
+| \`## Взаимодействие с <частью системы>\` | How does the change interact with another module, service, process, runtime or external system? |
+| \`## <Название операции>\` | What happens from a trigger to the observable result, including material asynchronous or failure paths? |
+| \`## Хранение и состояние\` | Who owns shared or persisted state, and how does it move between parts? |
 
-Use the simplest diagram that carries the explanation. When a diagram becomes hard to follow, split it at a real boundary, such as a separately described operation or an independently running process, and name the connection to the main flow. Use a sentence when a diagram would only restate a simple relationship.
+Use only the sections relevant to the change. A library extraction commonly needs internal structure and consumers. A distributed change commonly needs service boundaries and one or more interaction scenarios. A change spanning UI and server may need the external or user-facing entry point as well as internal calls.
 
-### Draw a scenario
+Lead with a diagram whenever the relationship can be drawn. Do not replace a useful diagram with paragraphs listing the same calls or dependencies. In the short text beside it:
 
-- Start with a named trigger. Put the main path in reading order and end it with an observable result. Use the actor and an action verb in a node when ownership matters. Include public operation names or returned data when they anchor the contract.
-- In a flowchart, make each decision a question about a specific condition. Label its outgoing arrows with the conditions or results that select each branch. Rejoin paths where they resume the same work. End paths that stop or fail with the relevant outcome.
-- In a sequence diagram, make the participants the components that actually exchange messages. Label each message with the operation or data crossing the boundary. Show important responses and state changes, especially when an operation is accepted before it completes.
-- Use the prose immediately below a diagram to explain behavior it cannot show economically, such as retry or deduplication policy, the meaning of a partial failure, or what state survives cancellation. Keep common contract details in the contracts section and refer to them by name.
+- state each part's responsibility and ownership;
+- identify new, changed and existing parts where that distinction matters;
+- explain invariants, consistency, cancellation, retries, partial failure or other guarantees that the arrows cannot show;
+- name the contracts used at the boundaries and refer to their declarations in «Контракты».
 
-### Draw dependencies
+Do not repeat every arrow in prose. Split an overloaded diagram at a real boundary, such as a separate operation, process or service, and connect the sections by using the same component and contract names.
 
-- Draw the relevant participants at a consistent level, such as applications, modules, services, data stores or external systems. Name their responsibilities in prose or add a short label where necessary. Group participants by repository, process or deployment when the boundary changes their interaction.
-- For a dependency arrow, point from the component that uses the contract to the component that provides it. Label the relationship with an operation, a contract or a channel, for example «Вызывает API», «Записывает в хранилище» or «Читает сообщения из очереди». Explain whether arrows represent code dependencies, runtime interactions or external exchanges when the distinction matters. Give a dotted line or other special style one meaning and explain it beside the diagram.
-- Use the same names for components, operations and data in the diagrams and prose. Numbered steps and success or error branches belong in the scenario.
+### Choose the diagram
 
-### Worked example across boundaries
+| What the reader must understand | Preferred Mermaid form |
+| --- | --- |
+| Internal module structure and stable dependencies | \`flowchart TD\` or \`flowchart LR\` |
+| Consumers, adapters and system boundaries | \`flowchart LR\` |
+| Ordered calls, responses, callbacks and asynchronous completion | \`sequenceDiagram\` |
+| Conditional paths, recovery and terminal outcomes | \`flowchart TD\` |
+| State transitions with explicit lifecycle rules | \`stateDiagram-v2\` |
 
-The examples use an illustrative link-creation contract. The frontend describes what the user sees and how the draft changes. The backend describes when the API returns a link and who persists it. A document for a single repository can stop at its public boundary and describe the other part by its contract.
+For dependency arrows, point from the consumer to the provider and label the arrow with the contract, operation or channel. For runtime interactions, name the initiator and end with an observable result. Show failure, cancellation or fallback paths only when they affect the design or its guarantees. Group participants by process, runtime or deployment when that boundary changes the interaction.
 
-**Frontend scenario «Добавление ссылки в черновик»**
+Illustrative internal structure:
 
 \`\`\`mermaid
 flowchart TD
-    START["Пользователь нажимает «Добавить ссылку»"]
-    REQUEST["Редактор отправляет POST /links с resourceId"]
-    CHECK{"Сервис ссылок вернул 201 и url?"}
-    INSERT["Редактор добавляет url в черновик"]
-    ERROR["Редактор показывает ошибку"]
-    DONE["В черновике появилась ссылка"]
+    API["Публичный API"]
+    CORE["Прикладная логика"]
+    STORE["Адаптер хранилища"]
 
-    START --> REQUEST --> CHECK
-    CHECK -->|Получена ссылка| INSERT --> DONE
-    CHECK -->|Не удалось получить ссылку| ERROR
+    API -->|Вызывает операции| CORE
+    CORE -->|Читает и записывает данные| STORE
 \`\`\`
 
-**Backend scenario «Создание ссылки»**
-
-\`\`\`mermaid
-sequenceDiagram
-    participant Client as Клиент API
-    participant Links as Сервис ссылок
-    participant Store as Хранилище ссылок
-
-    Client->>Links: POST /links { resourceId }
-    alt Входные данные допустимы
-        Links->>Store: Сохранить ссылку
-        Store-->>Links: Запись подтверждена
-        Links-->>Client: 201 Created { url }
-    else Входные данные недопустимы
-        Links-->>Client: 422 Unprocessable Content
-    end
-\`\`\`
-
-In this example the editor is the API client. The service owns link creation and returns the URL after storage confirms the write. The editor owns the draft and updates it after receiving the URL. The examples show the validation branch and a confirmed write.
-
-An asynchronous variant would show two landmarks. The API acknowledges the request when the job is queued, and the worker reports completion after saving the link. State the contract for the job identifier and its status or completion event when consumers depend on it.
-
-**Target dependencies for a design that spans the frontend and backend**
+Illustrative consumers:
 
 \`\`\`mermaid
 flowchart LR
-    EDITOR["Редактор"]
-    LINKS["Сервис ссылок"]
-    STORE["Хранилище ссылок"]
+    UI["Существующий клиент"]
+    APP["Сервер приложения"]
+    API["Публичный API модуля"]
+    EXT["Внешний потребитель"]
 
-    EDITOR -->|Вызывает POST /links| LINKS
-    LINKS -->|Сохраняет ссылки| STORE
+    UI -->|HTTP-запрос| APP
+    APP -->|Вызов контракта| API
+    EXT -->|Вызов контракта| API
 \`\`\`
 
-### Check the document
+Keep labels short, use one level of abstraction within a diagram and use identical names in all diagrams, contracts and the file tree. Preview diagrams when a renderer is available.
 
-- Each scenario has a trigger within its stated scope and a visible outcome for every material path shown.
-- A reader can identify who creates the result, who owns the state, and at what point a response or event makes completion visible.
-- The dependency arrows have a clear direction and meaning. Component and contract names match across the document.
-- Preview diagrams when a renderer is available. Keep labels short enough to read in the rendered layout.`;
+## Контракты
+
+Define the public contracts through which consumers use the new or changed parts. For a module, library or service written in a programming language, declare its public API in that language: interfaces, traits, abstract classes, public types, method signatures, request and result types, and relevant errors. For several services or modules, give each its own subsection and public API. Do not substitute pseudocode when the implementation language is known.
+
+Write declarations, not implementations: no method bodies, private helpers, algorithms or framework boilerplate. Include enough referenced DTOs, enums and error types to make the public signatures unambiguous. Use short doc comments for semantics that are not obvious from a signature.
+
+For each significant operation, specify where relevant:
+
+- inputs, outputs and ownership of returned or persisted data;
+- preconditions and validation performed at the boundary;
+- expected errors and whether the caller can retry;
+- asynchronous completion, progress and cancellation;
+- idempotency, concurrency, locking or consistency guarantees;
+- lifecycle and cleanup when the contract creates a resource.
+
+When the public boundary is HTTP, WebSocket, events, commands or files rather than a language-level API, define the actual routes, methods, event names, payloads, result and error shapes, or schemas. Keep unchanged contracts identifiable by name and source; do not copy a large existing API merely for context.
+
+Illustrative Rust declaration; use the target application's language in a real document:
+
+\`\`\`rust
+pub trait Worktrees {
+    /// Возвращает зарегистрированные рабочие деревья с путём, HEAD и веткой.
+    async fn list(&self, repo: &RepoPath) -> GitResult<Vec<WorktreeInfo>>;
+
+    /// Создаёт worktree и возвращает его фактическое состояние.
+    async fn create(
+        &self,
+        repo: &RepoPath,
+        request: CreateWorktree,
+    ) -> GitResult<WorktreeInfo>;
+}
+\`\`\`
+
+The contract section must agree with the diagrams: every significant boundary shown there has a named contract, and every declared public operation has a consumer or a stated purpose.
+
+## Файловая структура
+
+Show the target layout of the affected code after the change in a \`\`\`text tree. Use the same convention as the implementation plan:
+
+- mark new entries \`(новый)\`, changed entries \`(изменён)\`, removed entries \`(удалён)\` and moved entries \`(перенесён из <path>)\`;
+- include module entry points, public exports, contracts, implementations, adapters and configuration needed to understand ownership and dependency boundaries;
+- show unchanged neighbouring entries only when they help locate the change;
+- use paths and names consistent with the design sections and contracts.
+
+The tree explains where responsibilities live; it is not a checklist of implementation steps. Leave detailed test layout and execution order to the plan unless they define a separate architectural boundary.
+
+Example:
+
+\`\`\`text
+src/
+├── index.ts                       (изменён)
+└── links/                         (новый)
+    ├── contracts.ts               (новый)
+    ├── service.ts                 (новый)
+    └── repository.ts              (новый)
+\`\`\`
+
+## Архитектурные решения
+
+Record choices that have meaningful alternatives or establish rules the implementation must preserve. Give each decision a stable identifier: **D1**, **D2**, and so on.
+
+For every decision state:
+
+1. what was chosen;
+2. why it fits this system;
+3. the consequence for boundaries, consumers or implementation;
+4. the rejected alternative and trade-off when that explains the choice.
+
+Record approved departures from existing architecture with their rationale. Do not use this section to restate diagrams or to hide unresolved choices: an unresolved choice belongs in «Открытые вопросы».
+
+## Открытые вопросы
+
+Use a numbered list, one question per item, so the developer can answer by number. State what is unknown and which scenario, contract, boundary or decision depends on the answer. Include a recommended option and the consequence of choosing differently when useful. Name the owner or source of confirmation when known. Omit this section when no architectural questions remain.
+
+## Final check
+
+- The sections follow the required order, and each design section answers a distinct question.
+- Structure and interactions are shown primarily with diagrams rather than retold in long prose.
+- Component, operation and data names match across diagrams, contracts, decisions and the file tree.
+- Public APIs are declared in the application's language and contain signatures and semantics, not implementations.
+- Every significant consumer and boundary is covered by a diagram and a contract.
+- The file tree uses change markers and reflects the stated ownership.
+- Architectural decisions are explicit, and unresolved choices appear only in «Открытые вопросы».
+- The document contains no implementation sequence or test plan.`;
 
 export const QA_TEMPLATE = `# QA
 
