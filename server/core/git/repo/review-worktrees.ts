@@ -1,7 +1,7 @@
 import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs/promises';
-import { runGit } from '../../../infrastructure/git/write';
+import { createWorktree, removeWorktree, pruneWorktrees } from '../../../infrastructure/git/operations';
 import { hasReviewWorktree, registerReviewWorktree, activeReviewWorktrees, deactivateReviewWorktree, findReviewWorkspace } from '../../../infrastructure/db/repositories/git/review-worktrees';
 import { restoreReviewLibrary } from '../../library';
 import { DomainError } from '../../../models/domain-error';
@@ -11,22 +11,22 @@ export async function ensureReviewWorktree(root: string, reviewId: string, head:
   const location = path.join(os.tmpdir(), 'plangent-reviews', reviewId, head);
   if (!hasReviewWorktree(reviewId, head)) {
     await fs.mkdir(path.dirname(location), { recursive: true });
-    await runGit(root, ['worktree', 'add', '--detach', location, head]);
+    await createWorktree(root, { destination: location, source: { detached: { reference: head } } });
     registerReviewWorktree(reviewId, head, location);
   }
   return location;
 }
 const reviewsRoot = () => path.join(os.tmpdir(), 'plangent-reviews');
 /** The worktree is a disposable checkout: local changes (the installed instructions, files the agent left) must not block removing it. */
-async function removeWorktree(root: string, location: string): Promise<void> {
+async function removeWorktreeAt(root: string, location: string): Promise<void> {
   try {
-    await runGit(root, ['worktree', 'remove', '--force', '--force', location]);
+    await removeWorktree(root, { path: location, discardChanges: true });
   } catch (error) {
     // A process still holds the folder (Windows) or it is half gone: delete it ourselves, but only inside our own folder.
     const inside = path.relative(reviewsRoot(), location);
     if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) throw error;
     await fs.rm(location, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-    await runGit(root, ['worktree', 'prune']);
+    await pruneWorktrees(root);
   }
 }
 /** One worktree failing does not stop the others; the first failure is thrown afterwards. */
@@ -35,7 +35,7 @@ export async function removeReviewWorktrees(root: string, reviewId: string): Pro
   for (const worktree of activeReviewWorktrees(reviewId)) {
     try {
       restoreReviewLibrary(worktree.path);
-      await removeWorktree(root, worktree.path);
+      await removeWorktreeAt(root, worktree.path);
       deactivateReviewWorktree(reviewId, worktree.head);
     } catch (error) { failure ??= error; }
   }

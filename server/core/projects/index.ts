@@ -1,10 +1,6 @@
 import * as queries from '../../infrastructure/db/repositories/projects/index';
 import fs from 'fs';
-import { gitSync } from '../../infrastructure/git/process';
-import { originUrl, isRepository } from '../../infrastructure/git/read';
-import { cloneRepository, type GitOperationOptions } from '../../infrastructure/git/write';
-import { DomainError } from '../../models/domain-error';
-import { parseRemoteUrl, sameRemote, publicRemoteUrl } from '../../infrastructure/git/remote-url';
+import { gitAdapter, type GitOperationOptions, type RemoteUrl } from '../../infrastructure/git/adapter';
 import { validateGitSettings, type GitSettings } from '../settings';
 import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
@@ -89,13 +85,24 @@ function checkGroup(groupId: string | null | undefined, kind: ProjectKind): void
 
 export const groupFolder = (id: string) => path.join(DATA_DIR, 'groups', id);
 
+/** A remote address without credentials; local paths stay as they are. */
+function publicUrl(raw: string): string {
+  if (!raw) return '';
+  try { return gitAdapter().remotes.parseUrl(raw).public; } catch { return raw; }
+}
+
+/** Supported SSH, SCP and HTTP(S) addresses; local paths and aliases are not. */
+function parseRemote(raw: string): RemoteUrl | null {
+  try { return gitAdapter().remotes.parseUrl(raw); } catch { return null; }
+}
+
 /** The actual `origin` of a member folder (not a stored copy), without credentials, for the group README. */
-function syncOrigin(root: string): string {
+async function syncOrigin(root: string): Promise<string> {
   try {
-    return gitSync(root, ['config', '--get', 'remote.origin.url'])
-      .trim().replace(/\/\/[^/@]*@/, '//');
-  }
-  catch {
+    const origin = await gitAdapter().remotes.origin(root);
+    return origin ? publicUrl(origin) : '';
+  } catch {
+    // A README is not a place to report Git problems, and a folder outside Git has no origin.
     return '';
   }
 }
@@ -103,8 +110,9 @@ function syncOrigin(root: string): string {
 /**
  * The group's working folder: its projects live anywhere on disk, so the agent starts here and the README
  * tells it where they are (they are also passed as additional directories when the agent supports it).
+ * Origins are read from Git by `syncGroupReadme`; the structural write itself stays synchronous.
  */
-export function writeGroupReadme(groupId: string): void {
+function writeGroupReadme(groupId: string, origins: Map<string, string> = new Map()): void {
   const group = getProject(groupId);
   if (group?.kind !== 'group') return;
   fs.mkdirSync(group.repo_path, { recursive: true });
@@ -114,13 +122,23 @@ export function writeGroupReadme(groupId: string): void {
     ...(group.description ? [group.description, ''] : []),
     'Это рабочая папка группы проектов Plangent. Сами проекты лежат в других местах:', '',
     ...members.map(p => {
-      const origin = syncOrigin(p.repo_path);
+      const origin = origins.get(p.id);
       return `- **${p.name}** (\`@${p.key}\`): \`${p.repo_path}\`${origin ? `, origin: \`${origin}\`` : ''}${p.description ? ` — ${p.description}` : ''}`;
     }),
     ...(members.length ? [] : ['- (в группе пока нет проектов)']), '',
     'Изменения вносите в папках проектов выше. Читайте только то, что нужно для задачи.', '',
   ];
   fs.writeFileSync(path.join(group.repo_path, 'README.md'), lines.join('\n'), 'utf-8');
+}
+
+/** Reads member origins through the Git adapter and writes the complete group README. */
+export async function syncGroupReadme(groupId: string): Promise<void> {
+  const group = getProject(groupId);
+  if (group?.kind !== 'group') return;
+  const members = groupMembers(groupId);
+  const origins = new Map(await Promise.all(members.map(async p =>
+    [p.id, await syncOrigin(p.repo_path)] as const)));
+  writeGroupReadme(groupId, origins);
 }
 
 export interface ProjectInput {
@@ -252,7 +270,7 @@ export function deleteProject(id: string): boolean {
 function gitData(data: Pick<ProjectInput, 'clone_url' | 'host_project_path' | 'git_settings'>) {
   try {
     for (const value of [data.clone_url, data.host_project_path]) if (value !== undefined && (typeof value !== 'string' || value.length > 4096)) throw new Error('Invalid git data');
-    return { url: publicRemoteUrl(data.clone_url ?? ''), hostPath: data.host_project_path ?? '', settings: validateGitSettings(data.git_settings ?? {}) };
+    return { url: publicUrl(data.clone_url ?? ''), hostPath: data.host_project_path ?? '', settings: validateGitSettings(data.git_settings ?? {}) };
   } catch (error) { throw new ProjectError((error as Error).message); }
 }
 function saveGitData(id: string, data: ReturnType<typeof gitData>) {
@@ -264,7 +282,9 @@ export class ExistingCloneError extends ProjectError { code = 'reuse_existing'; 
 export async function createProjectFromFolder(data: ProjectInput, clone = false, options: CreateProjectOptions = {}): Promise<Project> {
   if ((data.kind ?? 'project') !== 'project') {
     if (clone) throw new ProjectError('Only projects can be cloned');
-    return createProject(data);
+    const created = createProject(data);
+    if (created.kind === 'group') await syncGroupReadme(created.id);
+    return created;
   }
   if (!data.repo_path || !path.isAbsolute(data.repo_path)) throw new ProjectError('Choose an absolute folder path');
   if (!data.name?.trim()) throw new ProjectError('Enter a project name');
@@ -276,7 +296,7 @@ export async function createProjectFromFolder(data: ProjectInput, clone = false,
   checkPath('project', destination);
   if (clone) {
     if (!data.clone_url || /[\r\n\0]/.test(data.clone_url) || data.clone_url.startsWith('-')) throw new ProjectError('Invalid clone URL');
-    const parsed = parseRemoteUrl(data.clone_url);
+    const parsed = parseRemote(data.clone_url);
     if (!parsed && !path.isAbsolute(data.clone_url) && !/^file:\/\//i.test(data.clone_url)) throw new ProjectError('Use an SSH or HTTPS Git URL');
     if (parsed && /^(https?):\/\//i.test(data.clone_url)) {
       const url = new URL(data.clone_url);
@@ -288,9 +308,9 @@ export async function createProjectFromFolder(data: ProjectInput, clone = false,
     checkPath('project', destination);
     const exists = await fs.promises.lstat(destination).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error; });
     if (exists) {
-      if (!await isRepository(destination)) throw new ProjectError('Destination already exists. Choose another folder.');
-      const origin = await originUrl(destination);
-      if (!origin || !sameRemote(origin, data.clone_url)) throw new ProjectError('Destination contains a different repository');
+      if (!await gitAdapter().repository.discover(destination)) throw new ProjectError('Destination already exists. Choose another folder.');
+      const origin = await gitAdapter().remotes.origin(destination);
+      if (!origin || !gitAdapter().remotes.sameUrl(origin, data.clone_url)) throw new ProjectError('Destination contains a different repository');
       if (!options.reuseExisting) throw new ExistingCloneError('This repository already exists. Use the existing folder?');
     } else {
       await fs.promises.mkdir(destination); owned = true; ownedIdentity = await fs.promises.lstat(destination);
@@ -302,12 +322,14 @@ export async function createProjectFromFolder(data: ProjectInput, clone = false,
     checkPath('project', destination);
   }
   try {
-    if (owned) await cloneRepository(data.clone_url!, destination, options);
+    if (owned) await gitAdapter().remotes.clone({ source: data.clone_url!, destination }, options);
     options.signal?.throwIfAborted();
     const metadata = await inspectProjectGit(destination);
-    return createProject({ ...data, repo_path: destination, clone_url: metadata.clone_url || data.clone_url || '',
+    const project = createProject({ ...data, repo_path: destination, clone_url: metadata.clone_url || data.clone_url || '',
       host_project_path: data.host_project_path || metadata.host_project_path,
       connection_id: data.connection_id === undefined ? metadata.connection_id : data.connection_id });
+    if (project.group_id) await syncGroupReadme(project.group_id);
+    return project;
   } catch (error) {
     if (owned) {
       const stat = await fs.promises.lstat(destination).catch(() => null);
@@ -320,12 +342,13 @@ export async function createProjectFromFolder(data: ProjectInput, clone = false,
 
 export async function inspectProjectGit(root: string) {
   if (typeof root !== 'string' || !path.isAbsolute(root)) throw new ProjectError('Choose an absolute folder path');
-  const raw = await originUrl(root);
-  const remote = raw ? parseRemoteUrl(raw) : null;
+  const repository = fs.existsSync(root) && Boolean(await gitAdapter().repository.discover(root));
+  const raw = repository ? await gitAdapter().remotes.origin(root) : null;
+  const remote = raw ? parseRemote(raw) : null;
   const matches = remote ? listConnections().filter(connection => {
     try { return new URL(connection.base_url).hostname.toLowerCase() === remote.host; } catch { return false; }
   }) : [];
-  return { repository: await isRepository(root), clone_url: raw ? publicRemoteUrl(raw) : '', host_project_path: remote?.projectPath ?? '',
+  return { repository, clone_url: raw ? publicUrl(raw) : '', host_project_path: remote?.projectPath ?? '',
     connection_id: matches.length === 1 ? matches[0].id : null };
 }
 

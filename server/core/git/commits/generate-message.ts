@@ -2,7 +2,7 @@ import { getProject } from '../../projects';
 import { effectiveGitSettings, gitAgent } from '../../settings';
 import { getTask } from '../../tasks';
 import { rootForTask, rootForWorkspace } from '../../workspaces';
-import { stagedDiff } from '../../../infrastructure/git/read';
+import { stagedDiff } from '../../../infrastructure/git/operations';
 import { resolveCommitRules } from '../../library';
 import { cleanCommitMessage, validateCommitMessage } from './commit-message';
 import { oneShot } from '../../agents';

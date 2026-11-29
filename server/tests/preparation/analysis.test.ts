@@ -38,7 +38,7 @@ test('analysis persistence, task files, disk sync and write policy', async () =>
     const plan = createPlan({ task_id: task.id, content: '- [ ] (p1) Original' });
     const old = path.join(root, '.plangent', 'TEST.plan.md');
     fs.writeFileSync(old, '- [ ] (p1) From IDE');
-    initTaskFiles();
+    await initTaskFiles();
     assert.equal(fs.existsSync(old), false);
     assert.match(getLatestPlan(task.id)!.content, /From IDE/);
     assert.equal(analysis.listAnalysisSections(task.id).length, 1);
@@ -103,7 +103,7 @@ test('analysis persistence, task files, disk sync and write policy', async () =>
     saveQueue(queue, false);
     analysis.updateAnalysisSection(source.id, { description: 'Paused' });
     fs.writeFileSync(readme, 'Offline edit');
-    initTaskFiles();
+    await initTaskFiles();
     assert.equal(analysis.getAnalysisSection(source.id)!.description, 'Offline edit');
     analysis.deleteAnalysisFile(second.id);
     assert.equal(fs.existsSync(path.join(analysisDir, source.slug, second.name)), false);

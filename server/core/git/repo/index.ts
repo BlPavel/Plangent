@@ -1,3 +1,2 @@
-export * from '../../../infrastructure/git/read';
-export * from '../../../infrastructure/git/write';
+export * from '../../../infrastructure/git/operations';
 export * from './change-stats';

@@ -65,7 +65,7 @@ export async function deliver(projectId: string, taskId: string, reviewId: strin
   try {
     if (target === 'plan') {
       const latest = getLatestPlan(taskId)!;
-      materializePlanFile(task, latest, project.repo_path);
+      await materializePlanFile(task, latest, project.repo_path);
       watchPlanFile(task, latest.id, project.repo_path);
     }
     updateSession(session.id, { metadata: { ...previousMetadata, plan_review_batch: { review_id: reviewId, ids: cards.map(r => r.id) } } });

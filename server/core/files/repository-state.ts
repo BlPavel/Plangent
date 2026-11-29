@@ -1,6 +1,6 @@
 import type { GitChange } from '@contracts';
 import fs from 'node:fs';
-import { changedFiles, listFiles } from '../../infrastructure/git/read';
+import { gitAdapter, isNotRepository, toGitChanges } from '../../infrastructure/git/adapter';
 
 // Snapshots of `git ls-files` and `git status` shared by the Code screen's reads (tree levels,
 // changes, stats, search). Only roots whose whole working tree is watched keep them between
@@ -46,9 +46,10 @@ function cached<K extends keyof Snapshot>(root: string, part: K, load: () => Non
   return value;
 }
 
-/** Tracked and untracked files that are not ignored, as `listFiles(root)` returns them. */
+/** Tracked and untracked files that are not ignored. */
 export function visibleFiles(root: string): Promise<string[]> {
-  return cached(root, 'files', () => listFiles(root));
+  return cached(root, 'files', () =>
+    gitAdapter().repository.listFiles(root, { includeIgnored: false }));
 }
 
 /** Every directory that contains a visible file. */
@@ -62,7 +63,16 @@ export function visibleDirectories(root: string): Promise<Set<string>> {
   });
 }
 
-/** Working tree changes, as `changedFiles(root)` returns them. */
+/** Working tree changes in the shape contract handlers already use. */
 export function viewedChanges(root: string): Promise<GitChange[]> {
-  return cached(root, 'changes', () => changedFiles(root));
+  return cached(root, 'changes', async () => {
+    // A missing folder has no changes, like a folder outside Git.
+    if (!fs.existsSync(root)) return [];
+    try {
+      return toGitChanges((await gitAdapter().repository.status(root)).changes);
+    } catch (error) {
+      if (isNotRepository(error)) return [];
+      throw error;
+    }
+  });
 }

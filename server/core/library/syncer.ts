@@ -3,6 +3,7 @@ import { moduleDependencies } from './dependencies';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
+import { gitAdapter, isNotRepository, type ExcludeUpdate } from '../../infrastructure/git/adapter';
 import { Agent, LayoutProfile, LayoutSlot, LibraryItem, Project } from '../../models';
 import { libraryItemsFor, listLibraryItems } from './index';
 import type { listAgents } from '../agents';
@@ -127,13 +128,25 @@ function removeMainSection(mainFile: string, slug: string): void {
   }
 }
 
-function applyGitExclude(project: Project): void {
-  const gitDir = path.join(project.repo_path, '.git');
-  if (!fs.existsSync(gitDir) || !fs.statSync(gitDir).isDirectory()) return;
+const EXCLUDE_START = '# >>> plangent';
+const EXCLUDE_END = '# <<< plangent';
 
-  const excludeFile = path.join(gitDir, 'info', 'exclude');
-  fs.mkdirSync(path.dirname(excludeFile), { recursive: true });
+/**
+ * A folder outside Git keeps its files as they are; every other failure is a real
+ * problem and must reach the caller after the awaited write.
+ */
+async function updateExcludes(project: Project, update: ExcludeUpdate): Promise<void> {
+  // A missing project folder has no Git metadata to update.
+  if (!fs.existsSync(project.repo_path)) return;
+  try {
+    await gitAdapter().repository.updateExcludes(project.repo_path, update);
+  } catch (error) {
+    if (!isNotRepository(error)) throw error;
+  }
+}
 
+/** The managed block is replaced as a whole, so user lines outside it stay untouched. */
+async function applyGitExclude(project: Project): Promise<void> {
   const paths = ['.plangent/'];
   for (const agent of moduleDependencies.agents.listAgents(true)) {
     for (const slot of [agent.layout_profile?.skills, agent.layout_profile?.commands]) {
@@ -143,7 +156,7 @@ function applyGitExclude(project: Project): void {
   }
 
   // Main files (CLAUDE.md / AGENTS.md) — hide them too, but only if this project
-  // actually has a main item. .git/info/exclude only affects UNTRACKED files, so a
+  // actually has a main item. info/exclude only affects UNTRACKED files, so a
   // CLAUDE.md the user already committed stays visible; a fully Plangent-managed one
   // (untracked) gets hidden.
   const hasMain = libraryItemsFor(project, 'main').some(item => item.enabled && item.origin !== 'global');
@@ -154,33 +167,11 @@ function applyGitExclude(project: Project): void {
     }
   }
 
-  const block = `# >>> plangent\n${paths.join('\n')}\n# <<< plangent`;
-
-  let content = fs.existsSync(excludeFile) ? fs.readFileSync(excludeFile, 'utf-8') : '';
-  const start = '# >>> plangent';
-  const end = '# <<< plangent';
-  const si = content.indexOf(start);
-  const ei = content.indexOf(end);
-
-  if (si !== -1 && ei !== -1) {
-    content = content.slice(0, si) + block + content.slice(ei + end.length);
-  } else {
-    content = content.trimEnd() + '\n\n' + block + '\n';
-  }
-  writeLibraryFile(excludeFile, content);
+  await updateExcludes(project, { replaceBlock: { start: EXCLUDE_START, end: EXCLUDE_END, lines: paths } });
 }
 
-function removeGitExclude(project: Project): void {
-  const excludeFile = path.join(project.repo_path, '.git', 'info', 'exclude');
-  if (!fs.existsSync(excludeFile)) return;
-  let content = fs.readFileSync(excludeFile, 'utf-8');
-  const start = '# >>> plangent';
-  const end = '# <<< plangent';
-  const si = content.indexOf(start);
-  const ei = content.indexOf(end);
-  if (si === -1 || ei === -1) return;
-  content = (content.slice(0, si) + content.slice(ei + end.length)).replace(/\n{3,}/g, '\n\n');
-  writeLibraryFile(excludeFile, content);
+async function removeGitExclude(project: Project): Promise<void> {
+  await updateExcludes(project, { removeBlock: { start: EXCLUDE_START, end: EXCLUDE_END } });
 }
 
 /**
@@ -204,13 +195,13 @@ function itemProjects(item: LibraryItem): (Project | null)[] {
  * A project joined or left a group: items it had only through the old group are removed, the ones the new
  * group shares are written.
  */
-export function resyncAfterRegroup(before: Project, after: Project): void {
+export async function resyncAfterRegroup(before: Project, after: Project): Promise<void> {
   if (before.group_id === after.group_id) return;
   const now = libraryItemsFor(after);
   for (const item of libraryItemsFor(before)) {
     if (item.origin === 'group' && !now.some(i => i.id === item.id)) unsyncItem(item, [after]);
   }
-  for (const item of now) if (item.origin === 'group' && item.enabled) syncItem(item);
+  for (const item of now) if (item.origin === 'group' && item.enabled) await syncItem(item);
 }
 
 interface SyncTarget {
@@ -279,7 +270,8 @@ function targetsForItem(item: LibraryItem, agent: Agent, project: Project | null
   return targets;
 }
 
-export function syncItem(item: LibraryItem): void {
+/** Writes the item's files without touching Git; runs inside the library file transaction. */
+export function syncItemFiles(item: LibraryItem): void {
   if (NON_SYNC_TYPES.has(item.type)) return;
   if (!item.enabled) { unsyncItem(item); return; }
 
@@ -298,9 +290,18 @@ export function syncItem(item: LibraryItem): void {
       }
     }
   }
+}
 
-  // Update git exclude for affected projects
-  for (const project of projects) if (project?.hide_from_git) applyGitExclude(project);
+/** Keeps the service files of affected projects out of Git status. */
+export async function syncItemExcludes(item: LibraryItem): Promise<void> {
+  if (NON_SYNC_TYPES.has(item.type) || !item.enabled) return;
+  const projects = workspaceProjects(itemProjects(item));
+  for (const project of projects) if (project?.hide_from_git) await applyGitExclude(project);
+}
+
+export async function syncItem(item: LibraryItem): Promise<void> {
+  syncItemFiles(item);
+  await syncItemExcludes(item);
 }
 
 /** Removes the item's files; `only` limits that to some projects (e.g. one that lost access to the item). */
@@ -335,7 +336,7 @@ export function unsyncItem(item: LibraryItem, only?: Project[]): void {
   }
 }
 
-export function syncAll(): void {
+export async function syncAll(): Promise<void> {
   const items = listLibraryItems({ enabledOnly: true });
   const agents = moduleDependencies.agents.listAgents(true);
   // Reference sources are never written to; a group's service folder has no git.
@@ -363,9 +364,9 @@ export function syncAll(): void {
     }
   }
 
-  // Write all expected files
+  // Write all expected files; the exclude write is awaited before the next item.
   for (const item of items) {
-    syncItem(item);
+    await syncItem(item);
   }
 
   // Cleanup orphaned plangent-* files in known directories
@@ -396,8 +397,8 @@ export function syncAll(): void {
 
   // Apply git exclude for projects with hide_from_git
   for (const project of projects) {
-    if (project.hide_from_git) applyGitExclude(project);
-    else removeGitExclude(project);
+    if (project.hide_from_git) await applyGitExclude(project);
+    else await removeGitExclude(project);
   }
 
   console.log(`[syncer] syncAll complete: ${items.length} items, ${agents.length} agents`);

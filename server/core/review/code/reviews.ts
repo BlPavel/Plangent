@@ -6,8 +6,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { codePath, readCodeFile } from '../../files';
 import { DomainError } from '../../../models/domain-error';
-import { repositoryInfo, localBranches, localBranchHead, reviewCommitCount, oldFile, diffFile, treeChanges, snapshot, remoteMergeBase } from '../../../infrastructure/git/read';
-import type { RepositoryInfo } from '../../../infrastructure/git/read';
+import { repositoryInfo, localBranches, localBranchHead, reviewCommitCount, oldFile, diffFile, treeChanges, snapshot, remoteMergeBase } from '../../../infrastructure/git/operations';
+import type { RepositoryInfo } from '../../../infrastructure/git/operations';
 import type { CodeReview, CodeReviewItem, CodeReviewMessageKind, CreateCodeReviewItem, UpdateCodeReviewItem } from '../../../models/code-review';
 
 import { captureRound } from './rounds';

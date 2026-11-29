@@ -7,12 +7,17 @@
   "description": "AI agent orchestrator — plan-driven development",
   "main": "electron/dist/main.js",
   "scripts": {
+    "build:native": "node scripts/build-native.cjs",
+    "predev": "npm run build:native",
     "dev": "concurrently -n server,client -c blue,green \"tsx watch server/index.ts\" \"vite --config client/vite.config.ts\"",
+    "prebuild": "npm run build:native",
     "build": "tsc -p tsconfig.server.json && node scripts/copy-runtime.cjs && vite build --config client/vite.config.ts",
+    "pretest": "npm run build:native",
     "test": "tsx --test --require ./server/tests/support/environment.cjs \"server/**/*.test.ts\"",
     "lint": "eslint client/src server",
     "start": "node server/dist/server/index.js",
     "postinstall": "node scripts/postinstall.js",
+    "preelectron:dev": "npm run build:native",
     "electron:dev": "node scripts/ensure-node-sqlite.cjs && tsc -p tsconfig.electron.json && concurrently --kill-others -n server,client,electron -c blue,green,cyan \"tsx watch server/index.ts\" \"vite --config client/vite.config.ts\" \"electron .\"",
     "electron:build": "npm run build && tsc -p tsconfig.electron.json && npx electron-rebuild --force --only better-sqlite3 && electron-builder",
     "electron:release": "npm run build && tsc -p tsconfig.electron.json && npx electron-rebuild --force --only better-sqlite3 && electron-builder --publish=always",
@@ -108,12 +113,17 @@
       "electron/dist/**",
       "client/dist/**",
       "node_modules/**",
-      "!node_modules/.cache"
+      "!node_modules/.cache",
+      "!server/dist/server/native/**"
     ],
     "extraResources": [
       {
         "from": "data",
         "to": "data"
+      },
+      {
+        "from": "server/native/plangent-node.node",
+        "to": "native/plangent-node.node"
       }
     ],
     "publish": {

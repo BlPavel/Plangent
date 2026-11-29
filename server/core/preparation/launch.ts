@@ -51,10 +51,10 @@ export async function launchTaskAgent(projectId: string, taskId: string, input: 
   // Wire plan-file watching. The planner saves through submit_plan, which writes the file itself.
   if (purpose === 'plan' || purpose === 'preflight') {
     if (latestPlan) {
-      materializePlanFile(task, latestPlan, project.repo_path);
+      await materializePlanFile(task, latestPlan, project.repo_path);
       watchPlanFile(task, latestPlan.id, project.repo_path);
     } else if (purpose === 'preflight') {
-      watchPlanDirForCreate(task, project.repo_path);
+      await watchPlanDirForCreate(task, project.repo_path);
     }
   }
 

@@ -1,1 +1,1 @@
-export * from '../../../infrastructure/git/write';
+export * from '../../../infrastructure/git/operations';

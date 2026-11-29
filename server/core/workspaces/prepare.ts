@@ -9,7 +9,8 @@ import { isInside } from '../shared';
 import { getWorkspace, updateWorkspace } from './store';
 import { workspaceEnv } from './ports';
 import { syncWorkspaceLibrary } from '../library';
-import { serializeGit, runGit } from '../../infrastructure/git/write';
+import { serializeGit } from '../../infrastructure/git/operations';
+import { gitAdapter } from '../../infrastructure/git/adapter';
 
 /** Common shell globs, also on Electron's Node versions without fs.glob. */
 function globRegex(pattern: string): RegExp {
@@ -96,11 +97,8 @@ export async function copyWorkspaceFiles(source: string, destination: string, pa
  * folder are copied from the main folder; the tracked hook scripts stay as the branch has them.
  */
 export async function copyHookSupportFiles(source: string, destination: string, log: (text: string) => void): Promise<void> {
-  const configured = (await runGit(source, ['config', '--get', 'core.hooksPath']).catch(() => '')).trim();
-  if (!configured || path.isAbsolute(configured)) return;
-  const directory = path.relative(source, path.resolve(source, configured)).replace(/\\/g, '/');
-  if (!directory || directory.startsWith('..')) return;
-  const ignored = (await runGit(source, ['ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', directory])).split('\0').filter(Boolean);
+  // The module resolves the allowed `core.hooksPath` and lists its ignored files.
+  const ignored = await gitAdapter().repository.hookSupportFiles(source).catch(() => [] as string[]);
   for (const relative of ignored) {
     const from = await safePath(source, relative), to = await safePath(destination, relative);
     if (!(await fs.lstat(from)).isFile()) continue;

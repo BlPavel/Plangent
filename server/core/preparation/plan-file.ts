@@ -10,6 +10,7 @@ import type { remapQueuePoints } from '../execution';
 import type { repairMojibake } from '../execution';
 
 import { getTaskDirectory, getPlanFilePath, migratePlanFile, deleteTaskDirectory } from '../tasks';
+import { gitAdapter, isNotRepository } from '../../infrastructure/git/adapter';
 export { getPlanFilePath } from '../tasks';
 const PLAN_FILE_HINT = '<!-- Plangent: строки "- [ ] ..." - это шаги очереди. Не удаляйте скобки [ ]. -->';
 
@@ -46,8 +47,9 @@ function cleanDiskPlan(content: string): string {
 }
 
 // Write plan content to .plangent/<key>/plan.md, assigning missing ids first.
-// Returns the (possibly modified) content written to disk.
-export function materializePlanFile(task: Task, plan: Plan, repoPath: string): string {
+// Returns the (possibly modified) content written to disk. The local exclude is
+// awaited after the write: the file watcher must see DB and disk already in sync.
+export async function materializePlanFile(task: Task, plan: Plan, repoPath: string): Promise<string> {
   migratePlanFile(repoPath, task.key);
   const filePath = getPlanFilePath(repoPath, task.key);
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -61,6 +63,7 @@ export function materializePlanFile(task: Task, plan: Plan, repoPath: string): s
 
   markPlangentWrite(filePath);
   fs.writeFileSync(filePath, finalContent, 'utf-8');
+  await ensureGitExclude(repoPath);
   return finalContent;
 }
 
@@ -141,29 +144,37 @@ export function watchPlanFile(
   watchers.set(task.id, watcher);
 }
 
-// Add .plangent/ to .git/info/exclude so plan files never appear in git status.
-function ensureGitExclude(repoPath: string): void {
-  const gitDir = path.join(repoPath, '.git');
-  if (!fs.existsSync(gitDir)) return;
-  const excludePath = path.join(gitDir, 'info', 'exclude');
-  const pattern = '.plangent/';
+// Repositories whose local exclude already contains the service folder. The
+// pattern survives for the process lifetime, so repeated materializations do not
+// queue a Git write each time.
+const planExcludes = new Set<string>();
+
+// Add .plangent/ to the local exclude so plan files never appear in Git status.
+// A folder outside Git has nothing to exclude; other failures are reported.
+async function ensureGitExclude(repoPath: string): Promise<void> {
+  if (!fs.existsSync(repoPath)) return;
+  const key = path.resolve(repoPath);
+  if (planExcludes.has(key)) return;
   try {
-    fs.mkdirSync(path.dirname(excludePath), { recursive: true });
-    const existing = fs.existsSync(excludePath) ? fs.readFileSync(excludePath, 'utf-8') : '';
-    if (!existing.includes(pattern)) {
-      fs.appendFileSync(excludePath, `\n${pattern}\n`, 'utf-8');
-    }
-  } catch { /* ignore */ }
+    await gitAdapter().repository.updateExcludes(repoPath, { add: { pattern: '.plangent/' } });
+    planExcludes.add(key);
+  } catch (error) {
+    if (!isNotRepository(error)) throw error;
+    planExcludes.add(key);
+  }
 }
+
+/** Hides the task service folder before any task material is written. */
+export const ensurePlanExclude = ensureGitExclude;
 
 const dirWatchers = new Map<string, fs.FSWatcher>();
 
 // Watch the task directory for the first creation of plan.md by an agent.
 // On appearance: ingests into DB, assigns ids, broadcasts, then hands off to watchPlanFile.
-export function watchPlanDirForCreate(task: Task, repoPath: string): void {
+export async function watchPlanDirForCreate(task: Task, repoPath: string): Promise<void> {
   const dir = getTaskDirectory(repoPath, task.key);
   fs.mkdirSync(dir, { recursive: true });
-  ensureGitExclude(repoPath);
+  await ensureGitExclude(repoPath);
 
   const planFilePath = getPlanFilePath(repoPath, task.key);
   const fileName = 'plan.md';
@@ -196,7 +207,7 @@ export function watchPlanDirForCreate(task: Task, repoPath: string): void {
       taskId: task.id,
       content: withHint,
       steps: steps.map(s => ({ id: s.id, done: s.done, text: s.text, analysisLinks: s.analysisLinks, parallelGroup: s.parallelGroup })),
-    });
+    });
     watchPlanFile(task, newPlan.id, repoPath);
   };
 
@@ -213,7 +224,7 @@ export function watchPlanDirForCreate(task: Task, repoPath: string): void {
  * A plan handed over by the planner (MCP submit_plan): checked, numbered, stored and written to
  * the plan file. Ids are Plangent's, so ones the agent invented are dropped and renumbered.
  */
-export function submitPlan(task: Task, repoPath: string, content: string, renumber: boolean, sessionId?: string): { steps: string[]; removed: string[] } {
+export async function submitPlan(task: Task, repoPath: string, content: string, renumber: boolean, sessionId?: string): Promise<{ steps: string[]; removed: string[] }> {
   assertDocumentWithoutProtocol(content);
   validateAnalysisLinks(task.id, content);
   const previous = getLatestPlan(task.id);
@@ -231,10 +242,9 @@ export function submitPlan(task: Task, repoPath: string, content: string, renumb
 
   const dirWatcher = dirWatchers.get(task.id);
   if (dirWatcher) { dirWatcher.close(); dirWatchers.delete(task.id); }
-  ensureGitExclude(repoPath);
   const writer = sessionId ? { author: 'agent' as const, session_id: sessionId } : { author: 'developer' as const, session_id: null };
   const plan = previous ? updatePlan(previous.id, cleaned, writer, idMap, removed)! : createPlan({ task_id: task.id, content: cleaned, ...writer });
-  const written = materializePlanFile(task, plan, repoPath);
+  const written = await materializePlanFile(task, plan, repoPath);
   watchPlanFile(task, plan.id, repoPath);
 
   const steps = parsePlanSteps(written);

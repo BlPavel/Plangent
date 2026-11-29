@@ -58,7 +58,7 @@ test('planner and executors get ready architecture and QA through MCP, links are
     const draft = value(await planning.callTool({ name: 'get_plan', arguments: {} }));
     assert.equal(draft.architecture, null); assert.equal(draft.qa, null);
     assert.match(JSON.stringify(draft.materialsNotUsed), /qa: not marked ready/);
-    assert.throws(() => submitPlan(task, root, '- [ ] Step [[qa#Q3]]', true), /not marked ready/);
+    await assert.rejects(submitPlan(task, root, '- [ ] Step [[qa#Q3]]', true), /not marked ready/);
     assert.equal((await planning.callTool({ name: 'submit_plan', arguments: { content: '- [ ] Step [[architecture]]' } })).isError, true);
 
     stages.markPreparationStage(task.id, 'architecture', 'ready')

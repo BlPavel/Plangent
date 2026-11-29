@@ -75,7 +75,7 @@ test('code fixer rounds, MCP isolation, developer decisions and instruction inhe
       writeItemContent(item, content);
       assert.equal(resolveCodeFixerInstruction(project.id), content);
       const filesBefore = fs.readdirSync(project.repo_path).sort();
-      syncItem(item);
+      await syncItem(item);
       assert.deepEqual(fs.readdirSync(project.repo_path).sort(), filesBefore);
       if (content === 'Project') library.updateLibraryItem(item.id, { enabled: false });
     }

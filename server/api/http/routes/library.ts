@@ -31,9 +31,9 @@ libraryRouterRoutes.json('GET /api/library/proposals', (req, res) => {
     sessionId: typeof req.query.sessionId === 'string' ? req.query.sessionId : undefined,
   }));
 });
-libraryRouterRoutes.json('POST /api/library/proposals/:proposalId/apply', (req, res) => {
+libraryRouterRoutes.json('POST /api/library/proposals/:proposalId/apply', async (req, res) => {
   try {
-    const item = applyProposal(req.params.proposalId, req.body.availability);
+    const item = await applyProposal(req.params.proposalId, req.body.availability);
     res.json(item);
   } catch (e) {
     res.status(e instanceof ProposalConflict ? 409 : 400).json({ error: e instanceof Error ? e.message : String(e) });
@@ -116,18 +116,18 @@ function operationError(res: { status(code: number): { json(body: { error: strin
   return res.status(error instanceof LibraryOperationError ? error.status : 400).json({ error: error instanceof Error ? error.message : String(error) });
 }
 
-libraryRouterRoutes.json('POST /api/library', (req, res) => {
+libraryRouterRoutes.json('POST /api/library', async (req, res) => {
   try {
     const body = req.body;
-    res.status(201).json(saveLibraryItem({ ...body, targets: body.targets ?? (body.project_id ? [body.project_id] : []) }));
+    res.status(201).json(await saveLibraryItem({ ...body, targets: body.targets ?? (body.project_id ? [body.project_id] : []) }));
   } catch (error) { operationError(res, error); }
 });
-libraryRouterRoutes.json('PUT /api/library/:id', (req, res) => {
-  try { res.json(saveLibraryItem(req.body, { id: req.params.id })); }
+libraryRouterRoutes.json('PUT /api/library/:id', async (req, res) => {
+  try { res.json(await saveLibraryItem(req.body, { id: req.params.id })); }
   catch (error) { operationError(res, error); }
 });
-libraryRouterRoutes.json('POST /api/library/:id/detach', (req, res) => {
-  try { res.status(201).json(detachLibraryItem(req.params.id, req.body.projectId, req.body.changes)); }
+libraryRouterRoutes.json('POST /api/library/:id/detach', async (req, res) => {
+  try { res.status(201).json(await detachLibraryItem(req.params.id, req.body.projectId, req.body.changes)); }
   catch (error) { operationError(res, error); }
 });
 libraryRouterRoutes.json('POST /api/library/:id/exclude', (req, res) => {
@@ -147,19 +147,19 @@ libraryRouterRoutes.json('GET /api/library/:id/overrides/:agentType', (req, res)
   res.json({ content: content ?? null });
 });
 
-libraryRouterRoutes.json('PUT /api/library/:id/overrides/:agentType', (req, res) => {
-  try { saveLibraryOverride(req.params.id, req.params.agentType, req.body.content); res.json({ ok: true }); }
+libraryRouterRoutes.json('PUT /api/library/:id/overrides/:agentType', async (req, res) => {
+  try { await saveLibraryOverride(req.params.id, req.params.agentType, req.body.content); res.json({ ok: true }); }
   catch (error) { operationError(res, error); }
 });
-libraryRouterRoutes.json('DELETE /api/library/:id/overrides/:agentType', (req, res) => {
-  try { removeLibraryOverride(req.params.id, req.params.agentType); res.json({ ok: true }); }
+libraryRouterRoutes.json('DELETE /api/library/:id/overrides/:agentType', async (req, res) => {
+  try { await removeLibraryOverride(req.params.id, req.params.agentType); res.json({ ok: true }); }
   catch (error) { operationError(res, error); }
 });
 
 // Manual full re-sync
-libraryRouterRoutes.json('POST /api/library/sync', (_req, res) => {
+libraryRouterRoutes.json('POST /api/library/sync', async (_req, res) => {
   try {
-    syncAll();
+    await syncAll();
     res.json({ ok: true });
   } catch (e) {
     res.status(500).json({ error: String(e) });

@@ -1,30 +1,52 @@
-export * from '../../../infrastructure/git/write';
-import { serializeGit, check, assertNoGitOperation, stage, runGit as run, GitOperationError, type GitOperationOptions } from '../../../infrastructure/git/write';
+/**
+ * The application commit path and the guarded Git actions on top of the
+ * adapter-backed operations. Message assembly and validation run in the Rust
+ * module; the application only resolves the project policy and permissions.
+ */
+export * from '../../../infrastructure/git/operations';
+import { gitAdapter, type CommitMessageInput as NativeCommitMessageInput, type CommitMessageSettings } from '../../../infrastructure/git/adapter';
+import { GitOperationError } from '../../../infrastructure/git/errors';
+import { check, repositoryPaths, assertNoGitOperation, type GitOperationOptions } from '../../../infrastructure/git/operations';
 import { DomainError } from '../../../models/domain-error';
-import { assembleCommitMessage, inspectCommitMessage, type CommitMessageInput } from '../commits/commit-message';
+import type { CommitMessageInput } from '../commits/commit-message';
 import type { GitSettings } from '../../settings';
-import path from 'node:path';
-import { codePath } from '../../../infrastructure/files/code-path';
 
-/** The only application commit path, also reused by finish. Settings are resolved inside the queue. */
-export async function commit(root: string, input: CommitMessageInput, getSettings: () => GitSettings, options: GitOperationOptions = {}, overrideForbidden = false, paths?: string[], skipHooks = false) {
-  return serializeGit(root, async () => {
-    await check(root, options, true);
-    await assertNoGitOperation(root);
-    const settings = getSettings();
-    let message: string;
-    try { message = assembleCommitMessage({ ...input, includeDescription: input.includeDescription ?? settings.include_description }); }
-    catch (error) { throw new DomainError((error as Error).message); }
-    if (message.length > 1024 * 1024) throw new DomainError('Commit message too large');
-    const violations = inspectCommitMessage({ ...input, includeDescription: input.includeDescription ?? settings.include_description }, settings).violations;
-    if (violations.some(item => item.kind === 'forbidden') && !overrideForbidden)
-      throw new GitOperationError('Forbidden text in commit message. Explicit override is required.', '', 'forbidden_message');
-    // Team format rules are warnings; only forbidden attribution requires an explicit override.
-    if (paths !== undefined && (!Array.isArray(paths) || !paths.length || paths.length > 10000 || paths.some(file => typeof file !== 'string'))) throw new DomainError('Choose files');
-    const selected = paths?.map(file => path.relative(root, codePath(root, file)).replace(/\\/g, '/'));
-    if (selected) await stage(root, selected, options);
-    // Hooks are the team's own checks: they are skipped only when the developer explicitly asked for it after a failure.
-    return run(root, ['commit', '--cleanup=verbatim', '--file=-', ...(skipHooks ? ['--no-verify'] : []), ...(selected ? ['--only', '--', ...selected.map(file => `:(literal)${file}`)] : [])], options, message + '\n');
-  });
+export function messageSettings(settings: GitSettings): CommitMessageSettings {
+  return {
+    forbiddenPatterns: settings.forbidden_patterns,
+    commitPattern: settings.commit_pattern,
+    includeDescription: settings.include_description,
+  };
 }
 
+export function messageInput(input: CommitMessageInput): NativeCommitMessageInput {
+  return {
+    title: input.title,
+    body: input.body ?? null,
+    includeDescription: input.includeDescription ?? null,
+    includeCoauthors: input.includeCoauthors ?? null,
+    coauthors: (input.coauthors ?? []).map(author => ({ name: author.name, email: author.email })),
+  };
+}
+
+/** The application commit path. The native module serializes the checkout write. */
+export async function commit(root: string, input: CommitMessageInput, getSettings: () => GitSettings, options: GitOperationOptions = {}, overrideForbidden = false, paths?: string[], skipHooks = false) {
+  await check(root, options, true);
+  await assertNoGitOperation(root);
+  const settings = getSettings();
+  const nativeInput = messageInput(input);
+  const nativeSettings = messageSettings(settings);
+  const prepared = gitAdapter().changes.prepareCommitMessage({ input: nativeInput, settings: nativeSettings });
+  if (prepared.message.length > 1024 * 1024) throw new DomainError('Commit message too large');
+  const forbidden = prepared.violations.some(item => item.kind === 'forbidden');
+  if (forbidden && !overrideForbidden)
+    throw new GitOperationError('Forbidden text in commit message. Explicit override is required.', '', 'forbidden_message');
+  // An explicit list commits only those paths, leaving other staged changes untouched.
+  const selected = paths === undefined ? [] : repositoryPaths(root, paths);
+  // Hooks are skipped only when the developer explicitly asked for it after a failure.
+  const outcome = await gitAdapter().changes.commit(root, {
+    input: nativeInput, settings: nativeSettings, paths: selected,
+    skipHooks, allowForbidden: overrideForbidden,
+  }, { signal: options.signal, timeoutMs: options.timeoutMs, onOutput: options.onOutput });
+  return outcome.output;
+}

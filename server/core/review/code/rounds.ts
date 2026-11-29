@@ -2,7 +2,7 @@ import { pendingThreads } from '../kernel';
 import type { createCodeReviewRepository } from '../../../infrastructure/db/repositories/review/code/service-repository';
 import type { AgentSession } from '../../agents';
 import type { CodeReview, CodeReviewItem } from '../../../models/code-review';
-import { snapshot } from '../../../infrastructure/git/read';
+import { snapshot } from '../../../infrastructure/git/operations';
 import { DomainError } from '../../../models/domain-error';
 import { createReviewStore } from '../../../infrastructure/db/repositories/review/code';
 

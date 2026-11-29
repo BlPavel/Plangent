@@ -2,7 +2,7 @@ import { listSessions } from '../agents';
 import { getTask } from '../tasks';
 import { getProject } from '../projects';
 import { getLatestPlan, analysisToolContext } from '../preparation';
-import { repositoryInfo, taskWorktreeChanges } from '../../infrastructure/git/read';
+import { repositoryInfo, taskWorktreeChanges } from '../../infrastructure/git/operations';
 import { rootForTask } from '../workspaces';
 import { DomainError } from '../../models/domain-error';
 

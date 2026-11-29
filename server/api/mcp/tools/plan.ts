@@ -13,7 +13,7 @@ submit_plan: {
 
 async function handle(name: keyof typeof definitions, session: AgentSession, args: Record<string, unknown>, emit: ToolEvent) {
   const id = session.id;
-  const result = planResult(name, session, args);
+  const result = await planResult(name, session, args);
 if (name === 'submit_plan') emit(name, { summary: `План сохранён: шагов — ${(result as { steps: string[] }).steps.length}` });
 return result;
 }

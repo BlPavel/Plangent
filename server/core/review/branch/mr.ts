@@ -1,8 +1,7 @@
 import * as queries from '../../../infrastructure/db/repositories/review/branch/mr';
 import { getProject, groupMembers } from '../../projects';
 import { DomainError } from '../../../models/domain-error';
-import { fetchRepository } from '../../../infrastructure/git/write';
-import { branches } from '../../../infrastructure/git/read';
+import { fetchRepository, branches } from '../../../infrastructure/git/operations';
 import { IntegrationError } from '../../integrations';
 import { resolveCodeHost } from '../../git';
 import { toThread, type ExternalThread } from '../code/external';

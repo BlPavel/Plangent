@@ -67,12 +67,12 @@ test('analyst MCP, plan references and execution material selection', async () =
     assert.equal((await client.callTool({ name: 'save_section', arguments: { title: '', description: 'bad' } })).isError, true);
     assert.ok(isPlangentToolCall({ title: JSON.stringify({ title: 'Findings', description: 'Done' }), kind: 'other', rawInput: { title: 'Findings', description: 'Done' } }));
     const plan = '- [ ] Read [[findings]]\n- [ ] Read [[api/api.json]]\n- [ ] Code only';
-    submitPlan(task, root, plan, true);
+    await submitPlan(task, root, plan, true);
     assert.deepEqual(parsePlanSteps(getLatestPlan(task.id)!.content)[1].analysisLinks, ['api/api.json']);
     // Links in a step's description belong to that step only; a heading ends the description.
     const described = parsePlanSteps('- [ ] Load contact\nSample: [[findings]]\n- [ ] Show card [[api]]\nBasis [[api/api.json]]\n## Open questions\nSee [[findings]]');
     assert.deepEqual(described.map(s => s.analysisLinks), [['findings'], ['api', 'api/api.json']]);
-    assert.throws(() => submitPlan(task, root, '- [ ] Clean name\nSee [[missing]]', true), /Unknown analysis/);
+    await assert.rejects(submitPlan(task, root, '- [ ] Clean name\nSee [[missing]]', true), /Unknown analysis/);
     const ctx = { projectName: project.name, taskKey: task.key, taskId: task.id, repoPath: root, planContent: getLatestPlan(task.id)!.content, };
     assert.ok(planningToolContext(ctx).analysis);
     // Materials are no longer pasted into the prompt: it only points at get_step_context.
@@ -88,11 +88,11 @@ test('analyst MCP, plan references and execution material selection', async () =
     assert.doesNotMatch(JSON.stringify(stepTwo), /WORKED ONLY|SOURCE ONLY/);
     assert.deepEqual(context.selectedStepContext(task.id, root, task.key, ctx.planContent, ['p3']).analysis, []);
     const before = getLatestPlan(task.id)!.content;
-    assert.throws(() => submitPlan(task, root, '- [ ] Bad [[missing]]', true), /Unknown analysis/);
-    assert.throws(() => submitPlan(task, root, '- [ ] Bad [[api/missing.json]]', true), /Unknown analysis/);
+    await assert.rejects(submitPlan(task, root, '- [ ] Bad [[missing]]', true), /Unknown analysis/);
+    await assert.rejects(submitPlan(task, root, '- [ ] Bad [[api/missing.json]]', true), /Unknown analysis/);
     assert.equal(getLatestPlan(task.id)!.content, before);
     const empty = createTask({ project_id: project.id, key: 'EMPTY' });
-    submitPlan(empty, root, '- [ ] Plain plan', true);
+    await submitPlan(empty, root, '- [ ] Plain plan', true);
     stopWatchPlanFile(empty.id);
     const planner = createSession({ project_id: project.id, task_id: task.id, agent_id: 'agent-codex', role: 'planner', policy: 'read-only' });
     updateSession(planner.id, { status: 'thinking' });

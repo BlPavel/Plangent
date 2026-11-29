@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { stage, unstage, commit, createBranch, switchBranch, pull, pullRebase, push, fetchRepository, resetForReassembly, serializeGit, GitOperationError, stashChanges, manageTag } from '../../../core/git/repo/git-write';
-import { changedFiles, repositoryInfo, trackingInfo, branches, gitOperation, conflictedFiles } from '../../../infrastructure/git/read';
+import { changedFiles, repositoryInfo, trackingInfo, branches, gitOperation, conflictedFiles } from '../../../infrastructure/git/operations';
 import { defaultGitSettings } from '../../../core/settings/git-settings';
 const git = (root: string, ...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true, stdio: ['ignore','pipe','pipe'] }).trim();
 async function fixture(t: { after(fn: () => Promise<void>): void }) {
@@ -96,7 +96,8 @@ test('repository queue survives a failure and observes aborted queued operations
   const root = await fixture(t); const events: string[] = [];
   let release!: () => void; const gate = new Promise<void>(resolve => release = resolve);
   const first = serializeGit(root, async () => { events.push('first'); await gate; throw Error('fail'); });
-  const controller = new AbortController(); const second = stage(root, ['a'], { signal: controller.signal }); controller.abort();
+  // The application queue still serializes scenarios; the native module owns the Git write itself.
+  const controller = new AbortController(); const second = serializeGit(root, () => stage(root, ['a'], { signal: controller.signal })); controller.abort();
   await fs.writeFile(path.join(root, 'a'), 'a'); release();
   await assert.rejects(first); await assert.rejects(second);
   await stage(root, ['a']); assert.equal(events.length, 1);

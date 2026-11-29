@@ -27,27 +27,27 @@ test('section settings: project text beats group and global, built-in applies wi
     assert.match(MATERIAL_KINDS.architecture.protocol, /\*\*D1\*\*/);
     assert.match(MATERIAL_KINDS.qa.protocol, /\*\*Q1\*\*/);
 
-    const make = (type: Parameters<typeof library.createLibraryItem>[0]['type'], title: string, scope: 'global' | 'project', targets: string[] = []) => {
+    const make = async (type: Parameters<typeof library.createLibraryItem>[0]['type'], title: string, scope: 'global' | 'project', targets: string[] = []) => {
       const item = library.createLibraryItem({ type, slug: title.toLowerCase().replace(/\W+/g, '-'), title, scope, targets });
-      files.writeItemContent(item, title); syncItem(item); return item;
+      files.writeItemContent(item, title); await syncItem(item); return item;
     };
-    make('architecture-template', 'Global', 'global');
+    await make('architecture-template', 'Global', 'global');
     assert.equal(settings.resolveMaterialTemplate('architecture', project.id), 'Global');
-    make('architecture-template', 'Group', 'project', [group.id]);
+    await make('architecture-template', 'Group', 'project', [group.id]);
     assert.equal(settings.resolveMaterialTemplate('architecture', project.id), 'Group');
-    make('architecture-template', 'Direct', 'project', [project.id]);
+    await make('architecture-template', 'Direct', 'project', [project.id]);
     assert.equal(settings.resolveMaterialTemplate('architecture', project.id), 'Direct');
     assert.equal(settings.resolveMaterialTemplate('qa', project.id), MATERIAL_KINDS.qa.defaultTemplate);
 
-    make('qa-review-instruction', 'QA rules', 'global');
+    await make('qa-review-instruction', 'QA rules', 'global');
     assert.equal(settings.resolveMaterialReviewInstruction('qa', project.id), 'QA rules');
     assert.equal(settings.resolveMaterialReviewInstruction('architecture', project.id), MATERIAL_KINDS.architecture.defaultReviewInstruction);
     // A group's or project's own text is nearer than the global one.
-    make('qa-review-instruction', 'QA group rules', 'project', [group.id]);
+    await make('qa-review-instruction', 'QA group rules', 'project', [group.id]);
     assert.equal(settings.resolveMaterialReviewInstruction('qa', project.id), 'QA group rules');
 
-    const qaSkill = make('qa-review-skill', 'QA domain', 'project', [project.id]);
-    const archSkill = make('architecture-review-skill', 'Boundaries', 'project', [group.id]);
+    const qaSkill = await make('qa-review-skill', 'QA domain', 'project', [project.id]);
+    const archSkill = await make('architecture-review-skill', 'Boundaries', 'project', [group.id]);
     assert.deepEqual(settings.materialReviewSkills('qa', project.id).map(s => s.title), ['QA domain']);
     assert.deepEqual(settings.materialReviewSkills('architecture', project.id).map(s => s.title), ['Boundaries']);
     assert.deepEqual(planReviewSkills(project.id), []);
@@ -57,7 +57,7 @@ test('section settings: project text beats group and global, built-in applies wi
 
     // Plan keeps its own behavior; material items never leak into the plan template.
     assert.equal(resolvePlanTemplate(project.id), DEFAULT_PLAN_TEMPLATE);
-    const plan = make('plan-template', 'Plan', 'project', [project.id]);
+    const plan = await make('plan-template', 'Plan', 'project', [project.id]);
     assert.equal(resolvePlanTemplate(project.id), 'Plan');
     // A saved empty template switches the built-in text off.
     files.writeItemContent(plan, '');

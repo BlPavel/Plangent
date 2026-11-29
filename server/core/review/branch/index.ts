@@ -6,7 +6,7 @@ import { getProject } from '../../projects';
 import { prepareReviewLibrary } from '../../library';
 import { reviewAgent } from '../../settings';
 import { DomainError } from '../../../models/domain-error';
-import { runGit, serializeGit } from '../../../infrastructure/git/write';
+import { serializeGit } from '../../../infrastructure/git/operations';
 import { getAgent } from '../../agents';
 import { getTask } from '../../tasks';
 import { createAgentSession, getSession, updateSession } from '../../agents';

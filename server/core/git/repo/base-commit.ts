@@ -1,5 +1,5 @@
 import { rootForTask } from '../../workspaces';
-import { repositoryInfo } from '../../../infrastructure/git/read';
+import { repositoryInfo } from '../../../infrastructure/git/operations';
 import { getTask } from '../../tasks';
 import { getProject } from '../../projects';
 import { saveTaskBaseCommit } from '../../../infrastructure/db/repositories/git/tasks';

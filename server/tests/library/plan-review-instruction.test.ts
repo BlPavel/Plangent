@@ -27,7 +27,7 @@ test('plan review: the global instruction is general, project and group skills a
     const instruction = library.createLibraryItem({ type: 'plan-review-instruction', slug: 'global-plan', title: 'Global', scope: 'global' });
     const shared = library.createLibraryItem({ type: 'plan-review-skill', slug: 'group-skill', title: 'Group', scope: 'project', targets: [group.id] });
     const direct = library.createLibraryItem({ type: 'plan-review-skill', slug: 'project-skill', title: 'Project', scope: 'project', targets: [project.id] });
-    for (const item of [instruction, shared, direct]) { files.writeItemContent(item, item.title); syncItem(item); unsyncItem(item); }
+    for (const item of [instruction, shared, direct]) { files.writeItemContent(item, item.title); await syncItem(item); unsyncItem(item); }
     assert.equal(resolvePlanReviewInstruction(project.id), 'Global');
     // The project's own skill comes first; an unknown choice falls back to it.
     assert.deepEqual(planReviewSkills(project.id).map(s => s.title), ['Project', 'Group']);

@@ -197,7 +197,7 @@ export class Orchestrator {
       plan = createPlan({ task_id: taskId, content: '' });
     }
     const planRelPath = getPlanFilePath(project.repo_path, task.key);
-    materializePlanFile(task, plan, project.repo_path);
+    await materializePlanFile(task, plan, project.repo_path);
     watchPlanFile(task, plan.id, project.repo_path);
 
     // Build session-specific prompt
@@ -246,7 +246,7 @@ const chat = createChat({ project_id: projectId, task_id: taskId, // Plangent's 
     if (session.kind !== 'review' && plan && task && project) {
       let content = plan.content;
       for (const step of parsePlanSteps(content)) if (step.id && (session.points ?? []).includes(step.id)) content = setStepDone(content, step.index, true);
-      materializePlanFile(task, updatePlan(plan.id, content, plan)!, project.repo_path);
+      await materializePlanFile(task, updatePlan(plan.id, content, plan)!, project.repo_path);
       broadcast({ type: 'plan_updated', taskId: task.id });
     }
     this.save();

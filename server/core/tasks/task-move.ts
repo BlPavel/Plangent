@@ -49,6 +49,6 @@ export async function moveTask(taskId: string, targetId: string): Promise<Task> 
   if (queue.projectId !== to.id && queries.moveTaskSelectTaskQueues(task.id)) moduleDependencies.execution.saveQueue({ ...queue, projectId: to.id });
 
   const moved = getTask(task.id)!;
-  initTaskFile(moved);
+  await initTaskFile(moved);
   return moved;
 }

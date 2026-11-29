@@ -12,6 +12,11 @@
 
 - Node.js 22+ (его требует ACP-адаптер Claude). Модуль `better-sqlite3`
   должен соответствовать ABI того процесса, в котором работает сервер.
+- Rust stable (1.88+) и Cargo: `npm run build:native` собирает Git-модуль
+  `server/plangent-node` в Node-API addon `server/native/plangent-node.node`.
+  Команда входит в `dev`, `build`, `test` и Electron-сборку. Crate проверяется
+  командой `cargo test --locked --manifest-path server/Cargo.toml -p plangent-git`;
+  `server/target/` и `server/native/` не коммитятся.
 - На macOS для сборки нативных модулей нужны Xcode Command Line Tools
   (`xcode-select --install`).
 - На Windows — Visual Studio Build Tools (обычно ставятся автоматически при

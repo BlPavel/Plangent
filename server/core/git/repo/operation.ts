@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { DomainError } from '../../../models/domain-error';
 import { broadcast } from '../../shared';
 import { assertRepositoryIdle } from './git-busy';
-import type { GitOperationOptions } from '../../../infrastructure/git/write';
+import type { GitOperationOptions } from '../../../infrastructure/git/operations';
 
 const operations = new Map<string, { projectId: string; controller: AbortController }>();
 

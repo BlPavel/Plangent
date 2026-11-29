@@ -1,4 +1,4 @@
-import { trackedStats, type LineStat } from '../../../infrastructure/git/read';
+import { trackedStats, type LineStat } from '../../../infrastructure/git/operations';
 import { readBytes, isBinary, viewedChanges } from '../../files';
 
 /** Per-file `+/−` of everything that differs from HEAD; untracked text files count as fully added. */

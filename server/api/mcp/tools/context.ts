@@ -12,11 +12,11 @@ export function planTask(session: AgentSession) {
   if (!task || !project) throw new Error('Task not found');
   return { task, project };
 }
-export function planResult(name: 'get_plan' | 'submit_plan', session: AgentSession, args: Record<string, unknown>): unknown {
+export async function planResult(name: 'get_plan' | 'submit_plan', session: AgentSession, args: Record<string, unknown>): Promise<unknown> {
   const { task, project } = planTask(session);
   if (name === 'submit_plan') {
     const executing = !!getOrchestrator(task.id);
-    const { steps, removed } = submitPlan(task, project.repo_path, String(args.content), !executing, session.id);
+    const { steps, removed } = await submitPlan(task, project.repo_path, String(args.content), !executing, session.id);
     return { saved: true, steps, ...(removed.length ? { removedSteps: removed } : {}) };
   }
   return planningToolContext({ taskId: task.id, repoPath: project.repo_path, projectName: project.name, taskKey: task.key, taskTitle: task.title ?? undefined,

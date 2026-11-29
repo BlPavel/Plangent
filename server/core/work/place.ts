@@ -3,7 +3,7 @@ import { getTask, updateTask } from '../tasks';
 import { effectiveGitSettings } from '../settings';
 import { createWorkspace, assertTaskWorkspaceReady } from '../workspaces';
 import { captureTaskBaseCommit } from '../git';
-import { repositoryInfo } from '../../infrastructure/git/read';
+import { repositoryInfo } from '../../infrastructure/git/operations';
 import { broadcast } from '../shared';
 import { DomainError } from '../../models/domain-error';
 import { prepareWork } from './start';

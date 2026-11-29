@@ -31,13 +31,13 @@ test('real plan saves drive subscription, including deleted/reused ids; HTTP enf
   const request = async (suffix: string, method = 'GET', body?: unknown, headers: Record<string,string> = {}) =>
     fetch(url + suffix, { method, headers: { 'content-type': 'application/json', ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   try {
-    submitPlan(task, root, '- [ ] First\n- [ ] Second\n- [ ] Third', true, 'planner');
+    await submitPlan(task, root, '- [ ] First\n- [ ] Second\n- [ ] Third', true, 'planner');
     const opened = await request('', 'POST');
     assert.equal(opened.status, 201);
     const reviewId = ((await opened.json()) as { review: { id: string } }).review.id;
     const remark = service.addRemark(project.id,task.id,reviewId,{ steps: ['p2','p3'], kind: 'order', text: 'Change these' });
     // Deleting p2 and shifting p3 to p2 must keep the two references distinguishable.
-    submitPlan(task, root, '- [ ] (p1) First\n- [ ] (p3) Third', true, 'planner');
+    await submitPlan(task, root, '- [ ] (p1) First\n- [ ] (p3) Third', true, 'planner');
     let read = service.detail(project.id,task.id,reviewId);
     assert.deepEqual(read.remarks[0].steps, [{ id: 'p2', deleted: true }, { id: 'p2', deleted: false }]);
     assert.equal(read.remarks[0].outdated, true);
@@ -47,7 +47,7 @@ test('real plan saves drive subscription, including deleted/reused ids; HTTP enf
     const savedDecision = service.detail(project.id, task.id, reviewId).remarks.find(item => item.id === remark.id);
     assert.deepEqual([savedDecision?.status, savedDecision?.decision], ['accepted', 'Please fix']);
     service.sent(project.id,task.id,reviewId,[remark.id],'planner');
-    submitPlan(task, root, '- [ ] (p1) First\n- [ ] (p2) Third revised', true, 'planner');
+    await submitPlan(task, root, '- [ ] (p1) First\n- [ ] (p2) Third revised', true, 'planner');
     read = service.detail(project.id,task.id,reviewId);
     assert.equal(read.remarks[0].status, 'applied');
     const second = service.create(project.id,task.id).review;
@@ -67,10 +67,10 @@ test('real plan saves drive subscription, including deleted/reused ids; HTTP enf
     const foreign = url.replace(task.id, 'missing');
     assert.equal((await fetch(foreign)).status, 404);
     // A deleted last step replaced by a new one at the same number has no nonidentity idMap.
-    submitPlan(task, root, '- [ ] (p1) First\n- [ ] Second', true, 'planner');
+    await submitPlan(task, root, '- [ ] (p1) First\n- [ ] Second', true, 'planner');
     const fourth = service.create(project.id,task.id).review;
     service.addRemark(project.id,task.id,fourth.id,{ steps: ['p2'], kind: 'risk', text: 'Old second' });
-    submitPlan(task, root, '- [ ] (p1) First\n- [ ] New second', true, 'planner');
+    await submitPlan(task, root, '- [ ] (p1) First\n- [ ] New second', true, 'planner');
     assert.equal(service.detail(project.id,task.id,fourth.id).remarks[0].steps[0].deleted, true);
   } finally {
     stopWatchPlanFile(task.id);

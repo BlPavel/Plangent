@@ -35,8 +35,8 @@ test('text instructions are proposed with a fixed slug, defaults to global when 
     assert.equal(created.slug, 'interview_instruction');
     assert.equal(created.scope, 'global');
     assert.deepEqual(created.targets, []);
-    assert.throws(() => proposals.applyProposal(created.id, { scope: 'project', targets: [project.id] }), /global only/);
-    const item = proposals.applyProposal(created.id);
+    await assert.rejects(proposals.applyProposal(created.id, { scope: 'project', targets: [project.id] }), /global only/);
+    const item = await proposals.applyProposal(created.id);
     assert.equal(item.scope, 'global');
     assert.equal(files.readItemContent(library.getLibraryItem(item.id)!), 'Ask less');
 
@@ -47,17 +47,17 @@ test('text instructions are proposed with a fixed slug, defaults to global when 
 
     // Only one per level: a second create is refused, an update of the existing one goes through.
     const second = proposals.proposeLibraryChange(session.id, { ...base, type: 'interview-instruction', slug: 'x' });
-    assert.throws(() => proposals.applyProposal(second.id), /already exists/);
+    await assert.rejects(proposals.applyProposal(second.id), /already exists/);
     const update = proposals.proposeLibraryChange(session.id, { ...base, action: 'update', type: 'interview-instruction', slug: 'x', item_id: item.id, content: 'Ask even less' });
     assert.equal(update.slug, 'interview_instruction');
-    proposals.applyProposal(update.id);
+    await proposals.applyProposal(update.id);
     assert.equal(texts.instructionTextFor('interview-instruction', project.id).content, 'Ask even less');
 
     // A guide may live at the project level.
     const guide = proposals.proposeLibraryChange(session.id, { ...base, type: 'instruction-guide', title: 'Guide' });
     assert.equal(guide.scope, 'project');
     assert.deepEqual(guide.targets, [project.id]);
-    assert.equal(proposals.applyProposal(guide.id).slug, 'instruction_guide');
+    assert.equal((await proposals.applyProposal(guide.id)).slug, 'instruction_guide');
     assert.equal(texts.instructionTextFor('instruction-guide', project.id).level, 'direct');
   } finally {
     getDb().close();
