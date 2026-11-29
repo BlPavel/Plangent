@@ -7,7 +7,7 @@ import { rootForWorkspace } from '../../workspaces';
 import { readCodeFile } from '../../files';
 import { resolveMrReviewInstruction, resolveReviewSkill } from '../../library';
 import { DomainError } from '../../../models/domain-error';
-import { diffFile, oldFile, repositoryInfo, reviewBase, snapshot, taskWorktreeChanges, treeChanges } from '../../../infrastructure/git/read';
+import { diffFile, oldFile, repositoryInfo, reviewBase, snapshot, taskWorktreeChanges, treeChanges } from '../../../infrastructure/git/operations';
 import { sendReviewBatch } from '../kernel';
 import { reviews } from './reviews';
 

@@ -17,7 +17,7 @@ import { assertTaskWorkspaceReady } from '../../workspaces';
 import type { withWorkStart } from '../../work';
 import { getLatestPlan } from '../../preparation';
 import { analysisToolContext } from '../../preparation';
-import { repositoryInfo, reviewBase, taskWorktreeChanges } from '../../../infrastructure/git/read';
+import { repositoryInfo, reviewBase, taskWorktreeChanges } from '../../../infrastructure/git/operations';
 import type { WorkPOSTTasksTaskIdReviewBody } from '@contracts';
 import { reviews } from './reviews';
 import { resolveMrReviewInstruction, resolveReviewSkill } from '../../library';

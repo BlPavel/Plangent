@@ -18,7 +18,7 @@ test('developer merge/rebase: detection, blocked writes, agent tools, edit scope
   const { createProject, updateProject } = await import('../../../core-services').then(() => import('../../../core/projects'));
   const { permissionDecision } = await import('../../../core-services').then(() => import('../../../core/agents/sessions/permissions'));
   const { allowed } = await import('../../../core-services').then(() => import('../../../api/mcp/server'));
-  const { gitOperation, conflictedFiles } = await import('../../../infrastructure/git/read');
+  const { gitOperation, conflictedFiles } = await import('../../../infrastructure/git/operations');
   const { commit, switchBranch, stage, assertNoGitOperation, GitOperationError } = await import('../../../core-services').then(() => import('../../../core/git/repo/git-write'));
   const { defaultGitSettings } = await import('../../../core-services').then(() => import('../../../core/settings/git-settings'));
   const conflicts = await import('../../../core-services').then(() => import('../../../core/git/conflicts/index'));

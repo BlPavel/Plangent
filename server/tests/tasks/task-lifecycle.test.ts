@@ -42,7 +42,7 @@ test('done closes task agents, preserves documents/history and reopen restores f
   const section = analysis.createAnalysisSection({ task_id: task.id, title: 'API', description: 'Material' });
   const file = analysis.addAnalysisFile(section.id, { name: 'api.txt', mime: 'text/plain', content: Buffer.from('API') });
   const plan = createPlan({ task_id: task.id, content: '- [x] (p1) Already done\n- [ ] (p2) Execute [[' + section.slug + '/api.txt]]' });
-  materializePlanFile(task, plan, root);
+  await materializePlanFile(task, plan, root);
   const chats = [];
   for (const role of ['planner', 'analyst'] as const) {
       const chat = repository.createSession({ project_id: project.id, task_id: task.id, agent_id: agent.id, role, policy: 'read-only' });

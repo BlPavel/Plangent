@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildPosition } from '../../../../infrastructure/code-hosts/gitlab/position';
 import { GitLab } from '../../../../infrastructure/code-hosts/gitlab';
-import { parseRemoteUrl } from '../../../../infrastructure/git/remote-url';
+import { parseRemoteUrl } from '../../../../infrastructure/git/operations';
 import { IntegrationHttpError } from '../../../../infrastructure/http-client/integration-client';
 
 import { IntegrationError } from '../../../../core/integrations';

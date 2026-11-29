@@ -1,7 +1,6 @@
 import { authenticatedRequest } from '../../integrations';
 import { getProject } from '../../projects';
-import { originUrl } from '../../../infrastructure/git/read';
-import { parseRemoteUrl, type ParsedRemote } from '../../../infrastructure/git/remote-url';
+import { originUrl, parseRemoteUrl, type ParsedRemote } from '../../../infrastructure/git/operations';
 import { listConnections, requireConnection, IntegrationError } from '../../integrations';
 import type { IntegrationConnection } from '../../../models/integrations';
 import type { CodeHost } from '../../../models/code-host';

@@ -5,7 +5,7 @@ import { effectiveGitSettings } from '../settings';
 import { activeWorkspace, createWorkspace, assertTaskWorkspaceReady } from '../workspaces';
 import { slugify } from '../shared';
 import { DomainError } from '../../models/domain-error';
-import { branches, repositoryInfo } from '../../infrastructure/git/read';
+import { branches, repositoryInfo } from '../../infrastructure/git/operations';
 import { mainFolderWork } from './main-folder';
 import { captureTaskBaseCommit } from '../git';
 

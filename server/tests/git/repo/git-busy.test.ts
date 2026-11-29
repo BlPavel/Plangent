@@ -15,7 +15,7 @@ test('active agent sessions allow user Git actions', async () => {
   const { initSessions, createSession, updateSession } = await import('../../../core-services').then(() => import('../../../core/agents/sessions/sessions'));
   const { assertRepositoryIdle } = await import('../../../core-services').then(() => import('../../../core/git/repo/git-busy'));
   const { stage, commit, createBranch, switchBranch } = await import('../../../core-services').then(() => import('../../../core/git/repo/git-write'));
-  const { repositoryInfo } = await import('../../../infrastructure/git/read');
+  const { repositoryInfo } = await import('../../../infrastructure/git/operations');
   const { defaultGitSettings } = await import('../../../core-services').then(() => import('../../../core/settings/git-settings'));
   const git = (...args: string[]) => execFileSync('git', args, { cwd: folder, encoding: 'utf8', windowsHide: true, stdio: 'pipe' }).trim();
   const db = getDb(); initSessions();

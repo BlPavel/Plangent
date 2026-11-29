@@ -29,7 +29,6 @@ test('work roots: task numbering, HTTP, subscriptions, review, baseline and para
   const { createFinishService } = await import('../../core-services').then(() => import('../../core/git/finish'));
   const { activeFinish, insertFinish, getFinish } = await import('../../core-services').then(() => import('../../core/git/finish/store'));
   const { assertRepositoryIdle } = await import('../../core-services').then(() => import('../../core/git/repo/git-busy'));
-  const { serializeNetworkGit } = await import('../../core-services').then(() => import('../../core/git/repo/git-write'));
   const { createReviewService } = await import('../../core-services').then(() => import('../../core/review/code/reviews'));
   const { codeRouter } = await import('../../core-services').then(() => import('../../api/http/routes/code'));
   const { gitRouter } = await import('../../core-services').then(() => import('../../api/http/routes/git'));
@@ -126,13 +125,6 @@ test('work roots: task numbering, HTTP, subscriptions, review, baseline and para
         await until(() => messages.some(m => m.type === 'code:changed' && m.workspaceId === workspaces[0].id));
         assert.ok(!messages.some(m => m.type === 'code:changed' && m.workspaceId === workspaces[1].id));
       } finally { socket.close(); await once(socket, 'close'); }
-    });
-    await t.test('network operations serialize across a shared common directory', async () => {
-      let active = 0, max = 0;
-      await Promise.all(workspaces.map(w => serializeNetworkGit(w.path, async () => {
-        active++; max = Math.max(max, active); await new Promise(r => setTimeout(r, 40)); active--;
-      })));
-      assert.equal(max, 1);
     });
     await t.test('executor, preflight and task review use the work root and the absolute main plan', async () => {
       const { createAgent } = await import('../../core-services').then(() => import('../../core/agents/catalog'));

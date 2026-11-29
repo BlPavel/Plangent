@@ -7,8 +7,7 @@ import path from 'node:path';
 import { broadcast } from '../../shared';
 import { codePath } from '../../files';
 import { DomainError } from '../../../models/domain-error';
-import { conflictedFiles, gitOperation, type GitOperationState } from '../../../infrastructure/git/read';
-import { runGit } from '../../../infrastructure/git/write';
+import { conflictedFiles, gitOperation, type GitOperationState, type NativeOperationState } from '../../../infrastructure/git/operations';
 import { getProject } from '../../projects';
 import { conflictAgent } from '../../settings';
 import { getAgent } from '../../agents';
@@ -150,7 +149,7 @@ async function sessionContext(session: AgentSession) {
   if (!operation || operation.id !== resolution.operation_id) throw new DomainError('Операция уже завершена или сменилась', 409);
   return { repo, operation, resolution, step: stepOf(operation) };
 }
-function sides(o: GitOperationState) {
+function sides(o: NativeOperationState) {
   if (o.kind === 'conflict') return { ours: 'текущие изменения рабочей копии', theirs: 'применяемые изменения' };
   const commit = o.commit ? o.commit.sha.slice(0, 12) + ' «' + o.commit.subject + '»' : 'неизвестный коммит';
   if (o.kind === 'rebase') return {
@@ -166,7 +165,7 @@ export async function conflictBrief(session: AgentSession) {
   const { repo, operation, resolution, step } = await sessionContext(session);
   const conflicts = await conflictedFiles(repo);
   const notes = conflictRecords.listNotes(resolution.id, step) as FileRow[];
-  const message = operation.commit ? (await runGit(repo, ['log', '-1', '--format=%B', operation.commit.sha, '--']).catch(() => '')).trim() : '';
+  const message = operation.commit ? (operation.message ?? '').trim() : '';
   return {
     protocol: PROTOCOL,
     operation: { kind: operation.kind, branch: operation.branch, step: operation.step, commit: operation.commit ? { ...operation.commit, message } : null, onto: operation.onto },

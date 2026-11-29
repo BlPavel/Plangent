@@ -10,7 +10,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import path from 'path';
 import fs from 'node:fs/promises';
 import { pathToFileURL } from 'url';
-import { listProjects, getProject, getProjectByKey, createProjectFromFolder, ExistingCloneError, updateProject, deleteProject, groupMembers, inspectProjectGit, ProjectError } from '../../../core/projects';
+import { listProjects, getProject, getProjectByKey, createProjectFromFolder, ExistingCloneError, updateProject, deleteProject, groupMembers, inspectProjectGit, syncGroupReadme, ProjectError } from '../../../core/projects';
 import { effectiveGitSettings, globalGitSettings, saveGlobalGitSettings } from '../../../core/settings';
 import { searchFiles, resolveProjectPath } from '../../../core/files';
 import { rootForViewing } from '../../../core/workspaces';
@@ -123,15 +123,17 @@ projectsRouterRoutes.json('POST /api/projects', async (req, res) => { try {
     });
   } finally { clones.delete(operationId); res.off('close', cancel); }
 
-  if (p.group_id) resyncAfterRegroup({ ...p, group_id: null }, p);
+  if (p.group_id) await resyncAfterRegroup({ ...p, group_id: null }, p);
   res.status(201).json(p);
  } catch (routeError) { return handleRouteError(routeError, res); } });
 
-projectsRouterRoutes.json('PATCH /api/projects/:id', async (req, res) => { try { 
+projectsRouterRoutes.json('PATCH /api/projects/:id', async (req, res) => { try {
   const before = getProject(req.params.id);
   const p = updateProject(req.params.id, req.body);
   if (!before || !p) return res.status(404).json({ error: 'Not found' });
-  try { resyncAfterRegroup(before, p); } catch (e) { console.error('[library] resync error:', e); }
+  for (const group of new Set([before.group_id, p.group_id, p.kind === 'group' ? p.id : null]))
+    if (group) await syncGroupReadme(group);
+  try { await resyncAfterRegroup(before, p); } catch (e) { console.error('[library] resync error:', e); }
   res.json(p);
  } catch (routeError) { return handleRouteError(routeError, res); } });
 
@@ -142,10 +144,11 @@ projectsRouterRoutes.empty('DELETE /api/projects/:id', async (req, res) => { try
   // The projects stay and leave the group, losing what it shared with them.
   if (p.kind === 'group') {
     for (const member of groupMembers(p.id)) {
-      try { resyncAfterRegroup(member, { ...member, group_id: null }); } catch (e) { console.error('[library] resync error:', e); }
+      try { await resyncAfterRegroup(member, { ...member, group_id: null }); } catch (e) { console.error('[library] resync error:', e); }
     }
   }
   deleteProject(p.id);
+  if (p.group_id) await syncGroupReadme(p.group_id);
   res.status(204).end();
  } catch (routeError) { return handleRouteError(routeError, res); } });
 

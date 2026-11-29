@@ -176,11 +176,11 @@ test('workspace lifecycle, preparation, roots, permissions and library', async t
       const { syncItem, unsyncItem, syncAll } = await import('../../core-services').then(() => import('../../core/library/syncer'));
       const item = library.createLibraryItem({ type: 'main', slug: 'workspace-test', title: 'Workspace instructions', scope: 'project', targets: [project.id] });
       writeItemContent(item, 'Initial instructions');
-      syncItem(item);
+      await syncItem(item);
       const created = await workspaces.createWorkspace(task.id, { branch: 'feature/library', base: 'main' });
       assert.match(fs.readFileSync(path.join(created.path, 'AGENTS.md'), 'utf8'), /Initial instructions/);
       writeItemContent(item, 'Updated instructions');
-      syncAll();
+      await syncAll();
       for (const root of [repo, created.path]) assert.match(fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8'), /Updated instructions/);
       unsyncItem(item);
       for (const root of [repo, created.path]) assert.ok(!fs.existsSync(path.join(root, 'AGENTS.md')));

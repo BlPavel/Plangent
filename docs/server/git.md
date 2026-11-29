@@ -1,7 +1,11 @@
 ﻿# Server Git
 
-`core/git/` owns workflows; `infrastructure/git/` executes the Git CLI,
-reads/writes repositories, manages worktrees and serializes operations.
+`core/git/` owns workflows. Git itself lives in the Rust module
+`server/plangent-git`, reached through the Node-API module
+`server/plangent-node` and `infrastructure/git/adapter.ts`. The module runs the
+Git CLI, parses its output, serializes checkout writes and network operations,
+redacts diagnostics and reports typed errors; the server never starts Git for
+application operations itself.
 
 - `repo/`: checked actions, task branches, base commits, statistics and review worktrees.
 - `commits/`: message validation, cleanup and generation.
@@ -10,8 +14,19 @@ reads/writes repositories, manages worktrees and serializes operations.
 - `conflicts/`: conflict resolution workflow.
 - `finish/`: commit/push/MR stages and committer sessions.
 
-Routes and MCP tools call core workflows. Preserve repository locks, progress,
-cancellation and workspace ownership checks. Provider REST calls belong in
+`infrastructure/git/operations.ts` keeps the server-facing shapes on top of the
+adapter: validated relative paths, repository reads, application queues of
+scenarios that pair Git with database state, worktree state and the guarded
+writes. `serializeGit` serializes an application scenario; the native module
+owns the lower-level checkout and common-directory locks. `finish` reassembles a
+reviewed list in one `apply_commit_plan` call, so the branch, HEAD, snapshot and
+publication checks, reset, staging and commits happen under one native lock;
+the outcome keeps the commits that were actually created when a hook, a
+cancellation or a timeout stops the plan. `rollback_commits` takes them back
+without touching working files.
+
+Routes and MCP tools call core workflows. Preserve progress, cancellation and
+workspace ownership checks. Provider REST calls belong in
 `infrastructure/code-hosts/`, using `infrastructure/http-client/`.
 `core/workspaces/` owns task working folders. A workspace lives in `DATA_DIR/workspaces/<project>/<task>`;
 a repository on another disk keeps them next to itself (`<repo>/../.plangent-workspaces/<project>/<task>`)
@@ -77,7 +92,9 @@ or the current workspace branch when the base is omitted.
 The workspace identity, folder, base branch and task baseline are preserved;
 old branches and their commits remain. Task and workspace branch names are
 saved in one transaction and published through their existing update events.
-Git progress, cancellation and finish locks use the common Git operation path.
+Git progress and cancellation cross the Node-API boundary; the native module
+holds the checkout and common-directory locks, while `serializeGit` keeps the
+application scenarios in order.
 
 `server/tests/git/` covers actions, concurrency, conflicts, commit rules,
 merge requests and finishing with isolated repositories.

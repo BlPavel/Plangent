@@ -34,6 +34,8 @@ Core modules:
 - `tasks/`: tasks, moves and task files.
 - `workspaces/`: task working folders and recovery.
 - `git/`: `repo/`, `commits/`, `hosts/`, `merge-requests/`, `conflicts/`, `finish/`.
+  Git workflows keep their application checks and queues here; every Git command
+  goes through `infrastructure/git/adapter.ts`.
 - `preparation/`: analysis, materials, plans and preparation prompts.
 - `execution/`: orchestrator, queue and step context.
 - `review/`: shared `kernel/` and `code/`, `plan/`, `branch/` workflows.
@@ -49,6 +51,31 @@ Integration tests live in `server/tests/<domain>/`; `tests/support/` provides
 isolated databases, Git repositories and the mock ACP agent.
 Client tests live in `client/tests/`. `scripts/` owns build/runtime setup,
 route checking and ESLint boundary rules.
+
+## Rust modules
+
+The server moves to Rust module by module. A module owns its domain entirely and
+exposes a typed public API; the Node.js server keeps routes, roles,
+confirmations, database state and UI contracts.
+
+- `server/plangent-git/` — the Git module. It runs the Git CLI, parses output,
+  serializes checkout writes and network operations, redacts diagnostics and
+  keeps conflict, worktree and repository state. Its consumers call the typed
+  `Git` interfaces, never the CLI or Git metadata.
+- `server/plangent-node/` — the shared Node-API module. It converts the Git
+  requests, results and `GitError` values across the boundary, carries progress
+  and cancellation, and will host the sections of the next Rust modules.
+- `infrastructure/git/adapter.ts` — the only connection between the Node server
+  and the native module. It loads the addon by the packaged path and returns the
+  shapes existing server callers already use. `infrastructure/git/operations.ts`
+  keeps the server-facing helpers (validated paths, queues of application
+  scenarios, worktree and operation state) on top of it.
+
+Build the addon with `npm run build:native`; it is part of `dev`, `build`,
+`test` and the Electron build. The crate is checked by
+`cargo test --locked --manifest-path server/Cargo.toml -p plangent-git`.
+`server/target/` and `server/native/` are generated and ignored by Git. See
+[Git](git.md) for the module boundary and [testing](testing.md) for its tests.
 
 Rules and verification:
 

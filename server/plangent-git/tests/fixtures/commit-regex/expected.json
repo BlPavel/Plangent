@@ -1,0 +1,545 @@
+{
+  "node": "v22.14.0",
+  "v8": "12.4.254.21-node.22",
+  "platform": "win32-x64",
+  "cases": [
+    {
+      "name": "default coauthor trailer",
+      "compileError": null,
+      "matches": [
+        {
+          "text": "Co-Authored-By: Claude <noreply@anthropic",
+          "index": 13,
+          "line": 3
+        }
+      ],
+      "test": null,
+      "cleanError": null,
+      "cleaned": "TASK-1: fix"
+    },
+    {
+      "name": "default coauthor trailer without forbidden author",
+      "compileError": null,
+      "matches": [],
+      "test": null,
+      "cleanError": null,
+      "cleaned": "Fix"
+    },
+    {
+      "name": "default noreply address",
+      "compileError": null,
+      "matches": [
+        {
+          "text": "noreply@anthropic.com",
+          "index": 11,
+          "line": 3
+        }
+      ],
+      "test": null,
+      "cleanError": null,
+      "cleaned": "Fix"
+    },
+    {
+      "name": "default generated with bracket",
+      "compileError": null,
+      "matches": [
+        {
+          "text": "Generated with [Claude Code",
+          "index": 5,
+          "line": 3
+        }
+      ],
+      "test": null,
+      "cleanError": null,
+      "cleaned": "Fix"
+    },
+    {
+      "name": "default generated with plain",
+      "compileError": null,
+      "matches": [
+        {
+          "text": "Generated with Claude Code",
+          "index": 5,
+          "line": 3
+        }
+      ],
+      "test": null,
+      "cleanError": null,
+      "cleaned": "Fix"
+    },
+    {
+      "name": "default robot emoji before BMP text",
+      "compileError": null,
+      "matches": [
+        {
+          "text": "🤖 Generated with",
+          "index": 5,
+          "line": 3
+        }
+      ],
+      "test": null,
+      "cleanError": null,
+      "cleaned": "Fix"
+    },
+    {
+      "name": "lookbehind",
+      "compileError": null,
+      "matches": [
+        {
+          "text": "12",
+          "index": 5,
+          "line": 1
+        },
+        {
+          "text": "7",
+          "index": 18,
+          "line": 2
+        }
+      ],
+      "test": null,
+      "cleanError": null,
+      "cleaned": ""
+    },
+    {
+      "name": "named group",
+      "compileError": null,
+      "matches": [
+        {
+          "text": "TASK-42",
+          "index": 0,
+          "line": 1
+        }
+      ],
+      "test": null,
+      "cleanError": null,
+      "cleaned": ""
+    },
+    {
+      "name": "numeric backreference",
+      "compileError": null,
+      "matches": [
+        {
+          "text": "hello hello",
+          "index": 0,
+          "line": 1
+        }
+      ],
+      "test": null,
+      "cleanError": null,
+      "cleaned": "no repeat here"
+    },
+    {
+      "name": "named backreference",
+      "compileError": null,
+      "matches": [
+        {
+          "text": "fix fix",
+          "index": 0,
+          "line": 1
+        }
+      ],
+      "test": null,
+      "cleanError": null,
+      "cleaned": ""
+    },
+    {
+      "name": "unicode property with unicode flag",
+      "compileError": null,
+      "matches": [
+        {
+          "text": "Привет",
+          "index": 0,
+          "line": 1
+        },
+        {
+          "text": "мир",
+          "index": 8,
+          "line": 1
+        },
+        {
+          "text": "TASK",
+          "index": 13,
+          "line": 1
+        }
+      ],
+      "test": null,
+      "cleanError": null,
+      "cleaned": "Привет, мир! TASK-1"
+    },
+    {
+      "name": "unicode property without unicode flag",
+      "compileError": null,
+      "matches": [
+        {
+          "text": "p{L}",
+          "index": 0,
+          "line": 1
+        }
+      ],
+      "test": null,
+      "cleanError": null,
+      "cleaned": ""
+    },
+    {
+      "name": "unicode script property",
+      "compileError": null,
+      "matches": [
+        {
+          "text": "Ελληνικά",
+          "index": 0,
+          "line": 1
+        }
+      ],
+      "test": null,
+      "cleanError": null,
+      "cleaned": "Ελληνικά and latin"
+    },
+    {
+      "name": "unknown unicode property",
+      "compileError": "SyntaxError: Invalid regular expression: /\\p{NotAProperty}+/gimu: Invalid property name",
+      "matches": null,
+      "test": null,
+      "cleanError": null,
+      "cleaned": "text"
+    },
+    {
+      "name": "invalid character class",
+      "compileError": "SyntaxError: Invalid regular expression: /[/gim: Unterminated character class",
+      "matches": null,
+      "test": null,
+      "cleanError": "SyntaxError: Invalid regular expression: /[/gim: Unterminated character class",
+      "cleaned": null
+    },
+    {
+      "name": "unterminated named group",
+      "compileError": "SyntaxError: Invalid regular expression: /(?<name/gim: Invalid capture group name",
+      "matches": null,
+      "test": null,
+      "cleanError": "SyntaxError: Invalid regular expression: /(?<name/gim: Invalid capture group name",
+      "cleaned": null
+    },
+    {
+      "name": "empty matches on several lines",
+      "compileError": null,
+      "matches": [
+        {
+          "text": "",
+          "index": 0,
+          "line": 1
+        },
+        {
+          "text": "a",
+          "index": 1,
+          "line": 1
+        },
+        {
+          "text": "",
+          "index": 2,
+          "line": 1
+        },
+        {
+          "text": "",
+          "index": 3,
+          "line": 2
+        },
+        {
+          "text": "",
+          "index": 4,
+          "line": 2
+        }
+      ],
+      "test": null,
+      "cleanError": null,
+      "cleaned": ""
+    },
+    {
+      "name": "empty line boundaries",
+      "compileError": null,
+      "matches": [
+        {
+          "text": "",
+          "index": 2,
+          "line": 2
+        },
+        {
+          "text": "",
+          "index": 5,
+          "line": 4
+        }
+      ],
+      "test": null,
+      "cleanError": null,
+      "cleaned": "a\nb"
+    },
+    {
+      "name": "line starts including trailing newline",
+      "compileError": null,
+      "matches": [
+        {
+          "text": "",
+          "index": 0,
+          "line": 1
+        },
+        {
+          "text": "",
+          "index": 2,
+          "line": 2
+        },
+        {
+          "text": "",
+          "index": 4,
+          "line": 3
+        }
+      ],
+      "test": null,
+      "cleanError": null,
+      "cleaned": ""
+    },
+    {
+      "name": "line ends including trailing newline",
+      "compileError": null,
+      "matches": [
+        {
+          "text": "",
+          "index": 1,
+          "line": 1
+        },
+        {
+          "text": "",
+          "index": 3,
+          "line": 2
+        },
+        {
+          "text": "",
+          "index": 4,
+          "line": 3
+        }
+      ],
+      "test": null,
+      "cleanError": null,
+      "cleaned": ""
+    },
+    {
+      "name": "dot keeps carriage return",
+      "compileError": null,
+      "matches": [
+        {
+          "text": "a",
+          "index": 0,
+          "line": 1
+        },
+        {
+          "text": "b",
+          "index": 3,
+          "line": 2
+        }
+      ],
+      "test": null,
+      "cleanError": null,
+      "cleaned": ""
+    },
+    {
+      "name": "greedy dot zero length matches",
+      "compileError": null,
+      "matches": [
+        {
+          "text": "a",
+          "index": 0,
+          "line": 1
+        },
+        {
+          "text": "",
+          "index": 1,
+          "line": 1
+        },
+        {
+          "text": "b",
+          "index": 2,
+          "line": 2
+        },
+        {
+          "text": "",
+          "index": 3,
+          "line": 2
+        }
+      ],
+      "test": null,
+      "cleanError": null,
+      "cleaned": ""
+    },
+    {
+      "name": "crlf line anchors",
+      "compileError": null,
+      "matches": [
+        {
+          "text": "TASK-1",
+          "index": 0,
+          "line": 1
+        },
+        {
+          "text": "TASK-2",
+          "index": 8,
+          "line": 2
+        }
+      ],
+      "test": null,
+      "cleanError": null,
+      "cleaned": ""
+    },
+    {
+      "name": "dollar before crlf newline",
+      "compileError": null,
+      "matches": [
+        {
+          "text": "",
+          "index": 1,
+          "line": 1
+        },
+        {
+          "text": "",
+          "index": 2,
+          "line": 1
+        },
+        {
+          "text": "",
+          "index": 4,
+          "line": 2
+        }
+      ],
+      "test": null,
+      "cleanError": null,
+      "cleaned": ""
+    },
+    {
+      "name": "non bmp characters before a match",
+      "compileError": null,
+      "matches": [
+        {
+          "text": "TASK-1",
+          "index": 4,
+          "line": 1
+        }
+      ],
+      "test": null,
+      "cleanError": null,
+      "cleaned": ""
+    },
+    {
+      "name": "format pattern matches the whole message",
+      "compileError": null,
+      "matches": null,
+      "test": true,
+      "cleanError": null,
+      "cleaned": ""
+    },
+    {
+      "name": "format pattern is not multiline",
+      "compileError": null,
+      "matches": null,
+      "test": false,
+      "cleanError": null,
+      "cleaned": "Fix"
+    },
+    {
+      "name": "format pattern without anchors",
+      "compileError": null,
+      "matches": null,
+      "test": true,
+      "cleanError": null,
+      "cleaned": "Fix"
+    },
+    {
+      "name": "empty pattern",
+      "compileError": null,
+      "matches": [
+        {
+          "text": "",
+          "index": 0,
+          "line": 1
+        },
+        {
+          "text": "",
+          "index": 1,
+          "line": 1
+        },
+        {
+          "text": "",
+          "index": 2,
+          "line": 1
+        }
+      ],
+      "test": null,
+      "cleanError": null,
+      "cleaned": ""
+    },
+    {
+      "name": "multiline match spans lines",
+      "compileError": null,
+      "matches": [
+        {
+          "text": "A\nmiddle\nB",
+          "index": 0,
+          "line": 1
+        }
+      ],
+      "test": null,
+      "cleanError": null,
+      "cleaned": "next"
+    },
+    {
+      "name": "dot with unicode flag treats a surrogate pair as one character",
+      "compileError": null,
+      "matches": [
+        {
+          "text": "😀",
+          "index": 0,
+          "line": 1
+        }
+      ],
+      "test": null,
+      "cleanError": null,
+      "cleaned": ""
+    },
+    {
+      "name": "unicode code point escape with unicode flag",
+      "compileError": null,
+      "matches": [
+        {
+          "text": "😀",
+          "index": 1,
+          "line": 1
+        }
+      ],
+      "test": null,
+      "cleanError": null,
+      "cleaned": "x😀y"
+    },
+    {
+      "name": "braces without unicode flag are a repetition",
+      "compileError": null,
+      "matches": [],
+      "test": null,
+      "cleanError": null,
+      "cleaned": "x😀y"
+    },
+    {
+      "name": "bounded repetition",
+      "compileError": null,
+      "matches": [
+        {
+          "text": "aaa",
+          "index": 2,
+          "line": 1
+        },
+        {
+          "text": "aaaaa",
+          "index": 6,
+          "line": 1
+        }
+      ],
+      "test": null,
+      "cleanError": null,
+      "cleaned": ""
+    }
+  ]
+}

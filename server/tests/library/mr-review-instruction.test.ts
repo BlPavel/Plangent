@@ -29,7 +29,7 @@ test('MR review: a global instruction with a built-in text applies to every revi
 
     const instruction = library.createLibraryItem({ type: 'mr-review-instruction', slug: 'mr_review_instruction', title: 'Ревью МР', scope: 'global' });
     files.writeItemContent(instruction, 'Only check security');
-    syncItem(instruction);
+    await syncItem(instruction);
     assert.equal(resolveMrReviewInstruction(project.id), 'Only check security');
     assert.equal(texts.instructionTextFor('mr-review-instruction', project.id).content, 'Only check security');
     // The project's own text is the nearest level and wins over the global one.

@@ -6,8 +6,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { execFileSync } from 'node:child_process';
-import * as gitRead from '../../infrastructure/git/read';
-import * as gitWrite from '../../infrastructure/git/write';
+import * as gitOperations from '../../infrastructure/git/operations';
 import { DomainError } from '../../models/domain-error';
 
 // The workflow uses real Git in disposable repositories and isolated in-memory records.
@@ -40,11 +39,11 @@ function fixture() {
       listWorkspaces: () => [state.workspace, ...state.owners] },
     '../agents': { listSessions: () => state.sessions },
     '../execution': { getQueue: () => state.queue, isFrozen: (queue: { status: string }) => ['running', 'paused'].includes(queue.status) },
-    '../git': { executeGitOperation: async (input: { root: string; signal?: AbortSignal }, action: (root: string, options: gitWrite.GitOperationOptions) => Promise<unknown>) => {
+    '../git': { executeGitOperation: async (input: { root: string; signal?: AbortSignal }, action: (root: string, options: gitOperations.GitOperationOptions) => Promise<unknown>) => {
       input.signal?.throwIfAborted();
       return { output: await action(input.root, { signal: input.signal, assertIdle: () => { if (state.finish) throw new DomainError('Finish is active', 409); } }) };
     } },
-    '../../infrastructure/git/read': gitRead, '../../infrastructure/git/write': gitWrite,
+    '../../infrastructure/git/operations': gitOperations,
     '../../infrastructure/db/repositories/work/branch': { saveWorkBranch: (_task: string, _workspace: string, branch: string) => {
       state.task = { ...state.task, branch_name: branch }; state.workspace = { ...state.workspace, branch };
     } },

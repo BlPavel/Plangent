@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { changedFiles, diffFile, isRepository, listFiles, oldFile, parseStatus, repositoryInfo, snapshot, trackedStats, treeChanges, remoteMergeBase } from '../../../infrastructure/git/read';
+import { changedFiles, diffFile, isRepository, listFiles, oldFile, parseStatus, repositoryInfo, snapshot, trackedStats, treeChanges, remoteMergeBase } from '../../../infrastructure/git/operations';
 import { resolveProjectPath } from '../../../core/files/mentions';
 import { createTestRepository } from '../../support/git';
 
@@ -134,4 +134,12 @@ test('remote comparison uses merge-base and excludes unrelated base and worktree
   assert.match(await diffFile(root, 'feature.txt', { base: 'origin/main' }), /\+feature/);
   assert.equal(await diffFile(root, 'common.txt', { base: 'origin/main' }), '');
   await assert.rejects(remoteMergeBase(root, 'origin/../HEAD'));
+});
+test('repository info keeps the whole head commit message', async t => {
+  const root = await fixture(t);
+  await fs.writeFile(path.join(root, 'full.txt'), 'full\n');
+  git(root, 'add', '-A');
+  git(root, 'commit', '-m', 'TASK-1: title', '-m', 'Body line\n\nCo-authored-by: Peer <peer@test.invalid>');
+  const info = (await repositoryInfo(root))!;
+  assert.equal(info.message, 'TASK-1: title\n\nBody line\n\nCo-authored-by: Peer <peer@test.invalid>');
 });

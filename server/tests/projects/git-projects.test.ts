@@ -6,13 +6,13 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import express from 'express';
-import { parseRemoteUrl, sameRemote } from '../../infrastructure/git/remote-url';
+import { parseRemoteUrl, sameRemoteUrl } from '../../infrastructure/git/operations';
 import { resolveGitSettings, defaultGitSettings, validateGitSettings } from '../../core/settings/git-settings';
 
 test('remote normalization: nested paths, SSH, HTTPS, ports, credentials and invalid values', () => {
   assert.equal(parseRemoteUrl('git@git.example:group/sub/repo.git')?.projectPath, 'group/sub/repo');
   assert.equal(parseRemoteUrl('ssh://git@git.example:2222/group/repo.git')?.port, '2222');
-  assert.ok(sameRemote('git@git.example:group/repo.git', 'https://git.example/group/repo'));
+  assert.ok(sameRemoteUrl('git@git.example:group/repo.git', 'https://git.example/group/repo'));
   assert.equal(parseRemoteUrl('https://user:secret@git.example/group/repo.git')?.normalized, 'git.example/group/repo');
   assert.equal(parseRemoteUrl('ext::command'), null);
   assert.equal(parseRemoteUrl('ssh://git@[::1]:2222/group/repo.git')?.host, '[::1]');

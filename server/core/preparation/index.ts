@@ -6,6 +6,7 @@ export { buildLibrarianPrompt } from './prompts';
 export { buildPrompt } from './prompts';
 export { EXECUTION_REPORT } from './prompts';
 export { materializePlanFile } from './plan-file';
+export { ensurePlanExclude } from './plan-file';
 export { watchPlanFile } from './plan-file';
 export { stopWatchPlanFile } from './plan-file';
 export { selectedStepContext } from './analysis-context';

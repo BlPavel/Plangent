@@ -20,15 +20,15 @@ test('plan author survives materialization, startup and completion; manual saves
   const project = createProject({ name: 'Author', repo_path: root });
   const task = createTask({ project_id: project.id, key: 'AUTHOR' });
   try {
-    submitPlan(task, root, '- [ ] First', true, 'planner-one');
+    await submitPlan(task, root, '- [ ] First', true, 'planner-one');
     let plan = getLatestPlan(task.id)!;
     const id = plan.id;
     assert.equal(plan.author, 'agent');
     assert.equal(plan.session_id, 'planner-one');
-    materializePlanFile(task, plan, root);
-    initTaskFile(task);
+    await materializePlanFile(task, plan, root);
+    await initTaskFile(task);
     assert.equal(getLatestPlan(task.id)!.session_id, 'planner-one');
-    submitPlan(task, root, '- [ ] (p1) Revised', true, 'planner-two');
+    await submitPlan(task, root, '- [ ] (p1) Revised', true, 'planner-two');
     plan = getLatestPlan(task.id)!;
     assert.equal(plan.id, id);
     assert.equal(plan.session_id, 'planner-two');
@@ -41,7 +41,7 @@ test('plan author survives materialization, startup and completion; manual saves
       await new Promise(resolve => setTimeout(resolve, 25));
     }
     assert.equal(getLatestPlan(task.id)!.session_id, null);
-    submitPlan(task, root, '- [ ] (p1) Again\n- [x] (p2) Done', true, 'planner-three');
+    await submitPlan(task, root, '- [ ] (p1) Again\n- [x] (p2) Done', true, 'planner-three');
     const edited = updatePlan(id, '- [x] (p2) Done\n- [ ] (p1) Editor save\n- [ ] New step')!;
     assert.equal(edited.author, 'developer');
     assert.equal(edited.session_id, null);

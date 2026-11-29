@@ -1,5 +1,5 @@
-import { runGit } from '../../../infrastructure/git/write';
-import { branches, diffFile, oldFile, treeChanges, type GitBranch, type LineStat } from '../../../infrastructure/git/read';
+import { gitAdapter, type ChangeKind } from '../../../infrastructure/git/adapter';
+import { branches, diffFile, oldFile, type GitBranch, type LineStat } from '../../../infrastructure/git/operations';
 
 const SHA = /^[a-f0-9]{40,64}$/;
 const sha = (value: string) => SHA.test(value) ? value : (() => { throw new Error('Invalid commit'); })();
@@ -23,15 +23,18 @@ export async function resolveRef(root: string, ref: unknown): Promise<GitBranch>
   return found;
 }
 export async function commitOf(root: string, ref: string): Promise<string> {
-  return (await runGit(root, ['rev-parse', '--verify', '--end-of-options', ref + '^{commit}'])).trim();
+  return gitAdapter().repository.resolveRef(root, ref);
 }
 export async function mergeBase(root: string, base: string, head: string): Promise<string> {
-  return (await runGit(root, ['merge-base', sha(base), sha(head)])).trim();
+  const result = await gitAdapter().repository.mergeBase(root, { base: sha(base), head: sha(head) });
+  if (!result) throw new Error('No merge base');
+  return result;
 }
-export function isAncestor(root: string, ancestor: string, head: string): Promise<boolean> {
-  return runGit(root, ['merge-base', '--is-ancestor', sha(ancestor), sha(head)]).then(() => true, () => false);
+export async function isAncestor(root: string, ancestor: string, head: string): Promise<boolean> {
+  return gitAdapter().repository.isAncestor(root, { base: sha(ancestor), head: sha(head) });
 }
-/** `:old new oldsha newsha status\0path[\0path]` records of a raw diff. */
+
+/** `:old new oldsha newsha status\0path[\0path]` records of a raw diff, keyed by the new path. */
 export function parseRaw(output: string): Map<string, string> {
   const fields = output.split('\0'), result = new Map<string, string>();
   for (let i = 0; i < fields.length; i++) {
@@ -43,27 +46,33 @@ export function parseRaw(output: string): Map<string, string> {
   }
   return result;
 }
+
+const statusLetter: Record<ChangeKind, string> = {
+  modified: 'M', added: 'A', deleted: 'D', renamed: 'R', copied: 'C', unmerged: 'U', untracked: '?',
+};
+
 export async function rangeFiles(root: string, from: string, to: string): Promise<ReviewFile[]> {
-  const [{ changes, stats }, raw] = await Promise.all([
-    treeChanges(root, sha(from), sha(to)),
-    runGit(root, ['diff', '--raw', '-z', '--no-abbrev', '--no-ext-diff', '--no-textconv', '-M', sha(from), sha(to), '--']),
-  ]);
-  const sigs = parseRaw(raw);
-  return changes.map(change => {
-    const stat: LineStat = stats[change.path] ?? { added: 0, deleted: 0 };
-    return { path: change.path, ...(change.originalPath ? { old_path: change.originalPath } : {}), status: change.status,
-      added: stat.added, deleted: stat.deleted, binary: !!stat.binary, sig: sigs.get(change.path) ?? '' };
+  const diff = await gitAdapter().repository.diff(root, {
+    range: { commits: { from: sha(from), to: sha(to) } }, paths: [], originalPath: null,
+    ignoreWhitespace: false, detectRenames: true, includeText: false, includeStats: true, includeObjects: true,
+  });
+  return diff.files.map(file => {
+    const stat: LineStat = file.binary ? { added: 0, deleted: 0, binary: true } : { added: file.added, deleted: file.deleted };
+    return {
+      path: file.path,
+      ...(file.originalPath ? { old_path: file.originalPath } : {}),
+      status: statusLetter[file.status],
+      added: stat.added, deleted: stat.deleted, binary: !!stat.binary,
+      sig: (file.oldObject ?? '') + ':' + (file.newObject ?? ''),
+    };
   }).sort((a, b) => a.path.localeCompare(b.path));
 }
 export async function rangeCommits(root: string, from: string, to: string, limit = 200): Promise<ReviewCommit[]> {
-  const out = await runGit(root, ['log', '-z', '--max-count=' + limit, '--format=%H%x1f%an%x1f%aI%x1f%s', sha(from) + '..' + sha(to), '--']);
-  return out.split('\0').filter(Boolean).map(record => {
-    const [id, author, date, subject] = record.split('\x1f');
-    return { sha: id.trim(), author, date, subject };
-  });
+  const commits = await gitAdapter().repository.history(root, { range: { base: sha(from), head: sha(to) }, limit });
+  return commits.map(commit => ({ sha: commit.id, subject: commit.subject, author: commit.authorName, date: commit.authoredAt }));
 }
 export async function rangeCount(root: string, from: string, to: string): Promise<number> {
-  return Number((await runGit(root, ['rev-list', '--count', sha(from) + '..' + sha(to), '--'])).trim());
+  return gitAdapter().repository.historyCount(root, { base: sha(from), head: sha(to) });
 }
 export const fileDiff = (root: string, from: string, to: string, file: ReviewFile) =>
   diffFile(root, file.path, { base: sha(from), end: sha(to), originalPath: file.old_path });

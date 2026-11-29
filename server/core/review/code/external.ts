@@ -1,6 +1,6 @@
 import { rootForWorkspace } from '../../workspaces';
 import { getProject } from '../../projects';
-import { repositoryInfo } from '../../../infrastructure/git/read';
+import { repositoryInfo } from '../../../infrastructure/git/operations';
 import { DomainError } from '../../../models/domain-error';
 import { IntegrationError } from '../../integrations';
 import { resolveCodeHost } from '../../git';

@@ -154,12 +154,16 @@ test('stdio ACP lifecycle persists coalesced messages, serializes queue, resolve
       repository.updateSession(planner.id, { status: 'thinking' });
       const empty = await (await call(plannerHeaders, 'tools/call', { name: 'submit_plan', arguments: { content: 'just prose' } })).json() as { result: { isError?: boolean } };
       assert.equal(empty.result.isError, true);
+      // Saving is asynchronous (the plan file's exclude is written through Git), so the
+      // turn may end between calls; keep the planner's turn open while it saves.
+      repository.updateSession(planner.id, { status: 'thinking' });
       await call(plannerHeaders, 'tools/call', { name: 'submit_plan', arguments: { content: '# Plan\n- [ ] (p7) Invented id\n- [ ] Second' } });
       const { getLatestPlan } = await import('../../../core-services').then(() => import('../../../core/preparation/plans'));
       assert.match(getLatestPlan(planTask.id)!.content, /- \[ \] \(p1\) Invented id\n- \[ \] \(p2\) Second/);
       assert.equal(getLatestPlan(planTask.id)!.author, 'agent');
       assert.equal(getLatestPlan(planTask.id)!.session_id, planner.id);
       assert.ok(fs.existsSync(path.join(temp, '.plangent', 'PLAN-TEST', 'plan.md')));
+      repository.updateSession(planner.id, { status: 'thinking' });
       await call(plannerHeaders, 'tools/call', { name: 'submit_plan', arguments: { content: '- [ ] (p1) Invented id\n- [ ] Inserted\n- [x] (p2) Second' } });
       assert.match(getLatestPlan(planTask.id)!.content, /\(p1\) Invented id\n- \[ \] \(p2\) Inserted\n- \[x\] \(p3\) Second/);
       (await import('../../../core-services').then(() => import('../../../core/preparation/plan-file'))).stopWatchPlanFile(planTask.id);

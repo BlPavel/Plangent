@@ -2,6 +2,8 @@ node_modules/
 
 # Build output
 server/dist/
+server/target/
+server/native/
 electron/dist/
 client/dist/
 dist/

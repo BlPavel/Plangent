@@ -1,0 +1,334 @@
+//! Shared primitives of the Node-API modules: call results, typed errors,
+//! progress delivery and cancellation.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use napi::bindgen_prelude::{Buffer, Unknown};
+use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
+use napi::{Result, Status};
+use plangent_git::{GitContext, GitError, IndexStages};
+
+/// Progress receiver with plain `(chunk: string)` JavaScript callback.
+///
+/// The error placeholder of a callee-handled threadsafe function is disabled,
+/// so the adapter's `onOutput` receives the redacted chunk as its only
+/// argument.
+pub type ProgressFunction =
+    ThreadsafeFunction<String, Unknown<'static>, String, Status, false>;
+
+/// A Git failure that crossed the Node boundary.
+///
+/// `code` is the code existing server callers already handle; `details` is a
+/// JSON object with the remaining typed fields of the Rust error.
+#[napi(object)]
+pub struct NativeError {
+    pub code: String,
+    pub message: String,
+    pub output: Option<String>,
+    pub status: u32,
+    pub details: Option<String>,
+}
+
+impl From<GitError> for NativeError {
+    fn from(error: GitError) -> Self {
+        let message = error.to_string();
+        let (code, status, output, details) = match &error {
+            GitError::GitUnavailable { .. } => ("git_unavailable", 500, None, None),
+            GitError::NotRepository => ("not_repository", 400, None, None),
+            GitError::InvalidInput { .. } => ("invalid_input", 400, None, None),
+            GitError::StaleHead { expected, actual } => (
+                "stale_head",
+                409,
+                None,
+                detail(serde_json::json!({ "expected": expected, "actual": actual })),
+            ),
+            GitError::StaleBranch { expected, actual } => (
+                "stale_branch",
+                409,
+                None,
+                detail(serde_json::json!({ "expected": expected, "actual": actual })),
+            ),
+            GitError::StaleSnapshot { expected, actual } => (
+                "stale_snapshot",
+                409,
+                None,
+                detail(serde_json::json!({ "expected": expected, "actual": actual })),
+            ),
+            GitError::CommitsPublished => ("commits_published", 409, None, None),
+            GitError::BaseNotAncestor { base, head } => (
+                "base_not_ancestor",
+                409,
+                None,
+                detail(serde_json::json!({ "base": base, "head": head })),
+            ),
+            GitError::OperationInProgress { operation } => (
+                "operation_in_progress",
+                409,
+                None,
+                detail(serde_json::json!({ "operation": operation })),
+            ),
+            GitError::NoOperationInProgress => ("no_operation", 409, None, None),
+            GitError::BranchInUse { branch, path } => (
+                "branch_in_use",
+                409,
+                None,
+                detail(serde_json::json!({ "branch": branch, "path": path })),
+            ),
+            GitError::DirtyWorktree { files } => (
+                "dirty_worktree",
+                409,
+                None,
+                detail(serde_json::json!({ "files": files })),
+            ),
+            GitError::ForbiddenMessage { violations } => (
+                "forbidden_message",
+                409,
+                None,
+                detail(serde_json::json!({ "violations": violations })),
+            ),
+            GitError::Conflict { output } => ("conflict", 409, Some(output.clone()), None),
+            GitError::HookRejected { output } => ("hook_rejected", 409, Some(output.clone()), None),
+            GitError::Authentication { output } => {
+                ("authentication", 409, Some(output.clone()), None)
+            }
+            GitError::Diverged { output } => ("diverged", 409, Some(output.clone()), None),
+            GitError::RebaseFailed { output } => ("rebase_failed", 409, Some(output.clone()), None),
+            GitError::Timeout { output } => ("timeout", 409, Some(output.clone()), None),
+            GitError::Cancelled { output } => ("cancelled", 409, Some(output.clone()), None),
+            GitError::Failed { code, output } => (
+                "git_failed",
+                409,
+                Some(output.clone()),
+                detail(serde_json::json!({ "exitCode": code })),
+            ),
+            GitError::Io { .. } => ("git_io", 500, None, None),
+        };
+        Self {
+            code: code.to_owned(),
+            message,
+            output,
+            status,
+            details,
+        }
+    }
+}
+
+fn detail(value: serde_json::Value) -> Option<String> {
+    serde_json::to_string(&value).ok()
+}
+
+/// Result of one native call.
+///
+/// Errors are returned as values, not thrown, so the adapter can restore the
+/// output, code and status of the existing server errors. Binary payloads cross
+/// the boundary as `Buffer`, everything else as JSON.
+#[napi(object)]
+pub struct NativeCallResult {
+    pub ok: bool,
+    pub error: Option<NativeError>,
+    pub json: Option<String>,
+    pub bytes: Option<Buffer>,
+}
+
+impl NativeCallResult {
+    pub fn json<T: serde::Serialize>(value: &T) -> Self {
+        match serde_json::to_string(value) {
+            Ok(json) => Self {
+                ok: true,
+                error: None,
+                json: Some(json),
+                bytes: None,
+            },
+            Err(error) => Self::failure(
+                "git_io",
+                format!("Could not serialize the Git result: {error}"),
+                500,
+            ),
+        }
+    }
+
+    pub fn value(value: serde_json::Value) -> Self {
+        Self::json(&value)
+    }
+
+    pub fn bytes(value: Vec<u8>) -> Self {
+        Self {
+            ok: true,
+            error: None,
+            json: None,
+            bytes: Some(value.into()),
+        }
+    }
+
+    pub fn error(error: GitError) -> Self {
+        Self {
+            ok: false,
+            error: Some(error.into()),
+            json: None,
+            bytes: None,
+        }
+    }
+
+    pub fn failure(code: &str, message: impl Into<String>, status: u32) -> Self {
+        Self {
+            ok: false,
+            error: Some(NativeError {
+                code: code.to_owned(),
+                message: message.into(),
+                output: None,
+                status,
+                details: None,
+            }),
+            json: None,
+            bytes: None,
+        }
+    }
+}
+
+/// One item of a search stream: a match, a single failure or the completion.
+#[napi(object)]
+pub struct NativeSearchItem {
+    pub done: bool,
+    pub matched: Option<String>,
+    pub error: Option<NativeError>,
+}
+
+impl NativeSearchItem {
+    pub fn done() -> Self {
+        Self {
+            done: true,
+            matched: None,
+            error: None,
+        }
+    }
+
+    pub fn matched(value: &plangent_git::SearchMatch) -> Self {
+        match serde_json::to_string(value) {
+            Ok(matched) => Self {
+                done: false,
+                matched: Some(matched),
+                error: None,
+            },
+            Err(error) => Self::failed(GitError::Io {
+                message: format!("Could not serialize a search match: {error}"),
+            }),
+        }
+    }
+
+    pub fn failed(error: GitError) -> Self {
+        Self {
+            done: true,
+            matched: None,
+            error: Some(error.into()),
+        }
+    }
+}
+
+#[napi(object)]
+pub struct NativeIndexStage {
+    pub content: Buffer,
+    pub mode: u32,
+}
+
+#[napi(object)]
+pub struct NativeIndexStages {
+    pub ancestor: Option<NativeIndexStage>,
+    pub ours: Option<NativeIndexStage>,
+    pub theirs: Option<NativeIndexStage>,
+}
+
+impl From<IndexStages> for NativeIndexStages {
+    fn from(stages: IndexStages) -> Self {
+        fn stage(stage: Option<plangent_git::IndexStage>) -> Option<NativeIndexStage> {
+            stage.map(|stage| NativeIndexStage {
+                content: stage.content.into(),
+                mode: stage.mode,
+            })
+        }
+        Self {
+            ancestor: stage(stages.ancestor),
+            ours: stage(stages.ours),
+            theirs: stage(stages.theirs),
+        }
+    }
+}
+
+#[napi(object)]
+pub struct NativeStagesResult {
+    pub ok: bool,
+    pub error: Option<NativeError>,
+    pub stages: Option<NativeIndexStages>,
+}
+
+/// Operation contexts of one `Git` instance.
+///
+/// `begin` creates the context with its timeout and progress receiver; the
+/// adapter converts an `AbortSignal` to `cancel` and always calls `finish`, so
+/// the context and its JavaScript callback reference are released on every
+/// outcome.
+#[derive(Default)]
+pub struct OperationRegistry {
+    contexts: Mutex<HashMap<String, GitContext>>,
+    next: AtomicU64,
+}
+
+impl OperationRegistry {
+    pub fn begin(
+        &self,
+        progress: Option<ProgressFunction>,
+        timeout_ms: Option<u32>,
+    ) -> String {
+        let mut context = GitContext::new();
+        if let Some(progress) = progress {
+            context = context.with_progress(move |chunk: &str| {
+                // Blocking delivery keeps the chunk order and guarantees that
+                // accepted progress reaches Node.js before the call resolves.
+                let _ = progress.call(
+                    chunk.to_owned(),
+                    ThreadsafeFunctionCallMode::Blocking,
+                );
+            });
+        }
+        if let Some(timeout) = timeout_ms {
+            context = context.with_timeout(Duration::from_millis(u64::from(timeout)));
+        }
+        let id = self.next_id("op");
+        self.contexts
+            .lock()
+            .expect("operation registry")
+            .insert(id.clone(), context);
+        id
+    }
+
+    pub fn context(&self, id: &str) -> Result<GitContext> {
+        self.contexts
+            .lock()
+            .expect("operation registry")
+            .get(id)
+            .cloned()
+            .ok_or_else(|| napi::Error::from_reason("Unknown Git operation"))
+    }
+
+    pub fn cancel(&self, id: &str) {
+        if let Some(context) = self.contexts.lock().expect("operation registry").get(id) {
+            context.cancel();
+        }
+    }
+
+    pub fn finish(&self, id: &str) {
+        self.contexts
+            .lock()
+            .expect("operation registry")
+            .remove(id);
+    }
+
+    pub fn next_id(&self, prefix: &str) -> String {
+        format!(
+            "{prefix}-{}",
+            self.next.fetch_add(1, Ordering::Relaxed)
+        )
+    }
+}

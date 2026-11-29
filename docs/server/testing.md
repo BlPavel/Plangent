@@ -15,6 +15,15 @@ Use these helpers instead of real user data or network accounts. Test observable
 behavior, ownership, cancellation and migration compatibility.
 Colocated tests cover local policies and the MCP registry.
 
+The Git module is checked by `cargo test --locked --manifest-path
+server/Cargo.toml -p plangent-git`. Its tests live next to the code in
+`server/plangent-git/src/` and in `server/plangent-git/tests/`; they use
+temporary repositories and cover the native behavior (CLI execution, locking,
+parsing, conflicts, worktrees, commit plans and message rules). New Git behavior
+belongs there. The TypeScript integration tests exercise the server scenarios on
+top of the adapter. `npm run build:native` builds the addon before `dev`,
+`build`, `test` and the Electron build.
+
 The test command preloads `server/tests/support/environment.cjs`.
 It isolates both the database directory and OS temporary files for every worker,
 including command logs, so tests cannot clear logs of the hosting Plangent process.

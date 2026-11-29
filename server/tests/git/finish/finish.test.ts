@@ -60,7 +60,7 @@ test('finish commits → manual merge → confirmation → bare remote; recovery
     assert.throws(() => assertRepositoryIdle(project.id), /завершение/);
     await assert.rejects(service.start(project.id, { scenario: 'commits' }), /завершение/);
     assert.deepEqual(allowed(getSession(getFinish(id).session_id!)), ['get_finish_context', 'set_commits', 'finish_commits']);
-    const proposed = [{ files: ['a.txt'], title: 'TASK first', body: 'Co-Authored-By: Claude <noreply@anthropic.com>' }, { files: ['b[1].txt'], title: 'TASK second' }];
+    const proposed = [{ files: ['a.txt'], title: 'TASK first', body: 'Co-Authored-By: Claude <robot@anthropic.com>' }, { files: ['b[1].txt'], title: 'TASK second' }];
     await assert.rejects(service.setCommits(id, proposed.slice(0,1), true), /не включены/);
     assert.equal(git(root, 'rev-parse', 'HEAD'), base);
     await assert.rejects(service.accept(id));

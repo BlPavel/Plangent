@@ -34,6 +34,8 @@ jobs:
         with:
           node-version: 22
 
+      - uses: dtolnay/rust-toolchain@stable
+
       - run: npm ci
 
       # Uploads into the draft above (publish.releaseType is "draft").

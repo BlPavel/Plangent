@@ -28,7 +28,7 @@ export default [
     },
   },
   {
-    ignores: ['**/dist/**', 'node_modules/**'],
+    ignores: ['**/dist/**', 'node_modules/**', 'server/target/**', 'server/plangent-git/tests/fixtures/**'],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,

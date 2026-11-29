@@ -48,7 +48,7 @@ test('instruction guides resolve the closest enabled level and expose defaults',
     files.writeItemContent(own, 'PROJECT');
     assert.equal(resolveInstructionGuide(project.id), 'PROJECT');
     assert.ok(fs.existsSync(path.join(root, 'data', 'library', 'instruction-guides', own.slug, 'INSTRUCTION_GUIDE.md')));
-    syncItem(own);
+    await syncItem(own);
     unsyncItem(own);
     assert.equal(files.readItemContent(own), 'PROJECT');
     const duplicate = await fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'instruction-guide', slug: 'duplicate', title: 'Duplicate', scope: 'project', targets: [project.id] }) });

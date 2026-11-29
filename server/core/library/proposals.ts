@@ -103,7 +103,7 @@ export function rejectProposal(id: string): LibraryProposal {
   if (p.status !== 'pending') throw new ProposalConflict('Proposal is ' + p.status);
   return notify(setStatus(id, 'rejected'));
 }
-export function applyProposal(id: string, override?: ProposalAvailability): LibraryItem & { content: string } {
+export async function applyProposal(id: string, override?: ProposalAvailability): Promise<LibraryItem & { content: string }> {
   const p = getProposal(id);
   if (p.status !== 'pending') throw new ProposalConflict('Proposal is ' + p.status);
   const project = getProject(p.project_id);
@@ -122,7 +122,7 @@ export function applyProposal(id: string, override?: ProposalAvailability): Libr
   const detached = before && libraryOrigin(before, project) === 'group';
   let result: LibraryItem & { content: string };
   try {
-    result = saveLibraryItem({ type: p.type, slug: p.slug, title: p.title, description: p.description,
+    result = await saveLibraryItem({ type: p.type, slug: p.slug, title: p.title, description: p.description,
       frontmatter: p.frontmatter, content: p.content, ...access }, {
       id: before?.id, projectId: detached ? project.id : undefined,
       afterSave: item => { setStatus(id, 'applied', item.id); },

@@ -17,7 +17,7 @@ function fixture({ current = 'main', occupied = false, workspace = null, baseCom
     '../workspaces': { activeWorkspace: () => workspace, assertTaskWorkspaceReady: () => calls.push('ready'), createWorkspace: async (_, input) => calls.push(input) },
     '../shared': { slugify: value => value },
     '../../models/domain-error': { DomainError: Error },
-    '../../infrastructure/git/read': { repositoryInfo: async () => ({ branch: current }), branches: async () => [{ name: 'main' }, { name: 'feature/existing' }, { name: 'origin/remote-only' }] },
+    '../../infrastructure/git/operations': { repositoryInfo: async () => ({ branch: current }), branches: async () => [{ name: 'main' }, { name: 'feature/existing' }, { name: 'origin/remote-only' }] },
     './main-folder': { mainFolderWork: () => occupied ? { title: 'Other' } : null },
     '../git': { captureTaskBaseCommit: async () => { calls.push('capture'); task.base_commit = 'head' } },
   }

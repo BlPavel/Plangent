@@ -107,7 +107,7 @@ test('reviewer MCP and planner delivery preserve scoped cards, decisions, histor
     assert.equal((await call(planner, 'reply_plan_remark', { id: rejected.id, kind: 'answer', text: 'No' })).failed, true);
     assert.equal((await call(planner, 'reply_plan_remark', { id: b.id, kind: 'options', text: '1. Keep p1 first (recommended). 2. Swap.' })).failed, false);
     assert.equal(service.detail(project.id, task.id, opened.review.id).remarks.find(r => r.id === b.id)!.status, 'answered');
-    submitPlan(task, root, '- [ ] (p1) First fixed\n- [ ] (p2) Second', true, planner);
+    await submitPlan(task, root, '- [ ] (p1) First fixed\n- [ ] (p2) Second', true, planner);
     assert.equal(service.detail(project.id, task.id, opened.review.id).remarks.find(r => r.id === a.id)!.status, 'applied');
     assert.equal((await call(planner, 'reply_plan_remark', { id: a.id, kind: 'change', text: 'Fixed p1' })).failed, false);
     sessions.updateSession(planner, { status: 'ready' });

@@ -10,12 +10,12 @@ import type { Task } from '../../models';
 import type { getLatestMaterial } from '../preparation';
 import { materializeMaterial } from './task-files';
 
-export function initTaskFiles(): void {
-  for (const task of queries.initTaskFilesSelectTasks() as Task[]) initTaskFile(task);
+export async function initTaskFiles(): Promise<void> {
+  for (const task of queries.initTaskFilesSelectTasks() as Task[]) await initTaskFile(task);
 }
 
 /** Brings a task's .plangent folder in line with the DB and starts watching it. */
-export function initTaskFile(task: Task): void {
+export async function initTaskFile(task: Task): Promise<void> {
   const project = getProject(task.project_id);
   if (!project) return;
   if (task.status === 'done') { moduleDependencies.preparation.deletePlanFile(task, project.repo_path); return; }
@@ -28,8 +28,11 @@ export function initTaskFile(task: Task): void {
       const content = fs.readFileSync(file, 'utf8');
       if (content !== plan.content) moduleDependencies.preparation.updatePlan(plan.id, content);
     }
-    moduleDependencies.preparation.materializePlanFile(task, moduleDependencies.preparation.getLatestPlan(task.id)!, project.repo_path);
+    await moduleDependencies.preparation.materializePlanFile(task, moduleDependencies.preparation.getLatestPlan(task.id)!, project.repo_path);
     moduleDependencies.preparation.watchPlanFile(task, plan.id, project.repo_path);
+  } else {
+    // Materials still live in the service folder; hide it before writing them.
+    await moduleDependencies.preparation.ensurePlanExclude(project.repo_path);
   }
   moduleDependencies.preparation.materializeTaskAnalysis(task.id, true);
   for (const type of ['architecture', 'qa'] as const) {

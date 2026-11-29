@@ -3,9 +3,9 @@ import { getProject } from '../../projects';
 import { effectiveGitSettings, gitAgent } from '../../settings';
 import { DomainError } from '../../../models/domain-error';
 import { assertRepositoryIdle } from './git-busy';
-import { trackingInfo, gitOperation, originUrl, branches } from '../../../infrastructure/git/read';
-import { fetchRepository } from '../../../infrastructure/git/write';
-import { inspectCommitMessage, type CommitMessageInput } from '../commits/commit-message';
+import { trackingInfo, gitOperation, originUrl, branches, fetchRepository } from '../../../infrastructure/git/operations';
+import { gitAdapter } from '../../../infrastructure/git/adapter';
+import type { CommitMessageInput } from '../commits/commit-message';
 
 export function gitRoot(projectId: string, workspace?: unknown): string {
   const project = getProject(projectId);
@@ -29,6 +29,19 @@ export async function refreshBranches(root: string) {
 }
 export function inspectProjectCommitMessage(projectId: string, input: CommitMessageInput) {
   const settings = effectiveGitSettings(projectId).values;
-  try { return inspectCommitMessage({ ...input, includeDescription: input?.includeDescription ?? settings.include_description }, settings); }
-  catch (error) { throw new DomainError((error as Error).message); }
+  try {
+    return gitAdapter().changes.prepareCommitMessage({
+      input: {
+        title: input.title, body: input.body ?? null,
+        includeDescription: input?.includeDescription ?? settings.include_description,
+        includeCoauthors: input?.includeCoauthors ?? null,
+        coauthors: (input?.coauthors ?? []).map(author => ({ name: author.name, email: author.email })),
+      },
+      settings: {
+        forbiddenPatterns: settings.forbidden_patterns,
+        commitPattern: settings.commit_pattern,
+        includeDescription: settings.include_description,
+      },
+    });
+  } catch (error) { throw new DomainError((error as Error).message); }
 }

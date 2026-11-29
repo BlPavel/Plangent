@@ -1,0 +1,208 @@
+{
+  "cases": [
+    {
+      "name": "default coauthor trailer",
+      "pattern": "^Co-Authored-By:.*(Claude|anthropic)",
+      "flags": "gim",
+      "text": "TASK-1: fix\n\nCo-Authored-By: Claude <noreply@anthropic.com>"
+    },
+    {
+      "name": "default coauthor trailer without forbidden author",
+      "pattern": "^Co-Authored-By:.*(Claude|anthropic)",
+      "flags": "gim",
+      "text": "Fix\n\nCo-Authored-By: Ivan <ivan@example.com>"
+    },
+    {
+      "name": "default noreply address",
+      "pattern": "noreply@anthropic\\.com",
+      "flags": "gim",
+      "text": "Fix\n\nRobot noreply@anthropic.com"
+    },
+    {
+      "name": "default generated with bracket",
+      "pattern": "Generated with \\[?Claude Code",
+      "flags": "gim",
+      "text": "Fix\n\nGenerated with [Claude Code](link)"
+    },
+    {
+      "name": "default generated with plain",
+      "pattern": "Generated with \\[?Claude Code",
+      "flags": "gim",
+      "text": "Fix\n\nGenerated with Claude Code"
+    },
+    {
+      "name": "default robot emoji before BMP text",
+      "pattern": "🤖 Generated with",
+      "flags": "gim",
+      "text": "Fix\n\n🤖 Generated with something"
+    },
+    {
+      "name": "lookbehind",
+      "pattern": "(?<=TASK-)\\d+",
+      "flags": "gim",
+      "text": "TASK-12: fix\nTASK-7: more"
+    },
+    {
+      "name": "named group",
+      "pattern": "(?<ticket>TASK-\\d+)",
+      "flags": "gim",
+      "text": "TASK-42: fix"
+    },
+    {
+      "name": "numeric backreference",
+      "pattern": "(\\w+)\\s+\\1",
+      "flags": "gim",
+      "text": "hello hello\nno repeat here"
+    },
+    {
+      "name": "named backreference",
+      "pattern": "(?<word>\\w+)\\s+\\k<word>",
+      "flags": "gim",
+      "text": "fix fix"
+    },
+    {
+      "name": "unicode property with unicode flag",
+      "pattern": "\\p{L}+",
+      "flags": "gimu",
+      "text": "Привет, мир! TASK-1"
+    },
+    {
+      "name": "unicode property without unicode flag",
+      "pattern": "\\p{L}+",
+      "flags": "gim",
+      "text": "p{L} and Привет"
+    },
+    {
+      "name": "unicode script property",
+      "pattern": "\\p{Script=Greek}+",
+      "flags": "gimu",
+      "text": "Ελληνικά and latin"
+    },
+    {
+      "name": "unknown unicode property",
+      "pattern": "\\p{NotAProperty}+",
+      "flags": "gimu",
+      "text": "text"
+    },
+    {
+      "name": "invalid character class",
+      "pattern": "[",
+      "flags": "gim",
+      "text": "text"
+    },
+    {
+      "name": "unterminated named group",
+      "pattern": "(?<name",
+      "flags": "gim",
+      "text": "text"
+    },
+    {
+      "name": "empty matches on several lines",
+      "pattern": "a*",
+      "flags": "gim",
+      "text": "ba\nc"
+    },
+    {
+      "name": "empty line boundaries",
+      "pattern": "^$",
+      "flags": "gim",
+      "text": "a\n\nb\n"
+    },
+    {
+      "name": "line starts including trailing newline",
+      "pattern": "^",
+      "flags": "gim",
+      "text": "a\nb\n"
+    },
+    {
+      "name": "line ends including trailing newline",
+      "pattern": "$",
+      "flags": "gim",
+      "text": "a\nb\n"
+    },
+    {
+      "name": "dot keeps carriage return",
+      "pattern": ".",
+      "flags": "gim",
+      "text": "a\r\nb"
+    },
+    {
+      "name": "greedy dot zero length matches",
+      "pattern": ".*",
+      "flags": "gim",
+      "text": "a\nb"
+    },
+    {
+      "name": "crlf line anchors",
+      "pattern": "^TASK-\\d+",
+      "flags": "gim",
+      "text": "TASK-1\r\nTASK-2\r\n"
+    },
+    {
+      "name": "dollar before crlf newline",
+      "pattern": "$",
+      "flags": "gim",
+      "text": "a\r\nb"
+    },
+    {
+      "name": "non bmp characters before a match",
+      "pattern": "TASK-\\d+",
+      "flags": "gim",
+      "text": "😀😀TASK-1"
+    },
+    {
+      "name": "format pattern matches the whole message",
+      "pattern": "^TASK-\\d+:",
+      "flags": "",
+      "text": "TASK-12: Fix"
+    },
+    {
+      "name": "format pattern is not multiline",
+      "pattern": "^TASK-\\d+:",
+      "flags": "",
+      "text": "Fix\nTASK-12: body"
+    },
+    {
+      "name": "format pattern without anchors",
+      "pattern": "TASK-12: Fix",
+      "flags": "",
+      "text": "Fix\nTASK-12: Fix"
+    },
+    {
+      "name": "empty pattern",
+      "pattern": "",
+      "flags": "gim",
+      "text": "ab"
+    },
+    {
+      "name": "multiline match spans lines",
+      "pattern": "^A[\\s\\S]*?B$",
+      "flags": "gim",
+      "text": "A\nmiddle\nB\nnext"
+    },
+    {
+      "name": "dot with unicode flag treats a surrogate pair as one character",
+      "pattern": ".",
+      "flags": "gimu",
+      "text": "😀"
+    },
+    {
+      "name": "unicode code point escape with unicode flag",
+      "pattern": "\\u{1F600}",
+      "flags": "gimu",
+      "text": "x😀y"
+    },
+    {
+      "name": "braces without unicode flag are a repetition",
+      "pattern": "\\u{1F600}",
+      "flags": "gim",
+      "text": "x😀y"
+    },
+    {
+      "name": "bounded repetition",
+      "pattern": "a{2,}",
+      "flags": "gim",
+      "text": "a aaa aaaaa b"
+    }
+  ]
+}

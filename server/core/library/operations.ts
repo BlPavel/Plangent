@@ -4,7 +4,7 @@ import { getProject } from '../projects';
 import { broadcast } from '../shared';
 import { createLibraryItem, updateLibraryItem, deleteLibraryItem, getLibraryItem, listLibraryItems, setExcluded, libraryOrigin, setLibraryOverride, deleteLibraryOverride, libraryTransaction } from './index';
 import { readItemContent, writeItemContent, deleteItemContent, writeOverrideContent, deleteOverrideContent, transferItemFiles } from './library-manager';
-import { syncItem, unsyncItem } from './syncer';
+import { syncItemExcludes, syncItemFiles, unsyncItem } from './syncer';
 import { withLibraryFiles } from './file-transaction';
 
 export class LibraryOperationError extends Error {
@@ -52,7 +52,7 @@ function sharedProject(item: LibraryItem, projectId: string) {
 }
 
 /** A callback joins proposal status to the save transaction, after all disk writes succeed. */
-export function saveLibraryItem(data: Changes, options: { id?: string; projectId?: string; afterSave?: (item: LibraryItem) => void } = {}): LibraryItem & { content: string } {
+export async function saveLibraryItem(data: Changes, options: { id?: string; projectId?: string; afterSave?: (item: LibraryItem) => void } = {}): Promise<LibraryItem & { content: string }> {
   const before = options.id ? requiredItem(options.id) : undefined;
   const project = before && options.projectId ? sharedProject(before, options.projectId) : undefined;
   const fields = { ...before, ...data } as Fields;
@@ -68,10 +68,12 @@ export function saveLibraryItem(data: Changes, options: { id?: string; projectId
     if (before) for (const agent of transferItemFiles(before, item, !!project)) setLibraryOverride(item.id, agent, agent);
     writeItemContent(item, content);
     if (project) setExcluded(before!.id, project.id, true);
-    syncItem(item);
+    syncItemFiles(item);
     options.afterSave?.(item);
     return { ...item, content };
   })());
+  // The exclude file belongs to Git, not to the SQLite transaction: write it after commit.
+  await syncItemExcludes(result);
   broadcast({ type: 'library_changed', projectId: options.projectId ?? result.targets[0] ?? '', item: result });
   return result;
 }
@@ -94,14 +96,14 @@ export function removeLibraryItem(id: string, projectId?: string): void {
   broadcast({ type: 'library_changed', projectId: projectId ?? item.targets[0] ?? '', item });
 }
 
-export function saveLibraryOverride(id: string, agentType: string, content: string): void {
+export async function saveLibraryOverride(id: string, agentType: string, content: string): Promise<void> {
   if (typeof content !== 'string') throw new LibraryOperationError('content required');
-  changeLibraryOverride(id, agentType, content);
+  await changeLibraryOverride(id, agentType, content);
 }
-export function removeLibraryOverride(id: string, agentType: string): void {
-  changeLibraryOverride(id, agentType, null);
+export async function removeLibraryOverride(id: string, agentType: string): Promise<void> {
+  await changeLibraryOverride(id, agentType, null);
 }
-function changeLibraryOverride(id: string, agentType: string, content: string | null): void {
+async function changeLibraryOverride(id: string, agentType: string, content: string | null): Promise<void> {
   const item = requiredItem(id);
   if (typeof agentType !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(agentType)) throw new LibraryOperationError('Invalid agent type');
   withLibraryFiles(() => libraryTransaction(() => {
@@ -113,7 +115,8 @@ function changeLibraryOverride(id: string, agentType: string, content: string | 
       writeOverrideContent(item, agentType, content);
       setLibraryOverride(item.id, agentType, agentType);
     }
-    syncItem(item);
+    syncItemFiles(item);
   })());
+  await syncItemExcludes(item);
   broadcast({ type: 'library_changed', projectId: item.targets[0] ?? '', item });
 }

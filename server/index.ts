@@ -38,7 +38,7 @@ export async function startServer(port = DEFAULT_PORT, vault?: SecretVault): Pro
   resetInterruptedDocsSyncs();
   initSessions();
   initQueues();
-  initTaskFiles();
+  await initTaskFiles();
   await recoverWorkspaces();
   initWorkEvents();
   configureSessionHost({ mcp: sessionMcpConfig, terminate: killProcessTree });
@@ -46,7 +46,7 @@ export async function startServer(port = DEFAULT_PORT, vault?: SecretVault): Pro
   migratePlanReviewInstructionLevels();
 
   try {
-    syncAll();
+    await syncAll();
   } catch (e) {
     console.error('[startup] syncAll failed:', e);
   }

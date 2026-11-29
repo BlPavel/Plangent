@@ -2,9 +2,8 @@ import { getTask, updateTask } from '../../tasks';
 import { getProject } from '../../projects';
 import { effectiveGitSettings } from '../../settings';
 import { DomainError } from '../../../models/domain-error';
-import { changedFiles, branches } from '../../../infrastructure/git/read';
+import { changedFiles, branches, serializeGit, fetchRepository, createBranch } from '../../../infrastructure/git/operations';
 import { assertRepositoryIdle } from './git-busy';
-import { serializeGit, fetchRepository, createBranch } from '../../../infrastructure/git/write';
 export function taskContext(projectId: string, taskId: string) {
   const task = getTask(taskId), project = getProject(projectId);
   if (!task || task.project_id !== projectId || !project || project.kind !== 'project') throw new DomainError('Task not found',404);

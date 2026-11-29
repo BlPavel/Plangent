@@ -1,4 +1,4 @@
-import { listFiles } from '../../infrastructure/git/read';
+import { gitAdapter } from '../../infrastructure/git/adapter';
 import fs from 'fs';
 import path from 'path';
 import { pathToFileURL } from 'url';
@@ -10,7 +10,9 @@ const MAX_FILES = 50_000;
 const TTL = 15_000;
 const cache = new Map<string, { at: number; entries: Promise<string[]> }>();
 
-async function gitFiles(root: string): Promise<string[]> { return (await listFiles(root)).slice(0, MAX_FILES); }
+async function gitFiles(root: string): Promise<string[]> {
+  return (await gitAdapter().repository.listFiles(root, { includeIgnored: false })).slice(0, MAX_FILES);
+}
 
 function walkFiles(root: string): string[] {
   const files: string[] = [];

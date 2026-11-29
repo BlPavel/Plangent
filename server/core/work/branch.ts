@@ -4,8 +4,7 @@ import { getProject } from '../projects';
 import { listSessions } from '../agents';
 import { getQueue, isFrozen } from '../execution';
 import { executeGitOperation } from '../git';
-import { branches, changedFiles, repositoryInfo } from '../../infrastructure/git/read';
-import { serializeGit, switchBranch, createBranch, runGit } from '../../infrastructure/git/write';
+import { branches, changedFiles, repositoryInfo, serializeGit, switchBranch, createBranch, listWorktrees } from '../../infrastructure/git/operations';
 import { saveWorkBranch } from '../../infrastructure/db/repositories/work/branch';
 import { broadcast } from '../shared';
 import { DomainError } from '../../models/domain-error';
@@ -57,8 +56,8 @@ export async function changeWorkBranch(projectId: string, taskId: string,
           throw new DomainError('Сначала сохраните незакоммиченные изменения: сделайте коммит или уберите их в stash', 409);
         if (listWorkspaces(projectId).some(w => w.id !== workspace.id && w.branch === target))
           throw new DomainError('Ветка уже закреплена за другой задачей', 409);
-        const occupied = await runGit(project.repo_path, ['worktree', 'list', '--porcelain'], options);
-        if (target !== current.branch && occupied.split('\n').includes('branch refs/heads/' + target))
+        const occupied = await listWorktrees(project.repo_path, options);
+        if (target !== current.branch && occupied.some(worktree => worktree.branch === target || worktree.reference === 'refs/heads/' + target))
           throw new DomainError('Ветка уже открыта в другой рабочей папке', 409);
         const checkedOptions = { ...options, assertIdle: check };
         try {

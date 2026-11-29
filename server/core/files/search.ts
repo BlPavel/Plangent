@@ -2,11 +2,10 @@ import type { SearchOptions as importSearchOptions } from '@contracts';
 import type { SearchEvent } from '@contracts';
 export type { SearchEvent } from '@contracts';
 import fs from 'node:fs/promises';
-import { grep } from '../../infrastructure/git/grep';
+import { gitAdapter } from '../../infrastructure/git/adapter';
 import { codePath, isBinary, MAX_FILE_SIZE, readBytes } from './files';
 import { visibleFiles } from './repository-state';
 import { DomainError } from '../../models/domain-error';
-import { isRepository, listFiles } from '../../infrastructure/git/read';
 
 export interface SearchOptions extends importSearchOptions { signal?: AbortSignal }
 type Match = Extract<SearchEvent, { type: 'match' }>;
@@ -66,18 +65,34 @@ async function* gitMatches(root: string, options: SearchOptions, accept: (file: 
   }
   const bounded = new Map<string, boolean>();
   for (const batch of batches) {
-    for await (const match of grep(root, batch, options)) {
-      if (!accept(match.path)) continue;
-      let small = bounded.get(match.path);
-      if (small === undefined) bounded.set(match.path, small = await withinBound(root, match.path));
-      if (small) yield match;
+    const matches = await gitAdapter().repository.search(root, {
+      query: options.query,
+      regex: Boolean(options.regex),
+      caseSensitive: Boolean(options.caseSensitive),
+      wholeWord: Boolean(options.wholeWord),
+      paths: batch,
+    }, { signal: options.signal });
+    try {
+      for await (const match of matches) {
+        options.signal?.throwIfAborted();
+        if (!accept(match.path)) continue;
+        let small = bounded.get(match.path);
+        if (small === undefined) bounded.set(match.path, small = await withinBound(root, match.path));
+        if (small) yield { type: 'match', path: match.path, line: match.line, text: match.text };
+      }
+    } catch (error) {
+      // A cancelled Git search reaches the caller as the same abort the fallback raises.
+      options.signal?.throwIfAborted();
+      throw error;
     }
+    options.signal?.throwIfAborted();
   }
 }
 
 async function* nodeMatches(root: string, options: SearchOptions, accept: (file: string) => boolean): AsyncGenerator<Match> {
   const pattern = searchPattern(options);
-  for (const file of (await listFiles(root)).filter(accept)) {
+  const files = await gitAdapter().repository.listFiles(root, { includeIgnored: false });
+  for (const file of files.filter(accept)) {
     options.signal?.throwIfAborted();
     const data = await readBytes(root, file).catch(error => {
       if (error instanceof DomainError && error.status === 404) return null;
@@ -101,8 +116,10 @@ export async function* searchCode(root: string, options: SearchOptions): AsyncGe
   options.signal?.throwIfAborted();
   let count = 0;
   const foundFiles = new Set<string>();
-  const matches = await isRepository(root) ? gitMatches(root, options, accept) : nodeMatches(root, options, accept);
+  const repository = await gitAdapter().repository.discover(root);
+  const matches = repository ? gitMatches(root, options, accept) : nodeMatches(root, options, accept);
   for await (const match of matches) {
+    options.signal?.throwIfAborted();
     if (count >= MAX_MATCHES || (!foundFiles.has(match.path) && foundFiles.size >= MAX_SEARCH_FILES)) {
       // Leaving the loop closes the generator, which stops the Git process.
       yield { type: 'done', matches: count, files: foundFiles.size, truncated: true };
@@ -111,5 +128,7 @@ export async function* searchCode(root: string, options: SearchOptions): AsyncGe
     count++; foundFiles.add(match.path);
     yield match;
   }
+  // Closing an aborted stream finishes silently; the caller still sees cancellation.
+  options.signal?.throwIfAborted();
   yield { type: 'done', matches: count, files: foundFiles.size, truncated: false };
 }

@@ -66,7 +66,7 @@ export async function reopenWork(id: string) {
     if (workspace) for (const session of listSessions(task.project_id).filter(s => s.task_id === id))
       updateSession(session.id, { metadata: { ...session.metadata, workspace_id: workspace.id } });
     updateTask(id, { status: 'in_progress', closed_at: null, close_reason: null });
-    if (!workspace) initTaskFile(getTask(id)!);
+    if (!workspace) await initTaskFile(getTask(id)!);
     return changed(id);
   });
 }
