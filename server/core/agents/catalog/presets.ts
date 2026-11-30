@@ -30,13 +30,17 @@ export const agentPresets: Record<string, AgentPreset> = {
       main: { file: 'AGENTS.md', global: '~/.codex/AGENTS.md' },
     },
   },
-  gemini: {
-    name: 'Gemini CLI',
-    acp_command: 'gemini',
-    acp_args: ['--experimental-acp'],
-    command: 'gemini',
-    update_command: 'npm install -g @google/gemini-cli@latest',
-    layout_profile: { main: { file: 'GEMINI.md', global: '~/.gemini/GEMINI.md' } },
+  antigravity: {
+    name: 'Gemini (Antigravity)',
+    acp_command: 'agy',
+    acp_args: ['acp', '--process-per-session'],
+    command: 'agy',
+    update_command: '',
+    layout_profile: {
+      skills: { dir: '.agents/skills', global: '~/.gemini/config/skills', file: 'plangent-<slug>/SKILL.md' },
+      commands: { dir: '.agents/skills', global: '~/.gemini/config/skills', file: 'plangent-<slug>/SKILL.md', asSkill: true },
+      main: { file: 'AGENTS.md', global: '~/.gemini/AGENTS.md' },
+    },
   },
   qwen: {
     name: 'Qwen Code',

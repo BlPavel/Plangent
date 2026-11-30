@@ -51,7 +51,7 @@ their adapters are installed under `data/adapters/` (Claude smoke path: Windows)
 Transport tests cover HTTP/HTTPS, CA verification, authenticated SOCKS5, streaming,
 unavailable/auth-rejecting proxies, credential isolation and closing old tunnels.
 
-On every platform, the saved preset update commands for Codex, Claude, Gemini,
+On every platform, the saved preset update commands for Codex, Claude,
 Qwen and OpenCode install the CLI with npm under `data/agent-cli` (inside
 Plangent's user data in the desktop build). Plangent puts that directory's
 platform bin folders first on its default PATH (`bin` on POSIX, the prefix and
@@ -79,6 +79,14 @@ Anthropic-compatible endpoint and model environment variables, including its
 background/subagent models. Its `command` stays empty so Claude account usage
 is not displayed as DeepSeek usage. Set `ANTHROPIC_AUTH_TOKEN` in the agent's
 environment to a DeepSeek API key before starting a conversation.
+
+Gemini (Antigravity) uses `agy acp --process-per-session` for stdio ACP and
+session-scoped HTTP MCP servers. Install Antigravity CLI using Google's installer
+and sign in with `agy acp --login`. The CLI reports the available models and
+thinking levels for the signed-in account. Library instructions use `AGENTS.md`
+(global: `~/.gemini/AGENTS.md`), and skills and commands export as skills under
+`.agents/skills` (global: `~/.gemini/config/skills`). See the
+[Antigravity ACP guide](https://antigravity.google/docs/ide/extensions/acp).
 
 Qwen Code uses its native stdio ACP mode, `qwen --acp`. The `qwen` preset
 provides `npm install -g @qwen-code/qwen-code@latest` as its install/update

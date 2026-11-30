@@ -24,6 +24,7 @@ export async function saveAgentInstallMode(mode: AgentInstallMode): Promise<void
 }
 
 const HINTS: [RegExp, string][] = [
+  [/antigravity|\bagy(?:\.exe)?\b/i, 'agy acp --login'],
   [/opencode/i, 'opencode auth login'],
   [/claude/i, 'claude'],
   [/codex/i, 'codex login'],
