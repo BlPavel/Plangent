@@ -201,7 +201,7 @@ function replyKey(event: KeyboardEvent) {
   else if ((event.key === 'Tab' || event.key === 'Enter') && !event.shiftKey) { event.preventDefault(); insertMention(suggestions.value[active.value], event.key === 'Tab') }
 }
 
-const label = computed(() => (props.item.outdated ? 'Устарело' : props.decision === 'accepted' ? '✓ Принято' : props.decision === 'pending' ? 'Ждёт решения' : stateLabel(props.item, props.state, props.working)))
+const label = computed(() => (props.item.outdated ? 'Устарело' : props.decision === 'accepted' ? 'Ждёт отправки' : props.decision === 'pending' ? 'Ждёт решения' : stateLabel(props.item, props.state, props.working)))
 /** Questions written with the «?» shortcut before it was dropped on save still carry the mark. */
 const itemText = computed(() => (props.item.kind === 'question' ? props.item.text.replace(/^\s*\?+\s*/, '') : props.item.text))
 const summary = computed(() => itemText.value.replace(/\s+/g, ' ').trim())
@@ -304,11 +304,11 @@ function sendReply(message: string, kind: 'text' | 'implement' = 'text') {
 .it.waiting.done { border-left-color: var(--accent-hover); }
 .it.closed { border-left-color: var(--border-strong); opacity: 0.75; }
 .it.outdated { border-style: dashed; }
-/* The review agent's drafts: the developer sees at a glance which are accepted and which still wait. */
+/* The review agent's drafts: the developer sees at a glance which still wait for a decision and which are accepted and wait to be sent. */
 .it.decision-pending { border-left-color: var(--warning-text); }
 .it.decision-pending .it-dot, .it.decision-pending .it-status { color: var(--warning-text); }
-.it.decision-accepted { border-left-color: var(--accent-hover); }
-.it.decision-accepted .it-dot, .it.decision-accepted .it-status { color: var(--accent-hover); font-weight: var(--fw-semibold); }
+.it.decision-accepted { border-left-color: var(--blue); }
+.it.decision-accepted .it-dot, .it.decision-accepted .it-status { color: var(--blue-hover); }
 /* Narrow panel: the meta (place, flags, state) on the first line, the summary on its own line below it */
 .it-line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; width: 100%; padding: 4px 8px; font: inherit; text-align: left; color: var(--text); background: none; border: none; cursor: pointer; }
 .it-dot { width: 7px; height: 7px; flex-shrink: 0; margin-top: 6px; border-radius: var(--radius-round); background: currentColor; color: var(--text-faint); }

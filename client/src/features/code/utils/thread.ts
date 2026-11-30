@@ -19,7 +19,7 @@ export function stateLabel(item: CodeReviewItem, state: ThreadState, working = f
   if (state === 'draft') return 'Черновик'
   if (state === 'queued') return 'Ответ в очереди'
   if (state === 'agent') return working ? 'Агент работает над этим пунктом…' : 'У агента'
-  if (state === 'closed') return item.status === 'rejected' ? 'Отклонено' : item.status === 'done' ? 'Принято' : 'Отвечено'
+  if (state === 'closed') return item.status === 'rejected' ? 'Отклонено' : item.status === 'done' ? 'Исправлено' : 'Отвечено'
   return item.status === 'done' ? 'Проверьте правку' : item.status === 'needs_decision' ? 'Агент не согласен' : 'Агент ответил'
 }
 

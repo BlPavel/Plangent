@@ -700,3 +700,25 @@ test('accepted cards return to waiting for a developer decision and keep their d
     } finally { app.unmount() }
   }
 })
+test('an accepted agent draft waits for sending, and a closed fix reads as done', async () => {
+  const Card = await component('client/src/features/code/components/ItemCard.vue')
+  const props = reactive({
+    item: { id: 'decision-status', review_id: 'review', status: 'draft', kind: 'fix', text: 'Finding', refs: [], closed: false, author: 'agent' },
+    thread: [], state: 'draft', decision: 'pending',
+  })
+  const app = createApp({ render: () => h(Card, { ...props }) })
+  app.mount('#app')
+  const status = () => document.querySelector('.it-status').textContent.trim()
+  try {
+    assert.equal(status(), 'Ждёт решения')
+    props.decision = 'accepted'
+    await nextTick()
+    assert.equal(status(), 'Ждёт отправки')
+    props.decision = undefined
+    props.item.closed = true
+    props.item.status = 'done'
+    props.state = 'closed'
+    await nextTick()
+    assert.equal(status(), 'Исправлено')
+  } finally { app.unmount() }
+})
