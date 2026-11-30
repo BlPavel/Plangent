@@ -149,18 +149,20 @@ async fn canonical_key(path: &Path) -> GitResult<String> {
     Ok(normalize_key(&resolved))
 }
 
+#[cfg(windows)]
 fn normalize_key(path: &Path) -> String {
     let mut text = path.to_string_lossy().into_owned();
-    #[cfg(windows)]
-    {
-        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-            text = format!(r"\\{rest}");
-        } else if let Some(rest) = text.strip_prefix(r"\\?\") {
-            text = rest.to_owned();
-        }
-        text = text.to_lowercase();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        text = format!(r"\\{rest}");
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        text = rest.to_owned();
     }
-    text
+    text.to_lowercase()
+}
+
+#[cfg(not(windows))]
+fn normalize_key(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
 }
 
 #[cfg(test)]

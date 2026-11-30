@@ -448,19 +448,24 @@ async fn normalized(path: &Path) -> PathBuf {
             None => std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()),
         },
     };
+    PathBuf::from(normalized_text(&resolved))
+}
+
+#[cfg(windows)]
+fn normalized_text(resolved: &Path) -> String {
     let mut text = resolved.to_string_lossy().into_owned();
-    #[cfg(windows)]
-    {
-        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-            text = format!(r"\\{rest}");
-        } else if let Some(rest) = text.strip_prefix(r"\\?\") {
-            text = rest.to_owned();
-        }
-        // Git may report a path with forward slashes; compare one spelling.
-        text = text.replace('/', "\\");
-        text = text.to_lowercase();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        text = format!(r"\\{rest}");
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        text = rest.to_owned();
     }
-    PathBuf::from(text)
+    // Git may report a path with forward slashes; compare one spelling.
+    text.replace('/', "\\").to_lowercase()
+}
+
+#[cfg(not(windows))]
+fn normalized_text(resolved: &Path) -> String {
+    resolved.to_string_lossy().into_owned()
 }
 
 /// Canonicalizes the nearest existing ancestor and appends the missing tail.
