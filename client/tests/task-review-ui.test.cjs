@@ -19,7 +19,7 @@ const { build } = require('esbuild');
 const { parse, compileScript } = require('@vue/compiler-sfc');
 const ts = require('typescript');
 const routes = [], calls = [];
-global.__reviewApp = { currentProject: { id: 'project', default_agent_id: 'agent' }, currentTask: { id: 'task', key: 'TASK-1', status: 'in_progress' }, toast() {}, confirm: async () => true };
+global.__reviewApp = { currentProject: { id: 'project', default_agent_id: 'agent' }, currentTask: { id: 'task', key: 'TASK-1', status: 'in_progress', base_commit: 'f0aadc81234' }, toast() {}, confirm: async () => true };
 global.__reviewApi = {
   get: async url => url.endsWith('/skills') ? [{ id: 'skill', title: 'Review skill', origin: 'direct' }] : undefined,
   put: async (url, body) => { calls.push({ url, body }); return { ...global.__reviewQueue.queue.value, stages: body.stages }; },
@@ -51,6 +51,8 @@ async function component(file) {
         : args.path === '@features/code' ? 'export const codeTarget = (project, task) => ({ project, task });'
         : args.path.includes('useTaskQueue') ? 'export const TaskQueueKey = globalThis.__reviewQueueKey; export const liveSessionMenu = () => [];'
         : `export const useChatStore = () => ({ sessions: [], agentOptions: { agent: {} }, fetchAgentOptions: async () => {} });
+           export const SuggestMenu = {};
+           export const useMentionFiles = () => ({ suggestions: [], loading: false, search() {}, clear() {} });
            export const modelAndEffort = () => ({ models: [{ value: 'model', label: 'Model' }], efforts: [{value: 'high', label: 'High'}] });`, loader: 'js' }));
       build.onLoad({ filter: /\.vue$/ }, args => {
         const { descriptor } = parse(fs.readFileSync(args.path, 'utf8'), { filename: args.path });
@@ -76,19 +78,33 @@ test('review queue UI adds, groups, configures and opens results; Code labels an
   try {
     button('+ Ревью в конце очереди').click(); await flush();
     assert.equal(queue.stages.value.length, 2);
+    assert.match(root.textContent, /Проверит изменения задачи · только чтение/);
+    assert.doesNotMatch(root.textContent, /f0aadc8/);
     let review = queue.stages.value[1].sessions[0]; assert.equal(review.kind, 'review'); assert.equal(review.points, undefined);
+    button('+ Добавить ревьюера').click(); await flush();
+    assert.equal(queue.stages.value.length, 3);
+    assert.equal(queue.stages.value[2].sessions[0].kind, 'review');
+    assert.notEqual(queue.stages.value[2].sessions[0].id, review.id);
     const card = root.querySelectorAll('.session')[1];
     const drag = new window.Event('dragstart', { bubbles: true }); drag.dataTransfer = { setData() {} };
     card.dispatchEvent(drag); await flush();
     root.querySelector('.stage').dispatchEvent(new window.Event('drop', { bubbles: true, cancelable: true })); await flush();
-    assert.equal(queue.stages.value.length, 1); assert.equal(queue.stages.value[0].sessions.length, 2);
+    assert.equal(queue.stages.value.length, 2); assert.equal(queue.stages.value[0].sessions.length, 2);
     if (!root.querySelector('.review-settings')) { root.querySelectorAll('.session')[1].querySelector('button[title="Настройки шага"]').click(); await flush(); }
     const settings = root.querySelector('.review-settings'); assert.ok(settings);
     const labels = [...settings.querySelectorAll('label')].map(l => l.querySelector('span').textContent);
-    assert.deepEqual(labels, ['Агент', 'Модель', 'Рассуждения', 'Скилл ревью']);
+    assert.deepEqual(labels, ['Агент', 'Модель', 'Рассуждения', 'Скилл ревью', 'Контекст ревью']);
     const skillLabel = [...settings.querySelectorAll('label')].find(l => l.textContent.includes('Скилл ревью'));
-    skillLabel.querySelector('button').click(); await flush(); document.querySelector('[role=option]').click(); await flush();
+    skillLabel.querySelector('button').click(); await flush(); [...document.querySelectorAll('[role=option]')].find(option => option.textContent.includes('Review skill')).click(); await flush();
     review = queue.stages.value[0].sessions[1]; assert.equal(review.skillId, 'skill');
+    const context = settings.querySelector('textarea');
+    context.value = 'Проверь повторные запросы';
+    context.dispatchEvent(new window.Event('input', { bubbles: true }));
+    context.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await flush();
+    review = queue.stages.value[0].sessions[1];
+    assert.equal(review.reviewContext, 'Проверь повторные запросы');
+    assert.equal(queue.stages.value[1].sessions[0].reviewContext, undefined);
     review.status = 'complete'; review.remarks = 3; review.reviewId = 'review'; await flush();
     assert.match(root.textContent, /Ревью: 3 замечания/);
     button('Открыть проверку').click(); await flush(); assert.deepEqual(routes[0], { path: '/task/task', query: { tab: 'check' } });

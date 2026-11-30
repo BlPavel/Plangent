@@ -19,6 +19,14 @@
         :model-value="gitSettings" section="review" :inherited="inherited" :sources="inheritedSources" :group="project.kind === 'group'" @update:model-value="change"
       />
     </template>
+    <div v-else-if="section === 'review-skills'" class="review-default">
+      <div class="review-default-row">
+        <span>Скилл по умолчанию</span>
+        <AppSelect class="review-default-select" label="Скилл по умолчанию" size="sm" block :popup-min-width="180" :popup-max-width="240" :model-value="defaultSkill"
+          :options="skillOptions" @update:model-value="change({ ...gitSettings, review_skill_id: $event })" />
+      </div>
+      <span class="review-default-hint">Подставляется при открытии формы ревью.</span>
+    </div>
     <GitSettingsFields
       v-else :model-value="gitSettings" :section="section" :branches="branchNames" :members="members" :members-note="membersNote"
       :inherited="inherited" :sources="inheritedSources" :group="project.kind === 'group'" @update:model-value="change"
@@ -29,6 +37,9 @@
 </template>
 
 <script setup lang="ts">
+import { branchReviewEndpoints } from '@features/branch-review'
+import { onServerEvent } from '@core/api/events'
+import AppSelect from '@shared/ui/AppSelect.vue'
 import { codeEndpoints } from '@features/code'
 import { projectsEndpoints } from '../api'
 
@@ -42,7 +53,7 @@ import GitSettingsFields from './GitSettingsFields.vue'
 import GitAgentFields from './GitAgentFields.vue'
 
 /** One page of the project or group settings kept in the git settings: git agents, the review agent, workspace, branches or merge requests. Saves as you edit. */
-const props = defineProps<{ projectId: string; section: 'branches' | 'mr' | 'agent' | 'review-agent' | 'workspace-files' | 'workspace-setup' }>()
+const props = defineProps<{ projectId: string; section: 'review-skills' | 'branches' | 'mr' | 'agent' | 'review-agent' | 'workspace-files' | 'workspace-setup' }>()
 const app = useAppStore(), projects = useProjectsStore()
 const project = computed(() => projects.byId(props.projectId))
 
@@ -52,13 +63,27 @@ const error = ref('')
 const branchNames = ref<string[]>([])
 const members = ref<{ value: string; login: string; name: string }[]>([]), membersNote = ref('')
 const saveState = ref<SaveState>('idle')
+const reviewSkills = ref<{ id: string; title: string }[]>([])
+const skillOptions = computed(() => [{ value: '', label: 'Не задан' }, ...reviewSkills.value.map(s => ({ value: s.id, label: s.title }))])
+const defaultSkill = computed(() => reviewSkills.value.find(s => s.id === gitSettings.value.review_skill_id)?.id ?? '')
+let skillRequest = 0
+async function loadReviewSkills() {
+  const request = ++skillRequest, id = props.projectId
+  if (props.section !== 'review-skills') return
+  try {
+    const skills = await branchReviewEndpoints.getProjectsByProjectIdBranchReviewSkills({ params: { projectId: id } })
+    if (request === skillRequest) reviewSkills.value = skills
+  } catch (cause) { if (request === skillRequest) error.value = errorText(cause) }
+}
+watch(() => [props.projectId, props.section], () => { reviewSkills.value = []; void loadReviewSkills() }, { immediate: true })
+onBeforeUnmount(onServerEvent(event => { if (event.type === 'library_changed') void loadReviewSkills() }))
 
 watch(() => props.projectId, () => { gitSettings.value = { ...project.value?.git_settings } }, { immediate: true })
 
 watch(() => [props.projectId, props.section], async () => {
   const p = project.value
   error.value = ''
-  if (!p) return
+  if (!p || props.section === 'review-skills') return
   try {
     const group = p.group_id
     const data = await (group ? projectsEndpoints.gitSettings({ params: { id: group } }) : projectsEndpoints.getProjectsGitDefaults({ params: {} }))
@@ -103,4 +128,8 @@ onBeforeUnmount(() => { void flush() })
 <style scoped>
 .git-panel { display: flex; flex-direction: column; gap: 12px; max-width: 720px; }
 .git-error { font-size: var(--fs-sm); color: var(--danger-hover); }
+.review-default { display: flex; flex-direction: column; gap: var(--sp-1); }
+.review-default-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); font-size: var(--fs-sm); }
+.review-default-select { max-width: min(180px, 100%); }
+.review-default-hint { font-size: var(--fs-xs); color: var(--text-faint); }
 </style>

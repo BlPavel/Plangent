@@ -1,14 +1,17 @@
 import type { Agent } from './index';
-export interface CodeReviewLaunch {
-    mode: 'worktree' | 'branch';
-    ref?: string;
+export interface CodeReviewerChoice {
     agent_id?: string;
     model?: string;
     effort?: string;
     config?: Record<string, string>;
     skill_id?: string;
-    /** What the agent should know about the changes and where to look closely (free text). */
+    /** Optional context for this reviewer. */
     context?: string;
+}
+export interface CodeReviewLaunch extends CodeReviewerChoice {
+    mode: 'worktree' | 'branch';
+    ref?: string;
+    additional_reviewers?: CodeReviewerChoice[];
 }
 export interface CodeReviewPreview { base: string; branch: string | null; files: string[] }
 export type CodeReviewStatus = 'open' | 'closed' | 'abandoned';

@@ -7,6 +7,7 @@ export interface OrchestratorQueueSession {
     kind?: 'steps' | 'review';
     points?: string[]; // point ids (pN), absent for review
     skillId?: string;
+    reviewContext?: string;
     reviewId?: string;
     remarks?: number;
     agentId: string;

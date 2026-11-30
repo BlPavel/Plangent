@@ -129,3 +129,27 @@ test('review library shows only MR skills', async () => {
     assert.deepEqual(titles('#app'), ['mr-review'])
   } finally { app.unmount() }
 })
+
+test('project instruction elements expose a review skill tab and its settings', async () => {
+  const Skills = await compiled
+  const items = [item('regular', 'project'), { ...item('architecture', 'project', 'review-skill'), slug: 'review_internal_id', description: 'Этот скилл никогда не вызывается' }]
+  global.fetch = async url => {
+    const type = new URL(url, 'http://localhost').searchParams.get('type')
+    return response(type ? items.filter(entry => entry.type === type) : items)
+  }
+  const app = createApp({ render: () => h(Skills, { scope: 'project', projectId: 'project-a' }, {
+    settings: ({ type }) => type === 'review-skill' ? h('span', { id: 'review-default' }) : null,
+  }) })
+  app.use(createPinia()); app.mount('#app')
+  try {
+    await flush()
+    assert.deepEqual(titles('#app'), ['regular', 'architecture'])
+    const tabs = [...document.querySelectorAll('#app [role=tab]')]
+    assert.deepEqual(tabs.map(tab => tab.textContent.trim()), ['Все', 'Главный файл', 'Скиллы', 'Скиллы ревью', 'Команды'])
+    tabs[3].click()
+    await flush()
+    assert.deepEqual(titles('#app'), ['architecture'])
+    assert.doesNotMatch(document.querySelector('#app').textContent, /review_internal_id|никогда не вызывается/)
+    assert.ok(document.querySelector('#review-default'))
+  } finally { app.unmount() }
+})

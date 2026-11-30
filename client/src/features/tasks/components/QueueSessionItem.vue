@@ -113,10 +113,8 @@ const sessionSteps = computed(() => (props.session.points ?? []).map(p => props.
 const reviewText = computed(() => {
   const s = props.session
   if (s.status === 'complete') return `Ревью: ${remarksLabel(s.remarks ?? 0)}${s.remarks ? ' · черновики агента в «Коде»' : ''}`
-  const base = app.currentTask?.base_commit
-  const scope = base ? `изменения задачи от ${base.slice(0, 7)}` : 'изменения с момента запуска очереди'
   const parallel = props.stage.sessions.some(x => x.id !== s.id && x.kind !== 'review' && x.status !== 'complete')
-  return `Проверит ${scope} · только чтение${parallel ? ' · в одном этапе с шагами увидит их незаконченную работу' : ''}`
+  return `Проверит изменения задачи · только чтение${parallel ? ' · в одном этапе с шагами увидит их незаконченную работу' : ''}`
 })
 const firstStepText = computed(() => {
   if (props.session.kind === 'review') return reviewText.value

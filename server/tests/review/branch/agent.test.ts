@@ -36,7 +36,7 @@ test('branch review agent: the review ends with the turn, «Новое ревь�
 
   // As if the agent was started: the end of its turn finishes the review, a later turn changes nothing.
   getDb().prepare("UPDATE branch_reviews SET analysis_status='running',analysis_session=?,analysis_note='только архитектура',overview='Сводка' WHERE id=?").run(session.id, id);
-  await assert.rejects(agent.analyze('p1', id, {}), /уже проведено/);
+  await assert.rejects(agent.analyze('p1', id, {}), /уже выполняется/);
   sessionSignals.emit('turn_end', other.id);
   assert.equal((await review.detail('p1', id)).review.analysis_status, 'running');
   sessionSignals.emit('turn_end', session.id);

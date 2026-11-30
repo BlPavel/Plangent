@@ -346,14 +346,16 @@ async function finish() {
   if (!detail.value || !await app.confirm('Завершить ревью? Агент будет закрыт, копия кода для него удалена. Замечания и чаты останутся.', { confirmLabel: 'Завершить' })) return
   try { await branchReviewApi.finish(scope.value, detail.value.review.id); back() } catch (cause) { error.value = errorText(cause) }
 }
-// The agent session of the open review survives leaving the tab: find it again by the whole-branch thread of the current head.
-watch(() => detail.value?.review.id, async id => {
-  if (!id || screen.thread) return
+// Follow the current reviewer, including one started by a server-side batch.
+watch([() => detail.value?.review.id, () => detail.value?.review.analysis_session], async ([id, sessionId], _old, cleanup) => {
+  if (!id || (sessionId ? screen.thread?.session_id === sessionId : !!screen.thread)) return
+  let stale = false
+  cleanup(() => { stale = true })
   try {
     const threads = await branchReviewApi.threads(scope.value, id)
-    const mine = threads.filter(t => !t.path).at(-1)
-    if (alive && detail.value?.review.id === id && mine) screen.thread = mine
-  } catch (cause) { if (alive) error.value = errorText(cause) }
+    const mine = sessionId ? threads.find(t => t.session_id === sessionId) : threads.filter(t => !t.path).at(-1)
+    if (alive && !stale && mine) screen.thread = mine
+  } catch (cause) { if (alive && !stale) error.value = errorText(cause) }
 }, { immediate: true })
 watch(() => detail.value?.review.id, id => { if (id) { void loadThreads(id); void loadInfo() } }, { immediate: true })
 // The agent works on its own time: overview, remarks and answers follow the server.

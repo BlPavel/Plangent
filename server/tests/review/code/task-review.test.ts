@@ -47,7 +47,7 @@ test('task reviews share queue lifecycle, survive reload, publish drafts and kee
     const baseline = git('rev-parse', 'HEAD');
     const queue = queues.replaceStages(queues.getQueue(task.id, project.id), [
       { sessions: [{ points: ['p1'], agentId: agent.id }] },
-      { sessions: [{ kind: 'review', agentId: agent.id, skillId: 'missing-skill' }] },
+      { sessions: [{ kind: 'review', agentId: agent.id, skillId: 'missing-skill', reviewContext: '  Check retries  ' }] },
       { sessions: [{ points: ['p2'], agentId: agent.id }] },
     ]);
     queues.saveQueue(queue);
@@ -80,6 +80,7 @@ test('task reviews share queue lifecycle, survive reload, publish drafts and kee
     const invalid = await call('tools/call', { name: 'add_task_remark', arguments: { scope: 'invalid', kind: 'fix', text: 'bad' } });
     assert.equal(invalid.result.isError, true);
     const brief = await taskReviewBrief(chat);
+    assert.equal(brief.developer_context, 'Check retries');
     assert.equal(brief.range.base, baseline);
     assert.match(JSON.stringify(brief.changes), /implemented/); assert.match(JSON.stringify(brief.changes), /untracked/);
     assert.match(JSON.stringify(brief.executor_reports), /implemented code.ts/);

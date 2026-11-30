@@ -1,5 +1,6 @@
 import { transaction } from '../../../infrastructure/db/repositories/review/transaction';
 import * as queries from '../../../infrastructure/db/repositories/review/branch/questions';
+import { cancelReviewerQueue } from '../kernel/reviewer-queue';
 import { parseReply, awaitingReply, sendReviewBatch } from '../kernel';
 import { randomUUID } from 'node:crypto';
 import { broadcast } from '../../shared';
@@ -12,7 +13,7 @@ import { checkLine, openIdleThread } from './index';
  * The developer's questions about a branch, as threads with the agent: replies wait (sent=0) and leave in
  * one batch; the agent answers each thread through MCP (reply_branch_question), never in the chat.
  */
-export interface BranchQuestion { id: string; review_id: string; path: string; side: 'old' | 'new'; line: number; remark_id: string; thread_id: string; closed: boolean; created_at: string }
+export interface BranchQuestion { id: string; review_id: string; path: string; side: 'old' | 'new'; line: number; remark_id: string; thread_id: string; session_id: string; closed: boolean; created_at: string }
 export interface BranchQuestionMessage { id: string; question_id: string; author: 'developer' | 'agent'; kind: string; text: string; sent: boolean; created_at: string }
 type QuestionRow = Omit<BranchQuestion, 'closed'> & { closed: number };
 type MessageRow = Omit<BranchQuestionMessage, 'sent'> & { sent: number };
@@ -108,29 +109,53 @@ export function close(projectId: string, reviewId: string, questionId: string, c
   return list(projectId, reviewId);
 }
 
-const plural = (n: number, one: string, few: string, many: string) =>
-  n + ' ' + (n % 10 === 1 && n % 100 !== 11 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? few : many);
 /**
- * Sends the queued messages (all, or of the given questions) to the review's agent in one prompt.
+ * Sends the queued questions in one batch per recipient.
  * `agent` picks who answers when the review has no session for the current head yet.
  */
+const sending = new Set<string>();
 export async function send(projectId: string, reviewId: string, input: { question_ids?: unknown }) {
+  if (sending.has(reviewId)) throw new DomainError('Вопросы уже отправляются', 409);
+  sending.add(reviewId);
+  try { return await sendQuestions(projectId, reviewId, input); }
+  finally { sending.delete(reviewId); }
+}
+
+async function sendQuestions(projectId: string, reviewId: string, input: { question_ids?: unknown }) {
   ownReview(projectId, reviewId);
   const wanted = Array.isArray(input.question_ids) ? new Set(input.question_ids.filter((id): id is string => typeof id === 'string')) : null;
   const queued = (queries.queuedSelectBranchQuestionMessages(reviewId) as MessageRow[])
     .filter(m => !wanted || wanted.has(m.question_id));
   if (!queued.length) throw new DomainError('Нечего отправлять', 409);
-  const session = await openIdleThread(projectId, reviewId, 'Агент отвечает: дождитесь конца ответа');
-  const fresh = new Set(queued.filter(m => !thread(m.question_id).some(x => x.sent)).map(m => m.question_id)).size;
-  const total = new Set(queued.map(m => m.question_id)).size;
-  const mark = queries.markUpdateBranchQuestionMessages;
-  transaction(() => { for (const m of queued) mark(1, m.id); });
-  const parts = [fresh && plural(fresh, 'новый вопрос', 'новых вопроса', 'новых вопросов'), total - fresh && plural(total - fresh, 'ответ в обсуждении', 'ответа в обсуждениях', 'ответов в обсуждениях')].filter(Boolean);
-  await sendReviewBatch(session.session_id, `Branch review: ${total} items (${fresh} new questions). Call get_branch_questions and reply in each thread through reply_branch_question.`, () => {
-    transaction(() => { for (const m of queued) mark(0, m.id); });
-  });
-  notify(reviewId);
-  return { ...list(projectId, reviewId), thread: session };
+  const batches = new Map<string, MessageRow[]>();
+  for (const message of queued) {
+    const q = question(reviewId, message.question_id);
+    const remark = q.remark_id ? queries.remarkSelectBranchReviewRemarks(q.remark_id, reviewId) as { session_id: string } | undefined : undefined;
+    const recipient = remark?.session_id || '';
+    const batch = batches.get(recipient) ?? [];
+    batch.push(message);
+    batches.set(recipient, batch);
+  }
+  const destinations = new Map<string, { session: Awaited<ReturnType<typeof openIdleThread>>; batch: MessageRow[] }>();
+  for (const [recipient, batch] of batches) {
+    const session = await openIdleThread(projectId, reviewId, 'Агент отвечает: дождитесь конца ответа', recipient ? { recipient } : undefined);
+    const destination = destinations.get(session.session_id);
+    if (destination) destination.batch.push(...batch);
+    else destinations.set(session.session_id, { session, batch });
+  }
+  const deliveries = [...destinations.values()];
+  for (const { session, batch } of deliveries) {
+    const ids = new Set(batch.map(m => m.question_id));
+    transaction(() => {
+      for (const id of ids) queries.assignBranchQuestion(session.session_id, id);
+      for (const m of batch) queries.markUpdateBranchQuestionMessages(1, m.id);
+    });
+    await sendReviewBatch(session.session_id, 'Call get_branch_questions and reply in each assigned thread through reply_branch_question.', () => {
+      transaction(() => { for (const m of batch) queries.markUpdateBranchQuestionMessages(0, m.id); });
+    });
+    notify(reviewId);
+  }
+  return { ...list(projectId, reviewId), thread: deliveries.at(-1)!.session };
 }
 
 const PROTOCOL = 'You answer the developer’s questions about the branch in a read-only worktree; do not change code or git. ' +
@@ -153,7 +178,7 @@ export function agentView(session: AgentSession) {
     thread: all.messages.filter(m => m.question_id === q.id && m.sent).map(m => ({ author: m.author, kind: m.kind, text: m.text })) });
   return {
     protocol: PROTOCOL,
-    assigned: all.questions.filter(q => awaiting(q.id)).map(view),
+    assigned: all.questions.filter(q => (!q.session_id || q.session_id === session.id) && awaiting(q.id)).map(view),
     context: all.questions.filter(q => !awaiting(q.id) && thread(q.id).some(m => m.sent)).map(view),
   };
 }
@@ -161,7 +186,7 @@ export function agentReply(session: AgentSession, questionId: string, input: { k
   const reviewId = sessionReview(session);
   const q = question(reviewId, questionId), kind = String(input.kind ?? ''), text = typeof input.text === 'string' ? input.text.trim() : '';
   if (!REPLY_KINDS.includes(kind) || !text) throw new DomainError('Invalid reply: kind is answer|options|questions and text is required');
-  if (!awaiting(q.id)) throw new DomainError('Question is not waiting for you', 409);
+  if ((q.session_id && q.session_id !== session.id) || !awaiting(q.id)) throw new DomainError('Question is not waiting for you', 409);
   queries.agentReplyInsertBranchQuestionMessages(randomUUID(), q.id, kind, text);
   notify(reviewId);
   return { ok: true };
@@ -172,7 +197,10 @@ export async function stop(projectId: string, reviewId: string) {
   ownReview(projectId, reviewId);
   // An interrupted review is not a finished one: the end of the cancelled turn must not mark it done.
   queries.stopUpdateBranchReviews(reviewId);
-  for (const t of queries.stopSelectBranchReviewThreads(reviewId) as { session_id: string }[]) await cancelSession(t.session_id).catch(() => undefined);
+  for (const t of queries.stopSelectBranchReviewThreads(reviewId) as { session_id: string }[]) {
+    cancelReviewerQueue(t.session_id);
+    await cancelSession(t.session_id).catch(() => undefined);
+  }
   const { questions } = list(projectId, reviewId);
   transaction(() => {
     for (const q of questions.filter(x => awaiting(x.id))) {

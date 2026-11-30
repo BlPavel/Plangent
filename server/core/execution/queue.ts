@@ -30,7 +30,7 @@ export const isFrozen = (q: TaskQueue) => q.status === 'running' || q.status ===
 
 // Drop obsolete queue configuration when loading queues saved by older versions.
 function parseQueue(data: string): TaskQueue {
-  const fields: (keyof OrchestratorQueueSession)[] = ['kind', 'skillId', 'reviewId', 'remarks', 'id', 'points', 'agentId', 'queueMode', 'permissionPolicy', 'status', 'reason', 'model', 'reasoningEffort', 'sessionId', 'mode'];
+  const fields: (keyof OrchestratorQueueSession)[] = ['kind', 'skillId', 'reviewContext', 'reviewId', 'remarks', 'id', 'points', 'agentId', 'queueMode', 'permissionPolicy', 'status', 'reason', 'model', 'reasoningEffort', 'sessionId', 'mode'];
   return JSON.parse(data, (key, value) => key === 'sessions' && Array.isArray(value)
     ? value.map(session => ({ kind: 'steps', ...Object.fromEntries(fields.filter(field => field in session).map(field => [field, session[field]])) })) : value);
 }
@@ -69,7 +69,7 @@ export function repeatReview(queue: TaskQueue, id: string): boolean {
   if (!source) return false;
   queue.stages.push({ id: uuidv4(), pauseAfter: false, sessions: [{
     id: uuidv4(), kind: 'review', agentId: source.agentId, model: source.model,
-    reasoningEffort: source.reasoningEffort, skillId: source.skillId,
+    reasoningEffort: source.reasoningEffort, skillId: source.skillId, reviewContext: source.reviewContext,
     queueMode: 'execute', permissionPolicy: 'ask', status: 'queued',
   }] });
   return true;
@@ -143,6 +143,7 @@ export function replaceStages(queue: TaskQueue, input: StageInput[]): TaskQueue 
         kind: s.kind === 'review' ? 'review' : 'steps',
         points: s.kind === 'review' ? undefined : s.points!.map(String),
         skillId: s.kind === 'review' && typeof s.skillId === 'string' ? s.skillId : undefined,
+        reviewContext: s.kind === 'review' && typeof s.reviewContext === 'string' ? s.reviewContext.trim().slice(0, 20000) || undefined : undefined,
         agentId: s.agentId,
         queueMode: s.queueMode === 'review_first' ? 'review_first' : 'execute',
         permissionPolicy: POLICIES.includes(s.permissionPolicy as ExecutionPolicy) ? s.permissionPolicy as ExecutionPolicy : 'allow-all',

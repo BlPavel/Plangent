@@ -4,16 +4,17 @@
       <AppTabs v-if="showTabs" bare :model-value="filterType" :items="typeOptions" label="Типы элементов" @update:model-value="filterType = $event as typeof filterType; reload()" />
       <div class="lib-actions">
         <slot name="actions">
-          <AppButton v-if="agent" variant="blue" size="sm" @click="agent.open(agentRequest)">▸ Написать с агентом</AppButton>
+          <AppButton v-if="agent" variant="blue" size="sm" @click="agent.open(agentRequest, scope === 'project' && reviewSkillsPage ? 'review-skills' : undefined)">▸ Написать с агентом</AppButton>
         </slot>
-        <AppButton variant="ghost" size="sm" :disabled="syncing" @click="doSync">
+        <AppButton v-if="!reviewSkillsPage" variant="ghost" size="sm" :disabled="syncing" @click="doSync">
           {{ syncing ? '...' : '↻ Синк' }}
         </AppButton>
         <AppButton variant="primary" size="sm" @click="openCreate">+ Добавить</AppButton>
       </div>
     </div>
+    <slot name="settings" :type="filterType" />
 
-    <AppCheckbox v-if="scope === 'project' && project?.kind === 'project'" :model-value="!project.hide_from_git" @update:model-value="toggleGitVisibility">
+    <AppCheckbox v-if="!reviewSkillsPage && scope === 'project' && project?.kind === 'project'" :model-value="!project.hide_from_git" @update:model-value="toggleGitVisibility">
       <span>
         Включать созданные файлы в git
         <span class="git-hint">
@@ -35,8 +36,10 @@
         </template>
         <template #title>{{ item.title }}</template>
         <template #subtitle>
-          <span class="item-slug">{{ item.slug }}</span>
-          <span v-if="item.description" class="item-desc">{{ item.description }}</span>
+          <template v-if="item.type !== 'review-skill'">
+            <span class="item-slug">{{ item.slug }}</span>
+            <span v-if="item.description" class="item-desc">{{ item.description }}</span>
+          </template>
         </template>
         <template #actions>
           <AppBadge>{{ typeLabel(item.type) }}</AppBadge>
@@ -111,17 +114,19 @@ function isSharedInProject(item: LibraryItem): boolean {
 const editingShared = computed(() => !!editItem.value && isSharedInProject(editItem.value))
 const ownProjectOnly = computed(() => scope.value === 'project' && project.value?.kind === 'project')
 const availableTypeValues = computed<LibraryItemType[]>(() => props.allowedTypes ?? librarySection(scope.value, scope.value === 'global' ? 'skills' : 'items')!.types)
+const defaultType = computed(() => availableTypeValues.value.includes('skill') ? 'skill' : availableTypeValues.value[0] ?? 'skill')
 const showTabs = computed(() => scope.value !== 'global' && availableTypeValues.value.length > 1)
 const filterType = ref<LibraryItemType | ''>(availableTypeValues.value.length === 1 ? availableTypeValues.value[0] : '')
+const reviewSkillsPage = computed(() => filterType.value === 'review-skill')
 const syncing = ref(false)
 const agent = inject(libraryAgentKey, null)
-const agentRequest = computed(() => `${scope.value === 'global' ? 'Глобально: нужен' : 'Нужен'} ${SKILL_NOUN[availableTypeValues.value[0]] ?? 'скилл'}: `)
-const SKILL_NOUN: Partial<Record<LibraryItemType, string>> = { 'review-skill': 'скилл ревью МР', 'plan-review-skill': 'скилл ревью плана', 'architecture-review-skill': 'скилл ревью архитектуры', 'qa-review-skill': 'скилл ревью QA' }
+const agentRequest = computed(() => `${scope.value === 'global' ? 'Глобально: нужен' : 'Нужен'} ${SKILL_NOUN[filterType.value || defaultType.value] ?? 'скилл'}: `)
+const SKILL_NOUN: Partial<Record<LibraryItemType, string>> = { 'review-skill': 'скилл ревью кода', 'plan-review-skill': 'скилл ревью плана', 'architecture-review-skill': 'скилл ревью архитектуры', 'qa-review-skill': 'скилл ревью QA' }
 
 const typeOptions = computed(() => [
   { value: '' as const, label: 'Все' },
-  ...LIBRARY_FORM_TYPES.map(value => ({ value, label: libraryTypeLabel(value, 'list') })),
-].filter(t => t.value === '' || availableTypeValues.value.includes(t.value)))
+  ...availableTypeValues.value.filter(value => LIBRARY_FORM_TYPES.includes(value)).map(value => ({ value, label: libraryTypeLabel(value, 'list') })),
+])
 
 function typeLabel(t: LibraryItemType) {
   return LIBRARY_TYPES[t].title
@@ -230,7 +235,7 @@ async function removeItem(item: LibraryItem) {
 
 const showModal = ref(false)
 const editItem = ref<LibraryItem | null>(null)
-const defaultForm = () => ({ type: (availableTypeValues.value[0] ?? 'skill') as LibraryItemType, slug: '', title: '', description: '', agent_filter: [] as string[], disableModelInvocation: false, content: '' })
+const defaultForm = () => ({ type: defaultType.value, slug: '', title: '', description: '', agent_filter: [] as string[], disableModelInvocation: false, content: '' })
 const form = ref(defaultForm())
 const availability = ref<Availability>({ everywhere: true, targets: [] })
 
@@ -246,7 +251,7 @@ async function openCreate() {
   existingMainId.value = scope.value === 'global'
     ? null
     : await store.findMainId(scope.value, scope.value === 'project' ? props.projectId : undefined)
-  const wanted = (filterType.value as LibraryItemType) || availableTypeValues.value[0] || 'skill'
+  const wanted = filterType.value || defaultType.value
   const type = wanted === 'main' && existingMainId.value ? 'skill' : wanted
   form.value = {
     ...defaultForm(),

@@ -10,6 +10,7 @@ import { repositoryInfo, localBranches, localBranchHead, reviewCommitCount, oldF
 import type { RepositoryInfo } from '../../../infrastructure/git/operations';
 import type { CodeReview, CodeReviewItem, CodeReviewMessageKind, CreateCodeReviewItem, UpdateCodeReviewItem } from '../../../models/code-review';
 
+import { cancelReviewerQueue } from '../kernel/reviewer-queue';
 import { captureRound } from './rounds';
 import type { AgentSession } from '../../agents';
 import { broadcast } from '../../shared';
@@ -231,7 +232,9 @@ export function createReviewService(records = createCodeReviewRepository(), depe
       for (const item of stuck) {
         queries.releaseDeveloperMessagesForRound(item.id, item.round_id);
         const lastAgent = store.listMessages(reviewId, item.id).filter(m => m.author === 'agent').pop();
-        store.updateItem(item.id, lastAgent ? { status: REPLY_STATUS[lastAgent.kind] ?? 'answered' } : { status: 'draft', round_id: null });
+        const reviewerRound = item.round_id && store.getRound(item.round_id)?.session_id;
+        const reviewer = reviewerRound && (queries.rowSelectAgentSessions(reviewerRound) as { role: string } | undefined)?.role === 'task-reviewer';
+        store.updateItem(item.id, lastAgent ? { status: REPLY_STATUS[lastAgent.kind] ?? 'answered' } : { status: 'draft', round_id: reviewer ? item.round_id : null });
       }
     });
     return true;
@@ -244,6 +247,7 @@ export function createReviewService(records = createCodeReviewRepository(), depe
     const close = dependencies.closeSession ?? host!.closeSession;
     const running = () => [...new Set(activeSessions(reviewId).map(session => session.id))];
     const sessions = running();
+    for (const round of store.listRounds(reviewId)) if (round.session_id) cancelReviewerQueue(round.session_id);
     for (const id of sessions) await cancel(id).catch(() => undefined);
     for (let waited = 0; waited < 5000 && running().length; waited += 250) await new Promise(resolve => setTimeout(resolve, 250));
     for (const id of running()) {
@@ -262,7 +266,7 @@ export function createReviewService(records = createCodeReviewRepository(), depe
     return { ...row, metadata: JSON.parse(row.metadata), step_ids: JSON.parse(row.step_ids) };
   }
   function boundReview(session: AgentSession) {
-    if (!['code-fixer', 'task-chat', 'errand'].includes(session.role)) throw new DomainError('Code fixer role required', 403);
+    if (!['code-fixer', 'task-chat', 'errand', 'task-reviewer'].includes(session.role)) throw new DomainError('Code review role required', 403);
     const row = queries.rowSelectCodeReviewRound(session.id) as { review_id: string } | undefined;
     if (!row) throw new DomainError('Chat is not bound to a review', 403);
     return reviewFor(session.project_id, row.review_id);
@@ -292,16 +296,24 @@ export function createReviewService(records = createCodeReviewRepository(), depe
       const { root, info } = await context(projectId);
       const review = reviewFor(projectId, reviewId);
       editable(review, info);
-      if (activeSessions(reviewId).length) throw new DomainError('Agent is working', 409);
       let session = sessionFor(sessionId);
-      if (!['code-fixer', 'task-chat', 'errand'].includes(session.role) || session.project_id !== projectId)
+      const reviewer = session.role === 'task-reviewer';
+      const blocked = () => activeSessions(reviewId).some(active => !reviewer || active.id === sessionId || sessionFor(active.id).role !== 'task-reviewer');
+      if (blocked()) throw new DomainError('Agent is working', 409);
+      if (!['code-fixer', 'task-chat', 'errand', 'task-reviewer'].includes(session.role) || session.project_id !== projectId)
         throw new DomainError('Choose a code fixer chat in this project', 403);
+      if (reviewer && (!itemIds?.length || boundReview(session).id !== review.id || itemIds.some(id => {
+        const item = store.getItem(id);
+        const original = session.metadata.task_review_items;
+        return item?.kind !== 'question' || item.author !== 'agent' || item.review_id !== review.id ||
+          !(Array.isArray(original) && original.includes(id) || item.round_id && store.getRound(item.round_id)?.session_id === sessionId);
+      }))) throw new DomainError('Discussion belongs to another reviewer', 403);
       if (['task-chat', 'errand'].includes(session.role) && (!session.task_id || !itemIds?.length
         || itemIds.some(id => store.getItem(id)?.origin_id !== session.task_id)))
         throw new DomainError('Chat belongs to another task', 403);
       if (session.role === 'code-fixer' && queries.sendRoundSelectCodeReviewRound(sessionId, reviewId))
         throw new DomainError('Chat belongs to another review', 409);
-      if ((session.metadata.workspace_id ?? null) !== (workspaceId ?? null)) {
+      if (!(reviewer && session.task_id) && (session.metadata.workspace_id ?? null) !== (workspaceId ?? null)) {
         throw new DomainError('Choose a fixer chat for this workspace', 409);
       }
       if (session.status === 'starting') {
@@ -311,7 +323,7 @@ export function createReviewService(records = createCodeReviewRepository(), depe
       if (!['ready', 'complete', 'error'].includes(session.status)) throw new DomainError('Agent is working', 409);
       const sent = await captureRound(records, review, session, root, async () => {
         await ensureSame(root, info);
-        if (activeSessions(reviewId).length || !['ready', 'complete', 'error'].includes(sessionFor(sessionId).status))
+        if (blocked() || !['ready', 'complete', 'error'].includes(sessionFor(sessionId).status))
           throw new DomainError('Agent is working', 409);
       }, itemIds);
       // Name a new chat after the review instead of the round announcement.
@@ -348,7 +360,9 @@ export function createReviewService(records = createCodeReviewRepository(), depe
         ...(m.files.length ? { files: m.files } : {}) })) });
     const sent = store.listItems(review.id).filter(item => item.round_id);
     const assigned = (item: CodeReviewItem) => mine.has(item.round_id!) && item.status === 'sent' && !item.closed;
-    return reviewBrief(CODE_FIXER_PROTOCOL, null, {
+    return reviewBrief(session.role === 'task-reviewer'
+      ? ['Discuss the assigned findings with the developer. Use reply_review_item to answer in each thread. Read files only and keep the code unchanged.']
+      : CODE_FIXER_PROTOCOL, null, {
       review: { id: review.id, number: review.number, branch: review.branch },
       assigned: sent.filter(assigned).map(brief),
       history: sent.filter(item => !assigned(item)).map(brief) });
@@ -371,6 +385,7 @@ export function createReviewService(records = createCodeReviewRepository(), depe
   const REPLY_STATUS: Record<string, CodeReviewItem['status']> = { change: 'done', answer: 'answered', options: 'answered', questions: 'answered', disagree: 'needs_decision' };
   /** reply_review_item: the agent's message in the item's thread; the thread then waits for the developer. */
   async function replyItem(session: AgentSession, itemId: string, input: { kind?: unknown; text?: unknown; options?: unknown; files?: unknown }) {
+    if (session.role === 'task-reviewer' && input.kind === 'change') throw new DomainError('Reviewers can only discuss findings', 403);
     return exclusive(session.project_id, async () => {
       const { review, item } = assignedItem(session, itemId);
       const { info } = await context(session.project_id);
@@ -705,12 +720,13 @@ export function createReviewService(records = createCodeReviewRepository(), depe
     });
   }
   async function startAgentRound(projectId: string, taskId: string | undefined, sessionId: string,
-    captured?: { info: RepositoryInfo; tree: string }) {
+    captured?: { info: RepositoryInfo; tree: string }, expectedReviewId?: string) {
     return exclusive(projectId, async () => {
       const { root, info } = await context(projectId);
       checkOrigin(projectId, taskId ? 'task' : 'project', taskId ?? projectId);
       if (captured && JSON.stringify(captured.info) !== JSON.stringify(info)) throw new DomainError('Repository changed; restart the review', 409);
       const existing = openCurrent(projectId, info);
+      if (expectedReviewId && existing?.id !== expectedReviewId) throw new DomainError('Область ревью изменилась', 409);
       if (existing && activeSessions(existing.id).length) throw new DomainError('Ревью уже выполняется', 409);
       const tree = captured?.tree ?? await snapshot(root);
       await ensureSame(root, info);

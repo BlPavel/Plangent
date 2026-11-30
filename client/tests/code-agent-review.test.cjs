@@ -23,7 +23,7 @@ test('Code review UI previews both ranges, starts read-only review, shows empty 
   const load = loader({
     '@shared/ui/AppButton.vue': { default: Button }, '@shared/ui/AppSelect.vue': { default: Select }, '@shared/ui/BranchSelect.vue': { default: Select },
     '@shared/markdown': { MessageMarkdown: { props: ['text'], setup: props => () => h('div', props.text) } },
-    '@features/agent-chat': { ReviewAgentBar: Picker, UsageMeter: { setup: () => () => h('i') }, useChatStore: () => chats, statusLabel: status => status },
+    '@features/agent-chat': { AdditionalReviewers: { setup: () => () => null }, ReviewAgentBar: Picker, UsageMeter: { setup: () => () => h('i') }, useChatStore: () => chats, statusLabel: status => status },
     '@features/agents': { useAgentsStore: () => ({ agents: [{ id: 'reviewer', name: 'Ревьюер' }] }), ensureAgentCli: async () => ({ installed: true, state: 'done' }), getAgentInstallMode: async () => 'ask' },
     '@features/branch-review': { branchReviewEndpoints: { getProjectsByProjectIdBranchReviewSkills: async () => [{ id: 'skill', title: 'Skill' }] } },
     '../stores/context': { useCodeContext: () => code, useGitContext: () => git },
@@ -63,6 +63,7 @@ test('Code review UI previews both ranges, starts read-only review, shows empty 
     button(root, 'Остановить').click(); await flush(); assert.deepEqual(stopped, ['review'])
     chats.sessions[0].status = 'complete'; chats.sessions[0].reason = 'Проверено: новых замечаний нет'; code.agentWorking = false
     await flush(); assert.doesNotMatch(root.textContent, /новых замечаний нет/); assert.match(root.textContent, /Ревьюер/)
+    button(root, '🤖 Ревью ещё раз')
     button(root, 'Журнал').click(); await flush(); assert.equal(journal.value, 'session'); assert.match(root.textContent, /← Замечания/)
   } finally { app.unmount(); root.remove() }
 })

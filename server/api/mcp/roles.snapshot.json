@@ -4,7 +4,9 @@
     "add_task_remark",
     "submit_task_review",
     "request_help",
-    "report_progress"
+    "report_progress",
+    "get_review",
+    "reply_review_item"
   ],
   "branch-review": [
     "get_review_brief",

@@ -108,10 +108,11 @@
         @dragleave="overGap = null"
         @drop.prevent="drop({ index: stages.length })"
       >Отдельным этапом в конец</div>
-      <!-- The closing review is optional and always last, so there is nothing to choose: one click adds it -->
-      <div v-if="editable && !hasReview && !dragId" class="review-slot-text">
-        <AppButton variant="subtle" size="sm" :disabled="!agents.length" :title="agents.length ? '' : 'Нет настроенных агентов'" @click="addReview">+ Ревью в конце очереди</AppButton>
-        <span>Когда все шаги выполнятся, агент прочитает изменения задачи и оставит замечания черновиками в «Коде». Агента и модель можно выбрать после добавления.</span>
+      <div v-if="editable && !dragId" class="review-slot-text">
+        <AppButton variant="subtle" size="sm" :disabled="!agents.length" :title="agents.length ? '' : 'Нет настроенных агентов'" @click="addReview">
+          {{ hasReview ? '+ Добавить ревьюера' : '+ Ревью в конце очереди' }}
+        </AppButton>
+        <span v-if="!hasReview">Когда все шаги выполнятся, агент прочитает изменения задачи и оставит замечания черновиками в «Коде». Агента и модель можно выбрать после добавления.</span>
       </div>
     </div>
 
@@ -172,7 +173,7 @@ const status = computed(() => queue.queue.value?.status ?? 'idle')
 const frozen = computed(() => queue.frozen.value)
 const editable = computed(() => !frozen.value && !props.taskDone)
 
-const hasReview = computed(() => stages.value.some(isReviewStage))
+const hasReview = computed(() => stages.value.some(stage => stage.sessions.some(session => session.kind === 'review')))
 function addReview() {
   const agentId = app.currentProject?.default_agent_id || props.agents[0]?.id
   if (agentId) void queue.addSessions([{ kind: 'review', agentId, queueMode: 'execute', permissionPolicy: 'ask' }], 'new')

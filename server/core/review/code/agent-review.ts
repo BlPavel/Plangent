@@ -9,6 +9,7 @@ import { resolveMrReviewInstruction, resolveReviewSkill } from '../../library';
 import { DomainError } from '../../../models/domain-error';
 import { diffFile, oldFile, repositoryInfo, reviewBase, snapshot, taskWorktreeChanges, treeChanges } from '../../../infrastructure/git/operations';
 import { sendReviewBatch } from '../kernel';
+import { additionalReviewers, queueReviewers } from '../kernel/reviewer-queue';
 import { reviews } from './reviews';
 
 const protocol = [
@@ -52,7 +53,8 @@ export async function previewCodeReview(projectId: string, input: CodeReviewLaun
 
 // Covers context collection and delivery, so two starts cannot pass through the ready-session gap.
 const launching = new Set<string>();
-export async function launchCodeReview(projectId: string, input: CodeReviewLaunch, workspaceId?: string) {
+export async function launchCodeReview(projectId: string, input: CodeReviewLaunch, workspaceId?: string, expectedReviewId?: string) {
+  const following = additionalReviewers(input?.additional_reviewers);
   const key = projectId;
   if (launching.has(key)) throw new DomainError('Ревью уже запускается', 409);
   launching.add(key);
@@ -78,9 +80,12 @@ export async function launchCodeReview(projectId: string, input: CodeReviewLaunc
         task_review_context: input.context?.trim().slice(0, 20000) || null,
         code_review_range: { mode: input.mode, ref: input.mode === 'branch' ? input.ref : undefined, base, tree },
       } });
-    const round = await reviews(workspaceId).startAgentRound(projectId, undefined, session.id, { info, tree });
+    const round = await reviews(workspaceId).startAgentRound(projectId, undefined, session.id, { info, tree }, expectedReviewId);
     updateSession(session.id, { metadata: { ...getSession(session.id).metadata, task_review_round: round.id, code_review_id: round.review_id } });
     await sendReviewBatch(session.id, 'Call get_task_review_brief to review the selected Code changes, save findings with add_task_remark, and finish with submit_task_review. Write for the developer in their language, Russian by default.');
+    queueReviewers(session.id, following, async choice => (await launchCodeReview(projectId,
+      { ...input, ...choice, additional_reviewers: undefined }, workspaceId, round.review_id)).id,
+    id => getSession(id).metadata.code_review_submitted === true);
     return getSession(session.id);
   } catch (error) {
     if (session) {

@@ -3,9 +3,12 @@
     <AppButton :variant="variant === 'subtle' ? 'subtle' : 'ghost'" :size="small ? 'sm' : size" :disabled="disabled" :block="block" :pressed="open" aria-haspopup="listbox" :aria-expanded="open" :id="id" :aria-label="label || undefined" @click="open = !open" @keydown.down.prevent="open = true" @keydown.up.prevent="open = true">
       <span class="value"><span v-if="prefix" class="prefix">{{ prefix }}</span>{{ selected?.label ?? placeholder }}</span><IconChevron class="chevron" />
     </AppButton>
-    <AppPopover focus-on-open v-model="open" :anchor="root" :placement="placement" :max-width="popupMaxWidth" role="listbox">
+    <AppPopover focus-on-open v-model="open" :anchor="root" :placement="placement" :min-width="popupMinWidth" :max-width="popupMaxWidth" role="listbox">
       <div v-if="heading" class="heading">{{ heading }}</div>
-      <button v-for="option in options" :key="option.value" type="button" role="option" class="option" :class="{ selected: option.value === modelValue }" :disabled="option.disabled" :aria-selected="option.value === modelValue" @click="pick(option.value)"><span>{{ option.label }}<span v-if="option.description" class="description">{{ option.description }}</span></span><IconCheck v-if="option.value === modelValue" class="chevron" /></button>
+      <button v-for="option in options" :key="option.value" type="button" role="option" class="option" :class="{ selected: option.value === modelValue }" :disabled="option.disabled" :aria-selected="option.value === modelValue" @click="pick(option.value)">
+        <span>{{ option.label }}<span v-if="option.description" class="description">{{ option.description }}</span></span>
+        <IconCheck class="chevron option-check" aria-hidden="true" />
+      </button>
       <div v-if="!options.length" class="heading">{{ emptyLabel }}</div>
     </AppPopover>
   </span>
@@ -36,6 +39,7 @@ const props = withDefaults(defineProps<{
     block?: boolean;
     label?: string;
     emptyLabel?: string;
+    popupMinWidth?: number;
     popupMaxWidth?: number;
 }>(), { size: 'md', placeholder: 'Выбрать', emptyLabel: 'Нет вариантов' });
 const emit = defineEmits<{
@@ -56,4 +60,5 @@ watch(() => props.disabled, value => { if (value)
 .value { line-height: var(--lh-normal); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prefix { margin-right: var(--sp-1); }
 .chevron { width: 14px; height: 14px; flex-shrink: 0; margin-left: auto; }
+.option:not(.selected) .option-check { visibility: hidden; }
 </style>

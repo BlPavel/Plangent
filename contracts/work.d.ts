@@ -128,6 +128,7 @@ export type WorkPOSTTasksTaskIdChatBody = {
 /** The range of a work's review: `task` — everything since the work began, `worktree` — uncommitted changes only, `branch` — against a branch. */
 export type WorkReviewMode = 'task' | 'worktree' | 'branch';
 export type WorkPOSTTasksTaskIdReviewBody = {
+    additional_reviewers?: import('./code-reviews').CodeReviewerChoice[];
     agent_id?: string;
     model?: string;
     effort?: string;

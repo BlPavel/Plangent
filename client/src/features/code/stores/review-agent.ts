@@ -89,11 +89,37 @@ export const useReviewAgentStore = defineStore('code-review-agent', () => {
   /** Everything «Отправить» carries: the agent's own drafts only once the developer accepted them. */
   const sendableIds = () => code.items.filter(i => isSendable(i, threadState(i, code.messages))).map(i => i.id)
   const pendingIds = () => code.items.filter(i => i.origin_id === work.value?.taskId && isSendable(i, threadState(i, code.messages))).map(i => i.id)
+  function discussionBatches(ids: string[] | null) {
+    const batches = new Map<string, string[]>()
+    const chosen = new Set(ids ?? sendableIds())
+    for (const item of code.items) {
+      if (item.author !== 'agent' || item.kind !== 'question' || !chosen.has(item.id)) continue
+      if (!code.messages.some(m => m.item_id === item.id && m.author === 'developer' && !m.sent)) continue
+      const round = code.rounds.find(r => r.id === item.round_id)
+      const author = chats.sessions.find(s => s.role === 'task-reviewer' && (s.id === round?.session_id ||
+        Array.isArray(s.metadata.task_review_items) && s.metadata.task_review_items.includes(item.id)))
+      if (author) batches.set(author.id, [...(batches.get(author.id) ?? []), item.id])
+    }
+    return batches
+  }
+  async function sendReviewerDiscussions(ids: string[] | null) {
+    const review = code.review
+    if (!review) return false
+    const batches = discussionBatches(ids)
+    if (!batches.size) return false
+    sending.value = true
+    try {
+      for (const [recipient, items] of batches) await code.sendRound(review.id, recipient, '', items)
+    } catch (cause) { error.value = cause instanceof Error ? cause.message : String(cause) }
+    finally { sending.value = false }
+    return true
+  }
   /** Sends the batch (or one thread); without an agent yet it asks to set one up first (a work's chat is there already). */
   async function send(ids: string[] | null = null) {
     error.value = ''
     const review = code.review
     if (!review) return
+    if (await sendReviewerDiscussions(ids)) return
     if (!sessionId.value && !work.value) { setup.value = { ids }; return }
     const choice = planned.value
     if (choice?.kind === 'new' && work.value) { await start(work.value.projectId, choice.request, '', ids); if (!error.value) planned.value = null; return }
@@ -133,6 +159,7 @@ export const useReviewAgentStore = defineStore('code-review-agent', () => {
     if (!review) return
     // Started from the agent bar there is no setup form: `only` names the items (null — all waiting ones).
     const ids = only !== undefined ? only : setup.value?.ids ?? null
+    if (await sendReviewerDiscussions(ids)) return
     error.value = ''
     sending.value = true
     let created: ChatSession | null = null

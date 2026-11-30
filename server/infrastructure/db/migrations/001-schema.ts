@@ -1,4 +1,5 @@
 import { removeRuns } from './011-remove-runs';
+import { addBranchReviewAuthors } from './018-branch-review-authors';
 import { addBranchQuestionRemark } from './012-branch-question-remark';
 import { addWorkspacePortSlot } from './013-workspace-port-slot';
 import { addTaskReviewAgent } from './014-task-review-agent';
@@ -259,6 +260,7 @@ export function migrate(db: Database.Database): void {
     db.prepare("UPDATE tasks SET description=NULL, description_migrated=1 WHERE description_migrated=0").run();
   })();
   addBranchQuestionRemark(db);
+  addBranchReviewAuthors(db);
   addWorkspacePortSlot(db);
   addTaskReviewAgent(db);
   addWorkspaceSetupDone(db);

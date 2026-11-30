@@ -65,6 +65,7 @@ export interface BranchQuestion {
     remark_id: string;
     /** The colleague's GitLab thread this discussion is about; empty otherwise. */
     thread_id: string;
+    session_id?: string;
     closed: boolean;
     created_at: string;
 }
@@ -151,6 +152,7 @@ export interface BranchReviewRemark {
     head: string;
     body: string;
     author: 'developer' | 'agent';
+    session_id?: string;
     remote_id: number | null;
     status: 'draft' | 'sent' | 'uncertain' | 'rejected';
     /** The text from before a discussion or an edit changed it; null if it never changed. */
@@ -171,6 +173,7 @@ export interface ReviewSkill {
     title: string;
     description: string;
     origin: 'direct' | 'group' | 'global';
+    is_default?: boolean;
 }
 // HTTP endpoint map: full mounted paths, including the /api prefix.
 import type * as C from "./index";
@@ -263,6 +266,7 @@ export type BranchReviewGETSkillsResponse = ({
     "title": string;
     "description": string;
     "origin": "group" | "global" | "direct";
+    "is_default"?: boolean;
 })[];
 export type BranchReviewPUTIdContextBody = {
     context?: string;
@@ -441,11 +445,14 @@ export type BranchReviewPOSTIdAnalyzeResponse = {
     };
 };
 export type BranchReviewPOSTIdAnalyzeBody = {
+    additional_reviewers?: import('./code-reviews').CodeReviewerChoice[];
     note?: string;
     /** Agent for this review; without it the review agent of the project settings. */
     agent_id?: string;
     model?: string;
     reasoning_effort?: string;
+    skill_id?: string;
+    config?: Record<string, string>;
 };
 export type BranchReviewPOSTIdCheckFixesResponse = {
     "thread": {
@@ -465,6 +472,7 @@ export type BranchReviewPOSTIdCheckFixesResponse = {
         "line": number;
         "remark_id": string;
         "thread_id": string;
+        "session_id"?: string;
         "closed": boolean;
         "created_at": string;
     })[];
@@ -487,6 +495,7 @@ export type BranchReviewGETIdQuestionsResponse = {
         "line": number;
         "remark_id": string;
         "thread_id": string;
+        "session_id"?: string;
         "closed": boolean;
         "created_at": string;
     })[];

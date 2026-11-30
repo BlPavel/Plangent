@@ -1,5 +1,7 @@
+import type { BranchReviewPOSTIdAnalyzeBody } from '@contracts';
+import { additionalReviewers, queueReviewers } from '../kernel/reviewer-queue';
 import { transaction } from '../../../infrastructure/db/repositories/review/transaction';
-import { sendReviewBatch, reviewBrief, reviewTransition } from '../kernel';
+import { sendReviewBatch, reviewBrief } from '../kernel';
 import * as queries from '../../../infrastructure/db/repositories/review/branch/brief';
 import { broadcast } from '../../shared';
 import { DomainError } from '../../../models/domain-error';
@@ -27,7 +29,8 @@ const PROTOCOL = [
 export async function brief(session: AgentSession) {
   const r = sessionReview(session), project = repo(r.project_id), s = await state(project, r);
   const task = r.task_id ? getTask(r.task_id) : null;
-  const skill = resolveReviewSkill(r.project_id, r.skill_id);
+  const skill = session.metadata.branch_review_skill === undefined
+    ? resolveReviewSkill(r.project_id, r.skill_id) : session.metadata.branch_review_skill as ReturnType<typeof resolveReviewSkill>;
   let mr: unknown = null, threads: unknown = [];
   if (r.mr_iid) {
     try {
@@ -58,21 +61,39 @@ export async function setOverview(session: AgentSession, text: unknown) {
 }
 
 /** Starts the agent on the whole review: an overview and draft remarks, following the chosen skill. One review per start: again only after «Новое ревью». */
-export async function analyze(projectId: string, id: string, input: { note?: unknown; agent_id?: unknown; model?: unknown; reasoning_effort?: unknown }) {
-  const status = reviewTransition(row(projectId, id).analysis_status, 'start',
-    { idle: '', running: 'running', reported: 'done' }, 'Ревью уже проведено: начните новое');
+const launching = new Set<string>();
+export async function analyze(projectId: string, id: string, input: BranchReviewPOSTIdAnalyzeBody) {
+  if (launching.has(id)) throw new DomainError('Ревью уже выполняется', 409);
+  launching.add(id);
+  try { return await launchReviewer(projectId, id, input); }
+  finally { launching.delete(id); }
+}
+
+async function launchReviewer(projectId: string, id: string, input: BranchReviewPOSTIdAnalyzeBody) {
+  const following = additionalReviewers(input.additional_reviewers);
+  const review = row(projectId, id);
+  if (review.analysis_status === 'running') throw new DomainError('Ревью уже выполняется', 409);
+  if (input.skill_id !== undefined && typeof input.skill_id !== 'string') throw new DomainError('Invalid skill_id');
+  if (input.config !== undefined && (!input.config || typeof input.config !== 'object' || Array.isArray(input.config)
+    || Object.values(input.config).some(value => typeof value !== 'string'))) throw new DomainError('Invalid config');
   const text = (value: unknown) => (typeof value === 'string' ? value.trim().slice(0, 200) : undefined);
-  const thread = await openIdleThread(projectId, id, 'Агент работает: дождитесь конца ответа', { agentId: text(input.agent_id), model: text(input.model), effort: text(input.reasoning_effort) });
+  const thread = await openIdleThread(projectId, id, 'Агент работает: дождитесь конца ответа', {
+    agentId: text(input.agent_id), model: text(input.model), effort: text(input.reasoning_effort), config: input.config,
+    newReviewer: true, reviewSkill: resolveReviewSkill(projectId, input.skill_id ?? review.skill_id ?? undefined),
+  });
   const wish = typeof input.note === 'string' ? input.note.trim().slice(0, 4000) : '';
-  setAnalysis(id, status, thread.session_id, wish);
+  setAnalysis(id, 'running', thread.session_id, wish);
   notify(projectId, id);
   try {
     await sendReviewBatch(thread.session_id, 'Review the MR: call get_review_brief, inspect the changes, save an overview with set_review_overview, and draft findings with add_review_remark.' + (wish ? '\nDeveloper request: ' + wish : ''));
   } catch (error) {
-    setAnalysis(id, '', '', '');
+    setAnalysis(id, review.analysis_status, review.analysis_session, review.analysis_note);
     notify(projectId, id);
     throw error;
   }
+  queueReviewers(thread.session_id, following, async ({ effort, ...choice }) => (await analyze(projectId, id,
+    { ...input, ...choice, reasoning_effort: effort, additional_reviewers: undefined })).thread.session_id,
+  sessionId => { const current = row(projectId, id); return current.analysis_session === sessionId && current.analysis_status === 'done'; });
   return { thread };
 }
 const setAnalysis = (id: string, status: string, session: string, wish: string) =>
@@ -96,7 +117,7 @@ export async function restart(projectId: string, id: string) {
   row(projectId, id);
   const working = threads(projectId, id).some(t => { try { return ['starting', 'thinking'].includes(getSession(t.session_id).status); } catch { return false; } });
   if (working) throw new DomainError('Агент ещё работает: дождитесь конца ответа', 409);
-  await finishThreads(projectId, id);
+  await finishThreads(projectId, id, true);
   transaction(() => {
     queries.restartDeleteBranchReviewRemarks(id);
     queries.restartUpdateBranchReviews(id);

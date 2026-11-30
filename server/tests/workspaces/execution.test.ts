@@ -252,7 +252,14 @@ test('execution roots, errands, task chats and independent review rounds', async
       await assert.rejects(createErrand(project.id, { title: 'Second', agent_id: agent.id, place: 'main' }), /основной папке уже идёт работа/);
       tasks.updateTask(main.task.id, { closed_at: new Date().toISOString(), status: 'done' });
     });
-    await t.test('a task with a plan gets its branch and review agent at creation and one automatic review after its queue', async () => {
+    await t.test('a task with a plan gets its branch and review agent at creation and one automatic review after its queue', async t => {
+      const { updateProject, getProject } = await import('../../core/projects');
+      const library = await import('../../core/library');
+      const previous = getProject(project.id)?.git_settings ?? {};
+      const skill = library.createLibraryItem({ type: 'review-skill', slug: 'manual', title: 'Manual review', scope: 'project', targets: [project.id] });
+      updateProject(project.id, { git_settings: { ...previous, review_skill_id: skill.id } });
+      t.after(() => { updateProject(project.id, { git_settings: previous }); library.deleteLibraryItem(skill.id); });
+      assert.equal(library.resolveReviewSkill(project.id)?.id, skill.id);
       git(repo, 'branch', 'feature/planned');
       const response = await post('/projects/' + project.id + '/plan-tasks', { title: 'Planned', place: 'existing', branch: 'feature/planned',
         auto_review: true, review_agent: { agent_id: agent.id } });
@@ -267,6 +274,7 @@ test('execution roots, errands, task chats and independent review rounds', async
       broadcast({ type: 'queue_finished', taskId: task.id, projectId: project.id, failed: 0 });
       await until(() => reviewers().length === 1);
       assert.equal(reviewers()[0].agent_id, agent.id);
+      assert.equal(reviewers()[0].metadata.task_review_skill, null);
       broadcast({ type: 'queue_finished', taskId: task.id, projectId: project.id, failed: 0 });
       await new Promise(resolve => setTimeout(resolve, 100));
       assert.equal(reviewers().length, 1, 'a later queue run is a follow-up');

@@ -13,15 +13,15 @@ reply_review_item: {
 
 async function handle(name: keyof typeof definitions, session: AgentSession, args: Record<string, unknown>, emit: ToolEvent) {
   const id = session.id;
-  const result = name === 'get_review' ? await reviews(session.metadata.workspace_id as string | undefined, ['task-chat', 'errand'].includes(session.role) ? session.task_id ?? undefined : undefined).getAgentReview(session)
+  const result = name === 'get_review' ? await reviews(session.metadata.workspace_id as string | undefined, ['task-chat', 'errand', 'task-reviewer'].includes(session.role) ? session.task_id ?? undefined : undefined).getAgentReview(session)
           : name === 'start_review_item' ? reviews(session.metadata.workspace_id as string | undefined, ['task-chat', 'errand'].includes(session.role) ? session.task_id ?? undefined : undefined).focusItem(session, String(args.id))
-          : await reviews(session.metadata.workspace_id as string | undefined, ['task-chat', 'errand'].includes(session.role) ? session.task_id ?? undefined : undefined).replyItem(session, String(args.id ?? ''), args);
+          : await reviews(session.metadata.workspace_id as string | undefined, ['task-chat', 'errand', 'task-reviewer'].includes(session.role) ? session.task_id ?? undefined : undefined).replyItem(session, String(args.id ?? ''), args);
 if (name === 'start_review_item') emit('review_focus', { item_id: String(args.id) });
 if (name === 'reply_review_item') emit(name, { item_id: String(args.id), kind: args.kind, text: args.text });
 return result;
 }
 export const tools = defineTools(definitions, {
-get_review: { roles: {"errand":3,"task-chat":2,"code-fixer":0}, required: [], validateStrings: [] },
+get_review: { roles: {"errand":3,"task-chat":2,"code-fixer":0,"task-reviewer":5}, required: [], validateStrings: [] },
 start_review_item: { roles: {"errand":4,"task-chat":3,"code-fixer":1}, required: ["id"], validateStrings: ["id"] },
-reply_review_item: { roles: {"errand":5,"task-chat":4,"code-fixer":2}, required: ["id","kind","text"], validateStrings: [] }
+reply_review_item: { roles: {"errand":5,"task-chat":4,"code-fixer":2,"task-reviewer":6}, required: ["id","kind","text"], validateStrings: [] }
 }, handle);

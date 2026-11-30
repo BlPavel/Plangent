@@ -16,7 +16,7 @@ export const LIBRARY_TYPES = {
   'interview-instruction': text('Уточняющее интервью', global),
   'architecture-template': text('Как писать архитектуру'), 'qa-template': text('Как писать QA'),
   'architecture-review-instruction': text('Ревью архитектуры'), 'qa-review-instruction': text('Ревью QA'),
-  'review-skill': item('скилл ревью', 'Скилл ревью', 'Ревью МР'), 'plan-review-skill': item('скилл ревью плана', 'Ревью плана'),
+  'review-skill': item('скилл ревью', 'Скилл ревью', 'Скиллы ревью'), 'plan-review-skill': item('скилл ревью плана', 'Ревью плана'),
   'architecture-review-skill': item('Ревью архитектуры'), 'qa-review-skill': item('Ревью QA'),
 } satisfies Record<LibraryItemType, { title: string; editorTitle?: string; formTitle?: string; listTitle?: string; scopes: readonly LibraryScope[]; singlePerLevel: boolean; text: boolean }>;
 
@@ -47,7 +47,8 @@ export const LIBRARY_SECTIONS = {
     'qa-review': section('Ревью', ['qa-review-instruction']), interview: section('Уточняющее интервью', ['interview-instruction']),
   },
   project: {
-    items: section('Элементы', ['skill', 'command', 'main']),
+    items: section('Элементы', ['main', 'skill', 'review-skill', 'command']),
+    'review-skills': section('Скиллы ревью', ['review-skill']),
     guide: section('Руководство для агента', ['instruction-guide']), fixer: section('Агент доработки', ['code-fixer-instruction']),
     commits: section('Коммиты', ['commit-rules']), mr: section('Merge request', ['mr-rules']),
     'plan-template': section('Шаблон плана', ['plan-template']), 'architecture-template': section('Как писать', ['architecture-template']),

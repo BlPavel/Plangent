@@ -1,5 +1,6 @@
 import { moduleDependencies } from '../dependencies';
 import { sendReviewBatch } from '../kernel';
+import { additionalReviewers, queueReviewers } from '../kernel/reviewer-queue';
 import { activeWorkspace } from '../../workspaces';
 import { markAgentWorkFinished } from '../../agents';
 import { rootForTask } from '../../workspaces';
@@ -55,7 +56,7 @@ export function taskReviewCount(sessionId: string): number {
 }
 
 /** What a review covers and what the developer told its agent; a queue review always covers the whole work. */
-export interface TaskReviewOptions { range?: { mode: 'task' | 'worktree' | 'branch'; ref?: string }; context?: string; config?: Record<string, string> }
+export interface TaskReviewOptions { expectedReviewId?: string; range?: { mode: 'task' | 'worktree' | 'branch'; ref?: string }; context?: string; config?: Record<string, string> }
 
 export async function launchTaskReview(queue: TaskQueue, item: OrchestratorQueueSession, agent: Agent, save: () => void, independent = false, options: TaskReviewOptions = {}) {
   const task = getTask(queue.taskId)!, project = getProject(queue.projectId)!;
@@ -78,12 +79,12 @@ export async function launchTaskReview(queue: TaskQueue, item: OrchestratorQueue
     metadata: { task_review_independent: independent, task_review_active: true, reasoningEffort: agent.reasoning_effort, briefing: TASK_REVIEW_PROTOCOL.join('\n'),
       task_review_repository: repository, task_review_changes: changes, task_review_items: [],
       task_review_range: { mode: range.mode, ref: range.mode === 'branch' ? range.ref : undefined, base },
-      task_review_context: options.context?.trim().slice(0, 20000) || null,
+      task_review_context: (options.context ?? item.reviewContext)?.trim().slice(0, 20000) || null,
       task_review_skill: resolveReviewSkill(project.id, item.skillId) } });
   item.sessionId = session.id;
   item.mode = 'acp';
   try {
-    const round = await reviews(activeWorkspace(task.id)?.id, task.id).startAgentRound(project.id, task.id, session.id);
+    const round = await reviews(activeWorkspace(task.id)?.id, task.id).startAgentRound(project.id, task.id, session.id, undefined, options.expectedReviewId);
     item.reviewId = round.review_id;
     updateSession(session.id, { metadata: { ...getSession(session.id).metadata, task_review_round: round.id } });
   } catch (error) {
@@ -180,7 +181,8 @@ function finishIndependentReview(id: string, error?: string) {
 onAgentEvent('turn_end', (id: string) => finishIndependentReview(id));
 onAgentEvent('error-state', (id: string, error: string) => finishIndependentReview(id, error));
 
-export async function launchIndependentReview(taskId: string, input: WorkPOSTTasksTaskIdReviewBody = {}) {
+export async function launchIndependentReview(taskId: string, input: WorkPOSTTasksTaskIdReviewBody = {}, expectedReviewId?: string) {
+  const following = additionalReviewers(input.additional_reviewers);
   for (const key of ['agent_id', 'model', 'effort', 'skill_id', 'context', 'ref'] as const) {
     if (input[key] !== undefined && typeof input[key] !== 'string') throw new DomainError('Invalid ' + key);
   }
@@ -204,8 +206,10 @@ export async function launchIndependentReview(taskId: string, input: WorkPOSTTas
     const queue = { ...getQueue(taskId, task.project_id), status: 'running' as const };
     const item: OrchestratorQueueSession = { id: randomUUID(), kind: 'review', status: 'reviewing',
       agentId: agent.id, queueMode: 'execute', permissionPolicy: 'ask', skillId: input.skill_id };
-    try { await launchTaskReview(queue, item, agent, () => {}, true, { range: { mode: input.mode ?? 'task', ref: input.ref?.trim() }, context: input.context, config: input.config }); }
+    try { await launchTaskReview(queue, item, agent, () => {}, true, { range: { mode: input.mode ?? 'task', ref: input.ref?.trim() }, context: input.context, config: input.config, expectedReviewId }); }
     catch (error) { if (item.sessionId) finishIndependentReview(item.sessionId, String(error)); throw error; }
+    queueReviewers(item.sessionId!, following, async choice => (await launchIndependentReview(taskId,
+      { ...input, ...choice, additional_reviewers: undefined }, item.reviewId)).id, id => getSession(id).status === 'complete');
     return getSession(item.sessionId!);
   });
 }

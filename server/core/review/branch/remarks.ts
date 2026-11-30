@@ -24,7 +24,7 @@ export interface Remark {
   path: string; side: 'old' | 'new'; line: number;
   /** The branch head the line belongs to. */
   head: string;
-  body: string; author: 'developer' | 'agent';
+  body: string; author: 'developer' | 'agent'; session_id: string;
   remote_id: number | null; status: 'draft' | 'sent' | 'uncertain'; error: string; created_at: string;
   /** 1 once the developer has changed the text. */
   edited: number;
@@ -74,12 +74,12 @@ export function createRemarks(resolve: Resolve = resolveCodeHost) {
     if (r.rejected === 1) throw new DomainError('Замечание отклонено: сначала верните его', 409);
     return r;
   }
-  async function insert(projectId: string, id: string, input: { path?: unknown; side?: unknown; line?: unknown; body?: unknown }, author: Remark['author']) {
+  async function insert(projectId: string, id: string, input: { path?: unknown; side?: unknown; line?: unknown; body?: unknown }, author: Remark['author'], sessionId = '') {
     const r = row(projectId, id), text = body(input.body), general = input.path === undefined || input.path === '' || input.path === null;
     const side = input.side === 'old' ? 'old' : 'new';
     if (!general) await position(projectId, id, input.path, side, input.line);
     const s = await state(repo(projectId), r), key = randomUUID();
-    queries.insertInsertBranchReviewRemarks(key, id, general ? '' : String(input.path), general ? 'new' : side, general ? 0 : Number(input.line), s.headSha, text, author);
+    queries.insertInsertBranchReviewRemarks(key, id, general ? '' : String(input.path), general ? 'new' : side, general ? 0 : Number(input.line), s.headSha, text, author, sessionId);
     notify(projectId, id);
     return key;
   }
@@ -237,7 +237,10 @@ export function sessionReview(session: AgentSession): ReviewRow {
 /** revise_review_remark: after a discussion the agent rewrites the draft so that it stands on its own; the developer sees what it was. */
 export async function agentRevise(session: AgentSession, input: Record<string, unknown>) {
   const r = sessionReview(session);
-  await remarks().revise(r.project_id, r.id, String(input.id ?? ''), { body: input.text });
+  const id = String(input.id ?? '');
+  const remark = queries.rSelectBranchReviewRemarks(id, r.id) as Remark | undefined;
+  if (remark?.session_id && remark.session_id !== session.id) throw new DomainError('Remark belongs to another reviewer', 403);
+  await remarks().revise(r.project_id, r.id, id, { body: input.text });
   return { saved: true };
 }
 /** add_review_remark: the agent drafts a remark; the developer edits or removes it before publishing. */
@@ -246,7 +249,7 @@ export async function agentRemark(session: AgentSession, input: Record<string, u
   const general = input.path === undefined || input.path === '' || input.path === null;
   if (!general && (!Number.isInteger(input.line) || Number(input.line) < 1)) throw new DomainError('A line remark needs path and line (a line of the diff); omit path for a remark on the whole merge request');
   try {
-    const id = await remarks().insert(r.project_id, r.id, { ...input, body: input.text }, 'agent');
+    const id = await remarks().insert(r.project_id, r.id, { ...input, body: input.text }, 'agent', session.id);
     return { saved: true, id };
   } catch (e) {
     if (e instanceof DomainError && /только в diff/.test(e.message)) throw new DomainError('The line is not in the diff of this review. Use a changed or context line of the diff (side old for removed lines), or omit path for a general remark.');

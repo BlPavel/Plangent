@@ -48,11 +48,23 @@ export function useTaskQueue(projectId: Ref<string | undefined>, taskId: Ref<str
   }
 
   // Optimistic: the new layout shows at once, the server's answer replaces it.
+  let pendingLayout: Promise<boolean> | null = null
   async function setStages(next: QueueStage[]) {
     if (!queue.value || frozen.value) return
+    const target = params()
     queue.value = { ...queue.value, stages: next }
-    const saved = await run(() => tasksEndpoints.saveQueue({ params: params(), body: { stages: next } }))
-    if (saved) queue.value = saved
+    const previous = pendingLayout
+    const save = async () => {
+      await previous
+      if (target.taskId !== taskId.value || target.projectId !== projectId.value) return false
+      const saved = await run(() => tasksEndpoints.saveQueue({ params: target, body: { stages: next } }))
+      if (saved && pendingLayout === request && target.taskId === taskId.value && target.projectId === projectId.value) queue.value = saved
+      return !!saved
+    }
+    const request = save()
+    pendingLayout = request
+    await request
+    if (pendingLayout === request) pendingLayout = null
   }
 
   function edit(change: (stages: QueueStage[]) => void) {
@@ -137,7 +149,12 @@ export function useTaskQueue(projectId: Ref<string | undefined>, taskId: Ref<str
     if (next) queue.value = next
     return next
   }
-  const start = (options: import('@contracts').QueueStartBody = {}) => command(() => tasksEndpoints.start({ params: params(), body: options }))
+  const start = async (options: import('@contracts').QueueStartBody = {}) => {
+    const target = params()
+    if (pendingLayout && !await pendingLayout) return
+    if (target.taskId !== taskId.value || target.projectId !== projectId.value) return
+    return command(() => tasksEndpoints.start({ params: target, body: options }))
+  }
   const stop = () => command(() => tasksEndpoints.stop({ params: params() }))
   const pauseAfterStage = (on: boolean) => command(() => tasksEndpoints.pause({ params: params(), body: { on } }))
   const resume = () => command(() => tasksEndpoints.resume({ params: params() }))

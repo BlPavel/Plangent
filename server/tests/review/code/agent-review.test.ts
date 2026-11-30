@@ -69,7 +69,7 @@ test('Code agent reviews pin the selected range, keep history and obey lifecycle
     const session = await thinking(created.id);
     assert.equal(session.policy, 'read-only'); assert.equal(session.task_id, null);
     assert.throws(() => agents.updateSession(session.id, { policy: 'allow-all' }), /read-only/);
-    assert.deepEqual(allowed(session), ['get_task_review_brief', 'add_task_remark', 'submit_task_review', 'request_help', 'report_progress']);
+    assert.deepEqual(allowed(session), ['get_task_review_brief', 'add_task_remark', 'submit_task_review', 'request_help', 'report_progress', 'get_review', 'reply_review_item']);
     const result = await callTool(session.id, 'get_task_review_brief', {});
     const brief = JSON.parse(result.content[0].text);
     assert.equal(brief.range.base, baseline); assert.equal(brief.range.ref, 'refs/remotes/origin/main');
@@ -103,6 +103,39 @@ test('Code agent reviews pin the selected range, keep history and obey lifecycle
     assert.equal(result.isError, undefined);
     assert.equal(agents.getSession(session.id).reason, 'No new findings');
     await host.closeSession(session.id);
+  });
+
+  await t.test('a batch shares one review and sends a discussion only to the author', async () => {
+    const service = reviews();
+    const first = await thinking((await launchCodeReview(project.id, {
+      ...input, skill_id: '', additional_reviewers: [{ agent_id: agent.id, skill_id: '' }],
+    })).id);
+    const { review, item } = await addCodeRemark(first, { scope: 'general', kind: 'fix', text: 'First reviewer finding' });
+    await submitCodeReview(first, 'First finished');
+    await host.closeSession(first.id);
+    host.sessionSignals.emit('turn_end', first.id);
+    const deadline = Date.now() + 10000;
+    let next;
+    while (!next) {
+      next = agents.listSessions(project.id).find(s => s.id !== first.id && s.metadata.code_review_id === review.id && s.metadata.task_review_active);
+      if (next) break;
+      assert.ok(Date.now() < deadline, 'Second reviewer did not start');
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    const second = await thinking(next.id);
+    const brief = await codeReviewBrief(second);
+    assert.match(brief.instruction, /^# Code review/);
+    assert.equal(brief.skill, null);
+    assert.ok(brief.existing_review.items.some(candidate => candidate.id === item.id));
+    await submitCodeReview(second, 'Second finished');
+    await host.closeSession(second.id);
+    await service.addMessage(project.id, review.id, item.id, { text: 'Why?' });
+    await assert.rejects(service.sendRound(project.id, review.id, second.id, '', [item.id]), /another reviewer/);
+    await service.sendRound(project.id, review.id, first.id, '', [item.id]);
+    assert.deepEqual((await service.getAgentReview(agents.getSession(first.id))).assigned.map(candidate => candidate.id), [item.id]);
+    await service.replyItem(agents.getSession(first.id), item.id, { kind: 'answer', text: 'A concrete reason' });
+    await host.closeSession(first.id);
+    agents.updateSession(first.id, { status: 'ready' });
   });
 
   await t.test('branch switches, foreign scopes and stopped sessions reject late findings', async () => {

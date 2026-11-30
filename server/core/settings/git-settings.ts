@@ -8,12 +8,12 @@ export const defaultGitSettings: GitSettings = {
   include_description: false, finish_scenario: 'nothing', branch_prefixes: ['feature', 'fix', 'hotfix'],
   base_branch: '', mr_description_prompt: '', mr_remove_branch: false, mr_squash: false, mr_reviewers: [], mr_assignees: [],
   git_agent_id: '', git_agent_model: '', git_agent_effort: '',
-  review_agent_id: '', review_agent_model: '', review_agent_effort: '', review_agent_policy: '',
+  review_agent_id: '', review_agent_model: '', review_agent_effort: '', review_agent_policy: '', review_skill_id: '',
   conflict_agent_id: '', conflict_agent_model: '', conflict_agent_effort: '',
 };
 
 /** A group has no repository: the base branch and the people on merge requests are each project's own. */
-const PROJECT_ONLY: (keyof GitSettings)[] = ['base_branch', 'mr_assignees', 'mr_reviewers'];
+const PROJECT_ONLY: (keyof GitSettings)[] = ['base_branch', 'mr_assignees', 'mr_reviewers', 'review_skill_id'];
 export function withoutProjectOnly(settings: Partial<GitSettings> = {}): Partial<GitSettings> {
   return Object.fromEntries(Object.entries(settings).filter(([key]) => !PROJECT_ONLY.includes(key as keyof GitSettings)));
 }

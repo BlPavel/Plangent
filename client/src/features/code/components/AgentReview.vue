@@ -5,13 +5,14 @@
       <BranchSelect v-if="mode === 'branch'" v-model="refName" :options="branchOptions" label="Ветка для сравнения" placeholder="Выберите ветку" small :disabled="starting" />
       <p class="ar-note">{{ mode === 'task' ? 'Всё, что изменилось с начала работы, вместе с закоммиченным.' : mode === 'worktree' ? 'Staged, unstaged и новые файлы относительно HEAD.' : 'От общей базы с выбранной веткой, включая незакоммиченные изменения.' }}</p>
       <ReviewAgentBar label="Агент проверки" :project-id="projectId" :preferred="work?.preferred" :fallback-agent-id="defaultAgentId" read-only :disabled="starting" @change="pick = $event" />
-      <AppSelect v-if="!work" v-model="skillId" :options="skillOptions" label="Скилл ревью" block size="sm" :disabled="starting" />
+      <AppSelect v-model="skillId" :options="skillOptions" label="Скилл ревью" block size="sm" :disabled="starting" />
+      <AdditionalReviewers :project-id="projectId" :preferred="work?.preferred" :fallback-agent-id="defaultAgentId" :default-skill="defaultSkill" :skill-options="skillOptions" :disabled="starting" :context-enabled="!!work" @change="additional = $event" />
       <AppTextarea v-model="context" aria-label="Что знать агенту" block rows="3" size="sm" spellcheck="false" :disabled="starting" placeholder="Что знать агенту и на что обратить внимание. Например: это первый шаг миграции, особенно посмотри обработку ошибок" />
       <p v-if="preview" class="ar-note">{{ mode === 'branch' ? 'Относительно ' + refLabel : 'Относительно HEAD' }} · {{ preview.files.length }} {{ fileWord(preview.files.length) }} · база {{ preview.base.slice(0, 8) }}</p>
       <p v-else-if="previewing" class="ar-note">Собираю область проверки…</p>
       <div class="ar-row">
         <AppButton size="xs" variant="ghost" :disabled="starting" @click="setup = false">Отмена</AppButton>
-        <AppButton size="xs" variant="blue" :disabled="starting || !pick || code.agentWorking || (mode !== 'task' && (previewing || !preview?.files.length))" @click="start">{{ starting ? 'Запуск…' : 'Начать проверку' }}</AppButton>
+        <AppButton size="xs" variant="blue" :disabled="starting || !pick || additional.some(r => !r.agent_id) || code.agentWorking || (mode !== 'task' && (previewing || !preview?.files.length))" @click="start">{{ starting ? 'Запуск…' : 'Начать проверку' }}</AppButton>
       </div>
     </div>
     <!-- After the start the settings are gone: who reviews, what they do now, their full log on demand (as in the merge request review). -->
@@ -19,7 +20,8 @@
       <div v-if="selected" class="ar-agent">
         <span class="ar-dot" :class="selected.status" />
         <span class="ar-name" :title="rangeLabel">{{ agentName }}</span>
-        <span class="ar-status" role="status">{{ selected.status === 'starting' ? 'Подключается' : running ? 'Агент проверяет код…' : statusLabel(selected.status) }}</span>
+        <span class="ar-note">{{ reportSkill(selected) }}</span>
+        <span class="ar-status" role="status">{{ selected.status === 'starting' ? 'Подключается' : working(selected) ? 'Агент проверяет код…' : statusLabel(selected.status) }}</span>
         <span class="ar-spacer" />
         <AppButton v-if="running" size="xs" variant="ghost" :disabled="stopping" @click="stop">Остановить</AppButton>
         <AppButton size="xs" variant="ghost" :title="journal === selected.id ? 'Вернуться к замечаниям' : 'Полный лог агента: рассуждения, команды, настройки модели'" @click="emit('update:journal', journal === selected.id ? '' : selected.id)">{{ journal === selected.id ? '← Замечания' : 'Журнал' }}</AppButton>
@@ -29,19 +31,19 @@
         <UsageMeter :agent-id="selected.agent_id" :usage="(selected.metadata.usage as UsageInfo | undefined) ?? null" placement="below" show-unavailable />
       </div>
       <div v-if="reports.length > 1 || (!running && canStart)" class="ar-row">
-        <AppSelect v-if="reports.length > 1" :model-value="selected?.id ?? ''" @update:model-value="selectedId = $event" :options="reports.map((s, i) => ({ value: s.id, label: 'Проверка ' + (reports.length - i) + ' из ' + reports.length, description: statusLabel(s.status) }))" label="История проверок" title="Чей отчёт показан: история проверок" variant="subtle" size="sm" />
+        <AppSelect v-if="reports.length > 1" :model-value="selected?.id ?? ''" @update:model-value="selectedId = $event" :options="reports.map(s => ({ value: s.id, label: reportAgent(s), description: reportSkill(s) + ' · ' + statusLabel(s.status) }))" label="Ревьюеры" title="Выбрать журнал ревьюера" variant="subtle" size="sm" />
         <span class="ar-spacer" />
-        <AppButton v-if="!running && canStart" size="sm" :disabled="starting || code.agentWorking" @click="setup = true">🤖 {{ selected ? 'Ревью ещё раз' : 'Ревью агентом' }}</AppButton>
+        <AppButton v-if="!running && canStart" size="sm" :disabled="starting || code.agentWorking" @click="openSetup">🤖 {{ selected ? 'Ревью ещё раз' : 'Ревью агентом' }}</AppButton>
       </div>
     </template>
-    <p v-if="error" role="alert" class="ar-error">{{ error }}</p>
+    <p v-if="error || queueError" role="alert" class="ar-error">{{ error || queueError }}</p>
   </section>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { CodeReviewLaunch, CodeReviewPreview } from '@contracts'
-import { ReviewAgentBar, UsageMeter, statusLabel, useChatStore, type ReviewAgentPick, type UsageInfo } from '@features/agent-chat'
+import type { CodeReviewLaunch, CodeReviewPreview, CodeReviewerChoice } from '@contracts'
+import { AdditionalReviewers, ReviewAgentBar, UsageMeter, statusLabel, useChatStore, type ChatSession, type ReviewAgentPick, type UsageInfo } from '@features/agent-chat'
 import { useAgentsStore } from '@features/agents'
 import { branchReviewEndpoints } from '@features/branch-review'
 import AppButton from '@shared/ui/AppButton.vue'
@@ -57,21 +59,28 @@ const emit = defineEmits<{ 'update:journal': [sessionId: string] }>()
 const code = useCodeContext(), git = useGitContext(), chats = useChatStore(), agents = useAgentsStore()
 const setup = ref(false), starting = ref(false), stopping = ref(false), error = ref('')
 const canStart = computed(() => !!code.repository && !code.readOnly && !code.openedReviewId)
-const agentName = computed(() => agents.agents.find(a => a.id === selected.value?.agent_id)?.name || 'Агент')
+const reportAgent = (session?: ChatSession) => agents.agents.find(a => a.id === session?.agent_id)?.name || 'Агент'
+const reportSkill = (session: ChatSession) => (session.metadata.task_review_skill as { title: string } | null | undefined)?.title ?? 'Без скилла'
+const agentName = computed(() => reportAgent(selected.value))
 const mode = ref<'task' | 'worktree' | 'branch'>(props.work ? 'task' : 'worktree'), refName = ref(''), skillId = ref(''), context = ref('')
 const pick = ref<ReviewAgentPick | null>(null), preview = ref<CodeReviewPreview | null>(null), previewing = ref(false)
-const skills = ref<{ id: string; title: string }[]>([]), selectedId = ref('')
+const skills = ref<{ id: string; title: string; is_default?: boolean }[]>([]), selectedId = ref('')
 const modes = [...(props.work ? [{ value: 'task', label: 'Всё по работе' }] : []), { value: 'worktree', label: 'Текущие изменения' }, { value: 'branch', label: 'Относительно ветки…' }]
 const branchOptions = computed(() => git.branches.map(b => ({ value: b.ref, label: b.name })))
 const refLabel = computed(() => branchOptions.value.find(b => b.value === refName.value)?.label ?? refName.value)
 const fileWord = (n: number) => n % 10 === 1 && n % 100 !== 11 ? 'файл' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'файла' : 'файлов'
-const skillOptions = computed(() => [{ value: '', label: 'Общая инструкция' }, ...skills.value.map(s => ({ value: s.id, label: s.title }))])
-const reports = computed(() => [...code.rounds].reverse().flatMap(round => {
-  const session = chats.sessions.find(s => s.id === round.session_id && s.role === 'task-reviewer')
+const defaultSkill = computed(() => skills.value.find(s => s.is_default)?.id ?? '')
+const additional = ref<CodeReviewerChoice[]>([])
+function openSetup() { skillId.value = defaultSkill.value; additional.value = []; setup.value = true }
+const skillOptions = computed(() => [{ value: '', label: 'Без скилла' }, ...skills.value.map(s => ({ value: s.id, label: s.title }))])
+const reports = computed(() => [...new Set(code.rounds.map(round => round.session_id))].reverse().flatMap(id => {
+  const session = chats.sessions.find(s => s.id === id && s.role === 'task-reviewer')
   return session ? [session] : []
 }))
-const selected = computed(() => reports.value.find(s => s.id === selectedId.value) ?? reports.value[0])
-const running = computed(() => reports.value.some(s => ['starting', 'thinking', 'waiting'].includes(s.status)))
+const working = (session: ChatSession) => ['starting', 'thinking', 'waiting'].includes(session.status)
+const selected = computed(() => reports.value.find(s => s.id === selectedId.value) ?? reports.value.find(working) ?? reports.value[0])
+const queueError = computed(() => selected.value?.metadata.review_queue_error as string | undefined)
+const running = computed(() => reports.value.some(working))
 const rangeLabel = computed(() => {
   const range = selected.value?.metadata.code_review_range as { mode?: string; ref?: string } | undefined
   return range ? (range.mode === 'task' ? 'Всё по работе' : range.mode === 'branch' ? 'Относительно ' + range.ref?.replace(/^refs\/(heads|remotes)\//, '') : 'Текущие изменения') : 'Проверка задачи'
@@ -84,7 +93,7 @@ watch(() => props.projectId, async (id, _old, cleanup) => {
   refName.value = ''; mode.value = props.work ? 'task' : 'worktree'; skillId.value = ''; skills.value = []; context.value = ''
   try {
     const value = await branchReviewEndpoints.getProjectsByProjectIdBranchReviewSkills({ params: { projectId: id } })
-    if (!stale) skills.value = value
+    if (!stale) { skills.value = value; skillId.value = value.find(s => s.is_default)?.id ?? '' }
   } catch (cause) { if (!stale) error.value = String(cause) }
 }, { immediate: true })
 watch([setup, mode, refName, () => code.workspaceId, () => code.repository, () => code.changes], async (_value, _old, cleanup) => {
@@ -101,24 +110,25 @@ watch([setup, mode, refName, () => code.workspaceId, () => code.repository, () =
   finally { if (!stale) previewing.value = false }
 })
 async function start() {
-  if (!pick.value || starting.value) return
+  if (!pick.value || starting.value || additional.value.some(r => !r.agent_id)) return
+  const following = additional.value.length ? { additional_reviewers: additional.value } : {}
   starting.value = true; error.value = ''
   const projectId = props.projectId, workspace = code.workspaceId
   if (props.work) {
-    const ok = await props.work.run({ mode: mode.value, ...(mode.value === 'branch' ? { ref: refName.value } : {}),
-      agent_id: pick.value.agent_id, model: pick.value.model, effort: pick.value.effort, config: pick.value.config, ...(context.value.trim() ? { context: context.value.trim() } : {}) })
+    const ok = await props.work.run({ ...following, mode: mode.value, ...(mode.value === 'branch' ? { ref: refName.value } : {}),
+      agent_id: pick.value.agent_id, model: pick.value.model, effort: pick.value.effort, config: pick.value.config, skill_id: skillId.value, ...(context.value.trim() ? { context: context.value.trim() } : {}) })
     starting.value = false
     if (ok) { setup.value = false; selectedId.value = ''; context.value = ''; await code.refresh() }
     return
   }
   try {
     const session = await codeEndpoints.startAgentReview({ params: { projectId }, query: { workspace }, body: {
-      ...range(), agent_id: pick.value.agent_id, model: pick.value.model, effort: pick.value.effort,
+      ...range(), ...following, agent_id: pick.value.agent_id, model: pick.value.model, effort: pick.value.effort,
       config: pick.value.config, skill_id: skillId.value, context: context.value,
     } })
     chats.put(session)
     if (projectId !== props.projectId || workspace !== code.workspaceId) return
-    selectedId.value = session.id; setup.value = false; context.value = ''
+    selectedId.value = ''; setup.value = false; context.value = ''
     await code.refresh()
   } catch (cause) { if (projectId === props.projectId && workspace === code.workspaceId) error.value = String(cause) }
   finally { starting.value = false }

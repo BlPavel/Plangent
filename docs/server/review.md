@@ -19,6 +19,15 @@ merge-base with an exact local/remote branch against the same working tree.
 Preview only reads Git. Launch pins the base, a snapshot tree and per-file diffs
 in session metadata and creates a round even before any findings exist.
 The launch may carry free-text `context` from the developer; the brief returns it as `developer_context`.
+Code, task and MR reviews always include the common code review instruction.
+Each reviewer can add a selected code review skill. A batch starts its reviewers
+in order, and more reviewers can be added to the current review. Their findings
+share the review, and follow-up questions on those findings go to the author.
+Review skills are available to developer-configured reviews. Automatic work
+verification uses the common instruction alone.
+In a task, an additional reviewer can override the launch context. A review
+step in the execution queue stores its own context. Both are passed through
+`developer_context` in the review brief.
 The existing `task-reviewer` role and its three MCP review tools dispatch by
 `metadata.code_review`; task review context and queue behavior remain task-owned.
 A task review launched by hand (`launchIndependentReview`) takes a range: `task` (default, everything since

@@ -107,6 +107,6 @@ onAgentEvent('turn_end', (id: string) => {
   if (session.metadata.work_done || session.metadata.auto_review_turn) return;
   updateSession(id, { metadata: { ...session.metadata, work_done: true } });
   if (!task.auto_review) return;
-  void import('../review').then(module => module.codeTaskReview).then(m => m.launchIndependentReview(task.id))
+  void import('../review').then(module => module.codeTaskReview).then(m => m.launchIndependentReview(task.id, { skill_id: '' }))
     .catch(error => updateSession(id, { reason: session.reason + '\nРевью не запущено: ' + String(error) }));
 });

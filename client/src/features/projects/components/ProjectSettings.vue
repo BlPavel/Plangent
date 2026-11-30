@@ -20,7 +20,11 @@
         <ProjectGitPanel :project-id="project.id" section="mr" />
         <CodeFixerInstructionEditor scope="project" :type="LIBRARY_SECTIONS.project.mr.types[0]" :project-id="project.id" />
       </template>
-      <SkillsManager v-else-if="page === 'items'" class="skills" scope="project" :project-id="project.id" />
+      <SkillsManager v-else-if="page === 'items'" class="skills" scope="project" :project-id="project.id">
+        <template #settings="{ type }">
+          <ProjectGitPanel v-if="isProject && type === 'review-skill'" :project-id="project.id" section="review-skills" />
+        </template>
+      </SkillsManager>
       <PlanTemplateEditor v-else-if="templateType" :key="page" scope="project" :type="templateType" :project-id="project.id" />
       <CodeFixerInstructionEditor v-else-if="reviewType" :key="page" scope="project" :type="reviewType" :project-id="project.id" />
       <InstructionGuideEditor v-else-if="page === 'guide'" scope="project" :project-id="project.id" />
@@ -32,7 +36,7 @@
     </div>
 
     <template v-if="agentOpen && libraryPage" #panel>
-      <LibrarianPanel :key="page" :section="page" :project-id="project.id" :default-agent-id="projectsStore.agentFor(project)" :request="agentRequest" @close="agentOpen = false" />
+      <LibrarianPanel :key="agentSection" :section="agentSection" :project-id="project.id" :default-agent-id="projectsStore.agentFor(project)" :request="agentRequest" @close="agentOpen = false" />
     </template>
   </AppSettingsLayout>
 </template>
@@ -123,8 +127,10 @@ const description = computed(() => ({
 const libraryPage = computed(() => !!librarySection('project', page.value))
 const agentOpen = ref(false)
 const agentRequest = ref<{ text: string; at: number } | null>(null)
-watch(page, () => { agentRequest.value = null })
-provide(libraryAgentKey, { open: text => { agentRequest.value = { text, at: Date.now() }; agentOpen.value = true } })
+const agentTarget = ref<string>()
+const agentSection = computed(() => agentTarget.value ?? page.value)
+watch(page, () => { agentRequest.value = null; agentTarget.value = undefined })
+provide(libraryAgentKey, { open: (text, section) => { agentTarget.value = section; agentRequest.value = { text, at: Date.now() }; agentOpen.value = true } })
 // Every editor below sits under the page header, so they skip their own title.
 provide(pageTitledKey, true)
 </script>

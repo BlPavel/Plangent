@@ -6,7 +6,7 @@ import type { InjectionKey } from 'vue'
  */
 export interface LibraryAgent {
   /** Opens the chat; `request` pre-fills what the developer wants to change. */
-  open: (request: string) => void
+  open: (request: string, section?: string) => void
 }
 export const libraryAgentKey: InjectionKey<LibraryAgent> = Symbol('library-agent')
 

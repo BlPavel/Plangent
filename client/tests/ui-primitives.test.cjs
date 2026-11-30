@@ -73,11 +73,13 @@ test('disabled links cannot navigate or invoke actions; enabled links retain hre
 test('select teleports options, respects disabled choices and closes after a pick', async () => {
   const { AppSelect } = await compiled
   const picked = []
-  const view = mount(AppSelect, { modelValue: 'a', options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B', disabled: true }, { value: 'c', label: 'C' }] }, { 'onUpdate:modelValue': value => picked.push(value) })
+  const view = mount(AppSelect, { modelValue: 'a', popupMinWidth: 210, popupMaxWidth: 220, options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B', disabled: true }, { value: 'c', label: 'C' }] }, { 'onUpdate:modelValue': value => picked.push(value) })
   try {
     view.host.querySelector('button').click(); await settle()
     const list = document.querySelector('[role="listbox"]')
     assert.ok(list); assert.equal(view.host.contains(list), false)
+    assert.equal(list.style.width, '210px')
+    assert.equal(list.querySelectorAll('button > svg[aria-hidden="true"]').length, 3)
     assert.equal(list.querySelectorAll('button')[1].disabled, true)
     list.querySelectorAll('button')[2].click(); await settle()
     assert.deepEqual(picked, ['c']); assert.equal(document.querySelector('[role="listbox"]'), null)

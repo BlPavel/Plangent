@@ -4,6 +4,7 @@ export { reviewWorkspace } from '../../git';
 import { randomUUID } from 'node:crypto';
 import { getProject } from '../../projects';
 import { prepareReviewLibrary } from '../../library';
+import { resolveReviewSkill } from '../../library';
 import { reviewAgent } from '../../settings';
 import { DomainError } from '../../../models/domain-error';
 import { serializeGit } from '../../../infrastructure/git/operations';
@@ -27,7 +28,15 @@ export interface ReviewRow {
   analysis_note: string;
 }
 /** The agent picked for a review instead of the project's review agent. */
-export interface AgentChoice { agentId?: string; model?: string; effort?: string }
+export interface AgentChoice {
+  agentId?: string;
+  model?: string;
+  effort?: string;
+  config?: Record<string, string>;
+  reviewSkill?: ReturnType<typeof resolveReviewSkill>;
+  newReviewer?: boolean;
+  recipient?: string;
+}
 interface Thread { id: string; review_id: string; head: string; path: string; side: string; line: number; session_id: string }
 
 export function repo(projectId: string) {
@@ -58,9 +67,7 @@ export async function ensureReview(projectId: string, branchRef: unknown, baseRe
   const existing = queries.existingSelectBranchReviews(projectId, head.ref, base.ref) as { id: string } | undefined;
   if (existing) return existing.id;
   const id = randomUUID();
-  // A new review starts with the skill used last in this project.
-  const last = queries.lastSelectBranchReviews(projectId) as { skill_id: string } | undefined;
-  queries.ensureReviewInsertBranchReviews(id, projectId, head.ref, base.ref, last?.skill_id ?? null);
+  queries.ensureReviewInsertBranchReviews(id, projectId, head.ref, base.ref, null);
   return id;
 }
 export async function detail(projectId: string, id: string) {
@@ -142,9 +149,6 @@ const briefing = (r: ReviewRow, head: string) =>
 /** A chat about the whole branch (no path) or about one line of one file. Code lives in a detached read-only worktree. */
 export async function openThread(projectId: string, id: string, input: { path?: unknown; side?: unknown; line?: unknown }, choice?: AgentChoice) {
   const project = repo(projectId), r = row(projectId, id);
-  // Who reviews is the project's review agent (like the agent for commits) unless the developer picked another when starting.
-  const agent = reviewAgent(projectId, choice);
-  if (!getAgent(agent.agentId)) throw new DomainError('Агент для ревью не найден: выберите другого в настройках проекта', 409);
   const s = await state(project, r);
   const wholeBranch = input.path === undefined || input.path === '';
   const line = wholeBranch ? 0 : Number(input.line);
@@ -152,14 +156,20 @@ export async function openThread(projectId: string, id: string, input: { path?: 
   const file = wholeBranch ? undefined : (await findFile(projectId, id, input.path)).file;
   const side = file ? String(input.side) : 'new', filePath = file?.path ?? '';
   return serializeGit(s.root, async () => {
-    const existing = threads(projectId, id).find(t => t.head === s.headSha && t.path === filePath && t.side === side && t.line === line);
-    const currentThreads = threads(projectId, id).filter(t => t.head === s.headSha);
+    const saved = threads(projectId, id);
+    const recipient = choice?.recipient ? saved.find(t => t.session_id === choice.recipient) : undefined;
+    if (choice?.recipient && !recipient) throw new DomainError('Сессия автора замечания недоступна', 409);
+    const head = recipient?.head ?? s.headSha;
+    const currentThreads = saved.filter(t => t.head === head);
+    const existing = recipient ?? (choice?.newReviewer ? undefined : [...currentThreads].reverse().find(t => t.path === filePath && t.side === side && t.line === line));
     const busy = currentThreads.some(t => sessionAvailability(t.session_id).busy);
     if (busy) {
-      if (existing && sessionAvailability(existing.session_id).busy) return existing;
+      if (existing && (choice?.recipient || sessionAvailability(existing.session_id).busy)) return existing;
       throw new DomainError('Review agent is busy; wait before opening another thread', 409);
     }
-    const workspace = await ensureReviewWorktree(s.root, id, s.headSha);
+    const agent = existing ? null : reviewAgent(projectId, choice);
+    if (agent && !getAgent(agent.agentId)) throw new DomainError('Агент для ревью не найден: выберите другого в настройках проекта', 409);
+    const workspace = await ensureReviewWorktree(s.root, id, head);
     if (prepareReviewLibrary(project, workspace)) {
       // Skill catalogs are discovered at session startup. Preserve chat history, but reload the context.
       for (const thread of currentThreads) {
@@ -169,21 +179,22 @@ export async function openThread(projectId: string, id: string, input: { path?: 
       }
     }
     if (existing) return existing;
-    const session = createAgentSession({ project_id: projectId, agent_id: agent.agentId, role: 'chat', policy: 'read-only', model: agent.model,
+    if (!agent) throw new DomainError('Агент для ревью не найден', 409);
+    const session = createAgentSession({ project_id: projectId, agent_id: agent.agentId, role: 'chat', policy: 'read-only', model: agent.model, config: choice?.config,
       title: 'Ревью · ' + (r.mr_iid ? '!' + r.mr_iid + ' · ' : '') + s.head.name + (file ? ' · ' + file.path + ':' + line : ''),
-      metadata: { mr_private: true, briefing: briefing(r, s.headSha), branch_review: id, ...(agent.effort ? { reasoningEffort: agent.effort } : {}) } });
+      metadata: { mr_private: true, briefing: briefing(r, s.headSha), branch_review: id, ...(choice?.newReviewer ? { branch_review_skill: choice.reviewSkill ?? null } : {}), ...(agent.effort ? { reasoningEffort: agent.effort } : {}) } });
     queries.openThreadInsertBranchReviewThreads(session.id, id, s.headSha, filePath, side, line, session.id);
     return { id: session.id, review_id: id, head: s.headSha, path: filePath, side, line, session_id: session.id };
   });
 }
 /** Removes worktrees and closes agents; the remarks and the chat history stay. */
-export async function finishThreads(projectId: string, id: string) {
+export async function finishThreads(projectId: string, id: string, keepAuthors = false) {
   const project = repo(projectId);
   row(projectId, id);
   return serializeGit(project.repo_path, async () => {
     for (const t of threads(projectId, id)) { await closeSession(t.session_id); updateSession(t.session_id, { status: 'complete' }); }
     await removeReviewWorktrees(project.repo_path, id);
-    queries.finishThreadsDeleteBranchReviewThreads(id);
+    if (!keepAuthors) queries.finishThreadsDeleteBranchReviewThreads(id);
     return { finished: true };
   });
 }

@@ -8,10 +8,10 @@
     </section>
 
     <!-- Before the review: what the agent should know. After the start none of it can change, only «Новое ревью». -->
-    <section v-if="stage === 'setup'" class="op-section">
+    <section v-if="stage === 'setup' || addingReviewer" class="op-section">
       <div class="op-label">Ревью агентом</div>
       <div class="op-field">Скилл ревью
-        <AppSelect :model-value="currentSkill" :options="skillOptions" small block :popup-max-width="480" label="Скилл ревью" @update:model-value="save({ skill_id: $event || null })" />
+        <AppSelect v-model="currentSkill" :options="skillOptions" small block :popup-max-width="480" label="Скилл ревью" />
         <AppButton variant="link" size="xs" type="button"  title="Скиллы ревью пишутся в настройках проекта → «Ревью» → «Merge request», в том числе вместе с агентом" @click="emit('open-instructions')">Скиллы ревью…</AppButton>
       </div>
       <div class="op-field">Задача
@@ -23,15 +23,18 @@
       <div class="op-field">
         <ReviewAgentBar read-only :project-id="scope" :fallback-agent-id="projectsStore.agentFor(projectsStore.byId(scope))" :disabled="sending || busy" @change="agentPick = $event" />
       </div>
+      <AdditionalReviewers :key="detail.review.id" :project-id="scope" :fallback-agent-id="projectsStore.agentFor(projectsStore.byId(scope))" :default-skill="defaultSkill" :skill-options="skillOptions" :disabled="sending || busy" @change="additional = $event" />
       <div class="op-row">
-        <AppButton size="sm" variant="blue" :disabled="sending || busy || !agentPick?.agent_id" :title="busy ? 'Агент отвечает на вопросы: дождитесь конца ответа' : 'Выбранный агент напишет сводку и черновики замечаний'" @click="start">{{ sending ? 'Запуск…' : 'Начать ревью' }}</AppButton>
+        <AppButton v-if="addingReviewer" size="sm" @click="addingReviewer = false">Отмена</AppButton>
+        <AppButton size="sm" variant="blue" :disabled="sending || busy || !agentPick?.agent_id || additional.some(r => !r.agent_id)" :title="busy ? 'Агент отвечает на вопросы: дождитесь конца ответа' : 'Выбранный агент напишет сводку и черновики замечаний'" @click="start">{{ sending ? 'Запуск…' : 'Начать ревью' }}</AppButton>
         <span class="op-muted">По умолчанию — агент для ревью из настроек проекта; здесь его можно сменить. Он только читает код.</span>
       </div>
     </section>
 
-    <section v-else class="op-section">
+    <section v-if="stage !== 'setup' && !addingReviewer" class="op-section">
       <div class="op-row">
         <p class="op-phase" :class="'op-phase-' + stage" role="status"><span class="op-dot" />{{ phaseText }}</p>
+        <AppButton v-if="stage !== 'running'" size="sm" :disabled="busy || restarting" @click="addReviewer">Добавить ревьюера</AppButton>
         <AppButton v-if="stage !== 'running'" size="sm" variant="ghost" :disabled="busy || restarting" :title="busy ? 'Агент отвечает на вопросы: дождитесь конца ответа' : 'Настроить и провести ревью заново, с новым агентом'" @click="restart">Новое ревью</AppButton>
       </div>
       <p v-if="stage === 'running'" class="op-muted">Можно читать diff и писать свои замечания. Черновики агента появятся во вкладке «Замечания».</p>
@@ -43,7 +46,7 @@
         Агент предложил {{ agentRemarks }} {{ plural(agentRemarks, 'замечание', 'замечания', 'замечаний') }} → к замечаниям
       </AppButton>
     </section>
-    <p v-if="error" role="alert" class="op-error">{{ error }}</p>
+    <p v-if="error || queueError" role="alert" class="op-error">{{ error || queueError }}</p>
 
     <section v-if="detail.round_commits && stage !== 'running'" class="op-section op-round">
       <span>Автор добавил {{ detail.round_commits }} {{ plural(detail.round_commits, 'коммит', 'коммита', 'коммитов') }} после ваших замечаний, {{ changedCount }} {{ plural(changedCount, 'файл изменён', 'файла изменено', 'файлов изменено') }}.</span>
@@ -69,7 +72,8 @@ import { tasksEndpoints } from '@features/tasks'
 import { useProjectsStore } from '@features/projects'
 import type { Task } from '@contracts'
 import { useAppStore } from '@core/stores/app'
-import { ReviewAgentBar, useChatStore, type ReviewAgentPick } from '@features/agent-chat'
+import type { CodeReviewerChoice } from '@contracts'
+import { AdditionalReviewers, ReviewAgentBar, useChatStore, type ReviewAgentPick } from '@features/agent-chat'
 import { useAgentsStore } from '@features/agents'
 import AppButton from '@shared/ui/AppButton.vue'
 import { MessageMarkdown } from '@shared/markdown'
@@ -92,11 +96,16 @@ const context = useDraft(() => `branch-review:${props.detail.review.id}:overview
 watch(() => props.detail.review.context, (value, previous) => { if (context.value === previous) context.value = value })
 
 const origin = { direct: 'проект', group: 'группа', global: 'везде' }
-const skillOptions = computed(() => skills.value.length
-  ? skills.value.map(s => ({ value: s.id, label: s.title + ' · ' + origin[s.origin] }))
-  : [{ value: '', label: 'Без скилла — общая инструкция' }])
-// The server falls back to the first available skill, so does the picker.
-const currentSkill = computed(() => skills.value.find(s => s.id === props.detail.review.skill_id)?.id ?? skills.value[0]?.id ?? '')
+const skillOptions = computed(() => [{ value: '', label: 'Без скилла' },
+  ...skills.value.map(s => ({ value: s.id, label: s.title + ' · ' + origin[s.origin] }))])
+const currentSkill = ref(''), addingReviewer = ref(false)
+const additional = ref<CodeReviewerChoice[]>([])
+const defaultSkill = computed(() => skills.value.find(s => s.is_default)?.id ?? '')
+function addReviewer() {
+  additional.value = []
+  currentSkill.value = defaultSkill.value
+  addingReviewer.value = true
+}
 const taskOptions = computed(() => [{ value: '', label: 'Без задачи' }, ...tasks.value.map(t => ({ value: t.id, label: t.key + (t.title ? ' · ' + t.title : '') }))])
 const changedCount = computed(() => props.detail.files.filter(f => f.changed_since).length)
 const agentRemarks = computed(() => screen.remarks.filter(r => r.author === 'agent').length)
@@ -104,6 +113,7 @@ const agentRemarks = computed(() => screen.remarks.filter(r => r.author === 'age
 // The review's own agent session: it is working while its chat is; a «running» review whose chat has stopped
 // (the app was closed meanwhile) will never finish by itself. A fresh chat may not be in the store yet, hence the delay.
 const reviewChat = computed(() => chats.sessions.find(s => s.id === props.detail.review.analysis_session))
+const queueError = computed(() => reviewChat.value?.metadata.review_queue_error as string | undefined)
 const chatWorking = computed(() => ['starting', 'thinking'].includes(reviewChat.value?.status ?? ''))
 const down = computed(() => props.detail.review.analysis_status === 'running' && !chatWorking.value)
 const stalled = ref(false)
@@ -129,11 +139,11 @@ const problemText = computed(() => {
 /** What the review was started with, for memory: nothing here can change any more. */
 const launchRows = computed(() => {
   const r = props.detail.review
-  const skill = skills.value.find(s => s.id === r.skill_id) ?? skills.value[0]
+  const skill = reviewChat.value?.metadata.branch_review_skill as { title: string } | null | undefined
   const task = tasks.value.find(t => t.id === r.task_id)
   return ([
     ['Агент', reviewChat.value ? agentName.value : ''],
-    ['Скилл', skill?.title ?? ''],
+    ['Скилл', skill?.title ?? 'Без скилла'],
     ['Задача', task ? task.key + (task.title ? ' · ' + task.title : '') : ''],
     ['Контекст', r.context.trim()],
     ['Особенно', r.analysis_note],
@@ -144,17 +154,22 @@ async function load() {
   try { [skills.value, tasks.value] = await Promise.all([branchReviewApi.skills(props.scope), tasksEndpoints.listTasks({ params: { projectId: props.tasksProjectId }, query: { members: props.includeMembers ? '1' : undefined } })]) }
   catch (cause) { error.value = errorText(cause) }
 }
-watch(() => props.scope, load, { immediate: true })
+watch(() => props.detail.review.id, async () => {
+  addingReviewer.value = false
+  await load()
+  currentSkill.value = skills.value.find(s => s.is_default)?.id ?? ''
+}, { immediate: true })
 async function save(input: { context?: string; task_id?: string | null; skill_id?: string | null }) {
   try { screen.detail = await branchReviewApi.setContext(props.scope, props.detail.review.id, input) }
   catch (cause) { error.value = errorText(cause) }
 }
 async function start() {
-  if (sending.value || busy.value) return
+  if (sending.value || busy.value || additional.value.some(r => !r.agent_id)) return
   sending.value = true; error.value = ''
   try {
     if (context.value !== props.detail.review.context) await save({ context: context.value })
-    screen.thread = (await branchReviewApi.analyze(props.scope, props.detail.review.id, { note: '', ...(agentPick.value ? { agent_id: agentPick.value.agent_id, model: agentPick.value.model, reasoning_effort: agentPick.value.effort } : {}) })).thread
+    screen.thread = (await branchReviewApi.analyze(props.scope, props.detail.review.id, { note: '', skill_id: currentSkill.value, ...(additional.value.length ? { additional_reviewers: additional.value } : {}), ...(agentPick.value ? { agent_id: agentPick.value.agent_id, model: agentPick.value.model, reasoning_effort: agentPick.value.effort, config: agentPick.value.config } : {}) })).thread
+    addingReviewer.value = false
     screen.detail = await branchReviewApi.detail(props.scope, props.detail.review.id)
   } catch (cause) { error.value = errorText(cause) } finally { sending.value = false }
 }

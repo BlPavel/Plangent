@@ -10,7 +10,7 @@ test('MR review: a global instruction with a built-in text applies to every revi
   process.chdir(root);
   process.env.PLANGENT_DATA_DIR = path.join(root, 'data');
   const { getDb } = await import('../../infrastructure/db/schema');
-  const { createProject } = await import('../../core-services').then(() => import('../../core/projects'));
+  const { createProject, updateProject } = await import('../../core-services').then(() => import('../../core/projects'));
   const library = await import('../../core-services').then(() => import('../../core/library/index'));
   const files = await import('../../core-services').then(() => import('../../core/library/library-manager'));
   const { syncItem } = await import('../../core-services').then(() => import('../../core/library/syncer'));
@@ -41,7 +41,12 @@ test('MR review: a global instruction with a built-in text applies to every revi
 
     const skill = library.createLibraryItem({ type: 'review-skill', slug: 'project-focus', title: 'Focus', scope: 'project', targets: [project.id] });
     files.writeItemContent(skill, 'Mind the module boundaries');
-    assert.equal(resolveReviewSkill(project.id, null)?.content, 'Mind the module boundaries');
+    assert.equal(resolveReviewSkill(project.id, skill.id)?.content, 'Mind the module boundaries');
+    assert.equal(resolveReviewSkill(project.id), null);
+    updateProject(project.id, { git_settings: { review_skill_id: skill.id } });
+    assert.equal(resolveReviewSkill(project.id)?.id, skill.id);
+    assert.equal(resolveReviewSkill(project.id, ''), null);
+    assert.equal(resolveReviewSkill(project.id, 'missing'), null);
   } finally {
     getDb().close();
     process.chdir(cwd);
