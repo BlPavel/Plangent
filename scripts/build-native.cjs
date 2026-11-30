@@ -2,23 +2,13 @@
 // server adapter and Electron packaging look for it.
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { cargoBinary } = require('./cargo.cjs');
 
 const root = path.resolve(__dirname, '..');
 const serverDir = path.join(root, 'server');
 const manifest = path.join(serverDir, 'Cargo.toml');
 const output = path.join(serverDir, 'native', 'plangent-node.node');
-
-function cargoBinary() {
-  if (process.env.CARGO) return process.env.CARGO;
-  const executable = process.platform === 'win32' ? 'cargo.exe' : 'cargo';
-  const candidates = [
-    process.env.CARGO_HOME && path.join(process.env.CARGO_HOME, 'bin', executable),
-    path.join(os.homedir(), '.cargo', 'bin', executable),
-  ].filter(Boolean);
-  return candidates.find(candidate => fs.existsSync(candidate)) ?? 'cargo';
-}
 
 const args = [
   'build',

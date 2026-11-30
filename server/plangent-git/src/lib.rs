@@ -4,6 +4,8 @@
 //! [`api::Git`]. Consumers keep their own permission, confirmation and workflow
 //! rules; this module owns Git state, process execution, locking and diagnostics.
 
+#![forbid(unsafe_code)]
+
 pub mod api;
 mod commit_message;
 pub mod contract;

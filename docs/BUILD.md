@@ -12,10 +12,10 @@
 
 - Node.js 22+ (его требует ACP-адаптер Claude). Модуль `better-sqlite3`
   должен соответствовать ABI того процесса, в котором работает сервер.
-- Rust stable (1.88+) и Cargo: `npm run build:native` собирает Git-модуль
-  `server/plangent-node` в Node-API addon `server/native/plangent-node.node`.
-  Команда входит в `dev`, `build`, `test` и Electron-сборку. Crate проверяется
-  командой `cargo test --locked --manifest-path server/Cargo.toml -p plangent-git`;
+- Rust и Cargo через rustup. Версия и компоненты заданы в `rust-toolchain.toml`.
+  Команда `npm run build:native` собирает `server/plangent-node` в Node-API
+  addon `server/native/plangent-node.node` и входит в `dev`, `build`, `test`
+  и Electron-сборку. Проверки Rust запускаются через `npm run check:rust`.
   `server/target/` и `server/native/` не коммитятся.
 - На macOS для сборки нативных модулей нужны Xcode Command Line Tools
   (`xcode-select --install`).
@@ -128,15 +128,16 @@ npm version 0.2.0   # обновит package.json и создаст git-тег v
 git push --follow-tags
 ```
 
-Workflow работает в три шага, используя встроенный `GITHUB_TOKEN`, без
+Workflow работает в четыре шага, используя встроенный `GITHUB_TOKEN`, без
 дополнительной настройки секретов:
 
-1. `draft` создаёт один черновик GitHub Release для тега.
-2. `build` собирает `.dmg`, `.zip` (macOS) и `.exe` на `macos-latest`/`windows-latest`
+1. `rust` запускает проверки Rust и аудит Cargo-зависимостей.
+2. `draft` создаёт один черновик GitHub Release для тега после успешных проверок.
+3. `build` собирает `.dmg`, `.zip` (macOS) и `.exe` на `macos-latest`/`windows-latest`
    и загружает их вместе с `latest.yml` / `latest-mac.yml` в этот черновик через
    `electron-builder --publish=always` (скрипт `electron:release`,
    `build.publish.releaseType: "draft"`).
-3. `publish` публикует черновик, только если обе сборки прошли успешно.
+4. `publish` публикует черновик, только если обе сборки прошли успешно.
 
 Вручную ничего публиковать не нужно. Черновик создаётся заранее специально: без
 него параллельные сборки создают каждая свой релиз и делят файлы между ними, и

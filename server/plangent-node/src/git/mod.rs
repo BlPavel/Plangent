@@ -14,8 +14,8 @@ use plangent_git::{
     BranchAction, Changes, CloneRequest, CommitId, CommitMessageRequest, CommitPlan, CommitRequest,
     ConflictSide, Conflicts, CreateWorktree, DiffQuery, DiscardRequest, ExcludeUpdate,
     FetchRequest, FileQuery, Git, GitContext, GitError, GitRef, HistoryQuery, MergeRequest,
-    PushRequest, RebaseRequest, RefPair, RefQuery, RemoteRefsQuery, RemoveWorktree, RepoPath,
-    Repository, Remotes, Resolution, RevisionFile, RollbackCommits, SearchQuery, SearchStream,
+    PushRequest, RebaseRequest, RefPair, RefQuery, RemoteRefsQuery, Remotes, RemoveWorktree,
+    RepoPath, Repository, Resolution, RevisionFile, RollbackCommits, SearchQuery, SearchStream,
     StashAction, TagAction, WorktreeRemovalQuery, Worktrees,
 };
 
@@ -31,6 +31,7 @@ struct StreamEntry {
 
 /// The Git section of the addon.
 #[napi(js_name = "Git")]
+#[derive(Default)]
 pub struct GitModule {
     git: Git,
     operations: Arc<OperationRegistry>,
@@ -41,11 +42,7 @@ pub struct GitModule {
 impl GitModule {
     #[napi(constructor)]
     pub fn new() -> Self {
-        Self {
-            git: Git::default(),
-            operations: Arc::new(OperationRegistry::default()),
-            streams: Mutex::new(HashMap::new()),
-        }
+        Self::default()
     }
 
     /// Creates the context of one operation. The adapter passes the progress
@@ -435,10 +432,7 @@ impl GitModule {
     /// Stops the search and releases its bounded channel.
     #[napi]
     pub fn search_close(&self, stream: String) {
-        self.streams
-            .lock()
-            .expect("search streams")
-            .remove(&stream);
+        self.streams.lock().expect("search streams").remove(&stream);
     }
 
     #[napi]
@@ -538,21 +532,12 @@ impl GitModule {
     // Remotes --------------------------------------------------------------
 
     #[napi]
-    pub async fn remotes_origin(
-        &self,
-        operation: String,
-        repository: String,
-    ) -> NativeCallResult {
+    pub async fn remotes_origin(&self, operation: String, repository: String) -> NativeCallResult {
         let context = match self.context(&operation) {
             Ok(context) => context,
             Err(result) => return result,
         };
-        match self
-            .git
-            .remotes(context)
-            .origin(&as_repo(repository))
-            .await
-        {
+        match self.git.remotes(context).origin(&as_repo(repository)).await {
             Ok(value) => NativeCallResult::json(&value),
             Err(error) => NativeCallResult::error(error),
         }
@@ -569,9 +554,7 @@ impl GitModule {
     #[napi]
     pub fn remotes_same_url(&self, left: String, right: String) -> NativeCallResult {
         NativeCallResult::value(serde_json::Value::Bool(
-            self.git
-                .remotes(GitContext::new())
-                .same_url(&left, &right),
+            self.git.remotes(GitContext::new()).same_url(&left, &right),
         ))
     }
 
@@ -1022,11 +1005,7 @@ impl GitModule {
     // Conflicts ------------------------------------------------------------
 
     #[napi]
-    pub async fn conflicts_state(
-        &self,
-        operation: String,
-        repository: String,
-    ) -> NativeCallResult {
+    pub async fn conflicts_state(&self, operation: String, repository: String) -> NativeCallResult {
         let context = match self.context(&operation) {
             Ok(context) => context,
             Err(result) => return result,
@@ -1182,21 +1161,12 @@ impl GitModule {
     // Worktrees ------------------------------------------------------------
 
     #[napi]
-    pub async fn worktrees_list(
-        &self,
-        operation: String,
-        repository: String,
-    ) -> NativeCallResult {
+    pub async fn worktrees_list(&self, operation: String, repository: String) -> NativeCallResult {
         let context = match self.context(&operation) {
             Ok(context) => context,
             Err(result) => return result,
         };
-        match self
-            .git
-            .worktrees(context)
-            .list(&as_repo(repository))
-            .await
-        {
+        match self.git.worktrees(context).list(&as_repo(repository)).await {
             Ok(value) => NativeCallResult::json(&value),
             Err(error) => NativeCallResult::error(error),
         }
@@ -1281,11 +1251,7 @@ impl GitModule {
     }
 
     #[napi]
-    pub async fn worktrees_prune(
-        &self,
-        operation: String,
-        repository: String,
-    ) -> NativeCallResult {
+    pub async fn worktrees_prune(&self, operation: String, repository: String) -> NativeCallResult {
         let context = match self.context(&operation) {
             Ok(context) => context,
             Err(result) => return result,
@@ -1303,6 +1269,10 @@ impl GitModule {
 }
 
 impl GitModule {
+    #[expect(
+        clippy::result_large_err,
+        reason = "Return the existing Node-API error response without a separate heap allocation"
+    )]
     fn context(&self, operation: &str) -> Result<GitContext, NativeCallResult> {
         self.operations
             .context(operation)

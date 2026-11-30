@@ -16,8 +16,7 @@ use plangent_git::{GitContext, GitError, IndexStages};
 /// The error placeholder of a callee-handled threadsafe function is disabled,
 /// so the adapter's `onOutput` receives the redacted chunk as its only
 /// argument.
-pub type ProgressFunction =
-    ThreadsafeFunction<String, Unknown<'static>, String, Status, false>;
+pub type ProgressFunction = ThreadsafeFunction<String, Unknown<'static>, String, Status, false>;
 
 /// A Git failure that crossed the Node boundary.
 ///
@@ -276,20 +275,13 @@ pub struct OperationRegistry {
 }
 
 impl OperationRegistry {
-    pub fn begin(
-        &self,
-        progress: Option<ProgressFunction>,
-        timeout_ms: Option<u32>,
-    ) -> String {
+    pub fn begin(&self, progress: Option<ProgressFunction>, timeout_ms: Option<u32>) -> String {
         let mut context = GitContext::new();
         if let Some(progress) = progress {
             context = context.with_progress(move |chunk: &str| {
                 // Blocking delivery keeps the chunk order and guarantees that
                 // accepted progress reaches Node.js before the call resolves.
-                let _ = progress.call(
-                    chunk.to_owned(),
-                    ThreadsafeFunctionCallMode::Blocking,
-                );
+                let _ = progress.call(chunk.to_owned(), ThreadsafeFunctionCallMode::Blocking);
             });
         }
         if let Some(timeout) = timeout_ms {
@@ -319,16 +311,10 @@ impl OperationRegistry {
     }
 
     pub fn finish(&self, id: &str) {
-        self.contexts
-            .lock()
-            .expect("operation registry")
-            .remove(id);
+        self.contexts.lock().expect("operation registry").remove(id);
     }
 
     pub fn next_id(&self, prefix: &str) -> String {
-        format!(
-            "{prefix}-{}",
-            self.next.fetch_add(1, Ordering::Relaxed)
-        )
+        format!("{prefix}-{}", self.next.fetch_add(1, Ordering::Relaxed))
     }
 }

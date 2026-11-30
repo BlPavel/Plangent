@@ -62,6 +62,8 @@ confirmations, database state and UI contracts.
   serializes checkout writes and network operations, redacts diagnostics and
   keeps conflict, worktree and repository state. Its consumers call the typed
   `Git` interfaces, never the CLI or Git metadata.
+  It has no local Cargo package dependencies, including optional, platform,
+  build and test dependencies. `npm run check:rust` enforces this rule.
 - `server/plangent-node/` — the shared Node-API module. It converts the Git
   requests, results and `GitError` values across the boundary, carries progress
   and cancellation, and will host the sections of the next Rust modules.
@@ -72,8 +74,7 @@ confirmations, database state and UI contracts.
   scenarios, worktree and operation state) on top of it.
 
 Build the addon with `npm run build:native`; it is part of `dev`, `build`,
-`test` and the Electron build. The crate is checked by
-`cargo test --locked --manifest-path server/Cargo.toml -p plangent-git`.
+`test` and the Electron build.
 `server/target/` and `server/native/` are generated and ignored by Git. See
 [Git](git.md) for the module boundary and [testing](testing.md) for its tests.
 

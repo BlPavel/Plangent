@@ -192,7 +192,11 @@ struct SharedOutput {
 
 impl SharedOutput {
     fn new(output_limit: usize) -> Self {
-        Self { stdout: Vec::new(), stdout_truncated: false, tail: OutputTail::new(output_limit) }
+        Self {
+            stdout: Vec::new(),
+            stdout_truncated: false,
+            tail: OutputTail::new(output_limit),
+        }
     }
 
     fn push_stdout(&mut self, bytes: &[u8]) {
@@ -360,7 +364,12 @@ pub(crate) async fn run_process(spec: ProcessSpec, context: &GitContext) -> GitR
     };
 
     let shared = Arc::new(Mutex::new(SharedOutput::new(output_limit)));
-    let reader = tokio::spawn(read_streams(stdout, stderr, context.clone(), Arc::clone(&shared)));
+    let reader = tokio::spawn(read_streams(
+        stdout,
+        stderr,
+        context.clone(),
+        Arc::clone(&shared),
+    ));
 
     let timeout = context.timeout();
     let timer = async move {
@@ -431,7 +440,11 @@ pub(crate) async fn run_process(spec: ProcessSpec, context: &GitContext) -> GitR
                 message: error.to_string(),
             })
         }
-        None => return Err(GitError::Io { message: "Git process was not reaped".into() }),
+        None => {
+            return Err(GitError::Io {
+                message: "Git process was not reaped".into(),
+            })
+        }
     };
 
     Ok(GitOutput {
@@ -506,7 +519,11 @@ async fn terminate_windows_tree(pid: u32) {
         native: u32,
     }
 
-    let rows: Vec<Row> = match tokio::process::Command::new("git").args(["--exec-path"]).output().await {
+    let rows: Vec<Row> = match tokio::process::Command::new("git")
+        .args(["--exec-path"])
+        .output()
+        .await
+    {
         Ok(exec_path) => {
             let exec_path = String::from_utf8_lossy(&exec_path.stdout).trim().to_owned();
             let ps = PathBuf::from(exec_path).join("../../../usr/bin/ps.exe");
@@ -1120,10 +1137,7 @@ mod tests {
     fn dangling_holder_writer() -> ProcessSpec {
         ProcessSpec {
             program: OsString::from("sh"),
-            args: vec![
-                OsString::from("-c"),
-                OsString::from("sleep 5 & echo done"),
-            ],
+            args: vec![OsString::from("-c"), OsString::from("sleep 5 & echo done")],
             cwd: std::env::current_dir().expect("current directory"),
             stdin: None,
             env: Vec::new(),

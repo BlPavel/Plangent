@@ -7,6 +7,9 @@ license.workspace = true
 publish.workspace = true
 description = "Node-API bindings for the Plangent Rust modules"
 
+[lints]
+workspace = true
+
 [lib]
 name = "plangent_node"
 crate-type = ["cdylib"]

@@ -7,6 +7,9 @@ license.workspace = true
 publish.workspace = true
 description = "Git operations module for Plangent"
 
+[lints]
+workspace = true
+
 [dependencies]
 boa_engine = { version = "0.22", default-features = false, features = ["annex-b"] }
 regex = "1"

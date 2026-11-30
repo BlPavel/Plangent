@@ -15,9 +15,22 @@ Use these helpers instead of real user data or network accounts. Test observable
 behavior, ownership, cancellation and migration compatibility.
 Colocated tests cover local policies and the MCP registry.
 
-The Git module is checked by `cargo test --locked --manifest-path
-server/Cargo.toml -p plangent-git`. Its tests live next to the code in
-`server/plangent-git/src/` and in `server/plangent-git/tests/`; they use
+Run `npm run check:rust` for the full Rust workspace or
+`npm run check:rust -- -p plangent-git` for one package. The command checks
+the Git package's architectural boundary, verifies formatting, runs Clippy
+with warnings treated as errors, and runs Cargo tests. A full run or a run
+targeting `plangent-node` also links the native addon. To run a single suite,
+use `cargo test --locked --manifest-path server/Cargo.toml -p plangent-git
+--test worktree`.
+
+CI runs the full Rust checks on Windows and macOS. It audits locked
+dependencies for known advisories and allowed sources, including a weekly
+run. Use `npm run check:rust:deps` from the repository root to audit locally.
+On first use, the command installs the pinned `cargo-deny` version under
+`server/target/rust-check-tools/` and reuses it on subsequent runs.
+
+Git tests live next to the code in `server/plangent-git/src/` and in
+`server/plangent-git/tests/`; they use
 temporary repositories and cover the native behavior (CLI execution, locking,
 parsing, conflicts, worktrees, commit plans and message rules). New Git behavior
 belongs there. The TypeScript integration tests exercise the server scenarios on

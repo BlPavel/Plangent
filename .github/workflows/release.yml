@@ -14,9 +14,13 @@ env:
   TAG: ${{ github.ref_name }}
 
 jobs:
+  rust:
+    uses: ./.github/workflows/rust-checks.yml
+
   # One draft per tag, created before the builds: parallel electron-builder runs would otherwise
   # each create their own release and split the artifacts between them.
   draft:
+    needs: rust
     runs-on: ubuntu-latest
     steps:
       - run: gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --draft --title "$TAG" --notes ""

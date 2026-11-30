@@ -8,6 +8,8 @@
   "main": "electron/dist/main.js",
   "scripts": {
     "build:native": "node scripts/build-native.cjs",
+    "check:rust": "node scripts/check-rust.cjs",
+    "check:rust:deps": "node scripts/check-rust.cjs --deps",
     "predev": "npm run build:native",
     "dev": "concurrently -n server,client -c blue,green \"tsx watch server/index.ts\" \"vite --config client/vite.config.ts\"",
     "prebuild": "npm run build:native",
