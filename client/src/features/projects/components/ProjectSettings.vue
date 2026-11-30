@@ -88,7 +88,7 @@ const nav = computed<NavTreeItem[]>(() => [
   },
   {
     id: 'review', label: 'Ревью',
-    children: [{ page: 'review-agent', label: 'Агенты' }, { page: 'mr-review', label: 'Merge request' }, { page: 'plan-review', label: 'План' }, { page: 'architecture-review', label: 'Архитектура' }, { page: 'qa-review', label: 'QA' }],
+    children: [{ page: 'review-agent', label: 'Агенты' }, { page: 'mr-review', label: LIBRARY_SECTIONS.project['mr-review'].title }, { page: 'plan-review', label: 'План' }, { page: 'architecture-review', label: 'Архитектура' }, { page: 'qa-review', label: 'QA' }],
   },
 ])
 const header = computed(() => navTreePage(nav.value, page.value))

@@ -106,7 +106,7 @@ test('MR review: list with approvals, open from origin, remarks on diff lines, p
   const brief = await agent.brief(session);
   assert.equal(brief.range.head, head);
   assert.equal(brief.skill, null);
-  assert.match(brief.instruction, /Merge request review/);
+  assert.match(brief.instruction, /^# Code review/);
   assert.equal(brief.remarks.filter(r => r.author === 'agent').length, 1);
   assert.equal(getDb().prepare('SELECT overview FROM branch_reviews WHERE id=?').pluck().get(id), 'Меняет вторую строку.');
 });

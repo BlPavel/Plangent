@@ -12,7 +12,7 @@ export const LIBRARY_TYPES = {
   'code-fixer-instruction': text('Агент доработки'), 'commit-rules': text('правила коммитов', levels, 'Правила коммитов'),
   'mr-rules': text('правила МР', levels, 'Правила МР'),
   'plan-template': text('шаблон плана', levels, 'Шаблон плана'),
-  'plan-review-instruction': text('ревью плана', levels, 'Ревью плана'), 'mr-review-instruction': text('ревью МР', levels, 'Ревью МР'),
+  'plan-review-instruction': text('ревью плана', levels, 'Ревью плана'), 'mr-review-instruction': text('ревью кода', levels, 'Ревью кода'),
   'interview-instruction': text('Уточняющее интервью', global),
   'architecture-template': text('Как писать архитектуру'), 'qa-template': text('Как писать QA'),
   'architecture-review-instruction': text('Ревью архитектуры'), 'qa-review-instruction': text('Ревью QA'),
@@ -43,7 +43,7 @@ export const LIBRARY_SECTIONS = {
     'mr-rules': section('МР', ['mr-rules']),
     'plan-template': section('Шаблон плана', ['plan-template']), 'architecture-template': section('Как писать', ['architecture-template']),
     'qa-template': section('Как писать', ['qa-template']), 'plan-review': section('Ревью плана', ['plan-review-instruction']),
-    'mr-review': section('Ревью МР', ['mr-review-instruction']), 'architecture-review': section('Ревью', ['architecture-review-instruction']),
+    'mr-review': section('Код', ['mr-review-instruction']), 'architecture-review': section('Ревью', ['architecture-review-instruction']),
     'qa-review': section('Ревью', ['qa-review-instruction']), interview: section('Уточняющее интервью', ['interview-instruction']),
   },
   project: {
@@ -52,7 +52,7 @@ export const LIBRARY_SECTIONS = {
     commits: section('Коммиты', ['commit-rules']), mr: section('Merge request', ['mr-rules']),
     'plan-template': section('Шаблон плана', ['plan-template']), 'architecture-template': section('Как писать', ['architecture-template']),
     'qa-template': section('Как писать', ['qa-template']),
-    'mr-review': section('Ревью МР', ['mr-review-instruction']), 'plan-review': section('Ревью плана', ['plan-review-instruction']),
+    'mr-review': section('Код', ['mr-review-instruction']), 'plan-review': section('Ревью плана', ['plan-review-instruction']),
     'architecture-review': section('Ревью', ['architecture-review-instruction']), 'qa-review': section('Ревью', ['qa-review-instruction']),
   },
 };

@@ -225,29 +225,22 @@ Reuse applicable conventions without duplicating them. Include code snippets whe
 
 Submit through the supported library workflow rather than editing synchronized agent files directly.`;
 
-export const DEFAULT_MR_REVIEW_INSTRUCTION = `# Merge request review
+export const DEFAULT_MR_REVIEW_INSTRUCTION = `# Code review
 
-You help the developer review a merge request. These are the general checks that apply to every review; the project's own requirements come on top as review skills.
+## Review the change
 
-## What to look for
-- Correctness: logic errors, unhandled cases and error paths, off-by-one and null/empty inputs, races and ordering assumptions, resource leaks.
-- Behavior of the change: does it do what the merge request description and the linked task say, and does it break callers that were not touched.
-- Contracts and boundaries: public APIs, data formats, migrations, module boundaries; anything that other code or other teams depend on.
-- Security and data safety: unchecked input, secrets, permissions, destructive operations.
-- Maintainability: duplication of existing code, needless complexity, code that is hard to follow, dead code left behind.
-- Tests: new or changed behavior without a test, tests that cannot fail, tests that depend on timing or order.
+- Read the task, change description, and developer context when available. Scan the full diff to understand its intent, then inspect the changed paths, relevant callers, contracts, and tests.
+- Check whether the change delivers the intended behavior and preserves behavior that callers rely on. Follow the normal path and relevant edge cases, including failures, retries, concurrent operations, and existing data.
+- Focus on concrete risks to correctness, compatibility, security, data integrity, and maintainability. Check that tests exercise the changed behavior and would fail if it regressed.
+- Verify each finding against the code and identify the input or state that triggers it. Report problems introduced or made worse by the change. Skip formatting and personal style preferences. If missing information prevents a conclusion, ask a focused question.
 
-## What to skip
-- Formatting, import order and naming, unless a name is misleading.
-- Comments, unless they are wrong or contradict the code.
-- Style preferences that the project's linter or formatter already enforces.
-- Problems in code the merge request did not touch, unless the change makes them worse.
+## Write findings
 
-## How to decide
-- Read the whole diff first, then the surrounding code of every risky change; do not judge a hunk without its context.
-- Report a finding only when you can name the concrete failure: the input or state, and what goes wrong. Do not report guesses.
-- Prefer one remark over several small ones with the same cause, and fewer substantive remarks over many minor ones.
-- Say when something is good and risky at the same time (a fragile but working approach) instead of staying silent.`;
+- Anchor each finding to the line most useful for fixing it. Cover one underlying problem per finding and combine repeated symptoms.
+- Aim for two short sentences. Name what breaks, when it breaks, and the practical consequence. Then suggest the smallest viable fix or say what behavior the fix must preserve.
+- Lead with the most consequential issues. Phrase optional improvements as suggestions. Use neutral language about the code and add detail only when the author needs it to verify or fix the issue.
+
+Example: Retrying after a timeout can create a duplicate record if the first request completed on the server. Reuse the same idempotency key across retries.`;
 
 export const PLAN_PROTOCOL_LOCKED = `## Plangent agent instructions
 

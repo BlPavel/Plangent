@@ -19,7 +19,7 @@ test('MR review: a global instruction with a built-in text applies to every revi
   const texts = await import('../../core-services').then(() => import('../../core/library/instruction-texts'));
   try {
     const project = createProject({ name: 'Project', repo_path: path.join(root, 'project') });
-    assert.match(DEFAULT_MR_REVIEW_INSTRUCTION, /^# Merge request review/);
+    assert.match(DEFAULT_MR_REVIEW_INSTRUCTION, /^# Code review/);
     assert.equal(resolveMrReviewInstruction(project.id), DEFAULT_MR_REVIEW_INSTRUCTION);
     // No skill is no longer replaced by a "standard" one: the instruction works alone.
     assert.equal(resolveReviewSkill(project.id, null), null);

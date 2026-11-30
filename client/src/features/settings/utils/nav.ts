@@ -23,7 +23,7 @@ export const SETTINGS_NAV: NavTreeItem[] = [
   },
   {
     id: 'review', label: 'Ревью',
-    children: [{ page: 'review-agent', label: 'Агенты' }, { page: 'mr-review', label: 'Merge request' }, { page: 'plan-review', label: 'План' }, { page: 'architecture-review', label: 'Архитектура' }, { page: 'qa-review', label: 'QA' }],
+    children: [{ page: 'review-agent', label: 'Агенты' }, { page: 'mr-review', label: LIBRARY_SECTIONS.global['mr-review'].title }, { page: 'plan-review', label: 'План' }, { page: 'architecture-review', label: 'Архитектура' }, { page: 'qa-review', label: 'QA' }],
   },
   { id: 'commands', label: 'Команды', page: 'commands' },
   { id: 'notes', label: 'Доработки', page: 'notes' },
