@@ -211,6 +211,12 @@ reuse but leaves siblings working until they release it. Process/transport
 failure fails all affected chats and releases pending permissions; the next
 message starts a new process and uses the existing session restoration rules.
 There is no new limit or queue for agent turns.
+ACP notifications are stored as session events and broadcast to clients. The
+adapters stream command output as `tool_call_update` chunks carrying
+`_meta.terminal_output_delta`; a chat renders a tool call from its `tool_call`
+and its final status/output update, so chunk-only updates are neither stored
+nor broadcast. Any update with state or an unknown field is kept, so a future
+adapter field costs the optimization, never data.
 
 Completed executor, task-reviewer and plan-reviewer work uses a
 one-minute idle deadline, including preflight and architecture/QA review.

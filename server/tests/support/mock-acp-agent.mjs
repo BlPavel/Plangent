@@ -31,6 +31,32 @@ agent({ name: 'mock' })
       .map(block => block.text ?? '')
       .filter(block => !block.startsWith('Use native file tools or a single plain shell command for file reads'))
       .join('');
+    if (text === 'terminal-deltas') {
+      const toolCallId = 'exec-stream';
+      await ctx.client.notify('session/update', { sessionId: 'mock-session', update: {
+        sessionUpdate: 'tool_call', toolCallId, title: 'Get-Content big-file.txt', kind: 'execute', status: 'in_progress',
+        rawInput: { command: 'Get-Content big-file.txt' },
+      } });
+      for (let index = 0; index < 500; index++) await ctx.client.notify('session/update', { sessionId: 'mock-session', update: {
+        sessionUpdate: 'tool_call_update', toolCallId,
+        _meta: { terminal_output_delta: { data: `line ${index}\n`, terminal_id: toolCallId } },
+      } });
+      // The real adapters also repeat the exit in a chunk; the chat still ignores all of `_meta`.
+      await ctx.client.notify('session/update', { sessionId: 'mock-session', update: {
+        sessionUpdate: 'tool_call_update', toolCallId,
+        _meta: { terminal_output_delta: { data: 'done\n', terminal_id: toolCallId },
+          terminal_exit: { exit_code: 0, signal: null, terminal_id: toolCallId } },
+      } });
+      // Any state beyond the chunk must keep the update.
+      await ctx.client.notify('session/update', { sessionId: 'mock-session', update: {
+        sessionUpdate: 'tool_call_update', toolCallId, rawInput: { keep: true },
+      } });
+      await ctx.client.notify('session/update', { sessionId: 'mock-session', update: {
+        sessionUpdate: 'tool_call_update', toolCallId, status: 'completed', rawOutput: { kept: true },
+        _meta: { terminal_exit: { exit_code: 0, signal: null, terminal_id: toolCallId } },
+      } });
+      return { stopReason: 'end_turn' };
+    }
     if (process.argv.includes('--inspect-mode')) {
       await ctx.client.notify('session/update', { sessionId: 'mock-session', update: {
         sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: currentMode },

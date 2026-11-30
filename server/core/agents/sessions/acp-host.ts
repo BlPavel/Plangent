@@ -1,6 +1,7 @@
 import { moduleDependencies } from '../dependencies';
 import { commandPrompt, sessionCommands } from './commands';
 import { idleDeadline } from './idle-policy';
+import { isTerminalOutputDelta } from './tool-call-updates';
 import { buildCodeFixerBriefing, librarianSectionBriefing } from '../../library';
 import type { buildLibrarianPrompt } from '../../preparation';
 import type * as ACP from '../../../infrastructure/acp/types';
@@ -154,6 +155,10 @@ function update(id: string, notification: ACP.SessionNotification): void {
     return;
   }
   if (state.loading) return; // session/load replays history already stored locally
+  // Terminal output is streamed as one tool_call_update per chunk. The chat renders a tool call from
+  // its tool_call and final status updates and never reads these chunks, while storing and
+  // broadcasting each one turns a single command into thousands of session events.
+  if (isTerminalOutputDelta(event)) return;
   if (event.sessionUpdate === 'agent_message_chunk' || event.sessionUpdate === 'agent_thought_chunk') {
     const type = event.sessionUpdate === 'agent_message_chunk' ? 'assistant' : 'thought';
     if (state.textType !== type) flush(id, state);
