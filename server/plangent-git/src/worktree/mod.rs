@@ -441,9 +441,13 @@ async fn same_path(left: &Path, right: &Path) -> bool {
 }
 
 async fn normalized(path: &Path) -> PathBuf {
-    let resolved = fs::canonicalize(path)
-        .await
-        .unwrap_or_else(|_| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()));
+    let resolved = match fs::canonicalize(path).await {
+        Ok(resolved) => resolved,
+        Err(_) => match canonicalize_existing_prefix(path).await {
+            Some(resolved) => resolved,
+            None => std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()),
+        },
+    };
     let mut text = resolved.to_string_lossy().into_owned();
     #[cfg(windows)]
     {
@@ -452,9 +456,32 @@ async fn normalized(path: &Path) -> PathBuf {
         } else if let Some(rest) = text.strip_prefix(r"\\?\") {
             text = rest.to_owned();
         }
+        // Git may report a path with forward slashes; compare one spelling.
+        text = text.replace('/', "\\");
         text = text.to_lowercase();
     }
     PathBuf::from(text)
+}
+
+/// Canonicalizes the nearest existing ancestor and appends the missing tail.
+/// A removed folder has no path of its own, and the raw spellings around it can
+/// differ: symlinked temp roots (`/var` -> `/private/var`) on macOS and short
+/// names on Windows resolve differently once the leaf is gone. Resolving only
+/// the existing prefix keeps both spellings equal.
+async fn canonicalize_existing_prefix(path: &Path) -> Option<PathBuf> {
+    let mut missing: Vec<std::ffi::OsString> = Vec::new();
+    let mut current = path;
+    loop {
+        if let Ok(resolved) = fs::canonicalize(current).await {
+            let mut result = resolved;
+            for component in missing.iter().rev() {
+                result.push(component);
+            }
+            return Some(result);
+        }
+        missing.push(current.file_name()?.to_os_string());
+        current = current.parent()?;
+    }
 }
 
 /// Whether the folder is a checkout Git can address safely: it exists and its
@@ -615,6 +642,22 @@ worktree C:/gone\0HEAD 0123456789abcdef0123456789abcdef01234567\0branch refs/hea
         assert_eq!(records.len(), 2);
         assert_eq!(records[1].path.as_deref(), Some(Path::new("C:/tasks/one")));
         assert_eq!(records[1].reference.as_deref(), Some("refs/heads/task"));
+    }
+
+    #[tokio::test]
+    async fn removed_folder_spellings_resolve_to_the_same_path() {
+        let directory = tempfile::TempDir::new().expect("temp directory");
+        let missing = directory.path().join("worktree").join("gone");
+        assert!(fs::metadata(&missing).await.is_err());
+
+        let alternate = PathBuf::from(missing.to_string_lossy().replace('\\', "/"));
+        assert!(same_path(&missing, &alternate).await);
+
+        #[cfg(windows)]
+        {
+            let uppercased = PathBuf::from(missing.to_string_lossy().to_uppercase());
+            assert!(same_path(&missing, &uppercased).await);
+        }
     }
 
     #[test]
