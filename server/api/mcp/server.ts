@@ -12,6 +12,7 @@ import type { AgentSession } from '../../core/agents';
 import { getFinish } from '../../core/git/finish';
 import { tools, type PlangentTool } from './tools';
 import { configureApplicationTools, configureSessionToolAvailability } from '../../core/agents';
+import { APP_VERSION } from '../../core/shared';
 import { isPlangentToolCall } from './plangent-tools';
 
 configureApplicationTools(isPlangentToolCall);
@@ -61,7 +62,7 @@ mcpRouter.post('/', async (req, res) => {
   const token = req.headers.authorization?.replace(/^Bearer /, '') ?? '';
   const id = tokens.get(token);
   if (!id) return res.status(401).json({ error: 'Unauthorized' });
-  const server = new Server({ name: 'Plangent', version: '1.0.0' }, { capabilities: { tools: {} } });
+  const server = new Server({ name: 'Plangent', version: APP_VERSION }, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: allowed(getSession(id)).map(name => ({ name, description: tools[name].description,
     inputSchema: { type: 'object' as const, properties: tools[name].fields, required: tools[name].required, additionalProperties: false } })) }));
   server.setRequestHandler(CallToolRequestSchema, async request => callTool(id, request.params.name, request.params.arguments ?? {}));

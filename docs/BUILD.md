@@ -111,12 +111,13 @@ sips -s format png assets/icon.svg --out assets/icon.png -Z 1024
 
 ## Версия
 
-Единственный источник версии — поле `"version"` в `package.json`. Из него же
-её читает `/api/health` (см. `server/infrastructure/http/server.ts`) и
-показывает в подвале бокового меню в приложении, а автообновление сравнивает
-её с последним релизом. Вручную её нужно продублировать только в `clientInfo`,
-которым Plangent представляется агентам: `server/core/agent-sessions/acp-host.ts`
-(два места) и `server/core/agents/limits.ts`.
+Единственный источник версии — поле `"version"` в `package.json`; его читает
+`server/core/shared/app-version.ts` (`APP_VERSION`). Оттуда же версию берут
+`/api/health` (см. `server/api/http/server.ts`), подвал бокового меню,
+`clientInfo` агентов и MCP-сервер. Автообновление сравнивает её с последним
+релизом. Дублировать версию в коде не нужно: поднимаются только `package.json`
+и его поле в `package-lock.json`. Тег релиза `vX.Y.Z` должен совпадать с этой
+версией.
 
 ## Релиз в GitHub Releases
 
