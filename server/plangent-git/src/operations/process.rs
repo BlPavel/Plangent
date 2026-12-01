@@ -495,13 +495,18 @@ pub(crate) async fn terminate_process_tree(pid: u32) {
                 }
             }
         }
-        for child in descendants.iter().rev() {
-            let _ = Command::new("kill")
-                .args(["-9", &child.to_string()])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .await;
+        // Stop the command itself first. A hook's shell continues after its
+        // sleeping child is killed and can let Git finish the write before a
+        // deepest-first kill reaches Git; the child tree is killed right after.
+        if let Some((root_process, children)) = descendants.split_first() {
+            for child in std::iter::once(root_process).chain(children.iter().rev()) {
+                let _ = Command::new("kill")
+                    .args(["-9", &child.to_string()])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .await;
+            }
         }
     }
 }
