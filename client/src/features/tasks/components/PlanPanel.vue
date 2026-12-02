@@ -11,13 +11,6 @@
           <span v-if="plan?.steps.length" class="planning-meta">{{ plan.steps.length }} {{ stepsWord(plan.steps.length) }}</span>
           <div class="planning-actions">
             <AppButton variant="ghost" size="sm" title="Вернуться к плану. Чаты сохранятся" @click="$emit('closePlanning')">Закрыть</AppButton>
-            <AppButton
-              variant="primary"
-              size="sm"
-              :disabled="!plan?.steps.length"
-              :title="plan?.steps.length ? 'Остановить агентов и зафиксировать план. Чаты сохранятся' : 'Плана пока нет'"
-              @click="$emit('approvePlan')"
-            >✓ Утвердить</AppButton>
           </div>
         </header>
 
@@ -76,8 +69,7 @@
         <header class="planning-bar">
           <div class="planning-status">Правка вручную</div>
           <div class="planning-actions">
-            <AppButton variant="ghost" size="sm" @click="$emit('cancelEdit')">Отмена</AppButton>
-            <AppButton variant="primary" size="sm" @click="$emit('savePlan')">Сохранить</AppButton>
+            <AppButton variant="ghost" size="sm" :disabled="savingPlan" title="Сохранить изменения и закрыть редактор" @click="$emit('closeEditor')">{{ savingPlan ? 'Сохранение…' : 'Закрыть' }}</AppButton>
           </div>
         </header>
         <StaleDraftNote v-if="staleDraft" class="plan-stale" @reload="$emit('reloadDraft')" />
@@ -87,7 +79,7 @@
               <AppTextarea
                 :model-value="planContent"
                 @update:model-value="$emit('update:planContent', $event)"
-                mono block class="plan-editor" aria-label="Текст плана" spellcheck="false"
+                mono block class="plan-editor" :disabled="savingPlan" aria-label="Текст плана" spellcheck="false"
                 placeholder="---&#10;plangent: 1&#10;key: KEY&#10;title: Title&#10;status: open&#10;---&#10;&#10;- [ ] (p1) Step 1&#10;- [ ] (p2) Step 2"
               />
               <div class="plan-editor-helper">
@@ -119,7 +111,7 @@
             <AppButton variant="subtle" size="sm" @click="$emit('togglePlanEdit')">Редактировать вручную</AppButton>
           </div>
         </div>
-        <div class="steps">
+        <div class="steps plan-step-scroll">
           <div v-for="s in plan!.steps" :key="s.id ?? s.index" class="step" :data-step-id="s.id" :class="{ done: s.done, highlighted: !!s.id && highlighted.includes(s.id) }">
             <span class="step-check readonly" :class="{ done: s.done }">{{ s.done ? '✓' : '' }}</span>
             <span class="step-id" v-if="s.id">{{ s.id }}</span>
@@ -165,13 +157,13 @@ const props = defineProps<{
   planningLaunching: boolean
   planningError: string
   editingPlan: boolean
+  savingPlan?: boolean
   planContent: string
   doneCount: number
   progressPct: number
 }>()
 const emit = defineEmits<{
   reloadDraft: []
-  approvePlan: []
   reviewAttention: [count: number]
   openPlanning: []
   closePlanning: []
@@ -180,8 +172,7 @@ const emit = defineEmits<{
   launchPlanning: [request: NewChatRequest]
   startManualEdit: []
   togglePlanEdit: []
-  savePlan: []
-  cancelEdit: []
+  closeEditor: []
   'update:planContent': [v: string]
 }>()
 
@@ -242,9 +233,10 @@ function stepsWord(n: number) {
 /* [[раздел]] / [[раздел/файл]] in the plan document: the same label as AnalysisLinks in the step list */
 .chat-pane { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 
-.plan-tab-content { flex: 1; overflow-y: auto; padding: 16px 20px; display: flex; flex-direction: column; gap: 12px; }
+.plan-tab-content { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 
-.plan-panel-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.plan-panel-header { display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; gap: 12px; padding: 16px 20px 12px; }
+.plan-step-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 20px 16px; }
 .plan-header-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
 .plan-waiting { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; color: var(--text-muted); font-size: var(--fs-md); min-height: 120px; }

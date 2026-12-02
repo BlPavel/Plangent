@@ -25,6 +25,11 @@ in order, and more reviewers can be added to the current review. Their findings
 share the review, and follow-up questions on those findings go to the author.
 Review skills are available to developer-configured reviews. Automatic work
 verification uses the common instruction alone.
+
+The current code review belongs to its checkout and branch (or detached HEAD).
+A new workspace on the same branch starts with its own review. Reviews of
+removed workspaces remain available in project history as read-only entries.
+Legacy reviews without a recorded workspace remain in the main checkout's scope.
 In a task, an additional reviewer can override the launch context. A review
 step in the execution queue stores its own context. Both are passed through
 `developer_context` in the review brief.
@@ -54,7 +59,8 @@ its review then too; a task chooses it (`auto_review`, `review_agent`) when its 
 gives the work's state `canCheck`, which opens Проверка; it stays closed only while a queue runs.
 A plan with open steps keeps the work's stage in Выполнение however many queues have run.
 Remarks of a task go to its follow-up agent (`task-chat`, `core/work/task-chat.ts`): the newest one takes every round;
-none yet, the first «Отправить» creates it from the agent of the task's latest executor (else the project's agent), with no pick on the card.
+«Выбрать агента» creates the first chat with the selected agent, model and effort. Without an explicit choice,
+the first «Отправить» creates it from the agent of the task's latest executor (else the project's agent).
 `POST .../tasks/:taskId/chat` with `replace` starts a new one (agent, model, effort optional) when the old is idle; the old chat stays as a journal.
 An errand has no such replacement: it picks its agent at «изменить» or changes it in its chat (`switchAgent`).
 Developers may edit draft code review findings, including agent findings linked to a round; editing preserves their author and round. Sent and processed items cannot be edited.

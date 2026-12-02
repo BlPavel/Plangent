@@ -1,4 +1,5 @@
 import { moduleDependencies } from './dependencies';
+export { autoSlotLimit as automaticCommandSlotLimit } from '../../infrastructure/terminal/command-slots';
 export { agentProxySettings, saveAgentProxy, agentProxyUrl, checkAgentProxy, shutdownAgentProxy } from './agent-proxy';
 import * as queries from '../../infrastructure/db/repositories/settings/index';
 export function readSetting(key: string) {

@@ -1,65 +1,102 @@
 <template>
-  <div class="slots">
-    <FormField
-      v-model="value"
-      label="Одновременных тяжёлых команд"
-      type="number"
-      :placeholder="'Авто: ' + auto"
-      :disabled="loading"
-      :invalid="invalid"
-      hint="Тесты, сборка, линтеры и проверка типов от всех агентов выполняются не более чем в таком числе одновременно, остальные ждут в очереди. Пусто — считается автоматически по ядрам процессора этого компьютера."
-      @update:model-value="status = 'dirty'"
-      @change="save"
-    />
-    <div class="row">
-      <AppButton variant="primary" size="sm" :disabled="loading || invalid || status === 'saving'" @click="save">Сохранить</AppButton>
-      <span class="status" :class="status">{{ statusLabel }}</span>
+  <form class="slots" @submit.prevent="save">
+    <template v-if="autoLimit !== null">
+      <AppRadioGroup
+        v-model="mode"
+        label="Лимит одновременных тяжёлых команд"
+        :options="modeOptions"
+        :disabled="saving"
+        @update:model-value="saveError = false"
+      />
+      <FormField v-if="mode === 'manual'" label="Одновременных тяжёлых команд" :hint="invalid ? 'Введите целое число от 1 до 999' : undefined" v-slot="{ id }">
+        <AppInput
+          :id="id"
+          v-model="value"
+          inputmode="numeric"
+          :disabled="saving"
+          :invalid="invalid"
+          @update:model-value="saveError = false"
+        />
+      </FormField>
+      <div class="row">
+        <AppButton variant="primary" size="sm" type="submit" :disabled="!canSave">Сохранить</AppButton>
+        <span class="status" :class="{ error: saveError }" role="status">{{ statusLabel }}</span>
+      </div>
+    </template>
+    <div v-else class="row">
+      <span class="status" :class="{ error: loadError }" role="status">{{ loadError ? 'Не удалось загрузить настройки' : 'Загрузка…' }}</span>
+      <AppButton v-if="loadError" size="sm" @click="load">Повторить</AppButton>
     </div>
-  </div>
+  </form>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import FormField from '@shared/ui/FormField.vue'
 import AppButton from '@shared/ui/AppButton.vue'
+import AppInput from '@shared/ui/AppInput.vue'
+import AppRadioGroup from '@shared/ui/AppRadioGroup.vue'
+import FormField from '@shared/ui/FormField.vue'
 import { settingsEndpoints } from '../api'
 
 const KEY = 'command_slots'
-// The same rule as the server's: a quarter of the cores, at least two.
-const auto = Math.max(2, Math.floor((navigator.hardwareConcurrency || 8) / 4))
-
+const autoLimit = ref<number | null>(null)
+const mode = ref('auto')
 const value = ref('')
-const loading = ref(true)
-const status = ref<'saved' | 'dirty' | 'saving' | 'error'>('saved')
-const invalid = computed(() => value.value.trim() !== '' && !/^\d{1,3}$/.test(value.value.trim()))
-const statusLabel = computed(() => ({ saved: 'Сохранено', dirty: 'Есть изменения', saving: 'Сохранение…', error: 'Не удалось сохранить' })[status.value])
+const savedValue = ref('')
+const saving = ref(false)
+const saveError = ref(false)
+const loadError = ref(false)
 
-async function save() {
-  if (loading.value || invalid.value || status.value !== 'dirty') return
-  status.value = 'saving'
+const modeOptions = computed(() => [
+  { value: 'auto', label: `Авто (${autoLimit.value})` },
+  { value: 'manual', label: 'Вручную' },
+])
+const nextValue = computed(() => mode.value === 'auto' ? '' : value.value.trim())
+const invalid = computed(() => mode.value === 'manual' && !/^[1-9]\d{0,2}$/.test(nextValue.value))
+const dirty = computed(() => nextValue.value !== savedValue.value)
+const canSave = computed(() => autoLimit.value !== null && dirty.value && !invalid.value && !saving.value)
+const statusLabel = computed(() => {
+  if (saving.value) return 'Сохранение…'
+  if (saveError.value) return 'Не удалось сохранить'
+  return dirty.value ? 'Есть изменения' : 'Сохранено'
+})
+
+async function load() {
+  loadError.value = false
   try {
-    const slots = Number(value.value.trim()) || 0
-    await settingsEndpoints.putSettingsByKey({ params: { key: KEY }, body: { value: slots > 0 ? String(slots) : '' } })
-    status.value = 'saved'
+    const setting = await settingsEndpoints.getSettingsByKey({ params: { key: KEY } })
+    if (setting.autoLimit === undefined) throw new Error('Missing automatic command slot limit')
+    const slots = Math.floor(Number(setting.value))
+    savedValue.value = Number.isFinite(slots) && slots > 0 ? String(slots) : ''
+    mode.value = savedValue.value ? 'manual' : 'auto'
+    value.value = savedValue.value || String(setting.autoLimit)
+    autoLimit.value = setting.autoLimit
   } catch {
-    status.value = 'error'
+    loadError.value = true
   }
 }
 
-onMounted(async () => {
+async function save() {
+  if (!canSave.value) return
+  const submittedValue = nextValue.value
+  saving.value = true
+  saveError.value = false
   try {
-    value.value = (await settingsEndpoints.getSettingsByKey({ params: { key: KEY } })).value
+    await settingsEndpoints.putSettingsByKey({ params: { key: KEY }, body: { value: submittedValue } })
+    savedValue.value = submittedValue
   } catch {
-    status.value = 'error'
+    saveError.value = true
   } finally {
-    loading.value = false
+    saving.value = false
   }
-})
+}
+
+onMounted(load)
 </script>
 
 <style scoped>
-.slots { display: flex; flex-direction: column; gap: 12px; max-width: 520px; }
-.row { display: flex; align-items: center; gap: 12px; }
+.slots { display: flex; flex-direction: column; gap: var(--sp-3); max-width: 520px; }
+.row { display: flex; align-items: center; gap: var(--sp-3); }
 .status { font-size: var(--fs-sm); color: var(--text-muted); }
 .status.error { color: var(--danger-hover); }
 </style>

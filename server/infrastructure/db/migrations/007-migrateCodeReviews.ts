@@ -23,10 +23,6 @@ export function migrateCodeReviews(db: Database.Database): void {
         closed_at TEXT,
         CHECK(branch IS NOT NULL OR head_commit IS NOT NULL)
       );
-      CREATE UNIQUE INDEX IF NOT EXISTS code_review_open_branch
-        ON code_review(project_id, branch) WHERE status='open' AND branch IS NOT NULL;
-      CREATE UNIQUE INDEX IF NOT EXISTS code_review_open_detached
-        ON code_review(project_id, head_commit) WHERE status='open' AND branch IS NULL;
       CREATE INDEX IF NOT EXISTS code_review_project ON code_review(project_id, created_at);
       CREATE TABLE IF NOT EXISTS code_review_round (
         id TEXT PRIMARY KEY,

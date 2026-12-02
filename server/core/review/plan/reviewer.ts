@@ -18,6 +18,11 @@ import { isReviewTarget } from './index';
 import type { ReviewTarget } from '../../../models/plan-review';
 
 const TARGET_NAMES = { plan: 'plan', architecture: 'architecture document', qa: 'QA document' } as const;
+const WRITE_FINDINGS = [
+  'Write one underlying problem per card and combine repeated symptoms. Anchor the card to the most useful step, decision or criterion. For missing coverage, cite the uncovered requirement.',
+  'Aim for two short sentences across the card text and suggestion. State the specific gap or conflict and its practical consequence. When the correction is clear, put the smallest viable change in suggestion.',
+  'Lead with the most consequential issues. Use neutral language and include only the evidence the author needs to verify or fix the issue. Keep the overview short and avoid repeating the individual cards.',
+];
 /** What the reviewer is told for a material: the same flow as for a plan, with the places named by identifiers and quotes. */
 function materialProtocol(target: Exclude<ReviewTarget, 'plan'>): string[] {
   const name = TARGET_NAMES[target];
@@ -27,6 +32,7 @@ function materialProtocol(target: Exclude<ReviewTarget, 'plan'>): string[] {
     `Call get_plan_review_brief first in every round. It gives the document, its grounds, the review instruction (general checks), the chosen skill (requirements of this project; null when there is none) and the developer wish. ${target === 'qa' ? 'The plan is not a ground of this review.' : 'QA and the plan are not grounds of this review: they depend on the architecture.'}`,
     'Create actionable cards with add_plan_remark: steps are identifiers (D… in the architecture, Q… in QA) that exist in the document; [] means the card concerns no single decision or criterion, then give quote - an exact quote from the document that marks the place. kind is contradiction (conflicts with a source or another part), coverage (a requirement without a decision or criterion), extra (no ground in the sources), unclear (ambiguity or imprecision), risk or suggestion.',
     'Every card names the place, the source it conflicts with (an exact rule and the dependency that violates it for a project rule), the consequence and, when it is clear, the action in suggestion. A suggestion is an improvement, not a violation: never present it as a breach of a requirement or rule. A conflict of the document with a source is not an ambiguity until you have shown that the source is clear.',
+    ...WRITE_FINDINGS,
     'Then call set_plan_review_overview with a concise overview and coverage: []. A document review has no coverage table.',
     'Use history and rejection reasons. Do not repeat rejected remarks without new evidence. The developer decides which cards to accept, reject or discuss with you; never change the document yourself.',
     'When a discussion changes what a card should say (the developer is right in part or in full, or you both agree on a different version), answer AND rewrite the card with revise_plan_remark: full new text and suggestion. The author receives only the card, never the discussion, so the card must be complete and stand on its own. If you keep the remark as it is, only answer.',
@@ -39,6 +45,7 @@ export const PROTOCOL = [
   'Review the saved plan against the analysis. You are read-only: never edit files or run mutating commands.',
   'Call get_plan_review_brief first in every round. Follow the review instruction (general checks), the chosen skill (requirements of this project; null when there is none) and the developer wish.',
   'Create actionable cards with add_plan_remark: steps are existing pN ids, [] means the whole plan. kind is contradiction, order, coverage, extra, unclear or risk. Include evidence and an optional suggestion.',
+  ...WRITE_FINDINGS,
   'Then call set_plan_review_overview with a concise overview and coverage rows: requirement, steps, status (covered/missing/partial), remark_id. Every missing/partial row must link to a card created in this round.',
   'When get_plan_review_brief returns a ready QA (qa and criteria), the coverage table also holds one row per criterion: source "qa", criterion "Q…", requirement is the criterion in a few words, steps are the steps that close it. A criterion is covered only when the steps together deliver it, partial when they deliver a part, missing when no step does; missing and partial rows link to a card of kind coverage. The save is rejected while a criterion has no row. When the brief has qa: null, QA is not a ground of this review.',
   'When the brief returns a ready architecture, check that no step contradicts its decisions (D…) and name the decision in a card of kind contradiction. A step that merely does not mention a decision is not a contradiction. Without ready materials review the plan against the analysis only.',

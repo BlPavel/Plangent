@@ -39,17 +39,26 @@ export function createReviewStore(db: Database.Database = getDb()) {
     ) as CodeReview[];
   }
 
-  function getOpenReview(project_id: string, branch: string | null, head_commit?: string): CodeReview | null {
+  function listOpenReviewsInReadyCheckouts(projectId: string): CodeReview[] {
+    return db.prepare(`SELECT review.* FROM code_review review
+      WHERE review.project_id=? AND review.status='open'
+        AND (review.workspace_id IS NULL OR EXISTS (
+          SELECT 1 FROM workspaces WHERE id=review.workspace_id AND project_id=review.project_id AND status='ready'
+        ))
+      ORDER BY review.created_at DESC, review.id`).all(projectId) as CodeReview[];
+  }
+
+  function getOpenReview(project_id: string, branch: string | null, head_commit?: string, workspaceId: string | null = null): CodeReview | null {
     return (branch === null
-      ? db.prepare("SELECT * FROM code_review WHERE project_id=? AND branch IS NULL AND head_commit IS ? AND status='open'").get(project_id, head_commit ?? null)
-      : db.prepare("SELECT * FROM code_review WHERE project_id=? AND branch=? AND status='open'").get(project_id, branch)
+      ? db.prepare("SELECT * FROM code_review WHERE project_id=? AND workspace_id IS ? AND branch IS NULL AND head_commit IS ? AND status='open'").get(project_id, workspaceId, head_commit ?? null)
+      : db.prepare("SELECT * FROM code_review WHERE project_id=? AND workspace_id IS ? AND branch=? AND status='open'").get(project_id, workspaceId, branch)
     ) as CodeReview | undefined ?? null;
   }
 
   function createReview(data: CreateCodeReview): CodeReview {
     const id = randomUUID();
-    db.prepare(`INSERT INTO code_review(id,project_id,branch,head_commit,origin,origin_id,head_start,head_last,number)
-      VALUES (?,?,?,?,?,?,?,?,(SELECT coalesce(max(number),0)+1 FROM code_review WHERE project_id=?))`).run(id, data.project_id, data.branch, data.head_commit ?? null,
+    db.prepare(`INSERT INTO code_review(id,project_id,workspace_id,branch,head_commit,origin,origin_id,head_start,head_last,number)
+      VALUES (?,?,?,?,?,?,?,?,?,(SELECT coalesce(max(number),0)+1 FROM code_review WHERE project_id=?))`).run(id, data.project_id, data.workspace_id ?? null, data.branch, data.head_commit ?? null,
         data.origin, data.origin_id, data.head_start, data.head_start, data.project_id);
     return getReview(id)!;
   }
@@ -231,7 +240,7 @@ export function createReviewStore(db: Database.Database = getDb()) {
     return db.prepare('DELETE FROM code_review_file_view WHERE review_id=? AND path=?').run(review_id, path).changes > 0;
   }
 
-  return { getReview, listReviews, getOpenReview, createReview, updateReview, deleteReview,
+  return { getReview, listReviews, listOpenReviewsInReadyCheckouts, getOpenReview, createReview, updateReview, deleteReview,
     getRound, listRounds, createRound, updateRound, deleteRound,
     getItem, listItems, createItem, updateItem, deleteItem,
     listMessages, getMessage, createMessage, sendMessages, unsendRound, deleteMessage,

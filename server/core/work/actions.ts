@@ -1,6 +1,6 @@
 import * as records from '../../infrastructure/db/repositories/work/actions';
 import { getTask, updateTask } from '../tasks';
-import { activeWorkspace, createWorkspace, ensureWorkspaceSetup, removeWorkspace, removalBlockers, WorkspaceRemovalError, getWorkspace } from '../workspaces';
+import { activeWorkspace, createWorkspace, ensureWorkspaceSetup, removeWorkspace, removalBlockers, getWorkspace } from '../workspaces';
 import { withWorkStart } from './start';
 import { getQueue, isFrozen } from '../execution';
 import { listSessions, updateSession } from '../agents';
@@ -40,11 +40,7 @@ export async function closeWork(id: string, input: { discard?: boolean } = {}) {
     const task = taskContext(id);
     assertIdle(id);
     const workspace = activeWorkspace(id);
-    if (workspace) {
-      const blockers = await removalBlockers(workspace.id);
-      if (!input.discard && blockers.files.length) throw new WorkspaceRemovalError(blockers);
-      await removeWorkspace(workspace.id, { discard: input.discard, keepBranch: true });
-    }
+    if (workspace) await removeWorkspace(workspace.id, { discard: input.discard });
     updateTask(id, { status: 'done', closed_at: task.closed_at ?? new Date().toISOString(), close_reason: 'done' });
     return changed(id);
   });

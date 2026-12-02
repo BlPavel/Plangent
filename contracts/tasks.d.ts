@@ -82,7 +82,8 @@ export interface Material {
 export type PreparationStage = 'analysis' | 'architecture' | 'qa' | 'plan';
 export interface StageSummary {
     stage: PreparationStage;
-    status: 'not_started' | 'draft' | 'ready' | 'skipped';
+    status: 'not_started' | 'active' | 'ready' | 'skipped';
+    has_material: boolean;
     material_version: string;
     marked_version: string | null;
     marked_at: string | null;
@@ -235,6 +236,7 @@ export type MaterialsPUTTypeBody = {
 export type MaterialsGETResponse = ({
     "stage": "plan" | "architecture" | "qa" | "analysis";
     "status": C.StageSummary['status'];
+    "has_material": boolean;
     "material_version": string;
     "marked_version": null | string;
     "marked_at": null | string;

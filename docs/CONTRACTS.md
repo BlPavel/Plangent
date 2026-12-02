@@ -12,6 +12,11 @@ the server. `POST /api/library/:id/detach` accepts optional `changes` to save th
 project copy in one atomic operation. Existing library and defaults endpoints
 remain available.
 
+Task preparation summaries use `not_started`, `active`, `skipped` and `ready`.
+The active stage follows the last explicitly marked stage. Completing or skipping
+a stage marks earlier unmarked stages ready if they have material and skipped if
+empty. Saving updates `has_material` and revision metadata independently.
+
 To add an endpoint:
 
 1. Add its full `METHOD /api/path/:param` key to the domain map and include it in

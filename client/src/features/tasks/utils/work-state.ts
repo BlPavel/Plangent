@@ -1,4 +1,4 @@
-import type { PreparationStage, StageSummary, Task, WorkGroup, WorkState } from '@contracts'
+import type { PreparationStage, StageSummary, Task, WorkEntry, WorkGroup, WorkState } from '@contracts'
 
 export const workGroups: { id: WorkGroup; title: string }[] = [
   { id: 'attention', title: 'Нужно ваше действие' },
@@ -14,27 +14,40 @@ export function workStagesOf(task: Pick<Task, 'kind'>): { tab: string; label: st
     ? [{ tab: 'chat', label: 'Выполнение' }, ...tail]
     : [{ tab: 'analysis', label: 'Анализ' }, { tab: 'architecture', label: 'Архитектура' }, { tab: 'qa', label: 'QA' }, { tab: 'plan', label: 'План' }, { tab: 'exec', label: 'Выполнение' }, ...tail]
 }
-/**
- * Position of the current work stage. During preparation it is the latest stage the developer worked on:
- * a marked one (ready or skipped) leads to the next. Анализ, Архитектура and QA are optional, so the stages
- * before it count as passed. Without the preparation summary (the work list) a plan means the План stage.
- */
-export function workStageIndex(task: Pick<Task, 'kind'>, state: WorkState | null, hasPlan = !!state?.counts.steps, stages: StageSummary[] = []): number {
+/** A draft can move the displayed stage ahead of the last completion mark. */
+export function workStageIndex(task: Pick<Task, 'kind'>, state: WorkState | null, stages: StageSummary[] = [], drafts: PreparationStage[] = []): number {
   const stage = state?.stage ?? 'plan', offset = task.kind === 'errand' ? 0 : 4
   if (stage === 'done') return workStagesOf(task).length
   if (stage === 'execution') return offset
   if (stage === 'check') return offset + 1
-  if (!stages.length) return hasPlan ? 3 : 0
-  const order: PreparationStage[] = ['analysis', 'architecture', 'qa', 'plan']
-  const latest = order.findLastIndex(id => (id === 'plan' && hasPlan) || (stages.find(s => s.stage === id)?.status ?? 'not_started') !== 'not_started')
-  if (latest < 0) return 0
-  const marked = ['ready', 'skipped'].includes(stages.find(s => s.stage === order[latest])?.status ?? 'not_started')
-  // An earlier approval cannot advance an erased plan into execution.
-  if (order[latest] === 'plan' && !hasPlan) return latest
-  return marked ? latest + 1 : latest
+  const order = workStagesOf(task)
+  const active = order.findIndex(({ tab }) => stages.some(stage => stage.stage === tab && stage.status === 'active'))
+  const current = active >= 0 ? active : stages.length ? offset : 0
+  const hasMarks = stages.some(stage => stage.status === 'ready' || stage.status === 'skipped')
+  for (let i = offset - 1; i >= current; i--) {
+    const summary = stages.find(stage => stage.stage === order[i].tab)
+    if (summary?.status === 'ready' || summary?.status === 'skipped') continue
+    if (drafts.some(stage => stage === order[i].tab) || (!hasMarks && summary?.has_material)) return i
+  }
+  return current
 }
 
-/** Tone of the status icon in a list row; the text itself comes from the server. */
+/** The task list follows the same preparation stage as its progress strip. */
+export function workStatusText({ task, state, stages = [] }: WorkEntry, drafts: PreparationStage[] = []): string {
+  if (task.kind !== 'task' || state.stage !== 'plan' || state.group !== 'preparation' || state.status !== 'draft') return state.text
+  const current = workStagesOf(task)[workStageIndex(task, state, stages, drafts)]
+  const active = stages.find(stage => stage.stage === current.tab)
+  if (drafts.some(stage => stage === current.tab) || (active?.status === 'not_started' && active.has_material)) return `${current.label} в работе`
+  switch (current.tab) {
+    case 'exec': return 'Настройте выполнение'
+    case 'architecture': return active?.has_material ? 'Завершите архитектуру' : 'Подготовьте архитектуру'
+    case 'qa': return active?.has_material ? 'Завершите этап QA' : 'Подготовьте критерии QA'
+    case 'plan': return active?.has_material ? 'Утвердите план' : 'Подготовьте план'
+    default: return active?.has_material ? 'Завершите анализ' : 'Проведите анализ'
+  }
+}
+
+/** Tone of the status icon in a list row. */
 export function workTone(state: WorkState): 'danger' | 'warn' | 'progress' | 'done' | 'neutral' {
   if (state.status === 'failed') return 'danger'
   if (state.group === 'attention') return 'warn'

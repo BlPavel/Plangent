@@ -22,6 +22,7 @@ export interface CodeReview {
     /** Per-project display number: «Ревью #12». */
     number: number;
     project_id: string;
+    workspace_id: string | null;
     branch: string | null;
     head_commit: string | null;
     status: CodeReviewStatus;
@@ -96,7 +97,7 @@ export interface CodeReviewFileView {
     invalidated: boolean;
     viewed_at: string;
 }
-export type CreateCodeReview = Pick<CodeReview, 'project_id' | 'branch' | 'head_start' | 'origin' | 'origin_id'> & Partial<Pick<CodeReview, 'head_commit'>>;
+export type CreateCodeReview = Pick<CodeReview, 'project_id' | 'branch' | 'head_start' | 'origin' | 'origin_id'> & Partial<Pick<CodeReview, 'head_commit' | 'workspace_id'>>;
 export type UpdateCodeReview = Partial<Pick<CodeReview, 'status' | 'head_end'>>;
 export type CreateCodeReviewRound = Pick<CodeReviewRound, 'review_id' | 'snapshot_tree'> & Partial<Pick<CodeReviewRound, 'session_id'>>;
 export type UpdateCodeReviewItem = Partial<Omit<CodeReviewItem, 'id' | 'review_id' | 'created_at' | 'updated_at'>>;

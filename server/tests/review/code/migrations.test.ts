@@ -3,6 +3,38 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import { migrate } from '../../../infrastructure/db/schema';
+
+test('workspace review migration keeps legacy reviews and replaces branch-only uniqueness', async () => {
+  const { createReviewStore } = await import('../../../infrastructure/db/repositories/review/code');
+  const db = new Database(':memory:');
+  try {
+    migrate(db);
+    db.exec(`
+      DROP INDEX code_review_open_branch;
+      DROP INDEX code_review_open_detached;
+      ALTER TABLE code_review DROP COLUMN workspace_id;
+      CREATE UNIQUE INDEX code_review_open_branch
+        ON code_review(project_id, branch) WHERE status='open' AND branch IS NOT NULL;
+      CREATE UNIQUE INDEX code_review_open_detached
+        ON code_review(project_id, head_commit) WHERE status='open' AND branch IS NULL;
+      INSERT INTO projects(id,name,repo_path) VALUES ('project','Existing','/existing');
+      INSERT INTO code_review(id,project_id,branch,origin,origin_id,head_start)
+        VALUES ('legacy','project','feature','project','project','head-a');
+    `);
+    migrate(db);
+    const store = createReviewStore(db);
+    const input = { project_id: 'project', branch: 'feature', head_start: 'head-a',
+      origin: 'project' as const, origin_id: 'project', workspace_id: 'workspace-a' };
+    const scoped = store.createReview(input);
+    assert.throws(() => store.createReview(input), /UNIQUE/);
+    const next = store.createReview({ ...input, workspace_id: 'workspace-b' });
+    migrate(db);
+    assert.equal(store.getOpenReview('project', 'feature')?.id, 'legacy');
+    assert.equal(store.getOpenReview('project', 'feature', undefined, 'workspace-a')?.id, scoped.id);
+    assert.equal(store.getOpenReview('project', 'feature', undefined, 'workspace-b')?.id, next.id);
+  } finally { db.close(); }
+});
+
 for (const existing of [false, true]) {
   test('review migration and storage: ' + (existing ? 'existing database' : 'fresh database'), async () => {
     const { createReviewStore } = await import('../../../infrastructure/db/repositories/review/code');

@@ -20,14 +20,16 @@ function revision(value: ReturnType<typeof source>): string {
 }
 export function getPreparationStages(taskId: string): import('@contracts').StageSummary[] {
   const marks = queries.marksSelectPreparationMarks(taskId) as Mark[];
-  return preparationStages.map(stage => {
+  const active = Math.max(-1, ...marks.map(mark => preparationStages.indexOf(mark.stage))) + 1;
+  return preparationStages.map((stage, index) => {
     const value = source(taskId, stage);
-    const present = Array.isArray(value) ? value.length > 0 : value !== null;
+    const present = Array.isArray(value) ? value.length > 0 : !!value?.content.trim();
     const mark = marks.find(item => item.stage === stage);
-    return { stage, status: mark?.status ?? (present ? 'draft' : 'not_started'),
-      material_version: revision(value), marked_version: mark?.material_version ?? null,
+    const version = revision(value);
+    return { stage, status: mark?.status ?? (index === active ? 'active' : 'not_started'),
+      has_material: present, material_version: version, marked_version: mark?.material_version ?? null,
       marked_at: mark?.marked_at ?? null,
-      changed_since_mark: !!mark && mark.material_version !== revision(value) };
+      changed_since_mark: !!mark && mark.material_version !== version };
   });
 }
 /** Called by explicit developer HTTP actions only; intentionally has no MCP tool. */
@@ -37,15 +39,14 @@ export function markPreparationStage(taskId: string, stage: PreparationStage, st
   transaction(() => {
     const summary = getPreparationStages(taskId);
     const current = summary.find(item => item.stage === stage)!;
-    const value = source(taskId, stage);
-    if (status === 'ready' && (Array.isArray(value) ? !value.length : value === null))
+    if (status === 'ready' && !current.has_material)
       throw new Error('Save material before marking it ready');
     const write = queries.writeInsertPreparationMarks;
     write(taskId, stage, status, current.material_version);
-    // Approving a stage accepts the earlier unmarked ones: a stage with material becomes ready, an empty one skipped.
-    if (status === 'ready') for (const item of summary.slice(0, preparationStages.indexOf(stage))) {
-      if (item.status === 'draft') write(taskId, item.stage, 'ready', item.material_version);
-      else if (item.status === 'not_started') write(taskId, item.stage, 'skipped', item.material_version);
+    // Completing a stage also marks the earlier ones that have no decision yet.
+    for (const item of summary.slice(0, preparationStages.indexOf(stage))) {
+      if (item.status === 'active' || item.status === 'not_started')
+        write(taskId, item.stage, item.has_material ? 'ready' : 'skipped', item.material_version);
     }
   });
   const stages = getPreparationStages(taskId);

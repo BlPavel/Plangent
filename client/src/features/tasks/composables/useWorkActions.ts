@@ -60,14 +60,13 @@ export function useWorkActions() {
   }
   const reopen = (t: Task) => attempt(() => workApi.reopen(t.project_id, t.id))
   const addPlan = (t: Task) => attempt(() => workApi.addPlan(t.project_id, t.id))
-  /** «Выбросить» removes the branch and the workspace; «Оставить» only closes the errand. */
+  /** «Выбросить» removes the workspace; «Оставить» only closes the errand. */
   async function cancel(t: Task, mode: 'keep' | 'discard') {
-    if (mode === 'discard' && !await app.confirm(`Отменить поручение «${t.title || t.key}» и выбросить изменения? Ветка и рабочее место будут удалены.`, { confirmLabel: 'Выбросить', danger: true })) return
+    if (mode === 'discard' && !await app.confirm(`Отменить поручение «${t.title || t.key}»? Рабочее место и незакоммиченные изменения будут удалены. Ветка и все коммиты сохранятся.`, { confirmLabel: 'Выбросить', danger: true })) return
     return attempt(() => workApi.cancel(t.project_id, t.id, mode))
   }
   async function remove(t: Task) {
-    // One question: deleting already means throwing away the workspace with whatever is unsaved or unpushed in it.
-    if (!await app.confirm(`Удалить «${t.kind === 'errand' ? t.title || 'поручение' : t.key}»? Рабочее место удалится вместе со всеми изменениями, в том числе несохранёнными и неотправленными. Действие необратимо.`, { confirmLabel: 'Удалить', danger: true })) return false
+    if (!await app.confirm(`Удалить «${t.kind === 'errand' ? t.title || 'поручение' : t.key}»? Если есть рабочее место, оно будет удалено вместе с незакоммиченными изменениями. Ветка и все коммиты сохранятся.`, { confirmLabel: 'Удалить', danger: true })) return false
     removing.value.push(t.id)
     const done = (await attempt(() => workApi.remove(t.project_id, t.id, true).then(() => { useDraftsStore().clearPrefix(`task:${t.id}:`); return true }))) === true
     if (!done) removing.value = removing.value.filter(id => id !== t.id)

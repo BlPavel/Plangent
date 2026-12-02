@@ -83,6 +83,39 @@ test('work lifecycle, default viewing, recovery and notifications', async t => {
       assert.equal(await rootForSession({ ...chat, metadata: { workspace_id: workspace.id } }), activeWorkspace(task.id)?.path);
       assert.equal(workEntry(task.id).state.stage, 'check');
     });
+    await t.test('a new workspace on the same branch keeps commits and starts a clean review', async () => {
+      const { reviews } = await import('../../core/review/code/reviews');
+      const firstTask = createTask({ project_id: project.id });
+      const first = await createWorkspace(firstTask.id, { branch: 'work/reused-review', base: 'main' });
+      await fs.writeFile(path.join(first.path, 'reviewed.txt'), 'Committed work\n');
+      git(first.path, 'add', 'reviewed.txt'); git(first.path, 'commit', '-m', 'Keep reviewed work');
+      const head = git(first.path, 'rev-parse', 'HEAD');
+      const oldService = reviews(first.id);
+      const draft = { scope: 'general', kind: 'fix', text: 'From the first workspace' } as const;
+      const { review: previous, item } = await oldService.addDraft(project.id, draft, 'task', firstTask.id);
+      await oldService.markViewedCurrent(project.id, 'reviewed.txt', true);
+      assert.equal((await oldService.current(project.id)).file_views.length, 1);
+
+      await closeWork(firstTask.id);
+      const nextTask = createTask({ project_id: project.id });
+      const next = await createWorkspace(nextTask.id, { branch: first.branch, base: 'main' });
+      assert.notEqual(next.id, first.id);
+      assert.equal(git(next.path, 'rev-parse', 'HEAD'), head);
+      const nextService = reviews(next.id);
+      const current = await nextService.current(project.id);
+      assert.equal(current.review, null);
+      assert.deepEqual(current.items, []);
+      assert.deepEqual(current.file_views, []);
+      assert.deepEqual(current.other_reviews, []);
+      const history = await nextService.detail(project.id, previous.id);
+      assert.equal(history.read_only, true);
+      assert.deepEqual(history.items.map(row => row.id), [item.id]);
+      await assert.rejects(nextService.updateDraft(project.id, previous.id, item.id, { text: 'Wrong workspace' }), /read-only/);
+      const fresh = await nextService.addDraft(project.id, { ...draft, text: 'From the new workspace' });
+      assert.notEqual(fresh.review.id, previous.id);
+      assert.equal(fresh.review.workspace_id, next.id);
+      assert.deepEqual((await nextService.current(project.id)).items.map(row => row.id), [fresh.item.id]);
+    });
     await t.test('view changes implicit HTTP root and reports running processes before confirmation', async () => {
       const current = activeWorkspace(task.id)!;
       await fs.writeFile(path.join(current.path, 'visible.txt'), 'Visible only here');
@@ -170,9 +203,24 @@ test('work lifecycle, default viewing, recovery and notifications', async t => {
       await reopenWork(retained.id);
       await cancelErrand(retained.id, 'discard');
       assert.equal(activeWorkspace(retained.id), null);
-      assert.ok(!git(repo, 'branch', '--list', 'work/retained'));
+      assert.equal(git(repo, 'rev-parse', 'refs/heads/work/retained'), git(repo, 'rev-parse', 'refs/heads/main'));
       const plain = createTask({ project_id: project.id }); await closeWork(plain.id);
       assert.equal(getTask(plain.id)?.status, 'done'); await deleteTask(plain.id); assert.equal(getTask(plain.id), null);
+    });
+    await t.test('deleting a task on an existing branch preserves the branch and its local commits', async () => {
+      const branch = 'work/existing';
+      git(repo, 'branch', branch);
+      const existing = createTask({ project_id: project.id, key: 'EXISTING' });
+      const folder = await createWorkspace(existing.id, { branch, base: 'main' });
+      await fs.writeFile(path.join(folder.path, 'local.txt'), 'Unpushed commit');
+      git(folder.path, 'add', 'local.txt'); git(folder.path, 'commit', '-m', 'Unpushed change');
+      const head = git(folder.path, 'rev-parse', 'HEAD');
+      await fs.writeFile(path.join(folder.path, 'local.txt'), 'Uncommitted edit');
+      await assert.rejects(deleteTask(existing.id), WorkspaceRemovalError);
+      assert.equal(await deleteTask(existing.id, { discard: true }), true);
+      assert.equal(getTask(existing.id), null);
+      assert.equal(git(repo, 'rev-parse', 'refs/heads/' + branch), head);
+      await assert.rejects(fs.stat(folder.path), { code: 'ENOENT' });
     });
     await t.test('a finish that went through closes its work; the branch keeps the commits', async () => {
       db.prepare('UPDATE projects SET default_agent_id=? WHERE id=?').run(agent.id, project.id);

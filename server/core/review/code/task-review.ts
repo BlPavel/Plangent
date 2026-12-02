@@ -47,7 +47,7 @@ function scope(session: AgentSession) {
   if (session.role !== 'task-reviewer' || session.policy !== 'read-only'
     || (!independent && (!orch || !item || !isActive(item) || orch.queue.projectId !== session.project_id)))
     throw new DomainError('No active task review', 403);
-  return { orch: item ? orch : undefined, item };
+  return { orch: item ? orch : undefined, item, persisted };
 }
 
 export function taskReviewCount(sessionId: string): number {
@@ -61,6 +61,7 @@ export interface TaskReviewOptions { expectedReviewId?: string; range?: { mode: 
 export async function launchTaskReview(queue: TaskQueue, item: OrchestratorQueueSession, agent: Agent, save: () => void, independent = false, options: TaskReviewOptions = {}) {
   const task = getTask(queue.taskId)!, project = getProject(queue.projectId)!;
   assertTaskWorkspaceReady(task.id);
+  const workspaceId = activeWorkspace(task.id)?.id;
   const root = rootForTask(task.id);
   const repository = await repositoryInfo(root);
   const range = options.range ?? { mode: 'task' as const };
@@ -77,14 +78,14 @@ export async function launchTaskReview(queue: TaskQueue, item: OrchestratorQueue
   const plan = getLatestPlan(task.id);
   const session = createAgentSession({ project_id: project.id, task_id: task.id, agent_id: agent.id, model: agent.model, role: 'task-reviewer', policy: 'read-only', title: task.key + ' · Ревью', config: options.config,
     metadata: { task_review_independent: independent, task_review_active: true, reasoningEffort: agent.reasoning_effort, briefing: TASK_REVIEW_PROTOCOL.join('\n'),
-      task_review_repository: repository, task_review_changes: changes, task_review_items: [],
+      workspace_id: workspaceId, task_review_repository: repository, task_review_changes: changes, task_review_items: [],
       task_review_range: { mode: range.mode, ref: range.mode === 'branch' ? range.ref : undefined, base },
       task_review_context: (options.context ?? item.reviewContext)?.trim().slice(0, 20000) || null,
       task_review_skill: resolveReviewSkill(project.id, item.skillId) } });
   item.sessionId = session.id;
   item.mode = 'acp';
   try {
-    const round = await reviews(activeWorkspace(task.id)?.id, task.id).startAgentRound(project.id, task.id, session.id, undefined, options.expectedReviewId);
+    const round = await reviews(workspaceId, task.id).startAgentRound(project.id, task.id, session.id, undefined, options.expectedReviewId);
     item.reviewId = round.review_id;
     updateSession(session.id, { metadata: { ...getSession(session.id).metadata, task_review_round: round.id } });
   } catch (error) {
@@ -135,24 +136,24 @@ export async function taskReviewBrief(session: AgentSession) {
 }
 
 export async function addTaskRemark(session: AgentSession, input: Record<string, unknown>) {
-  scope(session);
+  const { persisted } = scope(session);
   const project = getProject(session.project_id)!;
   const captured = session.metadata.task_review_repository as Awaited<ReturnType<typeof repositoryInfo>>;
   const now = await repositoryInfo(rootForTask(session.task_id!));
   if (captured?.branch !== now?.branch || (!captured?.branch && captured?.head !== now?.head))
     throw new DomainError('Review branch changed; restart the review', 409);
+  const roundId = persisted.metadata.task_review_round;
+  const round = typeof roundId === 'string' ? createReviewStore().getRound(roundId) : null;
+  if (typeof roundId === 'string' && !round) throw new DomainError('No active code review round', 403);
   const result = await reviews(activeWorkspace(session.task_id!)?.id, session.task_id!).addAgentDraft(session.project_id, session.task_id!, {
     scope: input.scope as 'line' | 'file' | 'general', kind: input.kind as 'fix' | 'question', text: input.text as string,
     file: input.file as string | undefined, line_start: input.line_start as number | undefined, line_end: input.line_end as number | undefined,
-  });
+  }, round ? { reviewId: round.review_id, roundId: round.id, sessionId: session.id } : undefined);
   // Preserve the session's current metadata when several tool calls run concurrently.
   const fresh = getSession(session.id);
   const ids = Array.isArray(fresh.metadata.task_review_items) ? fresh.metadata.task_review_items : [];
   updateSession(session.id, { metadata: { ...fresh.metadata, task_review_items: [...ids, result.item.id] } });
   const { orch, item } = scope(session);
-  if (typeof fresh.metadata.task_review_round === 'string') {
-    createReviewStore().updateItem(result.item.id, { round_id: fresh.metadata.task_review_round });
-  }
   if (orch && item) {
     item.reviewId = result.review.id; item.remarks = ids.length + 1;
     saveQueue(orch.queue);

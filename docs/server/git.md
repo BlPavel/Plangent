@@ -50,10 +50,11 @@ Errands keep their agent choices and requested place in the session until prepar
 It also recovers older stranded errands without a session using the project's defaults.
 The chat shows the preparation error and retry action instead of waiting indefinitely.
 
-Closing a work (`core/work/actions.ts`) removes its workspace and always keeps the branch with
-every commit, pushed or not. Only uncommitted files (changed tracked files and new files git
-would commit) need an explicit `discard`; git-ignored files go with the folder unreported.
-`GET .../tasks/:taskId/close-check` lists both for the developer's single confirmation.
+Workspace removal keeps the local branch with every commit, including unpushed ones.
+This applies to closing or deleting a task, cancelling an errand with discard, and
+recreating the workspace. Uncommitted files (changed tracked files and new files git
+would commit) need an explicit `discard`. Git-ignored files go with the folder unreported.
+`GET .../tasks/:taskId/close-check` reports changed files and unpushed commits.
 
 Finishing (`finish/`) treats a failed step as a state the developer can leave, never a dead end:
 

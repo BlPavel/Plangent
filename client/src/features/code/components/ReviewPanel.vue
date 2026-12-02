@@ -8,7 +8,7 @@
         <span class="rp-dot" :class="agent.planned?.kind === 'new' ? 'planned' : agent.workChat?.status" />
         <span class="rp-agent-name">{{ agent.planned?.kind === 'new' ? 'Новый агент' : 'Исправляет замечания' }}</span>
         <span class="rp-agent-status" :title="takerHint">{{ takerName }}</span>
-        <AppButton v-if="agent.ownFixer && !readOnly" variant="link" size="xs" :disabled="agent.busy || agent.sending || !agent.workChat" :title="!agent.workChat ? 'Агент появится при первой отправке замечаний' : agent.busy ? 'Агент работает: дождитесь конца хода' : 'Начать с новым агентом, например когда у этого кончается контекст'" @click="openSetup">сменить агента</AppButton>
+        <AppButton v-if="agent.ownFixer && !readOnly" variant="link" size="xs" :disabled="agent.busy || agent.sending" :title="agent.busy ? 'Агент работает: дождитесь конца хода' : agent.workChat ? 'Начать с новым агентом, например когда у этого кончается контекст' : 'Выбрать агента до первой отправки замечаний'" @click="openSetup">{{ agent.workChat ? 'сменить агента' : 'выбрать агента' }}</AppButton>
         <AppButton v-else-if="!readOnly" variant="link" size="xs" :disabled="agent.busy || agent.sending" :title="agent.busy ? 'Агент работает: дождитесь конца хода' : 'Кому уйдут замечания: агенту работы или новому агенту'" @click="openSetup">изменить</AppButton>
         <span class="rp-spacer" />
         <AppButton v-if="agent.session" size="xs" variant="ghost" :title="journal ? 'Вернуться к замечаниям' : 'Полный лог агента: рассуждения, команды, настройки модели'" @click="reviewerJournal = ''; journal = !journal">{{ journal ? '← Замечания' : 'Журнал' }}</AppButton>
@@ -49,14 +49,14 @@
     <template v-else>
       <!-- «изменить» next to the agent: who takes the waiting items instead, set up like in the settings. -->
       <!-- A work: pick who takes the remarks; a new agent is a fresh session even with the executor's very agent and model. -->
-      <section v-if="choosing" class="rp-setup" :aria-label="agent.ownFixer ? 'Сменить агента исправлений' : 'Кому отправлять замечания'">
+      <section v-if="choosing" class="rp-setup" aria-label="Кому отправлять замечания">
         <AppSegmented v-if="!agent.ownFixer" v-model="choice" :options="[{ value: 'work', label: 'Агент работы' }, { value: 'new', label: 'Новый агент' }]" label="Кому отправлять замечания" />
-        <p class="rp-muted rp-note">{{ agent.ownFixer ? 'Новый агент начнёт с чистого контекста: задачу, план и отчёты он прочитает сам, а что сделано по замечаниям, видно в ревью. Прежний чат останется в журнале.' : choice === 'work' ? 'Тот же чат, что делал работу: знает весь контекст, но его контекст растёт.' : 'Новая сессия с чистым контекстом в папке этой работы. Можно выбрать ту же модель, что у исполнителя.' }}</p>
+        <p class="rp-muted rp-note">{{ agent.ownFixer ? 'Агент прочитает задачу, план и отчёты, когда получит замечания.' : choice === 'work' ? 'Тот же чат, что делал работу: знает весь контекст, но его контекст растёт.' : 'Новая сессия с чистым контекстом в папке этой работы. Можно выбрать ту же модель, что у исполнителя.' }}<template v-if="agent.ownFixer && agent.workChat"> Прежний чат останется в журнале.</template></p>
         <ReviewAgentBar v-if="choice === 'new'" expanded :project-id="projectId" :fallback-agent-id="workAgentId" @change="pick = $event" />
         <p v-if="agent.ownFixer && agent.error" class="rp-error">{{ agent.error }}</p>
         <div class="rp-setup-foot">
           <AppButton variant="ghost" size="sm" :disabled="agent.sending" @click="choosing = false">Отмена</AppButton>
-          <AppButton variant="blue" size="sm" :disabled="(choice === 'new' && !pick) || agent.sending" :title="agent.ownFixer ? 'Замечания уйдут новому агенту по «Отправить»' : 'Агент запустится по «Отправить»'" @click="applyChoice">{{ agent.ownFixer ? (agent.sending ? 'Запуск…' : 'Сменить') : 'Готово' }}</AppButton>
+          <AppButton variant="blue" size="sm" :disabled="(choice === 'new' && !pick) || agent.busy || agent.sending" :title="agent.ownFixer ? 'Замечания уйдут новому агенту по «Отправить»' : 'Агент запустится по «Отправить»'" @click="applyChoice">{{ agent.ownFixer ? (agent.sending ? 'Запуск…' : agent.workChat ? 'Сменить' : 'Выбрать') : 'Готово' }}</AppButton>
         </div>
       </section>
       <section v-else-if="agent.setup" class="rp-setup" aria-label="Другой агент">
@@ -200,7 +200,7 @@ const workAgentId = computed(() => agent.workChat?.agent_id ?? props.defaultAgen
 const takerName = computed(() => {
   const planned = agent.planned
   if (planned?.kind === 'new') return [nameOf(planned.request.agent_id), planned.request.model].filter(Boolean).join(' · ')
-  // A task's agent does not exist until the first «Отправить»: it is made from the executor's agent.
+  // Without an explicit pick, the first send creates the task's fixer from the executor's agent.
   return nameOf(workAgentId.value) + (agent.ownFixer && !agent.workChat ? ' · появится при первой отправке' : '')
 })
 const takerHint = computed(() => agent.planned?.kind === 'new' ? 'Запустится новой сессией по «Отправить»'

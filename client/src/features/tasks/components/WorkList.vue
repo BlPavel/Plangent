@@ -39,7 +39,7 @@
               <div class="work-meta">
                 <span v-if="isRemoving(e.task.id)" class="work-state" role="status"><i class="work-spin" />Удаляется…</span>
                 <span v-else-if="isClosing(e.task.id) && !e.task.closed_at" class="work-state" role="status"><i class="work-spin" />Закрывается…</span>
-                <span v-else class="work-state" :class="{ live: e.state.agentWorking, 'is-attention': e.state.group === 'attention', 'is-failed': workTone(e.state) === 'danger' }">{{ e.state.text }}</span>
+                <span v-else class="work-state" :class="{ live: e.state.agentWorking, 'is-attention': e.state.group === 'attention', 'is-failed': workTone(e.state) === 'danger' }">{{ workStatusText(e, draftStages(e)) }}</span>
                 <span v-if="branchOf(e)" class="work-branch" :title="'Ветка: ' + branchOf(e)">⎇ {{ branchOf(e) }}</span>
                 <span v-if="inMainFolder(e)" class="work-main-folder" title="Работа идёт в основной папке проекта">основная папка</span>
                 <span v-if="e.task.kind !== 'errand' && e.state.counts.steps">шаги {{ e.state.counts.completed }}/{{ e.state.counts.steps }}</span>
@@ -96,12 +96,15 @@ import AppMenu, { type MenuItem } from '@shared/ui/AppMenu.vue'
 import FormField from '@shared/ui/FormField.vue'
 import NewWork from './NewWork.vue'
 import { useWorkStore } from '../stores/work'
+import { useDraftsStore } from '@core/stores/drafts'
+import { preparationStagesWithDrafts } from '../utils/preparation-drafts'
 import { isClosing, isRemoving, useWorkActions } from '../composables/useWorkActions'
-import { workGroups, workStageIndex, workStagesOf, workTab, workTone } from '../utils/work-state'
+import { workGroups, workStageIndex, workStagesOf, workStatusText, workTab, workTone } from '../utils/work-state'
 
 const props = defineProps<{ project: Project; members: Project[]; agents: Agent[]; defaultAgentId?: string | null; ownerName: (projectId: string) => string }>()
 const emit = defineEmits<{ open: [Task, string]; changed: [] }>()
 const router = useRouter(), app = useAppStore(), work = useWorkStore(), actions = useWorkActions()
+const draftsStore = useDraftsStore()
 const isGroup = computed(() => props.project.kind === 'group')
 const kind = ref<'all' | 'task' | 'errand'>('all'), owner = ref(''), search = ref(''), doneOpen = ref(false)
 
@@ -126,19 +129,24 @@ const groups = computed(() => workGroups
 
 const branchOf = (e: WorkEntry) => e.workspace?.branch ?? e.task.branch_name ?? ''
 const inMainFolder = (e: WorkEntry) => !isGroup.value && !e.workspace && !!e.task.base_commit && e.state.group !== 'done'
-const stageIndex = (e: WorkEntry) => workStageIndex(e.task, e.state, undefined, e.stages)
+const draftStages = (e: WorkEntry) => preparationStagesWithDrafts(e.task.id, draftsStore.drafts)
+const stageIndex = (e: WorkEntry) => workStageIndex(e.task, e.state, e.stages, draftStages(e))
 /** The stage the work is on now; a task during preparation — the one its stage strip marks as current. */
 const currentStage = (e: WorkEntry) => workStagesOf(e.task)[Math.min(stageIndex(e), workStagesOf(e.task).length - 1)]
 const preparing = (e: WorkEntry) => e.task.kind === 'task' && e.state.stage === 'plan' && e.state.group === 'preparation'
 const stageName = (e: WorkEntry) => e.state.group === 'done' ? 'Готово' : currentStage(e)?.label ?? ''
 const actionLabel = (e: WorkEntry) => preparing(e) ? currentStage(e)!.label + ' →' : e.state.actionLabel
 const stageTitle = (e: WorkEntry) => workStagesOf(e.task).map(s => s.label).join(' → ')
-/** One bar per stage: passed — green, the current one — by what it waits for, the rest — grey. */
 function bars(e: WorkEntry) {
   const current = stageIndex(e), tone = e.state.group === 'attention' ? 'attention' : 'current'
-  return workStagesOf(e.task).map((_, i) => i < current ? 'passed' : i === current ? tone : '')
+  return workStagesOf(e.task).map(({ tab }, i) => {
+    if (i === current) return tone
+    const summary = e.stages?.find(stage => stage.stage === tab)
+    if (summary?.status === 'skipped') return 'skipped'
+    return (summary ? summary.status === 'ready' : i < current && e.state.stage !== 'plan') ? 'passed' : ''
+  })
 }
-function open(e: WorkEntry) { if (isRemoving(e.task.id) || isClosing(e.task.id) && !e.task.closed_at) return; emit('open', e.task, preparing(e) ? currentStage(e)!.tab : workTab(e.state, e.task.kind)) }
+function open(e: WorkEntry) { if (isRemoving(e.task.id) || isClosing(e.task.id) && !e.task.closed_at) return; emit('open', e.task, e.task.kind === 'task' && e.state.stage === 'plan' ? currentStage(e)!.tab : workTab(e.state, e.task.kind)) }
 function onCreated(task: Task, tab: string) {
   void work.load(); emit('changed')
   emit('open', task, tab)
@@ -226,6 +234,7 @@ async function submitFollowUp() {
 .work-bars { display: flex; gap: 3px; }
 .work-bars i { width: 16px; height: 4px; border-radius: var(--radius-xs); background: var(--border-strong); }
 .work-bars i.passed { background: var(--accent-hover); }
+.work-bars i.skipped { background: var(--text-faint); }
 .work-bars i.current { background: var(--blue-hover); }
 .work-bars i.attention { background: var(--warning); }
 .work-stage-name { font-size: var(--fs-sm); color: var(--text-muted); }

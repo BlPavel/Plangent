@@ -6,7 +6,7 @@ import type { Workspace } from '../../models';
 import { DomainError } from '../../models/domain-error';
 import {
   serializeGit, fetchRepository, GitOperationError, type GitOperationOptions,
-  localBranchHead, branches, listWorktrees, createWorktree, inspectWorktreeRemoval, removeWorktree, pruneWorktrees, deleteBranch,
+  localBranchHead, branches, listWorktrees, createWorktree, inspectWorktreeRemoval, removeWorktree, pruneWorktrees,
 } from '../../infrastructure/git/operations';
 import { activeWorkspace, getWorkspace, insertWorkspace, listWorkspaces, updateWorkspace, workspaceFolder } from './store';
 import { openWorkspace, prepareWorkspace } from './prepare';
@@ -84,7 +84,7 @@ export async function ensureWorkspaceSetup(taskId: string, options: { signal?: A
 
 export interface WorkspaceRemovalBlockers { files: string[]; commits: string[] }
 export class WorkspaceRemovalError extends DomainError {
-  constructor(public blockers: WorkspaceRemovalBlockers) { super('Рабочее место содержит изменения или непереданные коммиты', 409); }
+  constructor(public blockers: WorkspaceRemovalBlockers) { super('Рабочее место содержит незакоммиченные изменения', 409); }
 }
 /**
  * A removal that failed half-way (a process held the folder) leaves files without their worktree: git already dropped its record.
@@ -109,15 +109,15 @@ export async function removalBlockers(id: string): Promise<WorkspaceRemovalBlock
   const check = await inspectWorktreeRemoval(project.repo_path, { path: workspace.path, fallbackBase: workspace.base_branch });
   return { files: check.files, commits: check.commits };
 }
-export async function removeWorkspace(id: string, input: { discard?: boolean; keepBranch?: boolean } = {}, options: GitOperationOptions = {}) {
+/** Remove the working folder and keep its branch with all commits. */
+export async function removeWorkspace(id: string, input: { discard?: boolean } = {}, options: GitOperationOptions = {}) {
   const workspace = getWorkspace(id), { project, task } = context(workspace.task_id);
   return serializeGit(project.repo_path, async () => {
     if (getWorkspace(id).status === 'removed') return getWorkspace(id);
     // Never pass arbitrary persisted paths to worktree remove.
     if (path.resolve(workspace.path) !== workspaceFolder(project, task.key)) throw new DomainError('Invalid workspace path');
     const blockers = await removalBlockers(id);
-    // A kept branch keeps its unpushed commits: only uncommitted files would be lost.
-    if (!input.discard && (blockers.files.length || !input.keepBranch && blockers.commits.length)) throw new WorkspaceRemovalError(blockers);
+    if (!input.discard && blockers.files.length) throw new WorkspaceRemovalError(blockers);
     await moduleDependencies.closeTerminals?.(id);
     if (await isWorktree(workspace.path)) {
       try {
@@ -132,9 +132,6 @@ export async function removeWorkspace(id: string, input: { discard?: boolean; ke
     await pruneWorktrees(project.repo_path, options);
     // Workspaces next to the repository must not leave empty folders behind; rmdir keeps non-empty ones.
     for (const folder of [path.dirname(workspace.path), path.dirname(path.dirname(workspace.path))]) await fs.rmdir(folder).catch(() => {});
-    if (input.discard && !input.keepBranch && await localBranchHead(project.repo_path, workspace.branch)) {
-      await deleteBranch(project.repo_path, workspace.branch, options, true);
-    }
     return updateWorkspace(id, { status: 'removed', removed_at: new Date().toISOString() });
   });
 }
@@ -142,7 +139,7 @@ export async function removeWorkspace(id: string, input: { discard?: boolean; ke
 export async function recreateWorkspace(id: string, input: { discard?: boolean } = {}, options: GitOperationOptions = {}) {
   const workspace = getWorkspace(id), { project } = context(workspace.task_id);
   return serializeGit(project.repo_path, async () => {
-    await removeWorkspace(id, { ...input, keepBranch: true }, options);
+    await removeWorkspace(id, input, options);
     const created = await createWorkspace(workspace.task_id, { branch: workspace.branch, base: workspace.base_branch, portSlot: workspace.port_slot }, options);
     // A workspace that was already prepared comes back prepared.
     if (!workspace.setup_done) return created;

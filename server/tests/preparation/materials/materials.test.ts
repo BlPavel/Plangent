@@ -55,7 +55,8 @@ test('material versions, files, HTTP ownership, preparation marks and ready sour
     createAnalysisSection({ task_id: task.id, title: 'Requirements', description: 'Goal' });
     const plan = createPlan({ task_id: task.id, content: '- [ ] (p1) Implement' });
     // Approving the plan accepts the earlier unmarked stages: with material ready, empty skipped.
-    assert.deepEqual(stages.getPreparationStages(task.id).map(item => item.status), ['draft', 'draft', 'not_started', 'draft']);
+    assert.deepEqual(stages.getPreparationStages(task.id).map(item => [item.status, item.has_material]),
+      [['active', true], ['not_started', true], ['not_started', false], ['not_started', true]]);
     assert.equal((await request('/preparation/plan', 'POST', { status: 'ready' })).status, 200);
     assert.deepEqual(stages.getPreparationStages(task.id).map(item => item.status), ['ready', 'ready', 'skipped', 'ready']);
     assert.equal(stages.getReadyMaterials(task.id).architecture?.content, '**D2** Other');
@@ -72,6 +73,15 @@ test('material versions, files, HTTP ownership, preparation marks and ready sour
     assert.equal(stages.getPreparationStages(task.id)[3].changed_since_mark, true);
     assert.ok(events.includes('material_updated'));
     assert.ok(events.includes('stages_updated'));
+    const qaTask = createTask({ project_id: project.id, key: 'MAT-QA' });
+    stages.markPreparationStage(qaTask.id, 'architecture', 'skipped');
+    const status = () => stages.getPreparationStages(qaTask.id).map(item => item.status);
+    assert.deepEqual(status(), ['skipped', 'skipped', 'active', 'not_started']);
+    createPlan({ task_id: qaTask.id, content: '- [ ] Implement' });
+    materials.saveMaterial({ task_id: qaTask.id, type: 'qa', content: '**Q1** Criteria', author: 'agent' });
+    assert.deepEqual(status(), ['skipped', 'skipped', 'active', 'not_started']);
+    stages.markPreparationStage(qaTask.id, 'plan', 'ready');
+    assert.deepEqual(status(), ['skipped', 'skipped', 'ready', 'ready']);
     const queue = getQueue(task.id, project.id);
     queue.status = 'running';
     queue.stages = [{ id: 'stage', sessions: [{ id: 'session', status: 'running' }] }] as typeof queue.stages;

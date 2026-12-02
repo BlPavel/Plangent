@@ -8,7 +8,7 @@
         <span>Раздел пропущен: {{ material ? 'черновик сохранён, но основанием для следующих этапов он не считается.' : 'материала нет.' }}</span>
       </div>
       <div v-else-if="stage?.status === 'ready' && stage.changed_since_mark" class="banner subtle">
-        <span>Изменён после отметки «готово». Отметка не сброшена: завершите этап заново, когда закончите правки.</span>
+        <span>Документ изменён после завершения этапа.</span>
       </div>
 
       <!-- With an agent: the document on the left, the chat on the right -->
@@ -17,13 +17,6 @@
           <div class="material-status" :class="{ live }"><span class="material-dot" />{{ live ? 'Агент работает над документом' : 'Работа с агентом' }}</div>
           <div class="material-actions">
             <AppButton variant="ghost" size="sm" title="Вернуться к документу. Чаты сохранятся" @click="agentOpen = false">Закрыть</AppButton>
-            <AppButton
-              variant="primary"
-              size="sm"
-              :disabled="!material || !!lockedReason"
-              :title="material ? 'Остановить агентов и отметить этап готовым. Чаты сохранятся' : 'Документа пока нет'"
-              @click="agentOpen = false; $emit('approve')"
-            >✓ Утвердить</AppButton>
           </div>
         </header>
         <SplitPane :storage-key="'plangent.material.' + type + '.agentShare'">
@@ -52,18 +45,19 @@
         <header class="material-bar">
           <div class="material-status">Правка вручную</div>
           <div class="material-actions">
-            <AppButton v-if="type === 'architecture'" variant="subtle" size="sm" :pressed="guideOpen" title="Примеры схем Mermaid с готовым кодом" @click="guideOpen = !guideOpen">Как рисовать схемы</AppButton>
-            <AppButton variant="ghost" size="sm" :disabled="saving" @click="cancelEdit">Отмена</AppButton>
-            <AppButton variant="primary" size="sm" :disabled="saving || !!lockedReason" @click="save">{{ saving ? 'Сохранение…' : 'Сохранить' }}</AppButton>
+            <AppButton variant="ghost" size="sm" :disabled="saving" title="Сохранить изменения и закрыть редактор" @click="closeEditor">{{ saving ? 'Сохранение…' : 'Закрыть' }}</AppButton>
           </div>
         </header>
         <IdentifierHint :type="type" :content="draft" :saved="material?.content ?? ''" @insert="insertIdentifier" />
+        <div v-if="type === 'architecture'" class="diagram-tools">
+          <AppButton variant="subtle" size="xs" :pressed="guideOpen" :disabled="saving" @click="guideOpen = !guideOpen">Как рисовать схемы</AppButton>
+        </div>
         <StaleDraftNote v-if="stale" @reload="reloadDocument" />
         <div v-if="stash" class="banner subtle"><span>Загружена новая версия документа.</span><AppButton size="xs" variant="ghost" @click="restoreStash">Вернуть мой текст</AppButton></div>
         <div v-if="error" class="banner danger" role="alert"><span>{{ error }}</span></div>
         <SplitPane :storage-key="'plangent.material.' + type + '.editShare'">
           <template #start>
-            <AppTextarea v-model="draft" mono block class="material-editor" :aria-label="'Текст документа: ' + L.title" :placeholder="L.editorPlaceholder" spellcheck="false" />
+            <AppTextarea v-model="draft" mono block class="material-editor" :disabled="saving" :aria-label="'Текст документа: ' + L.title" :placeholder="L.editorPlaceholder" spellcheck="false" />
           </template>
           <template #end>
             <section class="material-pane"><MessageMarkdown v-if="draft.trim()" class="material-doc" :text="draft" /><p v-else class="muted">Предпросмотр появится, когда вы начнёте писать.<span v-if="type === 'architecture'"> Схемы — блоки <code>```mermaid</code>.</span></p></section>
@@ -74,7 +68,7 @@
       <!-- Empty state -->
       <StageEmpty v-else-if="!material" :title="L.title + ' необязательна'">
         <p>{{ L.emptyText }}</p>
-        <p>Можно сразу перейти дальше: этап отметится пропущенным.</p>
+        <p>Пустой этап можно пропустить кнопкой в панели этапов.</p>
         <p v-if="done">По задаче не было этого документа.</p>
         <template v-if="!done" #actions>
           <AppButton variant="primary" size="sm" :disabled="!!lockedReason" @click="agentOpen = true">▸ Составить с агентом</AppButton>
@@ -92,7 +86,7 @@
             <AppButton variant="subtle" size="sm" :disabled="!!lockedReason" @click="startEdit">Редактировать вручную</AppButton>
           </div>
         </div>
-        <MessageMarkdown class="material-doc" :text="material.content" />
+        <section class="material-body"><MessageMarkdown class="material-doc" :text="material.content" /></section>
       </div>
     </div>
     <DiagramGuide v-if="type === 'architecture'" v-model="guideOpen" :can-insert="editing && !done" @insert="insertDiagram" />
@@ -114,6 +108,7 @@ import AppButton from '@shared/ui/AppButton.vue'
 import SplitPane from '@shared/ui/SplitPane.vue'
 import type { Material, MaterialType, StageSummary } from '@contracts'
 import { preparationApi } from '../api'
+import { materialDraftKey } from '../utils/preparation-drafts'
 
 const props = defineProps<{
   type: MaterialType
@@ -137,7 +132,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   selectChat: [id: string | null]; removeChat: [id: string, name: string]; launch: [request: NewChatRequest]
-  reload: []; reviewAttention: [count: number]; approve: []; editing: [active: boolean]
+  reload: [saved?: Material]; reviewAttention: [count: number]; editing: [active: boolean]
 }>()
 
 const texts = {
@@ -162,13 +157,12 @@ const L = computed(() => texts[props.type])
 
 // ——— Modes: view, chat with an agent, manual editing ———
 const agentOpen = ref(false)
-const documentDraft = useDraft(() => `task:${props.taskId}:material:${props.type}`, () => ({ active: false, text: '', version: 0, stash: '' }))
+const documentDraft = useDraft(() => materialDraftKey(props.taskId, props.type), () => ({ active: false, text: '', version: 0, stash: '' }))
 const editing = computed({ get: () => documentDraft.value.active, set: value => { documentDraft.value.active = value } })
 const draft = computed({ get: () => documentDraft.value.text, set: value => { documentDraft.value.text = value } })
 const baseVersion = computed({ get: () => documentDraft.value.version, set: value => { documentDraft.value.version = value } })
 const stash = computed({ get: () => documentDraft.value.stash, set: value => { documentDraft.value.stash = value } })
-// The stage strip shows a document written by hand as in work before its first save.
-watch(editing, active => emit('editing', active), { immediate: true })
+watch(() => !props.done && (editing.value || agentOpen.value), active => emit('editing', active), { immediate: true })
 const saving = ref(false), error = ref('')
 const stale = computed(() => editing.value && (props.material?.version ?? 0) !== baseVersion.value)
 function startEdit() {
@@ -176,20 +170,22 @@ function startEdit() {
   error.value = ''; stash.value = ''
   editing.value = true
 }
-function cancelEdit() { editing.value = false; draft.value = ''; error.value = ''; stash.value = '' }
+function clearEditor() { editing.value = false; draft.value = ''; error.value = ''; stash.value = ''; guideOpen.value = false }
 function reloadDocument() {
   stash.value = draft.value
   draft.value = props.material?.content ?? ''
   baseVersion.value = props.material?.version ?? 0
 }
 function restoreStash() { draft.value = stash.value; stash.value = '' }
-async function save() {
-  if (saving.value || props.lockedReason) return
+async function closeEditor() {
+  if (saving.value) return
+  if (draft.value === (props.material?.content ?? '')) { clearEditor(); return }
+  if (props.lockedReason) { error.value = props.lockedReason; return }
   saving.value = true; error.value = ''
   try {
-    await preparationApi.save(props.projectId, props.taskId, props.type, draft.value, baseVersion.value)
-    editing.value = false; stash.value = ''
-    emit('reload')
+    const saved = await preparationApi.save(props.projectId, props.taskId, props.type, draft.value, baseVersion.value)
+    clearEditor()
+    emit('reload', saved)
   } catch (cause) {
     // The text stays in the field; a rejected version shows up as `stale` once the new document arrives.
     error.value = String(cause).replace(/^Error:\s*/, '')
@@ -199,11 +195,13 @@ async function save() {
 // ——— Diagram guide: examples with code; «Вставить» appends the block to the text being edited ———
 const guideOpen = ref(false)
 function insertDiagram(code: string) {
+  if (saving.value) return
   const gap = !draft.value ? '' : draft.value.endsWith('\n\n') ? '' : draft.value.endsWith('\n') ? '\n' : '\n\n'
   draft.value += `${gap}\`\`\`mermaid\n${code}\n\`\`\`\n`
 }
 // ——— Identifiers: «+ D3» puts the next number at the cursor, on a line of its own ———
 async function insertIdentifier(id: string) {
+  if (saving.value) return
   const field = main.value?.querySelector<HTMLTextAreaElement>('.material-editor textarea, textarea.material-editor')
   const at = field?.selectionStart ?? draft.value.length
   const before = draft.value.slice(0, at), after = draft.value.slice(at)
@@ -259,8 +257,10 @@ function openAuthorChat(id: string) { agentOpen.value = true; emit('selectChat',
 .material-actions .on { background: var(--bg3); color: var(--text); }
 
 .material-pane { flex: 1; min-width: 0; overflow-y: auto; padding: 20px 24px; display: flex; flex-direction: column; }
-.material-content { flex: 1; overflow-y: auto; padding: 16px 20px; display: flex; flex-direction: column; gap: 12px; }
-.material-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.material-content { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.material-header { display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; gap: 12px; padding: 16px 20px 12px; }
+.material-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 20px 16px; }
+.diagram-tools { padding-inline: 20px; }
 .material-meta { font-size: var(--fs-sm); color: var(--text-muted); }
 .material-header .material-actions { margin-left: 0; }
 .material-waiting { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; color: var(--text-muted); font-size: var(--fs-md); min-height: 120px; }

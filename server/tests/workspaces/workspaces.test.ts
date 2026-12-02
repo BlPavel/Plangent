@@ -97,7 +97,7 @@ test('workspace lifecycle, preparation, roots, permissions and library', async t
       const reused = await workspaces.createWorkspace(task.id, { branch: 'feature/new', base: 'main' });
       assert.equal(reused.status, 'ready');
     });
-    await t.test('dirty and unpushed work is listed; discard is explicit; recreation keeps commits', async () => {
+    await t.test('only uncommitted files require discard; recreation and removal preserve unpushed commits', async () => {
       const { task, repo } = fixture();
       const created = await workspaces.createWorkspace(task.id, { branch: 'feature/dirty', base: 'main' });
       fs.writeFileSync(path.join(created.path, 'tracked.txt'), 'change');
@@ -110,12 +110,12 @@ test('workspace lifecycle, preparation, roots, permissions and library', async t
       git(created.path, 'commit', '-m', 'Unpushed fixture');
       const head = git(created.path, 'rev-parse', 'HEAD');
       assert.deepEqual((await workspaces.removalBlockers(created.id)).commits, [head]);
-      await assert.rejects(workspaces.removeWorkspace(created.id), workspaces.WorkspaceRemovalError);
-      const recreated = await workspaces.recreateWorkspace(created.id, { discard: true });
+      const recreated = await workspaces.recreateWorkspace(created.id);
       assert.equal(git(recreated.path, 'rev-parse', 'HEAD'), head);
       await workspaces.removeWorkspace(recreated.id, { discard: true });
       assert.equal(workspaces.activeWorkspace(task.id), null);
-      assert.equal(git(repo, 'branch', '--list', 'feature/dirty'), '');
+      assert.equal(git(repo, 'rev-parse', 'refs/heads/feature/dirty'), head);
+      assert.ok(!fs.existsSync(recreated.path));
     });
     await t.test('a half-removed folder no longer blocks removal and recreation', async () => {
       const { task, repo } = fixture();
@@ -133,7 +133,7 @@ test('workspace lifecycle, preparation, roots, permissions and library', async t
       assert.equal(fs.readFileSync(path.join(recreated.path, 'tracked.txt'), 'utf8'), 'base');
       assert.equal(fs.readFileSync(path.join(repo, 'main-change.txt'), 'utf8'), 'not the workspace');
       fs.rmSync(path.join(recreated.path, '.git'));
-      await workspaces.removeWorkspace(recreated.id, { keepBranch: true });
+      await workspaces.removeWorkspace(recreated.id);
       assert.ok(!fs.existsSync(recreated.path));
       assert.equal(workspaces.activeWorkspace(task.id), null);
     });

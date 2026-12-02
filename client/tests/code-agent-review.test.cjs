@@ -73,3 +73,51 @@ test('manual branch entry and its client API have been removed', () => {
   assert.doesNotMatch(fs.readFileSync('client/src/features/branch-review/views/BranchReviewTab.vue', 'utf8'), /Ветка вручную|branchOptions|loadBranches/)
   assert.doesNotMatch(fs.readFileSync('client/src/features/branch-review/api.ts', 'utf8'), /branch-review\/(?:branches|fetch|open)['"]/)
 })
+
+test('a finished task review lets the developer pick a fixer before the first send', async () => {
+  const { createPinia } = require('pinia')
+  const empty = { render: () => null }
+  const requests = [], batches = []
+  const chats = reactive({
+    sessions: [{ id: 'auto-review', role: 'task-reviewer', task_id: 'task', status: 'complete' }],
+    snapshots: {}, connect() {}, async load() {}, put(session) { this.sessions.unshift(session) },
+  })
+  const code = reactive({
+    review: { id: 'review' }, rounds: [{ session_id: 'auto-review' }], messages: [],
+    items: [{ id: 'remark', author: 'developer', status: 'draft', origin_id: 'task', closed: false }],
+    async sendRound(...args) { batches.push(args); chats.sessions[0].status = 'thinking' },
+  })
+  const load = loader({
+    '../stores/code': { useCodeStore: () => code },
+    '@features/tasks': { tasksEndpoints: { async postProjectsByProjectIdTasksByTaskIdChat(request) {
+      requests.push(request)
+      return { id: 'fixer', role: 'task-chat', task_id: 'task', agent_id: request.body.agent_id, status: 'ready', metadata: {} }
+    } } },
+    '@features/agent-chat': { useChatStore: () => chats, ReviewAgentBar: Picker, ChatView: empty, UsageMeter: empty },
+    '@features/agents': { useAgentsStore: () => ({ agents: [{ id: 'reviewer', name: 'Выбранный агент' }] }) },
+    '@core/stores/app': { useAppStore: () => ({}) },
+    './AgentReview.vue': { default: empty }, './RecentReviews.vue': { default: empty },
+    './FinishReview.vue': { default: empty }, './ItemComposer.vue': { default: empty }, './ItemView.vue': { default: empty },
+  })
+  const Panel = load('client/src/features/code/components/ReviewPanel.vue').default
+  const { useReviewAgentStore } = load('client/src/features/code/stores/review-agent.ts')
+  const pinia = createPinia()
+  const root = document.createElement('div'); document.body.append(root)
+  const app = createApp(Panel, { projectId: 'project', origin: { type: 'task', id: 'task' } }).use(pinia)
+  useReviewAgentStore(pinia).work = { projectId: 'project', taskId: 'task', kind: 'task' }
+  app.mount(root)
+  try {
+    const choose = button(root, 'выбрать агента')
+    assert.equal(choose.disabled, false)
+    choose.click(); await flush()
+    button(root, 'Выбрать').click(); await flush()
+    assert.equal(requests.length, 1)
+    assert.deepEqual({ ...requests[0].body }, { replace: true, agent_id: 'reviewer', model: 'model', reasoning_effort: 'high' })
+    assert.equal(batches.length, 0)
+    assert.match(root.textContent, /Выбранный агент/)
+    button(root, 'Отправить 1').click(); await flush()
+    assert.equal(requests.length, 1)
+    assert.deepEqual(batches[0].slice(0, 3), ['review', 'fixer', ''])
+    assert.equal(button(root, 'сменить агента').disabled, true)
+  } finally { app.unmount(); root.remove() }
+})

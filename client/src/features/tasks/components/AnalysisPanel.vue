@@ -63,6 +63,7 @@
 import AppInput from '@shared/ui/AppInput.vue'
 import AppTextarea from '@shared/ui/AppTextarea.vue'
 import { useDraftsStore } from '@core/stores/drafts'
+import { analysisDraftKey } from '../utils/preparation-drafts'
 import { useDraft } from '@core/composables/useDraft'
 import { ref, watch } from 'vue'
 const chatHidden = ref(false)
@@ -81,7 +82,10 @@ useComposerReveal(root, () => props, () => { if (!props.done) chatHidden.value =
 const emit = defineEmits<{ reload: []; selectChat: [id: string | null]; removeChat: [id: string, name: string]; launch: [request: NewChatRequest] }>()
 const app = useAppStore()
 const kinds = ['source', 'worked'] as const
-const error = ref(''), adding = useDraft<AnalysisSection['kind'] | null>(() => `task:${props.taskId}:section-new:kind`, () => null), newTitle = useDraft(() => `task:${props.taskId}:section-new:title`, () => ''), newDescription = useDraft(() => `task:${props.taskId}:section-new:description`, () => '')
+const error = ref('')
+const adding = useDraft<AnalysisSection['kind'] | null>(() => analysisDraftKey(props.taskId, 'kind'), () => null)
+const newTitle = useDraft(() => analysisDraftKey(props.taskId, 'title'), () => '')
+const newDescription = useDraft(() => analysisDraftKey(props.taskId, 'description'), () => '')
 const viewing = ref<{ section: AnalysisSection; file: AnalysisFile } | null>(null)
 const params = () => ({ projectId: props.projectId, taskId: props.taskId })
 const base = () => `/projects/${props.projectId}/tasks/${props.taskId}/analysis`

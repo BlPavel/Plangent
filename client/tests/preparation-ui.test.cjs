@@ -42,6 +42,7 @@ const compiled = (async () => {
       export { default as AnalysisLinks } from './client/src/features/tasks/components/AnalysisLinks.vue'
       export { default as MessageMarkdown } from './client/src/shared/markdown/MessageMarkdown.vue'
       export * from './client/src/features/tasks/utils/work-state'
+      export * from './client/src/features/tasks/utils/preparation-drafts'
       export * from './client/src/features/tasks/utils/document-target'
       export { DocumentLinksKey } from './client/src/shared/markdown/documentLinks'
       export { computeWorkState } from './server/core/work/state'
@@ -155,7 +156,7 @@ async function type(text) {
   const input = document.querySelector('textarea'); input.value = text
   input.dispatchEvent(new window.Event('input', { bubbles: true })); await flush()
 }
-const stages = statuses => ['analysis', 'architecture', 'qa', 'plan'].map((stage, i) => ({ stage, status: statuses[i], changed_since_mark: false }))
+const stages = (statuses, withMaterial = []) => ['analysis', 'architecture', 'qa', 'plan'].map((stage, i) => ({ stage, status: statuses[i], has_material: withMaterial.includes(stage), changed_since_mark: false }))
 const materialProps = () => ({ type: 'architecture', material: null, projectId: 'project', taskId: 'task', lockedReason: '', done: false,
   chats: [], selectedChat: null, initials: {}, launching: false, launchError: '', live: false })
 const material = (content, version = 1) => ({ type: 'qa', content, version, author: 'developer' })
@@ -257,7 +258,7 @@ test('work-state matches server check, finish and closed transitions for tasks a
   for (const kind of ['task', 'errand']) {
     const task = { kind, status: 'draft' }, offset = kind === 'task' ? 4 : 0
     assert.equal(workStageIndex(task, null), 0)
-    assert.equal(workStageIndex(task, { stage: 'plan', counts: { steps: 2 } }), 3)
+    assert.equal(workStageIndex(task, { stage: 'plan', counts: { steps: 2 } }), 0)
     const cases = [
       [{ sessions: [{ role: 'executor', status: 'thinking' }] }, 'execution', offset],
       [{ sessions: [{ role: 'task-reviewer', status: 'thinking' }] }, 'check', offset + 1],
@@ -275,46 +276,100 @@ test('work-state matches server check, finish and closed transitions for tasks a
   }
 })
 
-test('workStageIndex follows the latest preparation stage the developer worked on', async () => {
-  const { workStageIndex } = await compiled
-  const task = { kind: 'task' }, plan = { stage: 'plan', counts: { steps: 0 } }
-  assert.equal(workStageIndex(task, plan, false, stages(['not_started', 'not_started', 'not_started', 'not_started'])), 0)
-  assert.equal(workStageIndex(task, plan, false, stages(['draft', 'not_started', 'not_started', 'not_started'])), 0)
-  assert.equal(workStageIndex(task, plan, false, stages(['ready', 'not_started', 'not_started', 'not_started'])), 1)
-  assert.equal(workStageIndex(task, plan, true, stages(['not_started', 'not_started', 'not_started', 'draft'])), 3, 'a plan draft skips the optional stages')
-  assert.equal(workStageIndex(task, plan, true, stages(['skipped', 'skipped', 'skipped', 'ready'])), 4)
+test('the task list describes the active stage even if a later plan exists', async () => {
+  const { computeWorkState, workStatusText } = await compiled
+  const task = { kind: 'task', status: 'open' }
+  const state = computeWorkState({ task, plan: '- [ ] Later step' })
+  for (const [statuses, expected] of [
+    [['active', 'not_started', 'not_started', 'not_started'], 'Проведите анализ'],
+    [['ready', 'active', 'not_started', 'not_started'], 'Подготовьте архитектуру'],
+    [['ready', 'ready', 'active', 'not_started'], 'Подготовьте критерии QA'],
+    [['ready', 'ready', 'skipped', 'active'], 'Утвердите план'],
+    [['ready', 'ready', 'skipped', 'ready'], 'Настройте выполнение'],
+  ]) {
+    const materials = statuses[0] === 'active' ? [] : ['plan']
+    assert.equal(workStatusText({ task, state, stages: stages(statuses, materials) }), expected)
+  }
+  const busy = computeWorkState({ task, sessions: [{ role: 'material-author', status: 'thinking' }] })
+  assert.equal(workStatusText({ task, state: busy, stages: stages(['ready', 'active', 'not_started', 'not_started']) }), busy.text)
 })
 
-test('WorkStages marks an unfinished stage with one button, leads on from a finished one, and shows untouched earlier stages as skipped', async () => {
+test('the task list selects architecture while its unsaved draft is in progress', async () => {
+  const { computeWorkState, workStagesOf, workStageIndex, workStatusText, preparationStagesWithDrafts, materialDraftKey } = await compiled
+  const task = { id: 'test04', kind: 'task', status: 'open' }
+  const state = computeWorkState({ task })
+  const entry = { task, state, stages: stages(['active', 'not_started', 'not_started', 'not_started']) }
+  const key = materialDraftKey(task.id, 'architecture')
+  const draft = { active: true, text: '3232' }
+  const drafts = { [key]: draft, [materialDraftKey('other', 'qa')]: { active: true, text: 'Other task' } }
+  const detected = () => preparationStagesWithDrafts(task.id, drafts)
+  const tab = () => workStagesOf(task)[workStageIndex(task, state, entry.stages, detected())].tab
+  assert.equal(tab(), 'architecture')
+  assert.equal(workStatusText(entry, detected()), 'Архитектура в работе')
+  draft.text = '   '
+  assert.equal(tab(), 'analysis')
+  entry.stages[1].has_material = true
+  assert.equal(tab(), 'architecture')
+  assert.equal(workStatusText(entry, detected()), 'Архитектура в работе')
+  assert.equal(entry.stages[0].status, 'active', 'showing architecture does not complete analysis')
+})
+
+test('a saved plan does not advance active QA', async () => {
+  const { workStageIndex } = await compiled
+  const task = { kind: 'task' }, state = { stage: 'plan', counts: { steps: 2 } }
+  assert.equal(workStageIndex(task, state, stages(['ready', 'skipped', 'active', 'not_started'], ['qa', 'plan'])), 2)
+  assert.equal(workStageIndex(task, state, stages(['ready', 'skipped', 'ready', 'active'], ['qa', 'plan'])), 3)
+  assert.equal(workStageIndex(task, state, stages(['ready', 'skipped', 'ready', 'ready'], ['qa', 'plan'])), 4)
+})
+
+test('closing an editor leaves stage marks unchanged until the blue action', async () => {
+  const { WorkStages, workStagesOf } = await compiled
+  const task = { kind: 'task' }, state = { stage: 'plan', counts: { steps: 0 } }
+  const statuses = ['ready', 'skipped', 'active', 'not_started']
+  const view = mount(WorkStages, { task, state, hasPlan: false, active: 'plan', editorOpen: true,
+    tabs: workStagesOf(task).map(s => ({ id: s.tab, label: s.label })), stages: stages(statuses) })
+  try {
+    assert.equal(document.querySelector('.stage-actions button'), null)
+    view.props.editorOpen = false; await flush()
+    assert.equal(button('Утвердить план').disabled, true)
+    view.props.hasPlan = true
+    view.props.stages = stages(statuses, ['plan'])
+    view.props.stages[0].changed_since_mark = true
+    await flush()
+    assert.deepEqual([...document.querySelectorAll('.stage-mark')].slice(0, 4).map(e => e.getAttribute('aria-label')),
+      ['Готово', 'Пропущено', 'Активный этап', 'Активный этап'])
+    assert.deepEqual(view.events, [])
+    await click('Утвердить план')
+    assert.deepEqual(view.events, [['complete', 'plan']])
+    view.props.active = 'qa'; await flush()
+    await click('Пропустить этап')
+    assert.deepEqual(view.events.at(-1), ['skip', 'qa'])
+    view.props.active = 'analysis'; await flush()
+    await click('Архитектура →')
+    assert.deepEqual(view.events.at(-1), ['select', 'architecture'])
+  } finally { view.unmount() }
+})
+
+test('preparation tabs recognise draft content and saved materials without explicit completion', async () => {
   const { WorkStages, workStagesOf } = await compiled
   const task = { kind: 'task' }
-  const view = mount(WorkStages, { task, state: { stage: 'plan', counts: { steps: 0 } }, hasPlan: true, active: 'analysis',
-    tabs: workStagesOf(task).map(s => ({ id: s.tab, label: s.label })), stages: stages(['draft', 'not_started', 'not_started', 'draft']), execDone: false })
-  const marks = () => [...document.querySelectorAll('.stage-mark')].map(e => e.getAttribute('aria-label'))
+  const tabs = workStagesOf(task).map(s => ({ id: s.tab, label: s.label }))
+  const ids = ['analysis', 'architecture', 'qa', 'plan']
+  const statuses = ['not_started', 'not_started', 'not_started', 'not_started']
+  const view = mount(WorkStages, { task, tabs, state: { stage: 'plan' }, hasPlan: false, active: 'plan', stages: stages(statuses), stagesWithContent: [] })
+  const markAt = index => document.querySelectorAll('[role="tab"] .stage-mark')[index].classList
   try {
-    assert.deepEqual(marks().slice(0, 4), ['Черновик', 'Пропущено', 'Пропущено', 'Текущий этап работы'])
-    await click('Завершить этап')
-    assert.deepEqual(view.events, [['complete', 'analysis']], 'marking does not switch the stage')
-    view.props.stages = stages(['skipped', 'ready', 'draft', 'ready']); view.props.stages[1].changed_since_mark = true
-    view.props.execDone = true; await flush()
-    assert.deepEqual(marks().slice(0, 5), ['Пропущено', 'Изменён после отметки', 'Черновик', 'Готово', 'Все пункты плана выполнены'])
-    view.props.active = 'qa'; view.props.locked = true; await flush()
-    assert.equal(button('Завершить этап').disabled, true)
-    view.props.active = 'analysis'; await flush()
-    await click('Архитектура →'); assert.deepEqual(view.events.at(-1), ['select', 'architecture'], 'a finished stage only leads on')
-    view.props.stages = stages(['not_started', 'not_started', 'not_started', 'not_started']); view.props.locked = false; view.props.hasPlan = false; await flush()
-    await click('Пропустить этап'); assert.deepEqual(view.events.at(-1), ['skip', 'analysis'], 'an empty optional stage is skipped')
-    view.props.active = 'plan'; await flush()
-    assert.equal(button('Утвердить план').disabled, true, 'the plan cannot be skipped')
-    view.props.drafting = ['plan', 'architecture']; await flush()
-    assert.equal(marks()[3], 'Черновик', 'a plan written by hand is in work before the first save')
-    assert.equal(button('Утвердить план').title, 'Сначала сохраните документ')
-    view.props.active = 'architecture'; await flush()
-    assert.equal(marks()[1], 'Черновик', 'so is an architecture written by hand')
-    assert.equal(button('Завершить этап').disabled, true)
-    view.props.active = 'plan'; view.props.drafting = undefined
-    view.props.stages = []; await flush()
-    assert.deepEqual(marks().slice(0, 4), ['Не начато', 'Не начато', 'Не начато', 'Не начато'])
+    for (const [index, stage] of ids.entries()) {
+      assert.ok(markAt(index).contains('empty'))
+      view.props.stagesWithContent = [stage]; await flush()
+      assert.ok(markAt(index).contains('active'))
+      view.props.stagesWithContent = []; await flush()
+      assert.ok(markAt(index).contains('empty'))
+      view.props.stages = stages(statuses, [stage]); await flush()
+      assert.ok(markAt(index).contains('active'))
+      view.props.stages = stages(statuses); await flush()
+    }
+    assert.deepEqual(view.events, [])
   } finally { view.unmount() }
 })
 
@@ -323,7 +378,7 @@ test('completed errand execution stays ready and does not pulse during follow-up
   const task = { kind: 'errand' }
   const state = status => computeWorkState({ task, workDone: true, sessions: [{ role: 'errand', status }] })
   const view = mount(WorkStages, { task, state: state('complete'), hasPlan: false, active: 'check',
-    tabs: workStagesOf(task).map(s => ({ id: s.tab, label: s.label })), stages: [], execDone: false })
+    tabs: workStagesOf(task).map(s => ({ id: s.tab, label: s.label })), stages: [] })
   try {
     for (const status of ['starting', 'thinking', 'waiting', 'error', 'ready', 'complete']) {
       view.props.state = state(status); await flush()
@@ -358,7 +413,9 @@ test('MaterialPanel preserves rejected edits, reloads a new version and retries 
   }
   const view = mount(MaterialPanel, { ...materialProps(), type: 'qa', material: material('**Q3** Old') })
   try {
-    await click('Редактировать вручную'); await type('**Q3** My draft'); await click('Сохранить')
+    await click('Редактировать вручную'); await click('Закрыть')
+    assert.equal(requests.length, 0)
+    await click('Редактировать вручную'); await type('**Q3** My draft'); await click('Закрыть')
     assert.equal(document.querySelector('textarea').value, '**Q3** My draft')
     assert.match(document.querySelector('[role=alert]').textContent, /Документ уже изменён/)
     assert.deepEqual(requests[0].body, { content: '**Q3** My draft', expected_version: 1 })
@@ -370,12 +427,13 @@ test('MaterialPanel preserves rejected edits, reloads a new version and retries 
     await click('Взять актуальный'); assert.equal(document.querySelector('textarea').value, '**Q3** New server version')
     await click('Вернуть мой текст'); assert.equal(document.querySelector('textarea').value, '**Q3** My draft')
     view.props.lockedReason = 'Агент работает'; await flush()
-    assert.equal(button('Сохранить').disabled, true)
+    await click('Закрыть')
+    assert.equal(document.querySelector('textarea').value, '**Q3** My draft')
     assert.equal(requests.length, 1)
-    view.props.lockedReason = ''; reject = false; await flush(); await click('Сохранить')
+    view.props.lockedReason = ''; reject = false; await flush(); await click('Закрыть')
     assert.equal(requests[1].body.expected_version, 2)
     assert.equal(document.querySelector('textarea'), null)
-    assert.deepEqual(view.events, [['reload'], ['reload']])
+    assert.deepEqual(view.events, [['reload'], ['reload', material('saved', 3)]])
   } finally { view.unmount(); delete global.fetch }
 })
 
@@ -434,31 +492,31 @@ test('MaterialPanel opens and highlights a referenced criterion in the saved doc
 test('architecture completion makes empty QA current while a preparation reviewer finishes', async () => {
   const { WorkStages, workStagesOf, computeWorkState, workStageIndex } = await compiled
   const task = { kind: 'task', status: 'open' }
-  const summary = stages(['ready', 'ready', 'not_started', 'not_started'])
+  const summary = stages(['ready', 'ready', 'active', 'not_started'], ['plan'])
   for (const role of ['material-author', 'plan-reviewer', 'planner']) {
     const state = computeWorkState({ task, sessions: [{ role, status: 'thinking' }] })
-    assert.equal(workStageIndex(task, state, false, summary), 2)
+    assert.equal(workStageIndex(task, state, summary), 2)
     const view = mount(WorkStages, { task, state, hasPlan: false, active: 'qa',
-      tabs: workStagesOf(task).map(s => ({ id: s.tab, label: s.label })), stages: summary, execDone: false })
+      tabs: workStagesOf(task).map(s => ({ id: s.tab, label: s.label })), stages: summary })
     try {
       const marks = [...document.querySelectorAll('.stage-mark')]
-      assert.ok(marks[2].classList.contains('draft'), 'QA is the current stage')
-      assert.ok(marks[3].classList.contains('empty'), 'the plan is still ahead')
+      assert.ok(marks[2].classList.contains('active'), 'QA is the current stage')
+      assert.ok(marks[3].classList.contains('active'), 'the saved plan shows work in progress')
       assert.ok(marks[4].classList.contains('empty'), 'execution has not started')
     } finally { view.unmount() }
   }
 })
 
-test('an erased approved plan returns to the plan stage and cannot advance to execution', async () => {
+test('clearing an approved plan preserves the mark and blocks opening execution', async () => {
   const { WorkStages, workStageIndex, workStagesOf } = await compiled
   const task = { kind: 'task' }, state = { stage: 'plan', counts: { steps: 0 } }
   for (const changed of [false, true]) {
     const summary = stages(['skipped', 'skipped', 'skipped', 'ready'])
     summary[3].changed_since_mark = changed
-    const current = workStageIndex(task, state, false, summary)
-    assert.equal(workStagesOf(task)[current].tab, 'plan', 'reopening an empty plan stays on Plan')
+    const current = workStageIndex(task, state, summary)
+    assert.equal(workStagesOf(task)[current].tab, 'exec', 'changing the approved plan does not move the active stage')
     const view = mount(WorkStages, { task, state, hasPlan: false, active: 'plan',
-      tabs: workStagesOf(task).map(s => ({ id: s.tab, label: s.label })), stages: summary, execDone: false })
+      tabs: workStagesOf(task).map(s => ({ id: s.tab, label: s.label })), stages: summary })
     try {
       const executionTab = document.querySelectorAll('[role="tab"]')[4]
       assert.equal(executionTab.getAttribute('aria-disabled'), 'true')
@@ -469,48 +527,7 @@ test('an erased approved plan returns to the plan stage and cannot advance to ex
       view.props.hasPlan = true; await flush()
       assert.equal(executionTab.hasAttribute('aria-disabled'), false)
       assert.equal(next.disabled, false)
-      assert.equal(workStageIndex(task, state, true, summary), 4)
-    } finally { view.unmount() }
-  }
-})
-test('a saved plan advances the current stage and enables completion with a stale preparation summary', async () => {
-  const { WorkStages, workStageIndex, workStagesOf } = await compiled
-  const task = { kind: 'task' }, state = { stage: 'plan', counts: { steps: 0 } }
-  const summary = stages(['not_started', 'not_started', 'not_started', 'not_started'])
-  const view = mount(WorkStages, { task, state, hasPlan: false, active: 'plan',
-    tabs: workStagesOf(task).map(s => ({ id: s.tab, label: s.label })), stages: summary, execDone: false })
-  try {
-    const next = document.querySelector('.stage-actions button')
-    assert.equal(next.disabled, true)
-    // The HTTP save can return before any WebSocket event or summary refresh.
-    view.props.hasPlan = true; await flush()
-    assert.equal(workStageIndex(task, state, true, summary), 3)
-    assert.deepEqual([...document.querySelectorAll('.stage-mark')].slice(0, 4).map(e => e.getAttribute('aria-label')),
-      ['Пропущено', 'Пропущено', 'Пропущено', 'Текущий этап работы'])
-    assert.equal(next.disabled, false)
-    next.click(); await flush()
-    assert.deepEqual(view.events, [['complete', 'plan']], 'a manual save does not implicitly approve the plan')
-  } finally { view.unmount() }
-})
-
-test('saving directly on architecture, QA or plan leaves preceding empty stages skipped', async () => {
-  const { WorkStages, workStageIndex, workStagesOf } = await compiled
-  const task = { kind: 'task' }, state = { stage: 'plan', counts: { steps: 0 } }
-  const order = ['analysis', 'architecture', 'qa', 'plan']
-  for (const stage of ['architecture', 'qa', 'plan']) {
-    const index = order.indexOf(stage)
-    const summary = stages(order.map(id => id === stage ? 'draft' : 'not_started'))
-    const view = mount(WorkStages, { task, state, hasPlan: stage === 'plan', active: stage,
-      tabs: workStagesOf(task).map(s => ({ id: s.tab, label: s.label })), stages: summary, execDone: false })
-    try {
-      assert.equal(workStageIndex(task, state, stage === 'plan', summary), index)
-      const marks = [...document.querySelectorAll('.stage-mark')]
-      assert.ok(marks.slice(0, index).every(e => e.getAttribute('aria-label') === 'Пропущено'))
-      assert.equal(marks[index].getAttribute('aria-label'), 'Текущий этап работы')
-      const next = document.querySelector('.stage-actions button')
-      assert.equal(next.disabled, false)
-      next.click(); await flush()
-      assert.deepEqual(view.events, [['complete', stage]])
+      assert.equal(workStageIndex(task, state, summary), 4)
     } finally { view.unmount() }
   }
 })

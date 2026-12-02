@@ -54,7 +54,7 @@ test('material author MCP: own type only, ready architecture for QA, stale saves
     assert.equal(before.material, 'architecture');
     assert.equal(before.current.version, 0);
     assert.ok(!('architecture' in before) && !JSON.stringify(before).includes('PLAN SECRET'));
-    assert.match(before.template, /Context and boundaries/);
+    assert.match(before.template, /## Цель/);
     assert.match(before.format, /submit_material/);
     assert.match(before.format, /never copy this block/);
     assert.doesNotMatch(before.format, /do not remove/);
@@ -85,7 +85,7 @@ test('material author MCP: own type only, ready architecture for QA, stale saves
     assert.match(ready.template, /Q1/);
     assert.equal(value(await qaClient.callTool({ name: 'submit_material', arguments: { content: '**Q1** Rule' } })).version, 1);
     assert.equal(materials.getLatestMaterial(task.id, 'architecture')!.content, 'merged');
-    assert.equal(stages.getPreparationStages(task.id).find(s => s.stage === 'qa')!.status, 'draft');
+    assert.equal(stages.getPreparationStages(task.id).find(s => s.stage === 'qa')!.status, 'active');
 
     // Copied service protocols are rejected for both document kinds, without changing stored content or versions.
     for (const [client, type] of [[arch, 'architecture'], [qaClient, 'qa']] as const) {

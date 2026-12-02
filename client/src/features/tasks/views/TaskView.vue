@@ -2,7 +2,7 @@
   <div ref="viewRoot" class="task-view" :class="{ deleting: deleting || closing }">
     <div v-if="deleting || closing" class="deleting-note" role="status"><i class="deleting-spin" />{{ deleting ? 'Удаляется…' : 'Закрывается…' }}</div>
     <WorkHeader v-if="task" :task="task" :branch="workspace?.branch ?? task.branch_name" :main-folder="inMainFolder" :menu="menuItems" @back="goBack" />
-    <WorkStages v-if="task" :task="task" :state="entry?.state ?? null" :has-plan="hasPlan" :active="activeTab ?? ''" :tabs="tabs" :stages="task.kind === 'errand' ? [] : stages" :exec-done="execDone" :locked="!!analysisLockedReason" :drafting="drafting" @select="activeTab = $event as Tab" @complete="completeStage" @skip="skipStage" />
+    <WorkStages v-if="task" :task="task" :state="entry?.state ?? null" :has-plan="hasPlan" :active="activeTab ?? ''" :tabs="tabs" :stages="task.kind === 'errand' ? [] : stages" :stages-with-content="stagesWithContent" :draft-stages="draftStages" :locked="!!analysisLockedReason || markingStage" :editor-open="stageEditorOpen" @select="activeTab = $event as Tab" @complete="completeStage" @skip="skipStage" />
 
     <AppModal :model-value="editingTitle" :title="task?.kind === 'errand' ? 'Редактировать поручение' : 'Редактировать задачу'" :confirm-label="savingTitle ? 'Сохранение…' : 'Сохранить'" @update:model-value="cancelTitleEdit" @confirm="saveTitle">
       <div ref="titleForm" class="task-edit-fields" @keydown.enter.prevent="saveTitle" @keydown.esc.prevent="cancelTitleEdit">
@@ -35,7 +35,7 @@
         :opened="openedAnalysis" :open-file="openedAnalysisFile" :agent-revision="agentRevision"
         :chats="analysisChats" :selected-chat="shownAnalysisChat" :initials="chatInitials"
         :launching="analysisLaunch.launching.value" :launch-error="analysisLaunch.error.value"
-        @reload="loadAnalysis" @select-chat="selectedAnalysisChat = $event" @remove-chat="removeChat" @launch="launchAnalysis"
+        @reload="loadAnalysis(); loadStages()" @select-chat="selectedAnalysisChat = $event" @remove-chat="removeChat" @launch="launchAnalysis"
       />
     </div>
     <!-- Tabs: Архитектура and QA are the same panel for two kinds of document.
@@ -46,7 +46,7 @@
       :type="t" :material="materials[t]" :opened-identifier="openedMaterial?.type === t ? openedMaterial.identifier : undefined" :stage="stages.find(s => s.stage === t)" :project-id="pid ?? ''" :task-id="tid ?? ''" :default-agent-id="defaultAgentId"
       :locked-reason="analysisLockedReason" :done="taskDone" :chats="materialChats(t)" :selected-chat="shownMaterialChat(t)" :initials="chatInitials"
       :launching="materialLaunch[t].launching.value" :launch-error="materialLaunch[t].error.value" :live="materialChats(t).some(c => ['starting', 'thinking'].includes(c.status))"
-      @select-chat="selectedMaterialChat[t] = $event" @remove-chat="removeChat" @launch="launchMaterial(t, $event)" @reload="loadMaterial(t); loadStages()" @review-attention="materialAttention[t] = $event" @editing="materialEditing[t] = $event" @approve="approveMaterial(t)"
+      @select-chat="selectedMaterialChat[t] = $event" @remove-chat="removeChat" @launch="launchMaterial(t, $event)" @reload="reloadMaterial(t, $event)" @review-attention="materialAttention[t] = $event" @editing="materialEditing[t] = $event"
     />
     <!-- Tab: План -->
     <div v-show="activeTab === 'plan'" class="tab-body">
@@ -67,12 +67,12 @@
         :planning-launching="planningLaunching"
         :planning-error="planningError"
         :editing-plan="editingPlan"
+        :saving-plan="savingPlan"
         :plan-content="planContent"
         :stale-draft="stalePlanDraft"
         @reload-draft="reloadPlanDraft"
         :done-count="doneCount"
         :progress-pct="progressPct"
-        @approve-plan="approvePlan"
         @open-planning="planningOpen = true; planningError = ''"
         @close-planning="planningOpen = false"
         @select-planning-chat="selectedPlanningChat = $event"
@@ -80,8 +80,7 @@
         @launch-planning="launchPlanning"
         @start-manual-edit="startManualEdit"
         @toggle-plan-edit="togglePlanEdit"
-        @save-plan="savePlan"
-        @cancel-edit="cancelPlanDraft"
+        @close-editor="closePlanEditor"
         @update:plan-content="planContent = $event"
       />
     </div>
@@ -126,6 +125,8 @@ import { tasksEndpoints } from '../api'
 import { agentChatEndpoints } from '@features/agent-chat'
 
 import { useDocumentDraft } from '@core/composables/useDraft'
+import { useDraftsStore } from '@core/stores/drafts'
+import { planDraftKey, preparationStagesWithDrafts } from '../utils/preparation-drafts'
 import { ref, computed, onMounted, onUnmounted, watch, provide, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAppStore } from '@core/stores/app'
@@ -219,7 +220,9 @@ async function saveTitle() {
 }
 const plan = ref<Plan | null>(null)
 const agents = computed(() => agentsStore.agents)
-const { active: editingPlan, text: planContent, stale: stalePlanDraft, start: startPlanDraft, reload: reloadPlanDraft, cancel: cancelPlanDraft } = useDocumentDraft(() => `task:${tid.value}:plan-edit`, () => ({ text: plan.value?.content ?? '', version: plan.value?.version ?? 0 }))
+const draftsStore = useDraftsStore()
+const draftStages = computed(() => preparationStagesWithDrafts(tid.value ?? '', draftsStore.drafts))
+const { active: editingPlan, text: planContent, stale: stalePlanDraft, start: startPlanDraft, reload: reloadPlanDraft, cancel: cancelPlanDraft } = useDocumentDraft(() => planDraftKey(tid.value ?? ''), () => ({ text: plan.value?.content ?? '', version: plan.value?.version ?? 0 }))
 
 type Tab = 'chat' | 'analysis' | 'architecture' | 'qa' | 'plan' | 'exec' | 'check'
 // No tab until the task is loaded: onMounted picks the stage the work is on, so no other tab flashes first.
@@ -292,9 +295,10 @@ const selectedMaterialChat = ref<Record<MaterialType, string | null | undefined>
 const shownMaterialChat = (type: MaterialType) => shown(materialChats(type), selectedMaterialChat.value[type])
 const materialLaunch = { architecture: useAgentChatLaunch(pid, tid, 'architecture'), qa: useAgentChatLaunch(pid, tid, 'qa') }
 const materialAttention = ref<Record<MaterialType, number>>({ architecture: 0, qa: 0 })
-// Documents written by hand right now: their stages show as in work before the first save.
 const materialEditing = ref<Record<MaterialType, boolean>>({ architecture: false, qa: false })
-const drafting = computed(() => [...(editingPlan.value ? ['plan'] : []), ...materialTypes.filter(t => materialEditing.value[t])])
+const stageEditorOpen = computed(() => !taskDone.value && (activeTab.value === 'plan'
+  ? editingPlan.value || planningOpen.value
+  : activeTab.value === 'architecture' || activeTab.value === 'qa' ? materialEditing.value[activeTab.value] : false))
 // null — the "new chat" panel; undefined (or a chat that is gone) — the latest chat.
 const selectedAnalysisChat = ref<string | null | undefined>()
 const selectedPlanningChat = ref<string | null | undefined>()
@@ -378,18 +382,43 @@ async function launchMaterial(type: MaterialType, request: NewChatRequest) {
 const materials = ref<Record<MaterialType, Material | null>>({ architecture: null, qa: null })
 const openedMaterial = ref<{ type: MaterialType; identifier: string } | null>(null)
 const stages = ref<StageSummary[]>([])
+const markingStage = ref(false)
+let stagesLoad = 0
 async function loadMaterial(type: MaterialType) {
   if (!pid.value || !tid.value) return
   try { materials.value[type] = await preparationApi.material(pid.value, tid.value, type) } catch (e) { appStore.toast(String(e), 'error') }
 }
+function reloadMaterial(type: MaterialType, saved?: Material) {
+  if (saved && saved.task_id !== tid.value) return
+  if (saved) materials.value[type] = saved
+  else void loadMaterial(type)
+  void loadStages()
+}
 async function loadStages() {
-  if (!pid.value || !tid.value) return
-  try { stages.value = await preparationApi.stages(pid.value, tid.value) } catch { /* the strip falls back to plain stage order */ }
+  const projectId = pid.value, taskId = tid.value
+  if (!projectId || !taskId) return
+  const load = ++stagesLoad
+  const current = () => load === stagesLoad && projectId === pid.value && taskId === tid.value
+  try {
+    const summary = await preparationApi.stages(projectId, taskId)
+    if (current()) stages.value = summary
+  } catch {
+    if (current() && !stages.value.length) stages.value = entry.value?.stages ?? []
+  }
 }
 async function markStage(stage: PreparationStage, status: 'ready' | 'skipped') {
-  if (!pid.value || !tid.value) return false
-  try { stages.value = await preparationApi.mark(pid.value, tid.value, stage, status); return true }
+  const projectId = pid.value, taskId = tid.value
+  if (!projectId || !taskId || markingStage.value) return false
+  markingStage.value = true
+  try {
+    const summary = await preparationApi.mark(projectId, taskId, stage, status)
+    if (projectId !== pid.value || taskId !== tid.value) return false
+    ++stagesLoad
+    stages.value = summary
+    return true
+  }
   catch (e) { appStore.toast(String(e).replace(/^Error:\s*/, ''), 'error'); return false }
+  finally { markingStage.value = false }
 }
 const isStage = (tab: string): tab is PreparationStage => ['analysis', 'architecture', 'qa', 'plan'].includes(tab)
 /** «Завершить этап»: the developer's mark; an agent never sets it. «План» also stops the planners, as «Утвердить план».
@@ -397,23 +426,29 @@ const isStage = (tab: string): tab is PreparationStage => ['analysis', 'architec
 async function completeStage(tab: string) {
   if (!isStage(tab)) return
   if (tab === 'plan') { await approvePlan(); return }
+  if (tab === 'architecture' || tab === 'qa') { await approveMaterial(tab); return }
   await markStage(tab, 'ready')
 }
 async function skipStage(tab: string) {
   if (!isStage(tab)) return
-  const draft = stages.value.find(s => s.stage === tab)?.status === 'draft'
+  const draft = stages.value.find(s => s.stage === tab)?.has_material
   if (draft && !(await appStore.confirm('Пропустить этап? Набросок сохранится, но основанием для следующих этапов не будет.', { confirmLabel: 'Пропустить', danger: false }))) return
   await markStage(tab, 'skipped')
 }
 // A saved plan with no text counts as no plan: execution stays unavailable.
 const hasPlan = computed(() => !!plan.value?.content.trim())
-const execDone = computed(() => !!plan.value?.steps.length && plan.value.steps.every(s => s.done))
-/** The tab of the stage the work is on, as the stage strip marks it: during preparation the latest one worked on. */
+const stagesWithContent = computed<PreparationStage[]>(() => {
+  const content: PreparationStage[] = materialTypes.filter(type => !!materials.value[type]?.content.trim())
+  if (analysisSections.value.length) content.push('analysis')
+  if (hasPlan.value) content.push('plan')
+  return content
+})
+/** The active stage supplies the default tab. */
 function currentStageTab(): Tab {
   if (!task.value) return 'analysis'
-  const order = workStagesOf(task.value), index = workStageIndex(task.value, entry.value?.state ?? null, hasPlan.value, stages.value)
+  const order = workStagesOf(task.value), index = workStageIndex(task.value, entry.value?.state ?? null, stages.value, draftStages.value)
   const tab = order[Math.min(index, order.length - 1)].tab as Tab
-  return tabs.value.some(t => t.id === tab) ? tab : 'plan'
+  return (tab !== 'exec' || hasPlan.value) && tabs.value.some(t => t.id === tab) ? tab : 'plan'
 }
 const queue = useTaskQueue(pid, tid)
 provide(TaskQueueKey, queue)
@@ -456,6 +491,7 @@ watch(() => route.query.tab, applyRouteTab)
 // «В чат» on a tab without a chat (queue, check): go to the work's chat — the errand's one, else the plan's.
 const viewRoot = ref<HTMLElement>()
 useComposerReveal(viewRoot, () => ({ projectId: task.value?.project_id ?? '', workspaceId: workspace.value?.id }), () => {
+  if (activeTab.value && isStage(activeTab.value)) return
   if (task.value) activeTab.value = task.value.kind === 'errand' ? 'chat' : 'plan'
 })
 
@@ -568,6 +604,7 @@ async function handleEvent(event: OrchestratorEvent) {
       await Promise.all([loadMaterial(event.materialType), loadStages()])
       break
     case 'stages_updated':
+      ++stagesLoad
       stages.value = event.stages
       break
     case 'task_status':
@@ -683,7 +720,7 @@ async function approvePlan() {
   appStore.toast('План утверждён', 'success')
 }
 
-// «Утвердить» in the architecture / QA view: the same as «Утвердить план» — the stage is marked ready and the authors stop; their chats stay.
+// Finishing architecture or QA stops the authors and keeps their chats.
 async function approveMaterial(type: MaterialType) {
   if (!(await markStage(type, 'ready'))) return
   await Promise.all(materialChats(type).map(c => agentChatEndpoints.postAgentSessionsByIdByAction({ params: { id: c.id, action: "close" } }).catch(() => { /* already stopped */ })))
@@ -727,18 +764,25 @@ function togglePlanEdit() {
   if (editingPlan.value) cancelPlanDraft(); else startManualEdit()
 }
 
-async function savePlan() {
-  if (!pid.value || !tid.value) return
+const savingPlan = ref(false)
+async function closePlanEditor() {
+  const projectId = pid.value, taskId = tid.value
+  if (!projectId || !taskId || savingPlan.value) return
+  const content = planContent.value
+  if (content === (plan.value?.content ?? '')) { cancelPlanDraft(); return }
+  if (stalePlanDraft.value) { appStore.toast('План изменился. Загрузите актуальную версию перед сохранением.', 'error'); return }
+  savingPlan.value = true
   try {
-    if (plan.value) {
-      plan.value = await tasksEndpoints.patchProjectsByProjectIdTasksByTaskIdPlansByPlanId({ params: { projectId: pid.value, taskId: tid.value, planId: plan.value.id }, body: { content: planContent.value } })
-    } else {
-      plan.value = await tasksEndpoints.postProjectsByProjectIdTasksByTaskIdPlans({ params: { projectId: pid.value, taskId: tid.value }, body: { content: planContent.value } })
-    }
+    const saved = plan.value
+      ? await tasksEndpoints.patchProjectsByProjectIdTasksByTaskIdPlansByPlanId({ params: { projectId, taskId, planId: plan.value.id }, body: { content } })
+      : await tasksEndpoints.postProjectsByProjectIdTasksByTaskIdPlans({ params: { projectId, taskId }, body: { content } })
+    if (tid.value !== taskId || pid.value !== projectId) return
+    plan.value = saved
     await loadStages()
     cancelPlanDraft()
     appStore.toast('План сохранён', 'success')
   } catch (e: unknown) { appStore.toast(String(e), 'error') }
+  finally { savingPlan.value = false }
 }
 </script>
 

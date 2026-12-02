@@ -113,7 +113,8 @@ test('planner and executors get ready architecture and QA through MCP, links are
     // Existing tasks have analysis and a plan, but no explicit preparation marks.
     const oldSection = analysis.createAnalysisSection({ task_id: legacy.id, title: 'Old requirements', description: 'LEGACY ANALYSIS' });
     createPlan({ task_id: legacy.id, content: '- [ ] (p1) Existing step [[' + oldSection.slug + ']]' });
-    assert.deepEqual(stages.getPreparationStages(legacy.id).map(s => s.status), ['draft', 'not_started', 'not_started', 'draft']);
+    assert.deepEqual(stages.getPreparationStages(legacy.id).map(s => [s.status, s.has_material]),
+      [['active', true], ['not_started', false], ['not_started', false], ['not_started', true]]);
     const oldExecutor = updateSession(createSession({ project_id: project.id, task_id: legacy.id,
       agent_id: 'agent-codex', role: 'executor', policy: 'allow-all', step_ids: ['p1'] }).id, { status: 'thinking' });
     const oldContext = value(await (await connect(oldExecutor)).callTool({ name: 'get_step_context', arguments: {} }));

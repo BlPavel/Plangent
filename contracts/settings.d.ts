@@ -28,6 +28,8 @@ import type { Endpoint, JsonValue } from "./endpoint";
 export type SettingsGETKeyResponse = {
     "value": string;
     "updated_at": null | string;
+    /** Server-calculated automatic limit, returned for command_slots. */
+    "autoLimit"?: number;
 };
 export type SettingsPUTKeyResponse = {
     "ok": boolean;

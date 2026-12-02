@@ -43,7 +43,7 @@ const log = computed(() => props.workspace?.setup_log ?? '')
 const command = computed(() => log.value.match(/^\$ (.+)$/m)?.[1] ?? '')
 const logLine = computed(() => preparing.value && command.value ? log.value.trimEnd().split('\n').at(-1)?.slice(0, 200) ?? '' : '')
 const stateLabel: Record<StepState, string> = { done: 'готово', active: 'идёт', pending: 'ожидает', failed: 'ошибка' }
-const mark = (state: StepState) => state === 'done' ? 'ready' : state === 'active' ? 'draft' : 'empty'
+const mark = (state: StepState) => state === 'done' ? 'ready' : state === 'active' ? 'active' : 'empty'
 
 const steps = computed(() => {
   const ws = props.workspace

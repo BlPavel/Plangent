@@ -65,6 +65,7 @@ export function createReviewService(records = createCodeReviewRepository(), depe
     return review;
   }
   function matches(review: CodeReview, info: RepositoryInfo | null) {
+    if (review.workspace_id !== (workspaceId ?? null)) return false;
     return info ? review.branch === info.branch && (info.branch !== null || review.head_commit === info.head)
       : review.branch === null && review.head_commit === noGitHead;
   }
@@ -73,7 +74,7 @@ export function createReviewService(records = createCodeReviewRepository(), depe
     const info = await repository(root);
     if (info) {
       const existing = new Set(await branches(root));
-      for (const review of store.listReviews(projectId, 'open')) {
+      for (const review of store.listOpenReviewsInReadyCheckouts(projectId)) {
         if (matches(review, info)) {
           queries.contextUpdateCodeReview(info.head ?? noGitHead, review.id);
         } else if (review.branch !== null && !existing.has(review.branch) && review.branch !== info.branch) {
@@ -136,11 +137,12 @@ export function createReviewService(records = createCodeReviewRepository(), depe
   }
   function createCurrent(projectId: string, info: RepositoryInfo | null, origin: 'project' | 'task', originId: string) {
     return store.createReview({ project_id: projectId, branch: info?.branch ?? null,
+      workspace_id: workspaceId,
       head_commit: info?.branch ? null : info?.head ?? noGitHead,
       head_start: info?.head ?? noGitHead, origin, origin_id: originId });
   }
   function openCurrent(projectId: string, info: RepositoryInfo | null) {
-    return store.getOpenReview(projectId, info?.branch ?? null, info?.head ?? noGitHead);
+    return store.getOpenReview(projectId, info?.branch ?? null, info?.head ?? noGitHead, workspaceId);
   }
   function checkOrigin(projectId: string, origin: string, originId: string) {
     if (origin !== 'project' && origin !== 'task') throw new DomainError('Invalid origin');
@@ -285,7 +287,7 @@ export function createReviewService(records = createCodeReviewRepository(), depe
   }
   function attention(projectId: string) {
     project(projectId);
-    return store.listReviews(projectId, 'open').flatMap(review => {
+    return store.listOpenReviewsInReadyCheckouts(projectId).flatMap(review => {
       const items = waitingItems(review.id);
       return items.length ? [{ project_id: projectId, review_id: review.id, origin: review.origin,
         origin_id: review.origin_id, count: items.length, items }] : [];
@@ -625,8 +627,9 @@ export function createReviewService(records = createCodeReviewRepository(), depe
     return exclusive(projectId, async () => {
       const { root, info } = await context(projectId);
       const review = openCurrent(projectId, info);
-      const other_reviews = store.listReviews(projectId, 'open').filter(row => row.id !== review?.id);
-      const running_other_reviews = other_reviews.filter(row => activeSessions(row.id).length > 0);
+      const other = store.listOpenReviewsInReadyCheckouts(projectId).filter(row => row.id !== review?.id);
+      const other_reviews = other.filter(row => row.workspace_id === (workspaceId ?? null));
+      const running_other_reviews = other.filter(row => activeSessions(row.id).length > 0);
       if (review && releaseUnanswered(review.id)) notify(review.id);
       const items = review ? store.listItems(review.id) : [];
       const commits = review?.head_start && info?.head
@@ -657,6 +660,7 @@ export function createReviewService(records = createCodeReviewRepository(), depe
     if (!review.head_start) throw new DomainError('Review has no Git base');
     const end = review.status === 'closed' || review.status === 'abandoned' ? review.head_end
       : matches(review, info) ? info?.head
+      : review.workspace_id !== (workspaceId ?? null) ? review.head_last || review.head_start
       : review.branch ? await localBranchHead(root, review.branch) : review.head_commit;
     if (!end) throw new DomainError('Review endpoint unavailable', 409);
     return end;

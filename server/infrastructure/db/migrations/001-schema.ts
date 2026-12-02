@@ -1,5 +1,6 @@
 import { removeRuns } from './011-remove-runs';
 import { addBranchReviewAuthors } from './018-branch-review-authors';
+import { addCodeReviewWorkspace } from './019-code-review-workspace';
 import { addBranchQuestionRemark } from './012-branch-question-remark';
 import { addWorkspacePortSlot } from './013-workspace-port-slot';
 import { addTaskReviewAgent } from './014-task-review-agent';
@@ -246,6 +247,7 @@ export function migrate(db: Database.Database): void {
   if (!(db.prepare('PRAGMA table_info(integration_connections)').all() as { name: string }[]).some(c => c.name === 'code_host'))
     db.exec('ALTER TABLE integration_connections ADD COLUMN code_host TEXT');
   migrateCodeReviews(db);
+  addCodeReviewWorkspace(db);
   db.exec('DROP TABLE IF EXISTS mr_review_viewed; DROP TABLE IF EXISTS mr_review_drafts; DROP TABLE IF EXISTS mr_reviews');
   for (const [name, definition] of [['clone_url', "TEXT NOT NULL DEFAULT ''"], ['host_project_path', "TEXT NOT NULL DEFAULT ''"], ['git_settings', "TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(git_settings))"]]) {
     const columns = db.prepare('PRAGMA table_info(projects)').all() as { name: string }[];

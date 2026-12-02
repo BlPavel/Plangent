@@ -29,7 +29,9 @@ export const useWorkStore = defineStore('work', () => {
   const relevant = (projectId?: string) => !projectId || projects.includes(projectId)
   onWorkEvent(event => { if (relevant(event.projectId)) soon() })
   onWorkspaceEvent(event => { if (relevant(event.projectId)) soon() })
-  onServerEvent(event => { if (event.type === 'task_updated' || event.type === 'events:connected') soon() })
+  onServerEvent(event => {
+    if (['task_updated', 'events:connected', 'analysis_updated', 'material_updated', 'stages_updated'].includes(event.type)) soon()
+  })
   // A task's Завершение that went through closes the work on the server (see docs/server/git.md): show it closing meanwhile.
   onServerEvent<{ type: string; run?: { task_id: string | null; status: string }; taskId?: string; title?: string }>(event => {
     if (event.type === 'finish:changed' && event.run?.task_id && event.run.status === 'complete') setClosing(event.run.task_id, true)
