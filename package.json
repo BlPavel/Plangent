@@ -18,7 +18,6 @@
     "test": "tsx --test --require ./server/tests/support/environment.cjs \"server/**/*.test.ts\"",
     "lint": "eslint client/src server",
     "start": "node server/dist/server/index.js",
-    "postinstall": "node scripts/postinstall.js",
     "preelectron:dev": "npm run build:native",
     "electron:dev": "node scripts/ensure-node-sqlite.cjs && tsc -p tsconfig.electron.json && concurrently --kill-others -n server,client,electron -c blue,green,cyan \"tsx watch server/index.ts\" \"vite --config client/vite.config.ts\" \"electron .\"",
     "electron:build": "npm run build && tsc -p tsconfig.electron.json && npx electron-rebuild --force --only better-sqlite3 && electron-builder",
@@ -50,7 +49,6 @@
     "express": "^4.19.2",
     "linkedom": "^0.18.13",
     "mermaid": "^12.2.0",
-    "node-pty": "^1.0.0",
     "turndown": "^7.2.4",
     "uuid": "^11.0.0",
     "ws": "^8.18.0"

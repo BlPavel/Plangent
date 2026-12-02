@@ -41,14 +41,16 @@ function auditDependencies() {
   run(['--locked', '--config', 'deny.toml', 'check', 'advisories', 'sources'], { executable });
 }
 
-function checkGitDependencies(packages) {
-  const git = packages.find(pkg => pkg.name === 'plangent-git');
-  if (!git) throw new Error('Missing plangent-git in the Rust workspace.');
+function checkLocalDependencies(packages) {
+  for (const name of ['plangent-git', 'plangent-terminals']) {
+    const pkg = packages.find(pkg => pkg.name === name);
+    if (!pkg) throw new Error(`Missing ${name} in the Rust workspace.`);
 
-  const local = git.dependencies.filter(dependency => dependency.path);
-  if (local.length) {
-    const names = local.map(dependency => `${dependency.name} (${dependency.kind ?? 'normal'})`);
-    throw new Error(`plangent-git cannot depend on local Rust packages: ${names.join(', ')}`);
+    const local = pkg.dependencies.filter(dependency => dependency.path);
+    if (local.length) {
+      const names = local.map(dependency => `${dependency.name} (${dependency.kind ?? 'normal'})`);
+      throw new Error(`${name} cannot depend on local Rust packages: ${names.join(', ')}`);
+    }
   }
 }
 
@@ -67,7 +69,7 @@ function main(args) {
   if (name && !packages.some(pkg => pkg.name === name)) {
     throw new Error(`Unknown Rust package: ${name}. Available: ${packages.map(pkg => pkg.name).join(', ')}`);
   }
-  checkGitDependencies(packages);
+  checkLocalDependencies(packages);
 
   const selected = name ? ['-p', name] : ['--workspace'];
   run(['fmt', ...(name ? selected : ['--all']), '--', '--check']);

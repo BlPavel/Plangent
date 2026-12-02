@@ -64,20 +64,45 @@ jobs:
           const path = require('node:path');
           const root = path.join(process.argv[2], 'app.asar');
           const backend = require(path.join(root, 'server/dist/server/index.js'));
-          const { createPtySession, killPtySession } = require(path.join(root, 'server/dist/server/infrastructure/terminal/pty-manager.js'));
+          const { createTerminal, attachSocket, closeTerminal, shutdownTerminals } =
+            require(path.join(root, 'server/dist/server/infrastructure/terminal/adapter.js'));
           (async () => {
             const port = await backend.startServer(0);
             assert.ok((await fetch(`http://127.0.0.1:${port}/api/health`)).ok);
-            const terminal = createPtySession('smoke', '/bin/sh', ['-c', 'printf plangent-pty-ok'], process.cwd());
+            const messages = [];
+            const handlers = {};
+            const sendInput = data => handlers.message(JSON.stringify({ type: 'input', data }));
+            // Interactive shells ask the terminal for the cursor position; without an answer the prompt never starts.
+            let answered = false;
+            const answerCursorQuery = message => {
+              if (answered || message.type !== 'data' || !message.data?.includes('\u001b[6n')) return;
+              answered = true;
+              sendInput('\u001b[1;1R');
+            };
+            const socket = { readyState: 1, close: () => {}, on: (event, handler) => { handlers[event] = handler; },
+              send: raw => { const message = JSON.parse(raw); messages.push(message); answerCursorQuery(message); } };
+            const terminal = createTerminal({ projectId: 'smoke', workspaceId: null, cwd: process.cwd() });
             try {
-              const code = await new Promise((resolve, reject) => {
-                const timer = setTimeout(() => reject(new Error('terminal timeout')), 5000);
-                terminal.pty.onExit(({ exitCode }) => { clearTimeout(timer); resolve(exitCode); });
+              assert.ok(attachSocket(terminal.id, socket));
+              for (const message of messages) answerCursorQuery(message);
+              // The marker is assembled by the shell, so the echoed command line
+              // (`plangent-%s-ok`) never contains it; only the command output does.
+              sendInput("printf 'plangent-%s-ok\\n' pty; exit\n");
+              await new Promise((resolve, reject) => {
+                const deadline = Date.now() + 5000;
+                const poll = setInterval(() => {
+                  if (messages.some(message => message.type === 'exit')) { clearInterval(poll); resolve(); }
+                  else if (Date.now() > deadline) { clearInterval(poll); reject(new Error('terminal timeout')); }
+                }, 25);
               });
-              assert.equal(code, 0);
-              assert.match(terminal.buffer, /plangent-pty-ok/);
+              const output = messages.findIndex(message => message.type === 'data' && /plangent-pty-ok/.test(message.data));
+              const exit = messages.findIndex(message => message.type === 'exit');
+              assert.ok(output >= 0, 'the command output is missing from the terminal stream');
+              assert.ok(output < exit, 'the terminal reported the exit before the command output');
+              assert.equal(messages[exit].exitCode, 0);
             } finally {
-              await killPtySession('smoke');
+              await closeTerminal(terminal.id);
+              await shutdownTerminals();
               await backend.shutdown();
             }
           })().then(() => process.exit(0), error => { console.error(error); process.exit(1); });

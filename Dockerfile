@@ -2,7 +2,7 @@ FROM node:22-alpine AS builder
 
 WORKDIR /app
 
-# Install build tools for native modules (node-pty, better-sqlite3)
+# Install build tools for native modules (better-sqlite3)
 RUN apk add --no-cache python3 make g++ tmux curl
 
 # The Git module is a Rust Node-API addon; `npm run build` compiles it.

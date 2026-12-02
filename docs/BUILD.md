@@ -52,8 +52,8 @@ was compiled against a different Node.js version using NODE_MODULE_VERSION ...
 npm rebuild better-sqlite3
 ```
 
-Терминал использует `node-pty` из `npm ci`. На macOS утилите
-`spawn-helper` выставляет права на запуск скрипт `postinstall`.
+Терминал работает через Rust-крейт `plangent-terminals` в составе нативного
+аддона `plangent-node`, поэтому `node-pty` и отдельный `postinstall` не нужны.
 
 ## Локальная сборка приложения
 
