@@ -22,7 +22,7 @@ test('developer merge/rebase: detection, blocked writes, agent tools, edit scope
   const { commit, switchBranch, stage, assertNoGitOperation, GitOperationError } = await import('../../../core-services').then(() => import('../../../core/git/repo/git-write'));
   const { defaultGitSettings } = await import('../../../core-services').then(() => import('../../../core/settings/git-settings'));
   const conflicts = await import('../../../core-services').then(() => import('../../../core/git/conflicts/index'));
-  const { killProcessTree } = await import('../../../infrastructure/terminal/process-tree');
+  const { killProcessTree } = await import('../../../infrastructure/terminal/adapter');
   sessions.initSessions();
   host.configureSessionHost({ mcp: () => [], terminate: killProcessTree });
   const agent = createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath, acp_args: [mock] });

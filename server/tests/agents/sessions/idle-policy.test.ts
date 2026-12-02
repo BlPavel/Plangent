@@ -12,7 +12,7 @@ test('idle processes stop after the turn, resume with load, and restart unsuppor
   const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/acp-host'));
   const { getDb } = await import('../../../infrastructure/db/schema');
   const { createProject } = await import('../../../core-services').then(() => import('../../../core/projects'));
-  const { killProcessTree } = await import('../../../infrastructure/terminal/process-tree');
+  const { killProcessTree } = await import('../../../infrastructure/terminal/adapter');
   const { enqueue, editQueued } = await import('../../../core-services').then(() => import('../../../core/agents/sessions/prompt-queue'));
   api.initSessions();
   const terminated: number[] = [];

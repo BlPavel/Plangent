@@ -26,7 +26,7 @@ test('preparation settings and interview: live MCP instructions, role access, ou
   const { mcpRouter, sessionMcpConfig, allowed } = await import('../../../core-services').then(() => import('../../../api/mcp/server'));
   const { MATERIAL_KINDS } = await import('../../../core-services').then(() => import('../../../core/preparation/materials/kinds'));
   const { materialReviewSkills } = await import('../../../core-services').then(() => import('../../../core/library/section-settings'));
-  const { killProcessTree } = await import('../../../infrastructure/terminal/process-tree');
+  const { killProcessTree } = await import('../../../infrastructure/terminal/adapter');
   initSessions();
   host.configureSessionHost({ mcp: () => [], terminate: killProcessTree });
   const project = createProject({ name: 'Interview', repo_path: root });

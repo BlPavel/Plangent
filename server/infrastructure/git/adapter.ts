@@ -9,28 +9,15 @@
  * The addon is packed as an Electron `extraResources` file and copied next to
  * the compiled server for ordinary Node runs.
  */
-import fs from 'node:fs';
-import path from 'node:path';
 import type { GitBranch, GitChange, LineStat } from '@contracts';
+import { loadNativeAddon } from '../native/addon';
+import type { NativeCallResult, NativeError } from '../native/addon';
 import { GitOperationError } from './errors';
+
+export { nativeAddonCandidates, nativeAddonPath } from '../native/addon';
 
 // ---------------------------------------------------------------------------
 // Native surface
-
-interface NativeError {
-  code: string;
-  message: string;
-  output?: string | null;
-  status: number;
-  details?: string | null;
-}
-
-interface NativeCallResult {
-  ok: boolean;
-  error?: NativeError | null;
-  json?: string | null;
-  bytes?: Buffer | null;
-}
 
 interface NativeSearchItem {
   done: boolean;
@@ -125,53 +112,11 @@ interface NativeBinding {
 // ---------------------------------------------------------------------------
 // Loading
 
-const ADDON_FILE = 'plangent-node.node';
-
-/**
- * Paths searched for the addon: the packaged Electron resource, the compiled
- * server copy and the source tree. `PLANGENT_NATIVE_GIT_PATH` overrides them.
- */
-export function nativeAddonCandidates(): string[] {
-  const override = process.env.PLANGENT_NATIVE_GIT_PATH;
-  if (override) return [path.resolve(override)];
-  const directories: string[] = [];
-  const resources = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
-  if (resources) directories.push(path.join(resources, 'native'));
-  directories.push(path.resolve(__dirname, '..', 'native'));
-  directories.push(path.resolve(__dirname, '..', '..', 'native'));
-  directories.push(path.resolve(__dirname, '..', '..', '..', 'native'));
-  return directories.map(directory => path.join(directory, ADDON_FILE));
-}
-
-function platformName(): string {
-  return `${process.platform}-${process.arch}`;
-}
-
-export function nativeAddonPath(): string {
-  const candidates = nativeAddonCandidates();
-  const found = candidates.find(candidate => fs.existsSync(candidate));
-  if (!found) {
-    throw new Error(
-      `Не удалось загрузить нативный Git-модуль. Платформа: ${platformName()}. ` +
-      `Искали: ${candidates.join(', ')}. Соберите его командой npm run build:native.`,
-    );
-  }
-  return found;
-}
-
 let binding: NativeBinding | undefined;
 
+/** The single native Git section; the shared loader caches the addon per process. */
 export function loadNativeGit(): NativeBinding {
-  if (binding) return binding;
-  const file = nativeAddonPath();
-  try {
-    binding = require(file) as NativeBinding;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new Error(
-      `Не удалось загрузить нативный Git-модуль. Платформа: ${platformName()}. Путь: ${file}. ${message}`,
-    );
-  }
+  binding ??= loadNativeAddon<new () => NativeGit>();
   return binding;
 }
 

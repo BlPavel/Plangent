@@ -31,4 +31,4 @@ settings.configureSettingsDependencies({ projects });
 
 tasks.configureTasksDependencies({ workspaces, preparation, execution });
 
-workspaces.configureWorkspacesDependencies({ review });
+workspaces.configureWorkspacesDependencies({ review, closeTerminals: terminals.closeWorkspaceTerminals });

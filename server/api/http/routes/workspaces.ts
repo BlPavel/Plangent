@@ -3,7 +3,7 @@ import { Router, type Request } from 'express';
 import { listWorkspaces, getWorkspace, recreateWorkspace, WorkspaceRemovalError } from '../../../core/workspaces';
 import { viewing, setViewing } from '../../../core/workspaces/viewing';
 import { workEntry } from '../../../core/work';
-import { viewingTerminalWarnings } from './terminals';
+import { viewingTerminalWarnings } from '../../../core/terminals';
 import { DomainError } from '../../../models/domain-error';
 export function createWorkspacesRouter(terminalWarnings = viewingTerminalWarnings) {
 const workspacesRouter = Router({ mergeParams: true });

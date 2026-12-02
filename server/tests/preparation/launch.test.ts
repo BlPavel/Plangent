@@ -14,7 +14,7 @@ test('task agent launch returns sessions for each purpose without legacy run rec
   const { launchTaskAgent } = await import('../../core-services').then(() => import('../../core/preparation/launch'));
   const { createPlan } = await import('../../core-services').then(() => import('../../core/preparation/plans'));
   const { deletePlanFile } = await import('../../core-services').then(() => import('../../core/preparation/plan-file'));
-  const { killProcessTree } = await import('../../infrastructure/terminal/process-tree');
+  const { killProcessTree } = await import('../../infrastructure/terminal/adapter');
   agents.initSessions();
   agents.configureSessionHost({ mcp: () => [], terminate: killProcessTree });
   const agent = agents.createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath,

@@ -15,7 +15,7 @@ test('ACP titles persist and broadcast without splitting replies, including resu
   const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/acp-host'));
   const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents/catalog'));
   const { createProject } = await import('../../../core-services').then(() => import('../../../core/projects'));
-  const { killProcessTree } = await import('../../../infrastructure/terminal/process-tree');
+  const { killProcessTree } = await import('../../../infrastructure/terminal/adapter');
   const { agentSessionsRouter } = await import('../../../core-services').then(() => import('../../../api/http/routes/agent-sessions'));
   const { addEventsClient } = await import('../../../core-services').then(() => import('../../../core/shared/events'));
   sessions.initSessions();

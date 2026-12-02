@@ -18,7 +18,7 @@ test('shared chat lifecycle isolates permissions, idle release, close during a t
   const host = await import('../../../core/agents/sessions/acp-host');
   const { getDb } = await import('../../../infrastructure/db/schema');
   const { createProject } = await import('../../../core/projects');
-  const { killProcessTree } = await import('../../../infrastructure/terminal/process-tree');
+  const { killProcessTree } = await import('../../../infrastructure/terminal/adapter');
   api.initSessions();
   host.configureSessionHost({ mcp: session => [{ type: 'http', name: 'plangent', url: 'http://localhost/mcp',
     headers: [{ name: 'Authorization', value: session.id }] }], terminate: killProcessTree });

@@ -43,7 +43,7 @@ test('ACP applies the execution mode on start, after discussion and after restor
   const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/acp-host'));
   const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents/catalog'));
   const { createProject } = await import('../../../core-services').then(() => import('../../../core/projects'));
-  const { killProcessTree } = await import('../../../infrastructure/terminal/process-tree');
+  const { killProcessTree } = await import('../../../infrastructure/terminal/adapter');
   sessions.initSessions();
   host.configureSessionHost({ mcp: () => [], terminate: killProcessTree });
   const project = createProject({ name: 'Modes', repo_path: temp });

@@ -24,7 +24,7 @@ test('QA review: round, cards on Q4, delivery to the QA author, its reply, outda
   const { launch } = await import('../../../core-services').then(() => import('../../../core/review/plan/overview'));
   const { candidates, deliver } = await import('../../../core-services').then(() => import('../../../core/review/plan/planner-transport'));
   const { mcpRouter, sessionMcpConfig, allowed } = await import('../../../core-services').then(() => import('../../../api/mcp/server'));
-  const { killProcessTree } = await import('../../../infrastructure/terminal/process-tree');
+  const { killProcessTree } = await import('../../../infrastructure/terminal/adapter');
   sessions.initSessions(); initQueues();
   host.configureSessionHost({ mcp: () => [], terminate: killProcessTree });
   const agent = createAgent({ name: 'Mock', acp_command: process.execPath, acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs')] });

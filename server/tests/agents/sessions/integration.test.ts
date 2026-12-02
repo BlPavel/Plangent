@@ -13,7 +13,7 @@ test('stdio ACP lifecycle persists coalesced messages, serializes queue, resolve
   const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/acp-host'));
   const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents/catalog'));
   const { createProject } = await import('../../../core-services').then(() => import('../../../core/projects'));
-  const { killProcessTree } = await import('../../../infrastructure/terminal/process-tree');
+  const { killProcessTree } = await import('../../../infrastructure/terminal/adapter');
   repository.initSessions();
   host.configureSessionHost({ mcp: () => [], terminate: killProcessTree });
   const agent = createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath, acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs')] });

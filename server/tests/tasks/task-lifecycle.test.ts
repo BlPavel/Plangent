@@ -18,7 +18,7 @@ test('done closes task agents, preserves documents/history and reopen restores f
   const { createPlan, getLatestPlan } = await import('../../core-services').then(() => import('../../core/preparation/plans'));
   const repository = await import('../../core-services').then(() => import('../../core/agents/sessions/sessions'));
   const host = await import('../../core-services').then(() => import('../../core/agents/sessions/acp-host'));
-  const { killProcessTree } = await import('../../infrastructure/terminal/process-tree');
+  const { killProcessTree } = await import('../../infrastructure/terminal/adapter');
   const queues = await import('../../core-services').then(() => import('../../core/execution/queue'));
   const { Orchestrator } = await import('../../core-services').then(() => import('../../core/execution/orchestrator'));
   const analysis = await import('../../core-services').then(() => import('../../core/preparation/analysis'));

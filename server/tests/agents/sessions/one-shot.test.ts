@@ -13,7 +13,7 @@ test('commit generation stays separate from user chats', async () => {
   const { oneShot } = await import('../../../core-services').then(() => import('../../../core/agents/sessions/one-shot'));
   const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents/catalog'));
   const { createProject } = await import('../../../core-services').then(() => import('../../../core/projects'));
-  const { killProcessTree } = await import('../../../infrastructure/terminal/process-tree');
+  const { killProcessTree } = await import('../../../infrastructure/terminal/adapter');
   sessions.initSessions();
   host.configureSessionHost({ mcp: () => [], terminate: killProcessTree });
   const agent = createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath,

@@ -18,7 +18,7 @@ test('ACP supplies reference sources only on explicit mention, with no discovery
   const { initQueues } = await import('../../../core-services').then(() => import('../../../core/execution/queue'));
   const { stopWatchAnalysis } = await import('../../../core-services').then(() => import('../../../core/tasks/task-files'));
   const { mcpRouter, sessionMcpConfig, allowed } = await import('../../../core-services').then(() => import('../../../api/mcp/server'));
-  const { killProcessTree } = await import('../../../infrastructure/terminal/process-tree');
+  const { killProcessTree } = await import('../../../infrastructure/terminal/adapter');
   sessions.initSessions();
   initQueues();
   host.configureSessionHost({ mcp: () => [], terminate: killProcessTree });

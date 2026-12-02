@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { acquireSlot, SlotTimeoutError } from './command-slots';
 import { trimOutput } from './output-trim';
-import { killProcessTree } from './process-tree';
+import { killProcessTree } from './adapter';
 
 export interface CommandRequest {
   owner: string; command: string; cwd: string; env?: NodeJS.ProcessEnv;

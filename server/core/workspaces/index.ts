@@ -151,5 +151,5 @@ export async function recreateWorkspace(id: string, input: { discard?: boolean }
   });
 }
 
-export { rootForViewing } from './viewing';
+export { rootForViewing, viewedWorkspaceId } from './viewing';
 export { configureDependencies as configureWorkspacesDependencies } from './dependencies';

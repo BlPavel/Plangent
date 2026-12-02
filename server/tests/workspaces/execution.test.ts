@@ -20,7 +20,7 @@ test('execution roots, errands, task chats and independent review rounds', async
   const { createAgent } = await import('../../core-services').then(() => import('../../core/agents/catalog'));
   const sessions = await import('../../core-services').then(() => import('../../core/agents/sessions/sessions'));
   const host = await import('../../core-services').then(() => import('../../core/agents/sessions/acp-host'));
-  const { killProcessTree } = await import('../../infrastructure/terminal/process-tree');
+  const { killProcessTree } = await import('../../infrastructure/terminal/adapter');
   const workspaces = await import('../../core-services').then(() => import('../../core/workspaces/index'));
   const { prepareWork } = await import('../../core-services').then(() => import('../../core/work/start'));
   const { createErrand, retryErrandPreparation } = await import('../../core-services').then(() => import('../../core/work/errands'));

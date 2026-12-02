@@ -28,7 +28,7 @@ test('librarian HTTP and MCP workflow keeps files read-only and briefs the first
   const { buildLibrarianPrompt } = await import('../../../core-services').then(() => import('../../../core/preparation/prompts'));
   const { addEventsClient } = await import('../../../core-services').then(() => import('../../../core/shared/events'));
   sessions.initSessions();
-  const { killProcessTree } = await import('../../../infrastructure/terminal/process-tree');
+  const { killProcessTree } = await import('../../../infrastructure/terminal/adapter');
   host.configureSessionHost({ mcp: () => [], terminate: killProcessTree });
   const events: Record<string, unknown>[] = [];
   const ws = Object.assign(new EventEmitter(), { readyState: 1, send: (data: string) => events.push(JSON.parse(data)) });

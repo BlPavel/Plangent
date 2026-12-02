@@ -10,6 +10,7 @@ use napi::bindgen_prelude::{Buffer, Unknown};
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi::{Result, Status};
 use plangent_git::{GitContext, GitError, IndexStages};
+use plangent_terminals::{TerminalError, TerminalResult};
 
 /// Progress receiver with plain `(chunk: string)` JavaScript callback.
 ///
@@ -115,6 +116,31 @@ impl From<GitError> for NativeError {
     }
 }
 
+/// A terminals failure that crossed the Node boundary.
+///
+/// The codes match the HTTP statuses of the existing server routes:
+/// `not_found` → 404, `invalid_cwd` / `invalid_input` / `spawn_failed` → 400,
+/// `terminal_io` → 500.
+impl From<TerminalError> for NativeError {
+    fn from(error: TerminalError) -> Self {
+        let message = error.to_string();
+        let (code, status) = match &error {
+            TerminalError::NotFound { .. } => ("not_found", 404),
+            TerminalError::InvalidCwd { .. } => ("invalid_cwd", 400),
+            TerminalError::InvalidInput { .. } => ("invalid_input", 400),
+            TerminalError::SpawnFailed { .. } => ("spawn_failed", 400),
+            TerminalError::Io { .. } => ("terminal_io", 500),
+        };
+        Self {
+            code: code.to_owned(),
+            message,
+            output: None,
+            status,
+            details: None,
+        }
+    }
+}
+
 fn detail(value: serde_json::Value) -> Option<String> {
     serde_json::to_string(&value).ok()
 }
@@ -163,6 +189,41 @@ impl NativeCallResult {
     }
 
     pub fn error(error: GitError) -> Self {
+        Self {
+            ok: false,
+            error: Some(error.into()),
+            json: None,
+            bytes: None,
+        }
+    }
+
+    /// Encodes a terminals result as a successful JSON payload or a typed
+    /// error.
+    pub fn terminal<T: serde::Serialize>(result: TerminalResult<T>) -> Self {
+        match result {
+            Ok(value) => Self::terminal_json(&value),
+            Err(error) => Self::terminal_error(error),
+        }
+    }
+
+    /// Encodes an infallible terminals value as a successful JSON payload.
+    pub fn terminal_json<T: serde::Serialize>(value: &T) -> Self {
+        match serde_json::to_string(value) {
+            Ok(json) => Self {
+                ok: true,
+                error: None,
+                json: Some(json),
+                bytes: None,
+            },
+            Err(error) => Self::failure(
+                "terminal_io",
+                format!("Could not serialize the terminals result: {error}"),
+                500,
+            ),
+        }
+    }
+
+    pub fn terminal_error(error: TerminalError) -> Self {
         Self {
             ok: false,
             error: Some(error.into()),
@@ -316,5 +377,79 @@ impl OperationRegistry {
 
     pub fn next_id(&self, prefix: &str) -> String {
         format!("{prefix}-{}", self.next.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_every_terminal_error_to_its_code_and_status() {
+        let cases = [
+            (
+                TerminalError::NotFound {
+                    id: "shell-1".to_owned(),
+                },
+                "not_found",
+                404,
+            ),
+            (
+                TerminalError::InvalidCwd {
+                    path: "C:/missing".to_owned(),
+                },
+                "invalid_cwd",
+                400,
+            ),
+            (
+                TerminalError::InvalidInput {
+                    message: "Размер терминала должен быть больше нуля".to_owned(),
+                },
+                "invalid_input",
+                400,
+            ),
+            (
+                TerminalError::SpawnFailed {
+                    command: "cmd.exe".to_owned(),
+                    message: "not found".to_owned(),
+                },
+                "spawn_failed",
+                400,
+            ),
+            (
+                TerminalError::Io {
+                    message: "read failed".to_owned(),
+                },
+                "terminal_io",
+                500,
+            ),
+        ];
+
+        for (error, code, status) in cases {
+            let message = error.to_string();
+            let mapped: NativeError = error.into();
+            assert_eq!(mapped.code, code);
+            assert_eq!(mapped.status, status);
+            assert_eq!(mapped.message, message);
+            assert_eq!(mapped.output, None);
+            assert_eq!(mapped.details, None);
+        }
+    }
+
+    #[test]
+    fn encodes_terminal_results_as_json_values_or_typed_errors() {
+        let ok = NativeCallResult::terminal(Ok(serde_json::json!({ "id": "shell-1" })));
+        assert!(ok.ok);
+        assert_eq!(ok.json.as_deref(), Some("{\"id\":\"shell-1\"}"));
+        assert!(ok.error.is_none());
+
+        let failed = NativeCallResult::terminal_error(TerminalError::NotFound {
+            id: "shell-1".to_owned(),
+        });
+        assert!(!failed.ok);
+        assert!(failed.json.is_none());
+        let error = failed.error.expect("the typed error");
+        assert_eq!(error.code, "not_found");
+        assert_eq!(error.status, 404);
     }
 }

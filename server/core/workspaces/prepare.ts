@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import spawn from 'cross-spawn';
-import { killProcessTree } from '../../infrastructure/terminal/process-tree';
+import { killProcessTree } from '../../infrastructure/terminal/adapter';
 import { getProject } from '../projects';
 import { effectiveGitSettings } from '../settings';
 import { validateGitSettings } from '../settings';

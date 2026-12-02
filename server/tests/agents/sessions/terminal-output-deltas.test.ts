@@ -14,7 +14,7 @@ test('terminal output chunks are not stored or broadcast while the final tool st
   const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/acp-host'));
   const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents/catalog'));
   const { createProject } = await import('../../../core-services').then(() => import('../../../core/projects'));
-  const { killProcessTree } = await import('../../../infrastructure/terminal/process-tree');
+  const { killProcessTree } = await import('../../../infrastructure/terminal/adapter');
   const { addEventsClient } = await import('../../../core-services').then(() => import('../../../core/shared/events'));
   sessions.initSessions();
   host.configureSessionHost({ mcp: () => [], terminate: killProcessTree });

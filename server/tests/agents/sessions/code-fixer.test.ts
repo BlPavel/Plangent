@@ -28,7 +28,7 @@ test('code fixer rounds, MCP isolation, developer decisions and instruction inhe
   const { writeItemContent } = await import('../../../core-services').then(() => import('../../../core/library/library-manager'));
   const { syncItem } = await import('../../../core-services').then(() => import('../../../core/library/syncer'));
   const { addEventsClient } = await import('../../../core-services').then(() => import('../../../core/shared/events'));
-  const { killProcessTree } = await import('../../../infrastructure/terminal/process-tree');
+  const { killProcessTree } = await import('../../../infrastructure/terminal/adapter');
   // Load the test tooling before changing cwd: its persistent worker otherwise locks this folder on Windows.
   process.chdir(root);
   sessions.initSessions();

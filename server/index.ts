@@ -8,9 +8,8 @@ import { initTaskFiles } from './core/tasks/task-files-startup';
 import { initQueues } from './core/execution/queue';
 import { configureSessionHost, shutdownSessions } from './core/agents/sessions/acp-host';
 import { sessionMcpConfig } from './api/mcp/server';
-import { killProcessTree } from './infrastructure/terminal/process-tree';
-import { closeWorkspaceTerminals, shutdownTerminals } from './api/http/routes/terminals';
-import { configureWorkspacesDependencies } from './core/workspaces';
+import { killProcessTree } from './infrastructure/terminal/adapter';
+import { shutdownTerminals } from './core/terminals';
 import { createApp } from './api/http/server';
 import { DATA_DIR, getDb } from './infrastructure/db/schema';
 import { configureSecretVault, DevFileVault, SecretVault } from './infrastructure/secrets';
@@ -42,7 +41,7 @@ export async function startServer(port = DEFAULT_PORT, vault?: SecretVault): Pro
   await recoverWorkspaces();
   initWorkEvents();
   configureSessionHost({ mcp: sessionMcpConfig, terminate: killProcessTree });
-  configureWorkspacesDependencies({ closeTerminals: closeWorkspaceTerminals });
+  // `core-services` already supplies `closeTerminals` to the workspaces module.
   migratePlanReviewInstructionLevels();
 
   try {

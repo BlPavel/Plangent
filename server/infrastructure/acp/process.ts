@@ -1,6 +1,6 @@
 import spawn from 'cross-spawn';
 import os from 'os';
-import { killProcessTree } from '../terminal/process-tree';
+import { killProcessTree } from '../terminal/adapter';
 
 const children = new Map<number, ReturnType<typeof spawn>>();
 

@@ -17,7 +17,7 @@ test('Code agent reviews pin the selected range, keep history and obey lifecycle
   const { createProject } = await import('../../../core-services').then(() => import('../../../core/projects'));
   const agents = await import('../../../core-services').then(() => import('../../../core/agents'));
   const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/acp-host'));
-  const { killProcessTree } = await import('../../../infrastructure/terminal/process-tree');
+  const { killProcessTree } = await import('../../../infrastructure/terminal/adapter');
   const { launchCodeReview, previewCodeReview, codeReviewBrief, addCodeRemark, submitCodeReview } = await import('../../../core-services').then(() => import('../../../core/review/code/agent-review'));
   const { reviews } = await import('../../../core-services').then(() => import('../../../core/review/code/reviews'));
   const { callTool, allowed } = await import('../../../api/mcp/server');
