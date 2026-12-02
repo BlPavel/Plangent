@@ -3,7 +3,7 @@ import { getTask, listTasks } from '../tasks';
 import { listProjects } from '../projects';
 import { activeWorkspace } from '../workspaces';
 import { getQueue } from '../execution';
-import { history, listSessions } from '../agents';
+import { history, listTaskSessions } from '../agents';
 import { getLatestPlan, getPreparationStages } from '../preparation';
 import { taskFinishState } from '../git';
 import { computeWorkState } from './state';
@@ -16,7 +16,7 @@ export function workEntry(taskId: string) {
   let mrState: string | undefined;
   try { mrState = task.mr_link ? JSON.parse(task.mr_link).state : undefined; } catch { /* Older tasks can have a plain URL. */ }
   const row = records.workEntryCodeReviewItem(taskId, workspace?.id ?? null) as { n: number };
-  const sessions = listSessions(task.project_id).filter(s => s.task_id === task.id);
+  const sessions = listTaskSessions(task.project_id, task.id);
   // The errand's chat waits for the developer's first message (history is read only for such a fresh chat).
   const awaitingBrief = sessions.some(s => s.role === 'errand' && s.metadata.awaiting_brief && !history(s.id).some(e => e.type === 'user'));
   const queue = getQueue(task.id, task.project_id);

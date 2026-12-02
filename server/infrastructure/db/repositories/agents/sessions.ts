@@ -11,6 +11,7 @@ export function initSessions(): void {
       reason TEXT NOT NULL DEFAULT '', policy TEXT NOT NULL, metadata TEXT NOT NULL DEFAULT '{}',
       created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+    CREATE INDEX IF NOT EXISTS idx_agent_sessions_task_project ON agent_sessions(task_id, project_id);
     CREATE TABLE IF NOT EXISTS agent_session_events (
       session_id TEXT NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,
       seq INTEGER NOT NULL, type TEXT NOT NULL, payload TEXT NOT NULL,
@@ -42,6 +43,10 @@ export function getSession(id: string): AgentSession {
 export function listSessions(projectId?: string): AgentSession[] {
   return (projectId ? getDb().prepare('SELECT * FROM agent_sessions WHERE project_id=? ORDER BY created_at DESC, rowid DESC').all(projectId)
     : getDb().prepare('SELECT * FROM agent_sessions ORDER BY created_at DESC, rowid DESC').all()).map(parse);
+}
+export function listTaskSessions(projectId: string, taskId: string): AgentSession[] {
+  return getDb().prepare('SELECT * FROM agent_sessions WHERE task_id=? AND project_id=? ORDER BY created_at DESC, rowid DESC')
+    .all(taskId, projectId).map(parse);
 }
 export function createSession(data: Pick<AgentSession, 'project_id' | 'agent_id' | 'role' | 'policy'> & Partial<AgentSession>): AgentSession {
   const id = randomUUID();
