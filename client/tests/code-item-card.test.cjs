@@ -293,19 +293,31 @@ test('shared usage meter shows session context and account limits with details b
   const pinia = createPinia(); setActivePinia(pinia)
   const chats = Meter.testChatStore()
   chats.limits.agent = { windows: [{ id: 'five-hour', label: '5 часов', percent: 40, resetsAt: null }] }
+  chats.fetchLimits = async () => {}
   const props = reactive({ agentId: 'agent', usage: { used: 250, size: 1000 }, placement: 'below' })
   const app = createApp({ render: () => h(Meter, props) }).use(pinia)
+  const { innerWidth, innerHeight } = window
+  window.innerWidth = 800; window.innerHeight = 600
   app.mount('#app')
   try {
-    assert.ok(document.querySelector('.usage-below'))
+    const anchor = { top: 200, bottom: 232, left: 200, right: 400, width: 200, height: 32 }
+    document.querySelector('.usage').getBoundingClientRect = () => anchor
     assert.match(document.querySelector('[aria-label="Контекст и лимиты агента"]').textContent, /25%/)
-    document.querySelector('[aria-label="Контекст и лимиты агента"]').click(); await nextTick(); await nextTick()
+    document.querySelector('[aria-label="Контекст и лимиты агента"]').click(); await nextTick()
+    const popover = document.querySelector('[role="dialog"][aria-label="Контекст и лимиты агента"]')
+    assert.ok(popover)
+    Object.defineProperties(popover, { offsetWidth: { value: 290 }, scrollHeight: { value: 180 } })
+    await new Promise(resolve => setTimeout(resolve, 0)); await nextTick()
+    assert.ok(parseFloat(popover.style.top) >= anchor.bottom, 'the panel opens below the meter')
     assert.match(document.querySelector('.usage-pop').textContent, /250/)
     assert.match(document.querySelector('.usage-pop').textContent, /40%/)
     props.usage = { used: 750, size: 1000 }
     await nextTick()
     assert.match(document.querySelector('[aria-label="Контекст и лимиты агента"]').textContent, /75%/)
-  } finally { app.unmount() }
+  } finally {
+    app.unmount()
+    window.innerWidth = innerWidth; window.innerHeight = innerHeight
+  }
 })
 
 

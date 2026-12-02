@@ -1,27 +1,16 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const fs = require('node:fs')
-const vm = require('node:vm')
-const ts = require('typescript')
-
-function moduleAt(file, mocks = {}, globals = {}) {
-  const exports = {}
-  const source = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-  }).outputText
-  vm.runInNewContext(source, { exports, require: name => mocks[name] ?? require(name), URLSearchParams, setTimeout, clearTimeout, ...globals }, { filename: file })
-  return exports
-}
+const { loader } = require('./client-test-loader.cjs')
 
 test('code, review, Git, finish and task clients preserve query and cancellation while scoping requests', async () => {
   const calls = []
-  const core = moduleAt('client/src/core/api/index.ts', {}, { fetch: async (url, input) => {
+  const load = loader({}, { fetch: async (url, input) => {
     calls.push({ url, ...input })
     return { ok: true, json: async () => ({}), body: { getReader: () => ({ read: async () => ({ done: true }), cancel: async () => {}, releaseLock() {} }) } }
-  }, TextDecoder })
-  const { codeApi, codeReviewsApi, gitApi, conflictsApi } = moduleAt('client/src/features/code/api.ts', { '@core/api': core })
-  const { finishApi } = moduleAt('client/src/features/finish/api.ts', { '@core/api': core })
-  const { workApi } = moduleAt('client/src/features/tasks/api.ts', { '@core/api': core })
+  } })
+  const { codeApi, codeReviewsApi, gitApi, conflictsApi } = load('client/src/features/code/api.ts')
+  const { finishApi } = load('client/src/features/finish/api.ts')
+  const { workApi } = load('client/src/features/tasks/api.ts')
   const signal = new AbortController().signal
   const workspace = 'work / один'
   await codeApi.changes('project', signal, workspace)
@@ -46,30 +35,33 @@ test('workspace subscriptions have independent reference counts, reconnect and t
   const sockets = [], timers = []
   class Socket {
     static OPEN = 1
-    readyState = 1
+    readyState = 0
     sent = []
     constructor() { sockets.push(this) }
+    open() { this.readyState = Socket.OPEN; this.onopen() }
     send(message) { this.sent.push(JSON.parse(message)) }
-    close() {}
+    close() { this.readyState = 3 }
   }
-  const events = moduleAt('client/src/core/api/events.ts', {}, {
+  const load = loader({}, {
     WebSocket: Socket, location: { protocol: 'http:', host: 'localhost' },
     setTimeout: fn => timers.push(fn), clearTimeout() {},
   })
+  const { onWorkEvent, onWorkspaceEvent } = load('client/src/features/tasks/events.ts')
+  const { subscribeCodeProject } = load('client/src/features/code/events.ts')
   const received = []
-  const stopWork = events.onWorkEvent(e => received.push(e.type))
-  const stopWorkspace = events.onWorkspaceEvent(e => received.push(e.type))
-  const first = events.subscribeCodeProject('p', 'w1')
-  const same = events.subscribeCodeProject('p', 'w1')
-  const second = events.subscribeCodeProject('p', 'w2')
-  sockets[0].onopen()
-  assert.equal(sockets[0].sent.filter(e => e.type === 'code:subscribe' && e.workspaceId === 'w1').length, 2)
+  const stopWork = onWorkEvent(e => received.push(e.type))
+  const stopWorkspace = onWorkspaceEvent(e => received.push(e.type))
+  const first = subscribeCodeProject('p', 'w1')
+  const same = subscribeCodeProject('p', 'w1')
+  const second = subscribeCodeProject('p', 'w2')
+  sockets[0].open()
+  assert.deepEqual(sockets[0].sent.filter(e => e.type === 'code:subscribe').map(e => e.workspaceId), ['w1', 'w2'])
   first()
   assert.equal(sockets[0].sent.filter(e => e.type === 'code:unsubscribe').length, 0)
   sockets[0].onmessage({ data: JSON.stringify({ type: 'workspace:viewing', projectId: 'p', workspace: null }) })
   sockets[0].onmessage({ data: JSON.stringify({ type: 'work:fixes_ready', projectId: 'p', taskId: 't' }) })
   assert.deepEqual(received, ['workspace:viewing', 'work:fixes_ready'])
-  sockets[0].onclose(); timers.pop()(); sockets[1].onopen()
+  sockets[0].close(); sockets[0].onclose(); timers.pop()(); sockets[1].open()
   assert.deepEqual(sockets[1].sent.map(e => e.workspaceId), ['w1', 'w2'])
   same(); same(); second(); stopWork(); stopWorkspace()
   assert.deepEqual(sockets[1].sent.filter(e => e.type === 'code:unsubscribe').map(e => e.workspaceId), ['w1', 'w2'])

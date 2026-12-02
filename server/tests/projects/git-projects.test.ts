@@ -22,7 +22,9 @@ test('git settings: per-field provenance, false/empty overrides, regex validatio
   const result = resolveGitSettings({ base_branch: 'main', include_description: true }, { include_description: false, base_branch: '' });
   assert.equal(result.values.base_branch, ''); assert.equal(result.values.include_description, false);
   assert.equal(result.sources.branch_prefixes, 'default'); assert.equal(result.sources.include_description, 'project');
-  assert.equal(resolveGitSettings({ base_branch: 'main' }).sources.base_branch, 'group');
+  const inherited = resolveGitSettings({ base_branch: 'main', include_description: true });
+  assert.equal(inherited.values.base_branch, ''); assert.equal(inherited.sources.base_branch, 'default');
+  assert.equal(inherited.values.include_description, true); assert.equal(inherited.sources.include_description, 'group');
   // The app-wide level sits under the group and the project.
   const layered = resolveGitSettings({ git_agent_id: 'group-agent' }, {}, { git_agent_id: 'global-agent', git_agent_model: 'm' });
   assert.equal(layered.values.git_agent_id, 'group-agent'); assert.equal(layered.sources.git_agent_id, 'group');
@@ -64,10 +66,12 @@ test('project storage, clone conflicts/cleanup, busy guards and HTTP commit vali
     const repo = path.join(root, 'source'); await fs.mkdir(repo); git(repo, 'init', '-b', 'main'); git(repo, 'config', 'user.name', 'Human'); git(repo, 'config', 'user.email', 'human@example.invalid');
     await fs.writeFile(path.join(repo, 'file'), 'initial'); await stage(repo, ['file']); await commit(repo, { title: 'initial' }, () => defaultGitSettings);
     const destination = path.join(root, 'clone');
-    const project = await createProjectFromFolder({ name: 'Clone', repo_path: destination, clone_url: repo, group_id: group.id, git_settings: { include_description: false } }, true);
+    const project = await createProjectFromFolder({ name: 'Clone', repo_path: destination, clone_url: repo, group_id: group.id, git_settings: { base_branch: 'main', include_description: false } }, true);
     assert.equal(project.clone_url, repo); assert.equal(effectiveGitSettings(project.id).values.base_branch, 'main');
     assert.equal(effectiveGitSettings(project.id).values.include_description, false);
-    updateProject(project.id, { git_settings: {} }); assert.equal(effectiveGitSettings(project.id).values.include_description, true);
+    updateProject(project.id, { git_settings: {} });
+    assert.equal(effectiveGitSettings(project.id).values.base_branch, '');
+    assert.equal(effectiveGitSettings(project.id).values.include_description, true);
     assert.equal(getProject(project.id)?.repo_path, destination);
     migrate(db); assert.equal(getProject(project.id)?.clone_url, repo);
     await assert.rejects(createProjectFromFolder({ name: 'Duplicate', repo_path: destination }), /Clone/);

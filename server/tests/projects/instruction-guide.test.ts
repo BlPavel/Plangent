@@ -47,7 +47,7 @@ test('instruction guides resolve the closest enabled level and expose defaults',
     const own = library.createLibraryItem({ type: 'instruction-guide', slug: 'project-guide', title: 'Project', scope: 'project', targets: [project.id] });
     files.writeItemContent(own, 'PROJECT');
     assert.equal(resolveInstructionGuide(project.id), 'PROJECT');
-    assert.ok(fs.existsSync(path.join(root, 'data', 'library', 'instruction-guides', own.slug, 'INSTRUCTION_GUIDE.md')));
+    assert.equal(fs.readFileSync(path.join(root, 'data', 'library', 'texts', own.id, 'INSTRUCTION_GUIDE.md'), 'utf8'), 'PROJECT');
     await syncItem(own);
     unsyncItem(own);
     assert.equal(files.readItemContent(own), 'PROJECT');

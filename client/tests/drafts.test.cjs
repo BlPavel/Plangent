@@ -72,16 +72,17 @@ test('ItemComposer restores input and attachments, isolates locations, clears on
     await click(button(view.el,'Отмена')); view.close();view=await mount(ItemComposer,props,pinia); assert.equal(view.el.querySelector('textarea').value,'');assert.doesNotMatch(view.el.textContent,/image/)
   }finally{view.close()}
 })
-test('plan editor retains its source version across remounts; taking latest and cancel work',async()=>{
+test('plan editor retains its source version across remounts and can take the latest version and close',async()=>{
   const { PlanPanel, useDocumentDraft }=await compiled
   const source=reactive({text:'Original plan',version:1}); const key=reactive({id:'a'})
-  const Editor={setup(){const d=useDocumentDraft(()=>`task:${key.id}:plan-edit`,()=>source);d.start();return()=>h(PlanPanel,{projectId:'p',taskId:key.id,plan:null,readonly:false,planningOpen:false,editingPlan:d.active.value,planContent:d.text.value,staleDraft:d.stale.value,planningLive:false,selectedPlanningChat:null,planningLaunching:false,planningError:'',planningChats:[],initials:{},doneCount:0,progressPct:0,queueFrozen:false,'onUpdate:planContent':v=>{d.text.value=v},onReloadDraft:d.reload,onCancelEdit:d.cancel})}}
+  const Editor={setup(){const d=useDocumentDraft(()=>`task:${key.id}:plan-edit`,()=>source);d.start();return()=>h(PlanPanel,{projectId:'p',taskId:key.id,plan:null,readonly:false,planningOpen:false,editingPlan:d.active.value,planContent:d.text.value,staleDraft:d.stale.value,planningLive:false,selectedPlanningChat:null,planningLaunching:false,planningError:'',planningChats:[],initials:{},doneCount:0,progressPct:0,queueFrozen:false,'onUpdate:planContent':v=>{d.text.value=v},onReloadDraft:d.reload,onCloseEditor:d.cancel})}}
   let view=await mount(Editor,{})
   try{
     await type(view.el.querySelector('textarea'),'My manual edit');const pinia=view.pinia;view.close(); source.text='Updated by agent';source.version=2;view=await mount(Editor,{},pinia)
     assert.equal(view.el.querySelector('textarea').value,'My manual edit');assert.match(view.el.querySelector('[role=alert]').textContent,/Ваши правки сохранены/)
     await click(button(view.el,'Взять актуальный'));assert.equal(view.el.querySelector('textarea').value,'Updated by agent');assert.equal(view.el.querySelector('[role=alert]'),null)
-    await click(button(view.el,'Отмена'));view.close();view=await mount(Editor,{},pinia);assert.equal(view.el.querySelector('textarea').value,'Updated by agent')
+    await click(button(view.el,'Закрыть'));assert.equal(view.el.querySelector('textarea'),null)
+    view.close();view=await mount(Editor,{},pinia);assert.equal(view.el.querySelector('textarea').value,'Updated by agent')
     key.id='b';await nextTick();assert.equal(view.el.querySelector('textarea'),null)
   }finally{view.close()}
 })
@@ -134,9 +135,9 @@ test('successful task deletion clears drafts; a rejected deletion keeps them', a
 })
 test('material and analysis editors restore edits and detect updates made while away',async()=>{
   const {MaterialPanel,AnalysisSectionCard}=await compiled
-  for(const [Component,props,editLabel,update] of [
-    [MaterialPanel,reactive({projectId:'p',taskId:'t',type:'qa',material:{content:'Original',version:1},done:false,lockedReason:'',chats:[],selectedChat:null,initials:{},launching:false,launchError:'',live:false}),'Редактировать вручную',p=>{p.material={content:'Agent update',version:2}}],
-    [AnalysisSectionCard,reactive({section:{id:'s',task_id:'t',title:'Section',description:'Original',kind:'source',author:'developer',files:[]},locked:false,highlight:false,opened:false,agentRevision:0}),'Редактировать раздел',p=>{p.section={...p.section,description:'Agent update'}}]
+  for(const [Component,props,editLabel,closeLabel,update] of [
+    [MaterialPanel,reactive({projectId:'p',taskId:'t',type:'qa',material:{content:'Original',version:1},done:false,lockedReason:'',chats:[],selectedChat:null,initials:{},launching:false,launchError:'',live:false}),'Редактировать вручную','Закрыть',p=>{p.material={content:'Agent update',version:2}}],
+    [AnalysisSectionCard,reactive({section:{id:'s',task_id:'t',title:'Section',description:'Original',kind:'source',author:'developer',files:[]},locked:false,highlight:false,opened:false,agentRevision:0}),'Редактировать раздел','Отмена',p=>{p.section={...p.section,description:'Agent update'}}]
   ]){
     let view=await mount(Component,props)
     try{
@@ -144,7 +145,7 @@ test('material and analysis editors restore edits and detect updates made while 
       await type(view.el.querySelector('textarea'),'My manual text');const pinia=view.pinia;view.close();update(props);view=await mount(Component,props,pinia)
       assert.equal(view.el.querySelector('textarea').value,'My manual text');assert.ok(view.el.querySelector('[role=alert]'))
       await click(button(view.el,'Взять актуальный'));assert.equal(view.el.querySelector('textarea').value,'Agent update')
-      await click(button(view.el,'Отмена'));view.close();view=await mount(Component,props,pinia);assert.equal(view.el.querySelector('textarea'),null)
+      await click(button(view.el,closeLabel));view.close();view=await mount(Component,props,pinia);assert.equal(view.el.querySelector('textarea'),null)
     }finally{view.close()}
   }
 })

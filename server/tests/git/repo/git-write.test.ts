@@ -97,9 +97,12 @@ test('repository queue survives a failure and observes aborted queued operations
   let release!: () => void; const gate = new Promise<void>(resolve => release = resolve);
   const first = serializeGit(root, async () => { events.push('first'); await gate; throw Error('fail'); });
   // The application queue still serializes scenarios; the native module owns the Git write itself.
-  const controller = new AbortController(); const second = serializeGit(root, () => stage(root, ['a'], { signal: controller.signal })); controller.abort();
+  const controller = new AbortController();
+  const second = serializeGit(root, () => stage(root, ['a'], { signal: controller.signal }));
+  const rejected = Promise.all([assert.rejects(first, /fail/), assert.rejects(second, { name: 'AbortError' })]);
+  controller.abort();
   await fs.writeFile(path.join(root, 'a'), 'a'); release();
-  await assert.rejects(first); await assert.rejects(second);
+  await rejected;
   await stage(root, ['a']); assert.equal(events.length, 1);
 });
 
