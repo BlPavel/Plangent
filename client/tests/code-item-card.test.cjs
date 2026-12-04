@@ -549,11 +549,14 @@ test('actions preserve drafts until the server confirms success', async () => {
       }
       await send()
       assert.equal(typeof complete, 'function')
+      const status = () => document.querySelector('.it-status').textContent.trim()
+      assert.equal(status(), action === 'Закрыть' ? 'Агент ответил' : 'Ответ в очереди')
       assert.equal(document.querySelector('textarea').value, 'Keep my draft')
       assert.ok(document.querySelector('.it-body'))
       props.error = 'Server refused action'
       complete(false)
       await nextTick()
+      assert.equal(status(), 'Агент ответил')
       assert.equal(document.querySelector('[role=alert]').textContent, 'Server refused action')
       assert.equal(document.querySelector('textarea').value, 'Keep my draft')
       await send()

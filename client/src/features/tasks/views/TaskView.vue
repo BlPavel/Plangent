@@ -1,6 +1,9 @@
 <template>
   <div ref="viewRoot" class="task-view" :class="{ deleting: deleting || closing }">
-    <div v-if="deleting || closing" class="deleting-note" role="status"><i class="deleting-spin" />{{ deleting ? 'Удаляется…' : 'Закрывается…' }}</div>
+    <div v-if="deleting" class="deleting-note" role="status"><i class="deleting-spin" />Удаляется…</div>
+    <Teleport v-else-if="closing" to="body">
+      <div class="deleting-note closing-note" role="status"><i class="deleting-spin" />Закрывается…</div>
+    </Teleport>
     <WorkHeader v-if="task" :task="task" :branch="workspace?.branch ?? task.branch_name" :main-folder="inMainFolder" :menu="menuItems" @back="goBack" />
     <WorkStages v-if="task" :task="task" :state="entry?.state ?? null" :has-plan="hasPlan" :active="activeTab ?? ''" :tabs="tabs" :stages="task.kind === 'errand' ? [] : stages" :stages-with-content="stagesWithContent" :draft-stages="draftStages" :locked="!!analysisLockedReason || markingStage" :editor-open="stageEditorOpen" @select="activeTab = $event as Tab" @complete="completeStage" @skip="skipStage" />
 
@@ -790,6 +793,7 @@ async function closePlanEditor() {
 .task-view { display: flex; flex-direction: column; height: 100%; overflow: hidden; position: relative; }
 .task-view.deleting > :not(.deleting-note) { opacity: 0.55; pointer-events: none; }
 .deleting-note { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 10; display: flex; align-items: center; gap: 8px; padding: 6px 14px; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); background: var(--bg2); color: var(--text); font-size: var(--fs-md); }
+.closing-note { position: fixed; top: 50%; transform: translate(-50%, -50%); z-index: var(--z-banner); }
 .deleting-spin { width: 12px; height: 12px; border: 2px solid var(--border-strong); border-top-color: var(--blue-hover); border-radius: var(--radius-round); animation: deleting-spin 0.8s linear infinite; }
 @keyframes deleting-spin { to { transform: rotate(360deg); } }
 

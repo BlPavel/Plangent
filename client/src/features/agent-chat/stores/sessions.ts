@@ -24,8 +24,17 @@ export const useChatStore = defineStore('agent-chat', () => {
   const snapshots = ref<Record<string, ChatSnapshot>>({})
   let socket: WebSocket | undefined
   let connecting = false
+  function keepLatestMessage(session: ChatSession, previous?: ChatSession) {
+    const latest = previous?.last_message_at
+    return latest && latest > (session.last_message_at ?? '') ? { ...session, last_message_at: latest } : session
+  }
+  function replaceSessions(rows: ChatSession[]) {
+    const previous = new Map(sessions.value.map(session => [session.id, session]))
+    sessions.value = rows.map(session => keepLatestMessage(session, previous.get(session.id)))
+  }
   function put(session: ChatSession) {
     const index = sessions.value.findIndex(s => s.id === session.id)
+    session = keepLatestMessage(session, sessions.value[index])
     const previous = index < 0 ? undefined : sessions.value[index].status
     if ((session.status === 'waiting' || session.status === 'error') && previous !== session.status) {
       // A task's chat opens on click right in that task (see features/tasks taskTarget).
@@ -86,10 +95,10 @@ export const useChatStore = defineStore('agent-chat', () => {
     if (connecting || socket) return
     connecting = true
     try {
-      sessions.value = await agentChatEndpoints.getAgentSessions({ params: {  } })
+      replaceSessions(await agentChatEndpoints.getAgentSessions({ params: {  } }))
       socket = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws/events`)
       socket.onopen = () => {
-        void agentChatEndpoints.getAgentSessions({ params: {  } }).then(rows => { sessions.value = rows })
+        void agentChatEndpoints.getAgentSessions({ params: {  } }).then(replaceSessions)
         for (const id of Object.keys(snapshots.value)) void load(id)
       }
       socket.onmessage = message => {
@@ -97,6 +106,10 @@ export const useChatStore = defineStore('agent-chat', () => {
         if (event.type === 'agent_session') put(event.session)
         if (event.type === 'agent_session_deleted') drop(event.sessionId)
         const id = event.sessionId ?? event.event?.session_id ?? event.session?.id
+        if (event.type === 'agent_event' && (event.event.type === 'user' || event.event.type === 'assistant') && event.event.created_at) {
+          const session = sessions.value.find(s => s.id === id && s.role === 'chat')
+          if (session) put({ ...session, last_message_at: event.event.created_at })
+        }
         if (event.type === 'agent_delta' || event.type === 'agent_event') for (const buffer of missed.get(id) ?? []) buffer.push(event)
         const snap = snapshots.value[id]
         if (!snap) return

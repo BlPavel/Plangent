@@ -17,6 +17,42 @@ global.cancelAnimationFrame = clearTimeout
 const { createPinia } = require('pinia')
 const { build } = require('esbuild')
 const { parse, compileScript } = require('@vue/compiler-sfc')
+const { loader } = require('./client-test-loader.cjs')
+
+test('project chats rise on messages and keep their order after unrelated or stale updates', async () => {
+  const common = { project_id: 'p', role: 'chat', metadata: {}, status: 'ready' }
+  const codex = { ...common, id: 'codex', title: 'Codex', created_at: '2026-12-04 10:00:00', last_message_at: '2026-12-04T10:00:00.100Z' }
+  const deepseek = { ...common, id: 'deepseek', title: 'DeepSeek', created_at: '2026-12-04 10:00:01' }
+  const empty = { render: () => null }
+  let socket
+  const load = loader({
+    '../api': { agentChatEndpoints: { getAgentSessions: async () => [deepseek, codex] } },
+    '@features/agents': { useAgentsStore: () => ({ agents: [] }) },
+    '@features/projects': { useProjectsStore: () => ({ byId: () => null }) },
+    '@core/platform': { platform: {} },
+    '@core/stores/app': { useAppStore: () => ({}) },
+    './ChatView.vue': { default: empty }, './NewChatPanel.vue': { default: empty },
+  }, { WebSocket: class { constructor() { socket = this } }, location: { protocol: 'http:', host: 'localhost' } })
+  const app = createApp(load('client/src/features/agent-chat/components/AgentChats.vue').default, { projectId: 'p' }).use(createPinia())
+  app.mount('#app')
+  const titles = () => [...document.querySelectorAll('.chat-item-title')].map(node => node.textContent)
+  const receive = payload => socket.onmessage({ data: JSON.stringify(payload) })
+  try {
+    await new Promise(resolve => setImmediate(resolve))
+    await nextTick()
+    assert.deepEqual(titles(), ['DeepSeek', 'Codex'])
+    receive({ type: 'agent_event', event: { session_id: 'codex', type: 'user', created_at: '2026-12-04T10:00:02.100Z' } })
+    await nextTick()
+    assert.deepEqual(titles(), ['Codex', 'DeepSeek'])
+    receive({ type: 'agent_session', session: { ...codex, title: 'Codex renamed' } })
+    receive({ type: 'agent_event', event: { session_id: 'deepseek', type: 'tool_call', created_at: '2026-12-04T10:00:03.100Z' } })
+    await nextTick()
+    assert.deepEqual(titles(), ['Codex renamed', 'DeepSeek'])
+    receive({ type: 'agent_event', event: { session_id: 'deepseek', type: 'assistant', created_at: '2026-12-04T10:00:04.100Z' } })
+    await nextTick()
+    assert.deepEqual(titles(), ['DeepSeek', 'Codex renamed'])
+  } finally { app.unmount() }
+})
 
 const compiled = (async () => {
   const entry = path.resolve('client/src/features/agent-chat/components/ChatComposer.vue')

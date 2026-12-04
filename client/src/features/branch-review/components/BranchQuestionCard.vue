@@ -66,7 +66,9 @@ async function saveEdit() {
   if (first.value && await run(() => branchReviewApi.editMessage(props.scope, props.reviewId, props.question.id, first.value.id, draft.value))) { editing.value = false; draft.value = '' }
 }
 const removeFirst = () => first.value && run(() => branchReviewApi.removeMessage(props.scope, props.reviewId, props.question.id, first.value.id))
-const reply = (text: string) => run(() => branchReviewApi.reply(props.scope, props.reviewId, props.question.id, text))
+const reply = async (text: string, complete: (success: boolean) => void) => {
+  complete(await run(() => branchReviewApi.reply(props.scope, props.reviewId, props.question.id, text)))
+}
 const removeMessage = (id: string) => run(() => branchReviewApi.removeMessage(props.scope, props.reviewId, props.question.id, id))
 const close = (resolution: string) => run(() => branchReviewApi.closeQuestion(props.scope, props.reviewId, props.question.id, resolution !== 'reopen'))
 </script>

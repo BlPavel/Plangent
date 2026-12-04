@@ -258,11 +258,11 @@ The step line is a short name of the action without links. Put links to analysis
 When get_plan contains architecture and QA materials, link steps to individual decisions or criteria using [[architecture#D2]] or [[qa#Q3]], or to a whole document using [[architecture]] or [[qa]]. The identifier must appear in the supplied text.
 Each step describes work to do, not a decision to make, links to its decisions and criteria in its description, and says how to accept it. Do not copy criteria into steps.
 Cover every QA criterion with at least one step. If several steps cover a criterion, verify it only after the last one. If get_plan has no QA, keep local acceptance criteria in the steps.
-The plan describes the work, not how it was agreed: do not retell the interview, the chat or a review. Write the plan in Russian.`;
+The plan describes the work, not how it was agreed: do not retell the interview, the chat or a review.`;
 
 export const DEFAULT_PLAN_TEMPLATE = `# How to write a plan
 
-Write an execution-ready plan in Russian for sequential execution by different executors. Make each step an assignment with explicit direct dependencies, agreed contracts, a bounded scope and its own acceptance checks. The plan author is responsible for the architectural consistency of the whole solution.
+Write an execution-ready plan for sequential execution by different executors. Make each step an assignment with explicit direct dependencies, agreed contracts, a bounded scope and its own acceptance checks. The plan author is responsible for the architectural consistency of the whole solution.
 
 ## Choose the requested deliverable
 
@@ -283,7 +283,7 @@ Surface significant doubts and contradictions among the requirements, architectu
 
 ## Structure
 
-Use exactly these sections in this order, with these Russian headings. Add no others.
+Use exactly these sections in this order. Translate the example headings, step field labels and file annotations into the language of the plan. Add no other sections.
 
 1. \`# <Название задачи>\`
 2. \`## Цель\`: one to three sentences about the result the task gives and to whom. Not the state of the work ("реализация ещё не начата") and not a list of decisions.

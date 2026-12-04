@@ -12,6 +12,7 @@ export interface ChatSession {
     metadata: Record<string, unknown>;
     created_at?: string;
     updated_at?: string;
+    last_message_at?: string | null;
 }
 export interface ChatPayload {
     gitReason?: string;
@@ -102,6 +103,7 @@ export interface ChatEvent {
     session_id: string;
     type: string;
     payload: ChatPayload;
+    created_at?: string;
 }
 export type SocketMessage = {
     type: 'agent_delta';
@@ -137,6 +139,8 @@ export interface AgentSession {
     metadata: Record<string, unknown>;
     created_at: string;
     updated_at: string;
+    /** Latest saved user or assistant message in an ordinary project chat. */
+    last_message_at?: string | null;
 }
 export interface SessionEvent {
     session_id: string;

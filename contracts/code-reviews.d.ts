@@ -304,7 +304,7 @@ export interface CodeReviewsEndpoints {
     "POST /api/projects/:projectId/code-reviews/:reviewId/stop": Endpoint<"POST /api/projects/:projectId/code-reviews/:reviewId/stop", never, CodeReviewsPOSTReviewIdStopResponse, {
         "workspace"?: string;
     }, "json", never>;
-    "POST /api/projects/:projectId/code-reviews/:reviewId/items/:itemId/messages": Endpoint<"POST /api/projects/:projectId/code-reviews/:reviewId/items/:itemId/messages", CodeReviewsPOSTReviewIdItemsItemIdMessagesBody, C.CodeReviewMessage, {
+    "POST /api/projects/:projectId/code-reviews/:reviewId/items/:itemId/messages": Endpoint<"POST /api/projects/:projectId/code-reviews/:reviewId/items/:itemId/messages", CodeReviewsPOSTReviewIdItemsItemIdMessagesBody, C.CodeReviewMessage & { item?: C.CodeReviewItem }, {
         "workspace"?: string;
     }, "json", never>;
     "DELETE /api/projects/:projectId/code-reviews/:reviewId/items/:itemId/messages/:messageId": Endpoint<"DELETE /api/projects/:projectId/code-reviews/:reviewId/items/:itemId/messages/:messageId", never, void, {

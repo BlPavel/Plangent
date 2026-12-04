@@ -47,7 +47,10 @@ test('ACP titles persist and broadcast without splitting replies, including resu
     assert.ok(events.some(e => e.type === 'agent_session' && e.session.id === chat.id && e.session.title === 'Meaningful chat title'));
     assert.ok(!events.some(e => e.type === 'agent_session' && e.session.id === chat.id && /^do not commit/i.test(e.session.title)),
       'The provisional title from hidden instructions must never reach the UI');
-    assert.deepEqual(sessions.history(chat.id).filter(e => e.type === 'assistant').map(e => e.payload.text), ['hello world']);
+    const replies = sessions.history(chat.id).filter(e => e.type === 'assistant');
+    assert.deepEqual(replies.map(e => e.payload.text), ['hello world']);
+    assert.equal(sessions.getSession(chat.id).last_message_at, replies[0].created_at);
+    assert.equal(sessions.listSessions(project.id).find(s => s.id === chat.id)?.last_message_at, replies[0].created_at);
     assert.ok(!sessions.history(chat.id).some(e => e.type === 'session_info_update'));
 
     await host.closeSession(chat.id);

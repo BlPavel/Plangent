@@ -274,6 +274,30 @@ test('dismissing another branch review hides only its banner through refresh and
   } finally { h.store.stop() }
 })
 
+test('a saved review reply updates the card before the code screen finishes refreshing', async () => {
+  const h = harness()
+  const review = { id: 'review', status: 'open' }
+  const item = { id: 'item', kind: 'question', status: 'answered', closed: true, updated_at: '2026-01-01' }
+  const updated = { ...item, kind: 'fix', closed: false, updated_at: '2026-01-02' }
+  const message = { id: 'reply', item_id: item.id, author: 'developer', kind: 'implement', sent: false }
+  const snapshot = { review, items: [item], messages: [], rounds: [], other_reviews: [], file_views: [] }
+  h.codeReviewsApi.current = async () => snapshot
+  h.codeReviewsApi.addMessage = async () => ({ ...message, item: updated })
+  let finishRefresh
+  try {
+    await h.store.start('p')
+    const refreshResponse = new Promise(resolve => { finishRefresh = resolve })
+    h.codeReviewsApi.current = () => refreshResponse
+    await h.store.addMessage(review.id, item.id, { kind: 'implement', text: 'Apply the fix' })
+    assert.equal(h.store.loading, true)
+    assert.deepEqual(plain(h.store.items), [updated])
+    assert.deepEqual(plain(h.store.messages), [message])
+  } finally {
+    h.store.stop()
+    finishRefresh?.({ ...snapshot, items: [updated], messages: [message] })
+  }
+})
+
 test('watcher updates data automatically; stop unsubscribes and clears state', async () => {
   const h = harness()
   await h.store.start('p')

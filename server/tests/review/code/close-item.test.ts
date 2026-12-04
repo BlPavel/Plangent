@@ -56,6 +56,7 @@ test('requesting implementation persistently converts a question into a fix, whi
     const message = await service.addMessage('project', review.id, item.id, { kind: 'implement', text: 'Apply the discussed solution' });
     assert.equal(message.kind, 'implement');
     const saved = createCodeReviewRepository(db).store.getItem(item.id)!;
+    assert.deepEqual(message.item, saved);
     assert.equal(saved.kind, 'fix');
     assert.equal(saved.closed, false);
     assert.equal(saved.text, 'Why?', 'the original question and thread remain in history');

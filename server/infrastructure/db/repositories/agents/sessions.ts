@@ -35,14 +35,19 @@ function parse(row: unknown): AgentSession {
   const r = row as AgentSession & { step_ids: string; metadata: string };
   return { ...r, step_ids: JSON.parse(r.step_ids), metadata: JSON.parse(r.metadata) };
 }
+const sessionsWithActivity = `SELECT s.*, CASE WHEN s.role = 'chat' THEN (
+  SELECT strftime('%Y-%m-%dT%H:%M:%fZ', e.created_at) FROM agent_session_events e
+  WHERE e.session_id = s.id AND e.type IN ('user', 'assistant') ORDER BY e.seq DESC LIMIT 1
+) END AS last_message_at FROM agent_sessions s`;
+
 export function getSession(id: string): AgentSession {
-  const row = getDb().prepare('SELECT * FROM agent_sessions WHERE id=?').get(id);
+  const row = getDb().prepare(`${sessionsWithActivity} WHERE s.id=?`).get(id);
   if (!row) throw new Error('Сессия не найдена');
   return parse(row);
 }
 export function listSessions(projectId?: string): AgentSession[] {
-  return (projectId ? getDb().prepare('SELECT * FROM agent_sessions WHERE project_id=? ORDER BY created_at DESC, rowid DESC').all(projectId)
-    : getDb().prepare('SELECT * FROM agent_sessions ORDER BY created_at DESC, rowid DESC').all()).map(parse);
+  return (projectId ? getDb().prepare(`${sessionsWithActivity} WHERE s.project_id=? ORDER BY s.created_at DESC, s.rowid DESC`).all(projectId)
+    : getDb().prepare(`${sessionsWithActivity} ORDER BY s.created_at DESC, s.rowid DESC`).all()).map(parse);
 }
 export function listTaskSessions(projectId: string, taskId: string): AgentSession[] {
   return getDb().prepare('SELECT * FROM agent_sessions WHERE task_id=? AND project_id=? ORDER BY created_at DESC, rowid DESC')
@@ -71,8 +76,9 @@ export function addEvent(id: string, type: string, payload: Record<string, unkno
   const db = getDb();
   const event = db.transaction(() => {
     const { seq } = db.prepare('SELECT COALESCE(MAX(seq),0)+1 AS seq FROM agent_session_events WHERE session_id=?').get(id) as { seq: number };
-    db.prepare('INSERT INTO agent_session_events(session_id,seq,type,payload) VALUES (?,?,?,?)').run(id, seq, type, JSON.stringify(payload));
-    return { session_id: id, seq, type, payload, created_at: new Date().toISOString() };
+    const created_at = new Date().toISOString();
+    db.prepare('INSERT INTO agent_session_events(session_id,seq,type,payload,created_at) VALUES (?,?,?,?,?)').run(id, seq, type, JSON.stringify(payload), created_at);
+    return { session_id: id, seq, type, payload, created_at };
   })();
   return event;
 }

@@ -22,7 +22,7 @@
           <span class="chat-dot" :class="session.status" />
           <div class="chat-item-body">
             <div class="chat-item-title">{{ session.title }}</div>
-            <div class="chat-item-meta">{{ agentName(session.agent_id) || (session.metadata.deletedAgentName ? `${session.metadata.deletedAgentName} (удалён)` : '') }}<template v-if="session.updated_at"> · {{ ago(session.updated_at) }}</template></div>
+            <div class="chat-item-meta">{{ agentName(session.agent_id) || (session.metadata.deletedAgentName ? `${session.metadata.deletedAgentName} (удалён)` : '') }}<template v-if="activityAt(session)"> · {{ ago(activityAt(session)) }}</template></div>
           </div>
           <span class="chat-item-delete">
             <AppButton variant="danger-subtle" size="xs" icon title="Удалить чат" aria-label="Удалить чат" @click.stop="remove(session)"><IconTrash /></AppButton>
@@ -86,7 +86,10 @@ const selected = computed({
 const error = ref(''), creating = ref(false), renameId = ref(''), title = ref('')
 const initial = ref<{ id: string; content: ContentBlock[]; git: boolean } | null>(null)
 
-const sessions = computed(() => store.sessions.filter(s => s.project_id === props.projectId && s.role === 'chat' && !s.metadata.mr_private && !s.metadata.branch_review))
+const activityAt = (session: ChatSession) => session.last_message_at ?? session.created_at ?? ''
+const sessions = computed(() => store.sessions
+  .filter(s => s.project_id === props.projectId && s.role === 'chat' && !s.metadata.mr_private && !s.metadata.branch_review)
+  .sort((a, b) => (chatTime(activityAt(b)) || 0) - (chatTime(activityAt(a)) || 0)))
 const agentName = (id: string) => agents.agents.find(a => a.id === id)?.name ?? ''
 
 watch(() => props.projectId, () => { void store.connect() }, { immediate: true })
@@ -112,8 +115,9 @@ async function remove(session: ChatSession) {
   catch (e) { app.toast(String(e), 'error') }
 }
 
+const chatTime = (timestamp: string) => Date.parse(timestamp.includes('T') ? timestamp : timestamp.replace(' ', 'T') + 'Z')
 function ago(timestamp: string) {
-  const date = new Date(timestamp.includes('T') ? timestamp : timestamp.replace(' ', 'T') + 'Z')
+  const date = new Date(chatTime(timestamp))
   const minutes = Math.round((Date.now() - date.getTime()) / 60_000)
   if (minutes < 1) return 'только что'
   if (minutes < 60) return `${minutes} мин`

@@ -71,7 +71,7 @@ export async function deliver(projectId: string, taskId: string, reviewId: strin
     updateSession(session.id, { metadata: { ...previousMetadata, plan_review_batch: { review_id: reviewId, ids: cards.map(r => r.id) } } });
     // Only MCP carries cards, thread history and decisions; chat text cannot replace structured replies.
     await sendReviewBatch(session.id, target === 'plan'
-      ? `Plan review: ${cards.length} remarks were accepted. Call get_plan_review_items and update the plan according to its rules. Write the plan in Russian.`
+      ? `Plan review: ${cards.length} remarks were accepted. Call get_plan_review_items and update the plan according to its rules.`
       : `Review of “${MATERIAL_KINDS[target].title}”: ${cards.length} remarks were accepted. Call get_plan_review_items and update the document according to its rules. Write the document in Russian.`);
     service.sent(projectId, taskId, reviewId, cards.map(r => r.id), session.id);
     return { ...service.detail(projectId, taskId, reviewId), session_id: session.id };

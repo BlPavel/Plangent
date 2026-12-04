@@ -281,7 +281,28 @@ export const useCodeStore = (instance = 'main') => defineStore(instance === 'mai
   const updateDraft = (r: string, i: string, data: DraftPatch) => mutate(p => codeReviewsApi.updateDraft(p, r, i, data, workspaceId.value))
   const removeItem = (r: string, i: string) => mutate(async p => { const result = await codeReviewsApi.removeItem(p, r, i, workspaceId.value); useDraftsStore().clearPrefix(`code-review:${r}:item:${i}:`); useDraftsStore().clearPrefix(`code-review:${r}:composer:item-edit:${i}:`); return result })
   const makeGeneral = (r: string, i: string) => mutate(p => codeReviewsApi.makeGeneral(p, r, i, workspaceId.value))
-  const addMessage = (r: string, i: string, data: { kind: 'text' | 'implement'; text: string; choice?: number }) => mutate(p => codeReviewsApi.addMessage(p, r, i, data, workspaceId.value))
+  async function addMessage(reviewId: string, itemId: string, data: { kind: 'text' | 'implement'; text: string; choice?: number }) {
+    const p = projectId.value
+    if (!p) throw new Error('No project selected')
+    const active = lifecycle
+    const result = await codeReviewsApi.addMessage(p, reviewId, itemId, data, workspaceId.value)
+    if (lifecycle !== active) return result
+
+    const { item, ...message } = result
+    if (!item) {
+      await refresh()
+      return result
+    }
+    for (const snapshot of [current.value, openedReview.value]) {
+      if (snapshot?.review?.id !== reviewId || snapshot.messages.some(existing => existing.id === message.id)) continue
+      const index = snapshot.items.findIndex(existing => existing.id === itemId)
+      if (index === -1) continue
+      if (snapshot.items[index].updated_at <= item.updated_at) snapshot.items[index] = item
+      snapshot.messages.push(message)
+    }
+    void refresh()
+    return result
+  }
   const removeMessage = (r: string, i: string, m: string) => mutate(p => codeReviewsApi.removeMessage(p, r, i, m, workspaceId.value))
   const closeItem = (r: string, i: string, resolution: 'accept' | 'answered' | 'reject' | 'reopen') => mutate(p => codeReviewsApi.closeItem(p, r, i, resolution, workspaceId.value))
   const sendRound = (r: string, sessionId: string, note?: string, itemIds?: string[]) => mutate(p => codeReviewsApi.sendRound(p, r, sessionId, note, itemIds, workspaceId.value))

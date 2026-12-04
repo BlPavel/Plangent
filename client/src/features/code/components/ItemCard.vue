@@ -1,5 +1,5 @@
 <template>
-  <div class="it" :class="[state, item.status, decision ? 'decision-' + decision : '', { open, outdated: item.outdated, working, embedded }]">
+  <div class="it" :class="[displayState, item.status, displayState === 'draft' && decision ? 'decision-' + decision : '', { open, outdated: item.outdated, working, embedded }]">
     <div class="it-head" role="button" tabindex="0" :aria-expanded="open" @click="open = !open" @keydown.enter.self.prevent="open = !open" @keydown.space.self.prevent="open = !open">
       <span class="it-dot" :title="label" />
       <span v-if="location" class="it-loc">{{ location }}</span>
@@ -152,8 +152,8 @@ const emit = defineEmits<{
 const KIND_LABELS: Record<string, string> = {
   implement: 'сделать', options: 'варианты', questions: 'уточняющие вопросы', change: 'изменил код', disagree: 'не согласен',
 }
-const pending = ref(false)
-const actionBusy = computed(() => props.busy || pending.value || uploading.value)
+const pending = ref<'reply' | 'close' | null>(null)
+const actionBusy = computed(() => props.busy || pending.value !== null || uploading.value)
 const permissions = computed(() => props.permissions ?? [])
 // Collapsed by default: the developer opens a thread themselves. Only a permission request opens it, since the agent is blocked on it.
 const open = ref(permissions.value.length > 0)
@@ -201,7 +201,13 @@ function replyKey(event: KeyboardEvent) {
   else if ((event.key === 'Tab' || event.key === 'Enter') && !event.shiftKey) { event.preventDefault(); insertMention(suggestions.value[active.value], event.key === 'Tab') }
 }
 
-const label = computed(() => (props.item.outdated ? 'Устарело' : props.decision === 'accepted' ? 'Ждёт отправки' : props.decision === 'pending' ? 'Ждёт решения' : stateLabel(props.item, props.state, props.working)))
+// Preview the status while saving. The actual queue and actions still use the confirmed state.
+const displayState = computed(() => pending.value === 'reply' ? 'queued' : props.state)
+const label = computed(() => {
+  if (props.item.outdated) return 'Устарело'
+  if (displayState.value === 'draft' && props.decision) return props.decision === 'accepted' ? 'Ждёт отправки' : 'Ждёт решения'
+  return stateLabel(props.item, displayState.value, props.working)
+})
 /** Questions written with the «?» shortcut before it was dropped on save still carry the mark. */
 const itemText = computed(() => (props.item.kind === 'question' ? props.item.text.replace(/^\s*\?+\s*/, '') : props.item.text))
 const summary = computed(() => itemText.value.replace(/\s+/g, ' ').trim())
@@ -242,17 +248,17 @@ function act(name: keyof typeof actions) {
 }
 function reopenThread() {
   if (actionBusy.value || !canReopen.value) return
-  pending.value = true
+  pending.value = 'close'
   emit('close', 'reopen', success => {
-    pending.value = false
+    pending.value = null
     if (success) open.value = true
   })
 }
 function closeThread() {
   if (actionBusy.value) return
-  pending.value = true
+  pending.value = 'close'
   emit('close', props.item.status === 'done' ? 'accept' : props.item.status === 'needs_decision' ? 'reject' : 'answered', success => {
-    pending.value = false
+    pending.value = null
     if (success) open.value = false
   })
 }
@@ -276,9 +282,9 @@ function sendReply(message: string, kind: 'text' | 'implement' = 'text') {
   const key = props.draftKey
   const target = files.value
   const body = [message, attachedText()].filter(Boolean).join('\n\n')
-  pending.value = true
+  pending.value = 'reply'
   emit('reply', body, success => {
-    pending.value = false
+    pending.value = null
     if (!success) return
     if (props.item.id === owner && props.draftKey === key && text.value === written) text.value = ''
     for (const file of attached) {

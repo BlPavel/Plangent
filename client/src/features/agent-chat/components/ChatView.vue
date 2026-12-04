@@ -65,10 +65,13 @@
           <slot v-else-if="cards?.includes(row.type)" name="card" :event="row" />
           <template v-else-if="row.type === 'tool_call' && String(row.payload.title ?? '').endsWith('ask_interview_questions')" />
           <ToolCallCard v-else-if="row.type === 'tool_call'" :call="row.payload" />
-          <div v-else-if="row.type === 'git_action_progress'" class="card notice" :class="{ 'git-finished-compact': row.payload.state === 'finished' && !row.payload.output?.trim() }">
-            <div class="card-label">Git · {{ row.payload.state === 'finished' ? 'завершено' : 'выполняется' }}</div>
-            <pre v-if="row.payload.output?.trim()" class="notice-text">{{ row.payload.output }}</pre>
-          </div>
+          <component v-else-if="row.type === 'git_action_progress'" :is="row.payload.output?.trim() ? 'details' : 'div'" class="card git-progress">
+            <component :is="row.payload.output?.trim() ? 'summary' : 'div'" class="card-label git-progress-head">
+              Git · {{ row.payload.state === 'finished' ? 'завершено' : 'выполняется' }}
+              <UIIconChevronRight v-if="row.payload.output?.trim()" class="git-progress-chevron" aria-hidden="true" />
+            </component>
+            <pre v-if="row.payload.output?.trim()" class="notice-text git-progress-output">{{ row.payload.output }}</pre>
+          </component>
           <div v-else-if="row.type === 'plan'" class="card plan">
             <div class="card-label">План</div>
             <div v-for="(entry, index) in row.payload.entries" :key="index" class="plan-entry" :class="entry.status">
@@ -155,7 +158,7 @@
 <script setup lang="ts">
 import AppEmptyState from '@shared/ui/AppEmptyState.vue'
 import AppBadge from '@shared/ui/AppBadge.vue'
-import { IconClose as UIIconClose } from '@shared/ui/icons'
+import { IconChevronRight as UIIconChevronRight, IconClose as UIIconClose } from '@shared/ui/icons'
 import { agentChatEndpoints } from '../api'
 
 import { computed, ref, watch, nextTick, onBeforeUnmount } from 'vue'
@@ -418,8 +421,14 @@ kbd { font-family: inherit; font-size: var(--fs-xs); padding: 1px 5px; border: 1
 
 .notice-line { font-size: var(--fs-sm); color: var(--text-faint); text-align: center; overflow-wrap: anywhere; }
 .notice-text { font-size: var(--fs-md); white-space: pre-wrap; overflow-wrap: anywhere; }
-.git-finished-compact { display: flex; align-items: center; min-block-size: var(--size-md); padding-block: 0; }
-.git-finished-compact .card-label { margin-bottom: 0; }
+.git-progress { padding: 0; }
+.git-progress-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); min-block-size: calc(var(--size-md) - 2px); margin: 0; padding-inline: var(--sp-3); }
+summary.git-progress-head { cursor: pointer; border-radius: inherit; }
+summary.git-progress-head::-webkit-details-marker { display: none; }
+summary.git-progress-head:hover { color: var(--text); background: var(--bg3); }
+.git-progress-chevron { width: var(--sp-3); height: var(--sp-3); flex-shrink: 0; }
+.git-progress[open] .git-progress-chevron { transform: rotate(90deg); }
+.git-progress-output { margin: 0; padding: var(--sp-2) var(--sp-3); border-top: 1px solid var(--border); max-block-size: 360px; overflow: auto; }
 .notice.request_help { border-color: var(--warning-soft); background: var(--warning-soft); }
 .notice.complete_step { border-color: var(--accent-soft); }
 

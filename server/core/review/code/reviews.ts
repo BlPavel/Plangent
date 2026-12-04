@@ -432,7 +432,7 @@ export function createReviewService(records = createCodeReviewRepository(), depe
         // A discussed remark is a question to the agent: it answers instead of changing the code.
         if (discussed && item.kind !== 'question') store.updateItem(item.id, { kind: 'question' });
         if (item.closed) store.updateItem(item.id, { closed: false, ...(item.status === 'rejected' ? { status: 'needs_decision' as const } : {}) });
-        return created;
+        return { ...created, item: store.getItem(item.id)! };
       });
       notify(reviewId);
       return message;
