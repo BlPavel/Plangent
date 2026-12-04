@@ -141,6 +141,16 @@ fn long_running_command() -> &'static str {
     }
 }
 
+/// Substring of the long-running child process name, so the test ignores
+/// transient login-shell startup helpers (such as macOS `path_helper`).
+fn long_running_process_name() -> &'static str {
+    if cfg!(windows) {
+        "ping"
+    } else {
+        "sleep"
+    }
+}
+
 #[tokio::test]
 async fn numbers_titles_renames_filters_and_closes() {
     let recorder = Arc::new(Recorder::default());
@@ -368,18 +378,26 @@ async fn reports_running_processes_and_viewing_warnings() {
         .write(&other.id, long_running_command())
         .expect("start a process in the other terminal");
 
+    let expected = long_running_process_name();
     let deadline = Instant::now() + TIMEOUT;
     let running = loop {
         let running = sessions
             .running_in_project("project-1")
             .await
             .expect("read the running terminals");
-        if running.len() == 2 {
+        let both_ready = running.len() == 2
+            && running.iter().all(|terminal| {
+                terminal
+                    .processes
+                    .iter()
+                    .any(|process| process.name.to_ascii_lowercase().contains(expected))
+            });
+        if both_ready {
             break running;
         }
         assert!(
             Instant::now() < deadline,
-            "timed out waiting for the running processes, got {} terminals",
+            "timed out waiting for the running processes ({expected}), got {} terminals",
             running.len()
         );
         tokio::time::sleep(POLL_INTERVAL).await;
