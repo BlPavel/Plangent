@@ -11,8 +11,9 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(),'plangent-integrations-'));
 process.env.PLANGENT_DATA_DIR = root;
 test('integration domain, configured authentication and HTTP API',async () => {
   const d = await import('../../core-services').then(() => import('../../core/integrations/index'));
-  const { getDb } = await import('../../infrastructure/db/schema');
-  const { configureSecretVault,InMemoryVault } = await import('../../infrastructure/secrets');
+  const { getDb, closeDb } = await import('../../infrastructure/db/schema');
+  const { storageStatus } = await import('../../infrastructure/integrations/adapter');
+  const { configureSecretVault, InMemoryVault, SafeStorageVault, SecretVaultError } = await import('../../infrastructure/secrets');
   const { authenticatedRequest,checkConnection } = await import('../../core-services').then(() => import('../../core/integrations/http-client'));
   const { integrationsRouter } = await import('../../core-services').then(() => import('../../api/http/routes/integrations'));
   configureSecretVault(new InMemoryVault());
@@ -64,6 +65,18 @@ test('integration domain, configured authentication and HTTP API',async () => {
     const text = await r.text();
     for (const secret of ['first-password','changed-password','org-b-password','secret-cookie-','secret_blob']) assert.ok(!text.includes(secret),text);
     return { status: r.status,body: text ? JSON.parse(text) : null };
+  }
+  /** Fails instead of hanging when a native vault callback deadlocks. */
+  async function withTimeout<T>(work: Promise<T>, ms: number, label: string): Promise<T> {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([
+        work,
+        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(label + ' timed out')), ms); }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
   try {
     for (const [header, prefix, check_path] of [['X-Access-Key', '', '/token-check'], ['Authorization', 'Bearer ', '/bearer-check']]) {
@@ -182,9 +195,41 @@ test('integration domain, configured authentication and HTTP API',async () => {
     d.deleteConnection(own.id); assert.equal(d.getCredential(own.credential_id!),null);
     d.deleteOrganization(orgB.id); assert.equal(d.getCredential(b.id),null); assert.equal(d.getConnection(other.id)?.organization_id,null);
     assert.deepEqual(getDb().pragma('foreign_key_check'),[]);
+    // External vault (Electron `SafeStorageVault`) through the built addon:
+    // synchronous `storageStatus`/`setPassword` and asynchronous
+    // `checkConnection`/`authenticatedRequest` must not deadlock the JS thread.
+    let vaultAvailable = true;
+    const storage = {
+      isEncryptionAvailable: () => vaultAvailable,
+      encryptString: (value: string) => Buffer.from('safe:' + value),
+      decryptString: (blob: Buffer) => {
+        const value = blob.toString();
+        if (!value.startsWith('safe:')) throw new Error('Foreign ciphertext');
+        return value.slice(5);
+      },
+      getSelectedStorageBackend: () => 'dpapi',
+    };
+    configureSecretVault(new SafeStorageVault(storage));
+    assert.deepEqual(storageStatus(), { kind: 'safe-storage', available: true, insecure_dev_storage: false });
+    const externalAccount = d.saveCredential({ name: 'External vault account', username: 'alice' });
+    d.setPassword(externalAccount.id, password);
+    const externalConnection = d.saveConnection({ name: 'External vault connection', base_url: base, credential_mode: 'credential', credential_id: externalAccount.id, auth_strategy: 'form', auth_config: config });
+    assert.equal((await withTimeout(checkConnection(externalConnection.id), 5000, 'checkConnection')).ok, true);
+    assert.equal((await withTimeout(authenticatedRequest(externalConnection.id, '/whoami'), 5000, 'authenticatedRequest')).status, 200);
+    vaultAvailable = false;
+    assert.equal(storageStatus().available, false);
+    // The synchronous write path reports the unavailable vault directly.
+    assert.throws(() => d.setPassword(externalAccount.id, password), (error: unknown) => error instanceof SecretVaultError);
+    const unavailable = await request('/credentials/' + externalAccount.id + '/password', 'PUT', { password });
+    assert.equal(unavailable.status, 503);
+    assert.equal(unavailable.body.code, 'vault_unavailable');
+    // A read cannot decrypt the stored secret, so the account needs an update.
+    const failedCheck = await withTimeout(checkConnection(externalConnection.id), 5000, 'unavailable vault check');
+    assert.equal(failedCheck.ok, false);
+    assert.equal(failedCheck.status, 'needs_update');
   } finally {
     await Promise.all([new Promise<void>(r => server.close(() => r())),new Promise<void>(r => remote.close(() => r()))]);
-    getDb().close(); fs.rmSync(root,{ recursive: true,force: true });
+    closeDb(); fs.rmSync(root,{ recursive: true,force: true });
   }
 });
 

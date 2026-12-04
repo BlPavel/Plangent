@@ -1,6 +1,12 @@
 [workspace]
 resolver = "2"
-members = ["plangent-git", "plangent-node", "plangent-terminals"]
+members = [
+    "plangent-git",
+    "plangent-integrations",
+    "plangent-node",
+    "plangent-platform",
+    "plangent-terminals",
+]
 
 [workspace.package]
 version = "0.1.0"

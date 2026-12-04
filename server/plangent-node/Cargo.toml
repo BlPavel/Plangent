@@ -18,10 +18,12 @@ crate-type = ["cdylib"]
 napi = { version = "3", default-features = false, features = ["napi8", "async", "serde-json", "dyn-symbols"] }
 napi-derive = "3"
 plangent-git = { path = "../plangent-git" }
+plangent-integrations = { path = "../plangent-integrations" }
+plangent-platform = { path = "../plangent-platform" }
 plangent-terminals = { path = "../plangent-terminals" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["rt", "sync"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync"] }
 
 [build-dependencies]
 napi-build = "2"

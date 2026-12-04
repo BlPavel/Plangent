@@ -41,7 +41,7 @@ test('project storage, clone conflicts/cleanup, busy guards and HTTP commit vali
   process.env.PLANGENT_DATA_DIR = path.join(root, 'data');
   const { initializeAgentPresets } = await import('../../core-services').then(() => import('../../core/agents/catalog/seed'));
   initializeAgentPresets();
-  const { getDb, migrate } = await import('../../infrastructure/db/schema');
+  const { getDb, migrate, closeDb } = await import('../../infrastructure/db/schema');
   const { createProject, createProjectFromFolder, updateProject, getProject, ExistingCloneError, inspectProjectGit } = await import('../../core-services').then(() => import('../../core/projects/index'));
   const { effectiveGitSettings } = await import('../../core-services').then(() => import('../../core/settings'));
   const { initSessions } = await import('../../core-services').then(() => import('../../core/agents/sessions/sessions'));
@@ -127,6 +127,6 @@ test('project storage, clone conflicts/cleanup, busy guards and HTTP commit vali
     const settings = await (await fetch(base + '/api/projects/' + project.id + '/git-settings')).json() as { sources: Record<string,string> }; assert.equal(settings.sources.commit_pattern, 'project');
   } finally {
     if (server) await new Promise<void>(resolve => server!.close(() => resolve()));
-    getDb().close(); await fs.rm(root, { recursive: true, force: true });
+    closeDb(); await fs.rm(root, { recursive: true, force: true });
   }
 });

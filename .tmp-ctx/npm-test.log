@@ -1,0 +1,11 @@
+
+> plangent@1.2.0 pretest
+> npm run build:native
+
+
+> plangent@1.2.0 build:native
+> node scripts/build-native.cjs
+
+    Finished `release` profile [optimized] target(s) in 0.46s
+Не удалось записать server\native\plangent-node.node: EBUSY: resource busy or locked, copyfile 'D:\projects\.plangent-workspaces\767577c1-6ed9-42bd-ae01-d0bd969a1440\Задача-15\server\target\release\plangent_node.dll' -> 'D:\projects\.plangent-workspaces\767577c1-6ed9-42bd-ae01-d0bd969a1440\Задача-15\server\native\plangent-node.node'
+Закройте запущенный сервер или Electron и повторите сборку.

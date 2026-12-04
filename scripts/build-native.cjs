@@ -31,7 +31,7 @@ if (result.error) {
 }
 if (result.stderr) process.stderr.write(result.stderr);
 if (result.status !== 0) {
-  console.error('Сборка нативного Git-модуля завершилась с ошибкой.');
+  console.error('Сборка нативного модуля Plangent завершилась с ошибкой.');
   process.exit(result.status ?? 1);
 }
 
@@ -57,7 +57,7 @@ try {
   console.error('Закройте запущенный сервер или Electron и повторите сборку.');
   process.exit(1);
 }
-console.log(`Нативный Git-модуль: ${path.relative(root, output)}`);
+console.log(`Нативный модуль Plangent: ${path.relative(root, output)}`);
 
 // The server's runtime copy is loaded by `server/dist` and packaged into Electron.
 const runtime = path.join(serverDir, 'dist', 'server', 'native');

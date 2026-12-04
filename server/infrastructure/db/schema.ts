@@ -4,13 +4,34 @@ import fs from 'fs';
 
 import { DATA_DIR } from '../paths';
 export { DATA_DIR } from '../paths';
-const DB_PATH = path.join(DATA_DIR, 'plangent.db');
+export const DB_PATH = path.join(DATA_DIR, 'plangent.db');
 
 let _db: Database.Database | null = null;
+const closeHandlers = new Set<() => void>();
+
+/**
+ * Runs work synchronously before `better-sqlite3` closes the file.
+ *
+ * Native modules that hold their own SQLite connection register here (on the
+ * `plangent-node` side), so `closeDb()` releases their file descriptor first
+ * and the data directory can be removed on Windows. Returns an unsubscribe.
+ */
+export function onDbClose(handler: () => void): () => void {
+  closeHandlers.add(handler);
+  return () => closeHandlers.delete(handler);
+}
 
 export function closeDb(): void {
-  if (_db?.open) _db.close();
+  const db = _db;
   _db = null;
+  for (const handler of closeHandlers) {
+    try {
+      handler();
+    } catch {
+      // Releasing the native handle must not block the JS database from closing.
+    }
+  }
+  if (db?.open) db.close();
 }
 
 export function getDb(): Database.Database {
@@ -19,6 +40,7 @@ export function getDb(): Database.Database {
   _db = new Database(DB_PATH);
   _db.pragma('journal_mode = WAL');
   _db.pragma('foreign_keys = ON');
+  _db.pragma('busy_timeout = 5000');
   migrate(_db);
   return _db;
 }

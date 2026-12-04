@@ -13,7 +13,7 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'plangent-docs-api-'));
 process.env.PLANGENT_DATA_DIR = root;
 
 test('preset form login, docs API lifecycle, files, mentions, progress and cancellation', async t => {
-  const { getDb } = await import('../../../infrastructure/db/schema');
+  const { getDb, closeDb } = await import('../../../infrastructure/db/schema');
   const { configureSecretVault, InMemoryVault } = await import('../../../infrastructure/secrets');
   const integrations = await import('../../../core-services').then(() => import('../../../core/integrations'));
   const { integrationPresets } = await import('../../../core-services').then(() => import('../../../core/integrations/presets'));
@@ -61,7 +61,7 @@ test('preset form login, docs API lifecycle, files, mentions, progress and cance
     ws.close(); await once(ws, 'close'); wss.close();
     remote.closeAllConnections(); server.closeAllConnections();
     await Promise.all([new Promise<void>(r => remote.close(() => r())), new Promise<void>(r => server.close(() => r()))]);
-    getDb().close(); fs.rmSync(root, { recursive: true, force: true });
+    closeDb(); fs.rmSync(root, { recursive: true, force: true });
   });
   const api = 'http://127.0.0.1:' + port + '/api';
   async function request(route: string, method = 'GET', body?: unknown) {

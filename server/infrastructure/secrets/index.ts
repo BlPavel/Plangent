@@ -66,12 +66,14 @@ abstract class AesVault implements SecretVault {
 }
 export class InMemoryVault extends AesVault {
   readonly kind = 'in-memory' as const;
-  private readonly secretKey = randomBytes(32);
+  /** Shared with the native vault so ciphertext stays binary compatible. */
+  readonly secretKey = randomBytes(32);
   protected key(): Buffer { return this.secretKey; }
 }
 export class DevFileVault extends AesVault {
   readonly kind = 'dev-file' as const;
-  constructor(private readonly dataDir: string) { super(); }
+  /** The native `dev-file` vault reads the same `.dev-secret-key` here. */
+  constructor(readonly dataDir: string) { super(); }
   protected key(): Buffer {
     const filename = path.join(this.dataDir, '.dev-secret-key');
     fs.mkdirSync(this.dataDir, { recursive: true, mode: 0o700 });

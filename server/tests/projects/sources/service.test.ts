@@ -12,7 +12,7 @@ process.env.PLANGENT_DATA_DIR = root;
 test('authenticated transport retries, DB status/statistics and cancellation through public facade', async t => {
   const { configureSecretVault, InMemoryVault } = await import('../../../infrastructure/secrets');
   const { saveCredential, setPassword, saveConnection } = await import('../../../core-services').then(() => import('../../../core/integrations'));
-  const { getDb } = await import('../../../infrastructure/db/schema');
+  const { getDb, closeDb } = await import('../../../infrastructure/db/schema');
   const { createProject, getProject } = await import('../../../core-services').then(() => import('../../../core/projects'));
   const { syncDocsSource, sourceFolder, createDocsSource } = await import('../../../core-services').then(() => import('../../../core/projects/sources/index'));
   configureSecretVault(new InMemoryVault());
@@ -31,7 +31,7 @@ test('authenticated transport retries, DB status/statistics and cancellation thr
   remote.listen(0, '127.0.0.1'); await once(remote, 'listening');
   t.after(async () => {
     remote.closeAllConnections(); await new Promise<void>(resolve => remote.close(() => resolve()));
-    getDb().close(); fs.rmSync(root, { recursive: true, force: true });
+    closeDb(); fs.rmSync(root, { recursive: true, force: true });
   });
   const address = remote.address(); assert.ok(address && typeof address === 'object');
   const credential = saveCredential({ name: 'Fixture reader', username: 'reader' }); setPassword(credential.id, 'fixture-password');

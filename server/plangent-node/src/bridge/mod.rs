@@ -10,6 +10,7 @@ use napi::bindgen_prelude::{Buffer, Unknown};
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi::{Result, Status};
 use plangent_git::{GitContext, GitError, IndexStages};
+use plangent_integrations::{IntegrationError, IntegrationsResult};
 use plangent_terminals::{TerminalError, TerminalResult};
 
 /// Progress receiver with plain `(chunk: string)` JavaScript callback.
@@ -141,6 +142,41 @@ impl From<TerminalError> for NativeError {
     }
 }
 
+/// An integrations failure that crossed the Node boundary.
+///
+/// `code` and `status` match the existing server error contract; a nested
+/// `Http` error keeps the code and status of its source and adds the remote
+/// response context to `details`.
+impl From<IntegrationError> for NativeError {
+    fn from(error: IntegrationError) -> Self {
+        let (code, status, details) = match &error {
+            IntegrationError::Http {
+                source,
+                url,
+                remote_status,
+                headers,
+            } => (
+                source.code(),
+                u32::from(source.status()),
+                detail(serde_json::json!({
+                    "http": true,
+                    "url": url,
+                    "remote_status": remote_status,
+                    "headers": headers,
+                })),
+            ),
+            other => (other.code(), u32::from(other.status()), None),
+        };
+        Self {
+            code: code.to_owned(),
+            message: error.to_string(),
+            output: None,
+            status,
+            details,
+        }
+    }
+}
+
 fn detail(value: serde_json::Value) -> Option<String> {
     serde_json::to_string(&value).ok()
 }
@@ -224,6 +260,41 @@ impl NativeCallResult {
     }
 
     pub fn terminal_error(error: TerminalError) -> Self {
+        Self {
+            ok: false,
+            error: Some(error.into()),
+            json: None,
+            bytes: None,
+        }
+    }
+
+    /// Encodes an integrations result as a successful JSON payload or a typed
+    /// error.
+    pub fn integration<T: serde::Serialize>(result: IntegrationsResult<T>) -> Self {
+        match result {
+            Ok(value) => Self::integration_json(&value),
+            Err(error) => Self::integration_error(error),
+        }
+    }
+
+    /// Encodes an infallible integrations value as a successful JSON payload.
+    pub fn integration_json<T: serde::Serialize>(value: &T) -> Self {
+        match serde_json::to_string(value) {
+            Ok(json) => Self {
+                ok: true,
+                error: None,
+                json: Some(json),
+                bytes: None,
+            },
+            Err(error) => Self::failure(
+                "internal",
+                format!("Could not serialize the integrations result: {error}"),
+                500,
+            ),
+        }
+    }
+
+    pub fn integration_error(error: IntegrationError) -> Self {
         Self {
             ok: false,
             error: Some(error.into()),
@@ -445,6 +516,166 @@ mod tests {
 
         let failed = NativeCallResult::terminal_error(TerminalError::NotFound {
             id: "shell-1".to_owned(),
+        });
+        assert!(!failed.ok);
+        assert!(failed.json.is_none());
+        let error = failed.error.expect("the typed error");
+        assert_eq!(error.code, "not_found");
+        assert_eq!(error.status, 404);
+    }
+
+    fn message_of(error: &IntegrationError) -> String {
+        error.to_string()
+    }
+
+    #[test]
+    fn maps_every_integration_error_to_its_code_and_status() {
+        let cases: Vec<(IntegrationError, &str, u32)> = vec![
+            (
+                IntegrationError::Validation {
+                    message: "bad".into(),
+                },
+                "validation",
+                400,
+            ),
+            (
+                IntegrationError::NotFound {
+                    message: "gone".into(),
+                },
+                "not_found",
+                404,
+            ),
+            (
+                IntegrationError::InUse {
+                    message: "used".into(),
+                },
+                "in_use",
+                409,
+            ),
+            (
+                IntegrationError::NeedsUpdate {
+                    message: "update".into(),
+                },
+                "needs_update",
+                409,
+            ),
+            (
+                IntegrationError::ConfigurationChanged {
+                    message: "changed".into(),
+                },
+                "configuration_changed",
+                409,
+            ),
+            (
+                IntegrationError::InvalidCredentials {
+                    message: "wrong".into(),
+                },
+                "invalid_credentials",
+                401,
+            ),
+            (
+                IntegrationError::Forbidden {
+                    message: "denied".into(),
+                },
+                "forbidden",
+                403,
+            ),
+            (
+                IntegrationError::UnsupportedAuth {
+                    message: "unsupported".into(),
+                },
+                "unsupported_auth",
+                422,
+            ),
+            (
+                IntegrationError::Network {
+                    message: "offline".into(),
+                },
+                "network",
+                502,
+            ),
+            (
+                IntegrationError::RemoteError {
+                    message: "remote".into(),
+                },
+                "remote_error",
+                502,
+            ),
+            (IntegrationError::Cancelled, "cancelled", 499),
+            (IntegrationError::VaultUnavailable, "vault_unavailable", 503),
+            (
+                IntegrationError::Internal {
+                    message: "boom".into(),
+                },
+                "internal",
+                500,
+            ),
+        ];
+
+        for (error, code, status) in cases {
+            let message = message_of(&error);
+            let mapped: NativeError = error.into();
+            assert_eq!(mapped.code, code);
+            assert_eq!(mapped.status, status);
+            assert_eq!(mapped.message, message);
+            assert_eq!(mapped.output, None);
+            assert_eq!(mapped.details, None);
+        }
+    }
+
+    #[test]
+    fn nested_http_integration_error_keeps_source_code_and_adds_details() {
+        let error = IntegrationError::Http {
+            source: Box::new(IntegrationError::Forbidden {
+                message: "Нет прав доступа".into(),
+            }),
+            url: "http://service/api".into(),
+            remote_status: Some(403),
+            headers: Some(vec![("X-Session".into(), "expired".into())]),
+        };
+        let mapped: NativeError = error.into();
+        assert_eq!(mapped.code, "forbidden");
+        assert_eq!(mapped.status, 403);
+        assert_eq!(mapped.message, "Нет прав доступа");
+        let details: serde_json::Value =
+            serde_json::from_str(mapped.details.as_deref().expect("details")).expect("JSON");
+        assert_eq!(details["http"], serde_json::json!(true));
+        assert_eq!(details["url"], serde_json::json!("http://service/api"));
+        assert_eq!(details["remote_status"], serde_json::json!(403));
+        assert_eq!(
+            details["headers"],
+            serde_json::json!([["X-Session", "expired"]])
+        );
+    }
+
+    #[test]
+    fn nested_http_integration_error_may_omit_remote_response() {
+        let error = IntegrationError::Http {
+            source: Box::new(IntegrationError::Network {
+                message: "Нет связи с сервисом".into(),
+            }),
+            url: "http://service/login".into(),
+            remote_status: None,
+            headers: None,
+        };
+        let mapped: NativeError = error.into();
+        assert_eq!(mapped.code, "network");
+        assert_eq!(mapped.status, 502);
+        let details: serde_json::Value =
+            serde_json::from_str(mapped.details.as_deref().expect("details")).expect("JSON");
+        assert_eq!(details["remote_status"], serde_json::Value::Null);
+        assert_eq!(details["headers"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn encodes_integration_results_as_json_values_or_typed_errors() {
+        let ok = NativeCallResult::integration(Ok(serde_json::json!({ "id": "connection-1" })));
+        assert!(ok.ok);
+        assert_eq!(ok.json.as_deref(), Some("{\"id\":\"connection-1\"}"));
+        assert!(ok.error.is_none());
+
+        let failed = NativeCallResult::integration_error(IntegrationError::NotFound {
+            message: "gone".into(),
         });
         assert!(!failed.ok);
         assert!(failed.json.is_none());

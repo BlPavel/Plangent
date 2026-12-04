@@ -2,9 +2,10 @@
  * Loading of the shared native addon `plangent-node.node`.
  *
  * The addon exports one constructor per Rust module section (`Git`,
- * `Terminals`). Every adapter loads it through this module, so the file is
- * looked up and cached once per process. Requests are typed objects encoded as
- * JSON; failures cross the boundary as `NativeError` values of `NativeCallResult`.
+ * `Terminals`, `Integrations`). Every adapter loads it through this module, so
+ * the file is looked up and cached once per process. Requests are typed objects
+ * encoded as JSON; failures cross the boundary as `NativeError` values of
+ * `NativeCallResult`.
  *
  * The addon is packed as an Electron `extraResources` file and copied next to
  * the compiled server for ordinary Node runs.
@@ -75,6 +76,81 @@ export type NativeTerminalsConstructor = new (
 ) => NativeTerminals;
 
 /**
+ * Callbacks of an external JS secret vault (Electron `SafeStorageVault`).
+ *
+ * Synchronous methods pass them per call through `syncCallbacks`, because
+ * waiting for the event loop on the JS thread would deadlock Node.js.
+ * Asynchronous HTTP methods receive them once through `configureVault` and
+ * call them through threadsafe functions while the JS thread stays free.
+ */
+export interface NativeExternalVaultCallbacks {
+  kind: 'safe-storage' | 'dev-file' | 'in-memory';
+  isAvailable(): boolean;
+  encrypt(plain: string): Buffer;
+  decrypt(blob: Buffer): string;
+}
+
+/** Vault configuration accepted by the native `Integrations.configureVault`. */
+export type NativeVaultConfig =
+  | { kind: 'dev-file'; dataDir: string }
+  | { kind: 'in-memory'; key?: Buffer }
+  | { kind: 'external'; callbacks: NativeExternalVaultCallbacks };
+
+/** Integrations section of the addon: the Rust `Integrations` class. */
+export interface NativeIntegrations {
+  /** Opens the already migrated `plangent.db`. */
+  open(dbPath: string): NativeCallResult;
+  /** Releases the SQLite file handle; idempotent. */
+  close(): void;
+  configureVault(config: NativeVaultConfig): NativeCallResult;
+  /** Availability and kind; an external vault passes its sync callbacks. */
+  storageStatus(syncCallbacks?: NativeExternalVaultCallbacks): NativeCallResult;
+
+  listOrganizations(): NativeCallResult;
+  getOrganization(id: string): NativeCallResult;
+  saveOrganization(inputJson: string, id?: string | null): NativeCallResult;
+  deleteOrganization(id: string): NativeCallResult;
+
+  listCredentials(): NativeCallResult;
+  getCredential(id: string): NativeCallResult;
+  saveCredential(inputJson: string, id?: string | null): NativeCallResult;
+  setPassword(
+    id: string,
+    password: string,
+    syncCallbacks?: NativeExternalVaultCallbacks,
+  ): NativeCallResult;
+  deleteCredential(id: string): NativeCallResult;
+
+  listConnections(): NativeCallResult;
+  getConnection(id: string): NativeCallResult;
+  requireConnection(id: string): NativeCallResult;
+  effectiveCredential(connectionJson: string): NativeCallResult;
+  saveConnection(inputJson: string, id?: string | null): NativeCallResult;
+  deleteConnection(id: string): NativeCallResult;
+
+  beginOperation(): string;
+  cancelOperation(operationId: string): void;
+  finishOperation(operationId: string): void;
+  authenticatedRequest(
+    operationId: string,
+    connectionId: string,
+    path: string,
+    optionsJson?: string | null,
+  ): Promise<NativeCallResult>;
+  checkConnection(operationId: string, connectionId: string): Promise<NativeCallResult>;
+
+  listPresets(): NativeCallResult;
+  normalizeBaseUrl(valueJson: string): NativeCallResult;
+  relativePath(valueJson: string): NativeCallResult;
+  requestUrl(base: string, path: string): NativeCallResult;
+  validateAuthConfig(strategy: string, valueJson: string): NativeCallResult;
+  matches(replyJson: string, ruleJson?: string | null): NativeCallResult;
+  redact(valueJson: string, secretHeadersJson: string): NativeCallResult;
+}
+
+export type NativeIntegrationsConstructor = new () => NativeIntegrations;
+
+/**
  * Shape of `plangent-node.node`: one constructor per Rust module section.
  *
  * The Git constructor stays generic so its adapter keeps the full native
@@ -83,6 +159,7 @@ export type NativeTerminalsConstructor = new (
 export interface NativeAddonBinding<GitConstructor extends new () => unknown = new () => unknown> {
   Git: GitConstructor;
   Terminals: NativeTerminalsConstructor;
+  Integrations: NativeIntegrationsConstructor;
 }
 
 // ---------------------------------------------------------------------------

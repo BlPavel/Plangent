@@ -41,15 +41,43 @@ function auditDependencies() {
   run(['--locked', '--config', 'deny.toml', 'check', 'advisories', 'sources'], { executable });
 }
 
+// Dependency levels of the Rust workspace: level 0 — the platform crate with
+// no local dependencies; level 1 — domain crates that may depend only on the
+// platform (domain ↔ domain links are forbidden); level 2 — the Node-API
+// bridge that may depend on the platform and the domains.
+const DEPENDENCY_LEVELS = {
+  'plangent-platform': 0,
+  'plangent-git': 1,
+  'plangent-integrations': 1,
+  'plangent-terminals': 1,
+  'plangent-node': 2,
+};
+
 function checkLocalDependencies(packages) {
-  for (const name of ['plangent-git', 'plangent-terminals']) {
-    const pkg = packages.find(pkg => pkg.name === name);
+  for (const pkg of packages) {
+    if (!(pkg.name in DEPENDENCY_LEVELS)) {
+      throw new Error(`Unknown Rust package ${pkg.name}: add it to DEPENDENCY_LEVELS in scripts/check-rust.cjs.`);
+    }
+  }
+
+  for (const [name, level] of Object.entries(DEPENDENCY_LEVELS)) {
+    const pkg = packages.find(candidate => candidate.name === name);
     if (!pkg) throw new Error(`Missing ${name} in the Rust workspace.`);
 
-    const local = pkg.dependencies.filter(dependency => dependency.path);
-    if (local.length) {
-      const names = local.map(dependency => `${dependency.name} (${dependency.kind ?? 'normal'})`);
-      throw new Error(`${name} cannot depend on local Rust packages: ${names.join(', ')}`);
+    // Local dependencies of any kind (normal, dev, build, optional, target).
+    for (const dependency of pkg.dependencies.filter(candidate => candidate.path)) {
+      const dependencyLevel = DEPENDENCY_LEVELS[dependency.name];
+      if (dependencyLevel !== undefined && dependencyLevel < level) continue;
+
+      const kind = dependency.kind ?? 'normal';
+      const target = dependencyLevel === undefined
+        ? `${dependency.name} (unknown level)`
+        : `${dependency.name} (level ${dependencyLevel})`;
+      const allowed = Object.keys(DEPENDENCY_LEVELS).filter(key => DEPENDENCY_LEVELS[key] < level);
+      throw new Error(
+        `Dependency level violation: ${name} (level ${level}) cannot depend on ${target}, kind ${kind}. ` +
+        `Allowed local dependencies: ${allowed.length ? allowed.join(', ') : 'none'}.`,
+      );
     }
   }
 }

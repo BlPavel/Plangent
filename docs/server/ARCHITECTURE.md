@@ -26,7 +26,8 @@ Core modules:
 - `files/`: safe paths, reads, trees, search and watchers. `repository-state.ts` shares
   `git ls-files`/`git status` snapshots of the Code screen's reads for roots under a recursive
   watcher (any file event drops them); checks before Git writes call `infrastructure/git` directly.
-- `integrations/`: accounts, connections and authorization lifecycle.
+- `integrations/`: a thin facade over the Rust integrations domain; keeps the
+  public functions for accounts, connections and authorization lifecycle.
 - `settings/`: application/git settings, agent choices and level resolution.
 - `projects/`: projects, groups, workspace roots, explicit references, remote URLs and documentation `sources/`.
 - `library/`: items, levels, synchronization, proposals and built-in texts.
@@ -45,8 +46,10 @@ Core modules:
 Delivery lives in `api/http/` (including `routes/`, `typed-route.ts` and
 `local-origin.ts`), `api/ws/` and `api/mcp/`.
 Infrastructure owns `db/` (connection, transactions, ordered `migrations/` and
-per-domain `repositories/`), `git/`, `code-hosts/`, `http-client/`, `acp/`,
-`docs-sources/`, `secrets/`, `files/`, `agent-proxy/` and `terminal/`.
+per-domain `repositories/`), `git/`, `code-hosts/`, `http-client/` (re-exports
+of the native helpers), `integrations/` (the native integrations adapter),
+`native/` (addon loading), `acp/`, `docs-sources/`, `secrets/`, `files/`,
+`agent-proxy/` and `terminal/`.
 Integration tests live in `server/tests/<domain>/`; `tests/support/` provides
 isolated databases, Git repositories and the mock ACP agent.
 Client tests live in `client/tests/`. `scripts/` owns build/runtime setup,
@@ -56,22 +59,65 @@ route checking and ESLint boundary rules.
 
 The server moves to Rust module by module. A module owns its domain entirely and
 exposes a typed public API; the Node.js server keeps routes, roles,
-confirmations, database state and UI contracts.
+confirmations, database migrations and UI contracts.
+
+Local Cargo dependencies follow three levels; `npm run check:rust`
+(`scripts/check-rust.cjs`) enforces the rule for every dependency kind,
+including dev, build and optional ones:
+
+- Level 0 — `server/plangent-platform/`, the platform crate: no local
+  dependencies and no domain logic. `db` defines the shared `DbError` and
+  `db::sqlite::SqliteDatabase`, a `rusqlite` (bundled SQLite) connection with
+  `WAL`, `foreign_keys` and `busy_timeout`, serialized access,
+  savepoint-nested transactions and an explicit `close()` that releases the OS
+  file handle. `secrets` defines the `SecretVault` trait with the Rust
+  `DevFileVault` (`.dev-secret-key`) and `InMemoryVault`; ciphertexts are
+  binary-compatible with `infrastructure/secrets/` (`plangent-v1:<kind>`). A
+  later `db::postgres` joins next to `db::sqlite` without touching the domains.
+- Level 1 — the domain crates `server/plangent-git/`, `server/plangent-terminals/`
+  and `server/plangent-integrations/`. Each may depend locally only on
+  `plangent-platform`; domain ↔ domain links are forbidden.
+- Level 2 — `server/plangent-node/`, the shared Node-API module
+  (`server/native/plangent-node.node`, loaded by `infrastructure/native/addon.ts`).
+  It converts the requests, results and errors of every section across the
+  boundary, carries progress and cancellation, and hosts what only the
+  composition level may know: the JS secret-vault bridge (synchronous and
+  threadsafe callbacks) and cross-domain checks such as `ProjectsUsageChecker`.
+
+Database domains use one crate layout — the template for the next domains
+(`settings`, `projects`, `tasks`, `library`): `lib.rs` (re-exports), `api.rs`
+(the facade assembling the services over caller-provided database, vault,
+usage checker and transport), `models/` (data types and errors only),
+`services/` (business rules), `repositories/` (a DBMS-neutral trait; `sqlite.rs`
+is the only file with SQL) and — only in domains that make external HTTP calls —
+`http/` (transport, cookies and response rules).
 
 - `server/plangent-git/` — the Git module. It runs the Git CLI, parses output,
   serializes checkout writes and network operations, redacts diagnostics and
   keeps conflict, worktree and repository state. Its consumers call the typed
   `Git` interfaces, never the CLI or Git metadata.
-  It has no local Cargo package dependencies, including optional, platform,
-  build and test dependencies. `npm run check:rust` enforces this rule.
-- `server/plangent-node/` — the shared Node-API module. It converts the Git
-  requests, results and `GitError` values across the boundary, carries progress
-  and cancellation, and will host the sections of the next Rust modules.
-- `infrastructure/git/adapter.ts` — the only connection between the Node server
-  and the native module. It loads the addon by the packaged path and returns the
-  shapes existing server callers already use. `infrastructure/git/operations.ts`
-  keeps the server-facing helpers (validated paths, queues of application
-  scenarios, worktree and operation state) on top of it.
+- `server/plangent-terminals/` — the terminals module: PTY sessions, event
+  delivery and process trees behind the typed `Terminals` interfaces.
+- `server/plangent-integrations/` — the integrations module: organizations,
+  accounts, connections, encrypted login sessions, presets, validation and the
+  authenticated HTTP client (`reqwest` with rustls and system roots, manual
+  same-origin redirects, cookie isolation, cancellation). See
+  [integrations](integrations.md).
+
+Each section crosses into Node.js through exactly one adapter. For Git it is
+`infrastructure/git/adapter.ts`: it loads the addon by the packaged path and
+returns the shapes existing server callers already use, while
+`infrastructure/git/operations.ts` keeps the server-facing helpers (validated
+paths, queues of application scenarios, worktree and operation state) on top of
+it. For terminals it is `infrastructure/terminal/adapter.ts`. For integrations
+it is `infrastructure/integrations/adapter.ts`: it opens the native database only
+after the Node-owned migrations, mirrors the active secret vault (native for
+`dev-file` and `in-memory`, JS callbacks for Electron safeStorage), binds the
+caller's `AbortSignal` to the native operation registry and restores
+`IntegrationError`, `IntegrationHttpError` and `SecretVaultError`. The former
+TypeScript domain shrank to thin facades over the adapter: `core/integrations/`
+and the helpers left in `infrastructure/http-client/` keep the public names the
+routes, projects, documentation sources and code hosts already import.
 
 Build the addon with `npm run build:native`; it is part of `dev`, `build`,
 `test` and the Electron build.
