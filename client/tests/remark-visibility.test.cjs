@@ -116,12 +116,13 @@ test('checkboxes synchronize and notice reveals one card without changing the sh
   } finally { app.unmount(); root.remove() }
 })
 
-test('code review list keeps answered items visible and closed-only filter overrides the preference', async () => {
+test('code review list moves closed and restored items between tabs', async () => {
   const empty = { render: () => null }
   const code = reactive({ projectId: 'p', review: { id: 'r', number: 1 }, messages: [], items: [
     { id: 'draft', status: 'draft', closed: false },
     { id: 'answered', status: 'answered', closed: false },
     { id: 'closed', status: 'done', closed: true },
+    { id: 'outdated', status: 'rejected', closed: true, outdated: true },
   ] })
   const load = loader({
     '../stores/code': { useCodeStore: () => code },
@@ -140,20 +141,27 @@ test('code review list keeps answered items visible and closed-only filter overr
   const cards = () => [...root.querySelectorAll('article')].map(item => item.textContent)
   try {
     assert.deepEqual(cards(), ['answered', 'draft'])
-    assert.match(root.textContent, /Скрыто закрытых: 1/)
+    assert.match(root.textContent, /Скрыто закрытых: 2/)
     const closedTab = [...root.querySelectorAll('[role=tab]')].find(tab => tab.textContent.startsWith('Закрытые'))
     assert.ok(closedTab)
     closedTab.click(); await nextTick()
-    assert.deepEqual(cards(), ['closed'])
+    assert.deepEqual(cards(), ['closed', 'outdated'])
     assert.equal(root.querySelector('input[type=checkbox]').checked, false)
     const allTab = [...root.querySelectorAll('[role=tab]')].find(tab => tab.textContent.startsWith('Открытые'))
     allTab.click(); await nextTick()
     code.items[1].closed = true; await nextTick()
-    assert.match(root.textContent, /Замечание закрыто/)
+    assert.match(root.textContent, /Скрыто закрытых: 3/)
+    assert.doesNotMatch(root.textContent, /Замечание закрыто/)
     assert.deepEqual(cards(), ['draft'])
+    closedTab.click(); await nextTick()
+    assert.deepEqual(cards(), ['answered', 'closed', 'outdated'])
+    code.items[1].closed = false; await nextTick()
+    assert.deepEqual(cards(), ['closed', 'outdated'])
+    allTab.click(); await nextTick()
+    assert.deepEqual(cards(), ['answered', 'draft'])
     const input = root.querySelector('input[type=checkbox]'); input.checked = true
     input.dispatchEvent(new window.Event('change', { bubbles: true })); await nextTick()
-    assert.deepEqual(cards().sort(), ['answered', 'closed', 'draft'])
+    assert.deepEqual(cards().sort(), ['answered', 'closed', 'draft', 'outdated'])
   } finally { app.unmount(); root.remove() }
 })
 

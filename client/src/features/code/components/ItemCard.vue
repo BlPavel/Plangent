@@ -209,7 +209,7 @@ const summary = computed(() => itemText.value.replace(/\s+/g, ' ').trim())
 const queuedReplies = computed(() => props.thread.filter(m => m.author === 'developer' && !m.sent))
 const canReply = computed(() => !props.readOnly && (props.state !== 'draft' || props.discussing) && (props.item.closed || !queuedReplies.value.length))
 watch(() => [props.item.id, props.draftKey, props.projectId, props.workspaceId, open.value, canReply.value], dismissMentions)
-const canReopen = computed(() => !props.readOnly && props.item.closed && ['done', 'answered'].includes(props.item.status))
+const canReopen = computed(() => !props.readOnly && props.item.closed)
 const canGoto = computed(() => !!props.showLocation && !!props.item.file && !props.item.outdated)
 /** What the bottom bar offers: the item's own actions, what to do with a written reply, or how to answer the agent. */
 const mode = computed<'draft' | 'queued' | 'typing' | 'idle' | 'none'>(() => {

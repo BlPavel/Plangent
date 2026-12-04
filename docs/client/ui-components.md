@@ -51,9 +51,11 @@ Use `AppClosedItemsToggle` (built on AppCheckbox) for the setting and hidden cou
 Render it once in the remarks panel, alongside its filters. Do not duplicate it
 in file/diff toolbars or the embedded MR section of the same panel.
 Apply visibility to both cards and code widget/marker lines. Explicit closed-only
-filters override the preference for their list. `AppClosedItemNotice` leaves a
-short notice after a live closure; its Show action and direct navigation reveal
-only that card until the owner changes. Never save these temporary exceptions.
+filters override the preference for their list. The code review list removes a
+closed card from «Открытые» immediately and offers reopening in «Закрытые».
+Where `AppClosedItemNotice` leaves a short notice after live closure, its Show
+action and direct navigation reveal only that card until the owner changes.
+Never save these temporary exceptions.
 Outdated anchors and review selection keep their existing meaning; this setting
 does not attach historical remarks to a different line or review. Verify with
 `node --test client/tests/remark-visibility.test.cjs` and the review UI suites.

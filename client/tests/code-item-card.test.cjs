@@ -676,12 +676,12 @@ test('draft actions put delete to the left of edit, with no close action', async
     assert.deepEqual([...document.querySelectorAll('.it-actions button')].map(button => button.textContent.trim()), ['К коду', 'Удалить', 'Править'])
   } finally { app.unmount() }
 })
-test('accepted cards return to waiting for a developer decision and keep their discussion open', async () => {
+test('accepted and rejected cards return to waiting and keep their discussion open', async () => {
   const Card = await component('client/src/features/code/components/ItemCard.vue')
-  for (const embedded of [false, true]) {
+  for (const { embedded, status } of [{ embedded: false, status: 'done' }, { embedded: true, status: 'done' }, { embedded: false, status: 'rejected' }]) {
     let complete
     const props = reactive({
-      item: { id: `return-${embedded}`, review_id: 'review', status: 'done', kind: 'fix', text: 'Fixed', refs: [], closed: true },
+      item: { id: `return-${status}-${embedded}`, review_id: 'review', status, kind: 'fix', text: 'Fixed', refs: [], closed: true },
       thread: [], state: 'closed', embedded, readOnly: false,
     })
     const app = createApp({ render: () => h(Card, { ...props, onClose: (resolution, done) => { assert.equal(resolution, 'reopen'); complete = done } }) })
@@ -692,7 +692,7 @@ test('accepted cards return to waiting for a developer decision and keep their d
       await click('Вернуть в доработку')
       complete(false)
       await nextTick()
-      assert.ok(buttons().includes('Вернуть в доработку'), 'a failed return keeps the card accepted')
+      assert.ok(buttons().includes('Вернуть в доработку'), 'a failed return keeps the card closed')
       await click('Вернуть в доработку')
       props.item.closed = false
       props.state = 'waiting'
@@ -701,7 +701,7 @@ test('accepted cards return to waiting for a developer decision and keep their d
       assert.ok(document.querySelector('.it-body'), 'the returned card stays expanded')
       assert.ok(buttons().includes('Закрыть'))
       assert.equal(buttons().includes('Вернуть в доработку'), false)
-      assert.ok(document.querySelector('.it-status').textContent.includes('Проверьте правку'))
+      if (status === 'done') assert.ok(document.querySelector('.it-status').textContent.includes('Проверьте правку'))
       props.item.closed = true
       props.state = 'closed'
       props.readOnly = true

@@ -91,7 +91,7 @@
       </div>
 
       <div v-if="items.length" class="rp-filters">
-        <AppClosedItemsToggle v-model="visibility.preference.showClosed" :hidden-count="filter === 'closed' ? 0 : visibility.hiddenCount.value" />
+        <AppClosedItemsToggle v-model="visibility.showClosed" :hidden-count="filter === 'closed' || visibility.showClosed ? 0 : closedCount" />
         <AppTabs compact bare :model-value="filter" :items="filters.map(f => ({ value: f.id, label: f.label, count: f.count }))" label="Какие пункты показать" @update:model-value="filter = $event as typeof filter" />
       </div>
       <div class="rp-meta">
@@ -105,22 +105,18 @@
           Замечаний пока нет. Нажмите на номер строки в коде, 💬 в шапке файла или «+ Общее». Пункты копятся, агенту ничего не уходит, пока вы не нажмёте «Отправить».
           Потом переписывайтесь с агентом прямо в карточках: ответы тоже копятся и уходят одной отправкой.
         </div>
-        <div v-else-if="!shown.length && !composing" class="rp-empty">Здесь пусто.</div>
+        <div v-else-if="!shown.length && !outdated.length && !composing" class="rp-empty">Здесь пусто.</div>
         <RecentReviews v-if="store.screen === 'clean'" />
         <template v-for="(item, index) in shown" :key="item.id">
           <div v-if="state(item) === 'closed' && (index === 0 || state(shown[index - 1]) !== 'closed') && filter === 'all'" class="rp-section">Закрытые</div>
-          <AppClosedItemNotice :notice="filter !== 'closed' && visibility.notice(item.id, item.closed)" @reveal="visibility.reveal(item.id)">
           <ItemView
             :item="item" :read-only="readOnly" show-location
             @goto="emit('goto', item)" @open-ref="emit('open-ref', $event)" @show-change="(round, file) => emit('show-change', round, file)"
           />
-          </AppClosedItemNotice>
         </template>
-        <template v-if="outdated.length && filter === 'all'">
+        <template v-if="outdated.length">
           <div class="rp-section">Устарели ({{ outdated.length }})</div>
-          <AppClosedItemNotice v-for="item in outdated" :key="item.id" :notice="visibility.notice(item.id, item.closed)" @reveal="visibility.reveal(item.id)">
-            <ItemView :item="item" :read-only="readOnly" show-location @open-ref="emit('open-ref', $event)" />
-          </AppClosedItemNotice>
+          <ItemView v-for="item in outdated" :key="item.id" :item="item" :read-only="readOnly" show-location @open-ref="emit('open-ref', $event)" />
         </template>
       </div>
     </template>
@@ -129,9 +125,8 @@
 
 <script setup lang="ts">
 import { useDraft } from '@core/composables/useDraft'
-import { useRemarkVisibility } from '@core/composables/useRemarkVisibility'
+import { useRemarkVisibilityStore } from '@core/stores/remark-visibility'
 import AppClosedItemsToggle from '@shared/ui/AppClosedItemsToggle.vue'
-import AppClosedItemNotice from '@shared/ui/AppClosedItemNotice.vue'
 import { useDraftsStore } from '@core/stores/drafts'
 import { computed, ref } from 'vue'
 import AppButton from '@shared/ui/AppButton.vue'
@@ -229,22 +224,26 @@ function send() {
 }
 const state = (item: CodeReviewItem): ThreadState => threadState(item, store.messages)
 const live = computed(() => items.value.filter(i => !i.outdated))
-const outdated = computed(() => items.value.filter(i => i.outdated && visibility.visible(i.id, i.closed)))
 /** What «Отправить» carries: new drafts and threads with queued replies. */
 const pending = computed(() => live.value.filter(i => isSendable(i, state(i))).length)
 const setupCount = computed(() => agent.setup?.ids?.length ?? pending.value)
 const count = (states: ThreadState[]) => live.value.filter(i => states.includes(state(i))).length
-const visibility = useRemarkVisibility(() => `${store.projectId}:${store.workspaceId}:${review.value?.id}`, () => items.value.map(item => ({ id: item.id, closed: item.closed })))
+const visibility = useRemarkVisibilityStore()
+const closedCount = computed(() => items.value.filter(item => item.closed).length)
 const filters = computed(() => [
-  { id: 'all' as const, label: visibility.preference.showClosed ? 'Все' : 'Открытые', count: live.value.filter(i => visibility.preference.showClosed || !i.closed).length },
+  { id: 'all' as const, label: visibility.showClosed ? 'Все' : 'Открытые', count: live.value.filter(i => visibility.showClosed || !i.closed).length },
   { id: 'waiting' as const, label: 'Ждут вас', count: count(['waiting']) },
   { id: 'agent' as const, label: 'У агента', count: count(['agent', 'queued']) },
-  { id: 'closed' as const, label: 'Закрытые', count: count(['closed']) },
+  { id: 'closed' as const, label: 'Закрытые', count: closedCount.value },
 ])
 const FILTER_STATES: Record<typeof filter.value, ThreadState[] | null> = { all: null, waiting: ['waiting'], agent: ['agent', 'queued'], closed: ['closed'] }
+const outdated = computed(() => items.value.filter(item => item.outdated && (
+  filter.value === 'closed' ? item.closed : filter.value === 'all' && (visibility.showClosed || !item.closed)
+)))
 const shown = computed(() => {
   const states = FILTER_STATES[filter.value]
-  return live.value.filter(i => (!states || states.includes(state(i))) && (filter.value === 'closed' || visibility.visible(i.id, i.closed))).sort((a, b) => STATE_ORDER[state(a)] - STATE_ORDER[state(b)])
+  return live.value.filter(item => states ? states.includes(state(item)) : visibility.showClosed || !item.closed)
+    .sort((a, b) => STATE_ORDER[state(a)] - STATE_ORDER[state(b)])
 })
 /** Permissions not attached to a card: the agent did not say which item it works on. */
 const loosePermissions = computed(() => (agent.focusItem && items.value.some(i => i.id === agent.focusItem) ? [] : agent.permissions))
