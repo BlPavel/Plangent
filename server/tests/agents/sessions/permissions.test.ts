@@ -137,13 +137,35 @@ test('plain file reads use the agent own shell even when run_command is availabl
   const run = (command: unknown, policy: 'ask' | 'read-only' = 'ask', redirect = true) =>
     permissionDecision(policy, { sessionId: 's', options: [], toolCall: { toolCallId: 't', kind: 'execute', rawInput: { command } } }, undefined, undefined, 'chat', redirect);
   for (const command of ['cat README.md', 'Get-Content -Raw "docs/a b.md"', 'rg -n "foo" server', 'ls -la src', 'type README.md',
+    'rg -n "node-pty|pty-manager|process-tree" server scripts package.json docs electron',
+    "Get-ChildItem -LiteralPath 'D:\\projects\\my\\pul\\pul-docs' -Depth 2 -Name",
+    'Get-ChildItem -Path "server" -Depth 2 | Select-Object FullName',
+    'rg -n "foo|bar" server | head -n 20',
     'powershell.exe -NoProfile -Command "Get-Content README.md"', ['powershell.exe', '-Command', 'Get-Content README.md']]) {
     assert.equal(run(command), 'allow', String(command));
     assert.equal(run(command, 'read-only'), 'allow', String(command));
   }
-  for (const command of ['cat a > b', 'cat a | sh', 'cat $(rm x)', 'cat a; rm b', 'rg --pre ./run foo', 'tail -f log', 'Get-Content a -Wait',
+  for (const command of ['cat a > b', 'cat a | sh', 'cat a | sort -o out.txt', 'cat a || echo hi',
+    'Get-ChildItem | ForEach-Object { rm $_ }', 'rg "$(rm -rf /)" server', 'cat $(rm x)', 'cat a; rm b',
+    'rg --pre ./run foo', 'tail -f log', 'Get-Content a -Wait',
     'sed -i s/a/b/ file', 'npm test', 'powershell -Command "Remove-Item a"', 'cat a && npm test', '']) {
     assert.notEqual(run(command), 'allow', command);
     assert.notEqual(run(command, 'read-only'), 'allow', command);
   }
+});
+
+test('CommandLine rawInput (Antigravity) supports plain reads, read-only git and literal writes', () => {
+  const root = process.cwd();
+  const file = path.join(root, 'sample-agy.txt');
+  const scope = { writable: [root] };
+  const agyCall = (CommandLine: string, toolSummary = 'Shell task'): RequestPermissionRequest => ({
+    sessionId: 's', options: [],
+    toolCall: { toolCallId: 't', kind: 'execute', title: toolSummary, rawInput: { CommandLine, WaitMsBeforeAsync: 5000, toolSummary } },
+  });
+  assert.equal(permissionDecision('allow-all', agyCall("Get-ChildItem -LiteralPath 'D:\\projects\\my\\pul\\pul-docs' -Depth 2 -Name"), undefined, scope, 'chat', true), 'allow');
+  assert.equal(permissionDecision('allow-all', agyCall('Get-ChildItem -Path "server" -Depth 2 | Select-Object FullName'), undefined, scope, 'chat', true), 'allow');
+  assert.equal(permissionDecision('allow-all', agyCall('rg -n "foo|bar" server'), undefined, scope, 'chat', true), 'allow');
+  assert.equal(permissionDecision('ask', agyCall('git status', 'Git status check'), undefined, scope, 'chat', true), 'allow');
+  assert.equal(permissionDecision('allow-edits', agyCall(`Set-Content -LiteralPath '${file}' -Value 'ok'`), undefined, scope, 'chat', true), 'allow');
+  assert.equal(permissionDecision('allow-all', agyCall('npm test', 'Run tests'), undefined, scope, 'chat', true), 'deny');
 });

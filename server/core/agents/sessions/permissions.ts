@@ -70,9 +70,71 @@ export function shellGitDecision(tool: RequestPermissionRequest['toolCall']): 'a
 }
 
 const readUtilities = /^(?:cat|type|head|tail|ls|dir|tree|pwd|wc|rg|grep|findstr|get-content|gc|get-childitem|gci|select-string|sls|get-item|test-path|get-location)$/i;
+const readPipeFilters = /^(?:select-object|select|sort-object|sort|measure-object|measure|format-table|ft|format-list|fl|head|tail|uniq|wc|findstr|grep|rg|select-string|sls)$/i;
 const shellWrapper = /^(?:"[^"]*[\\/])?(?:powershell|pwsh)(?:\.exe)?"?(?:\s+-\w+(?:\s+(?:Bypass|Unrestricted|RemoteSigned|Default))?)*\s+-c(?:ommand)?\s+([\s\S]+)$/i;
+const SHELL_COMMAND_KEYS = ['command', 'CommandLine', 'commandLine', 'cmd'] as const;
+const BENIGN_SHELL_META_KEYS = new Set<string>([
+  ...SHELL_COMMAND_KEYS, 'WaitMsBeforeAsync', 'NotificationTimeoutSeconds', 'IsDaemon', 'toolSummary', 'description', 'timeout',
+]);
+
+/** Extract the shell command payload from adapter-specific rawInput shapes (e.g. Claude `command`, Antigravity `CommandLine`). */
+export function shellCommandInput(rawInput: unknown): unknown {
+  if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) return undefined;
+  const record = rawInput as Record<string, unknown>;
+  for (const key of SHELL_COMMAND_KEYS) {
+    if (record[key] !== undefined) return record[key];
+  }
+  return undefined;
+}
+
 /**
- * One plain file-reading, listing or searching command (optionally wrapped in `powershell -Command`).
+ * Tokenize a plain read-only command or short read-only pipeline while rejecting unquoted shell
+ * operators, redirection, and variable/command expansion inside or outside quotes.
+ */
+function parsePlainReadStages(text: string): string[][] | null {
+  const stages: string[][] = [];
+  let tokens: string[] = [];
+  let current = '';
+  let quote: '"' | "'" | null = null;
+  let hasToken = false;
+  const pushToken = () => {
+    if (!hasToken) return;
+    tokens.push(current);
+    current = '';
+    hasToken = false;
+  };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (/[\x00-\x1f\x7f`]/.test(ch)) return null;
+    if (quote) {
+      if (ch === quote) { quote = null; continue; }
+      if (quote === '"' && (ch === '$' || ch === '%')) return null;
+      current += ch;
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; hasToken = true; continue; }
+    if (ch === ' ' || ch === '\t') { pushToken(); continue; }
+    if (ch === '|') {
+      pushToken();
+      if (!tokens.length) return null;
+      stages.push(tokens);
+      tokens = [];
+      continue;
+    }
+    if (!/^[\w.,:@=+*?[\]\\/-]$/.test(ch)) return null;
+    current += ch;
+    hasToken = true;
+  }
+  if (quote) return null;
+  pushToken();
+  if (!tokens.length) return null;
+  stages.push(tokens);
+  return stages;
+}
+
+/**
+ * One plain file-reading, listing or searching command (optionally wrapped in `powershell -Command`,
+ * and optionally piped into pure read-only filters such as `Select-Object`, `head` or `wc`).
  * Agents without a native read tool read files through their shell; this is not command execution
  * for run_command's purposes. Operators, redirection, expansion and options that run or follow
  * anything are not plain.
@@ -83,10 +145,13 @@ export function isPlainReadCommand(command: unknown): boolean {
   let text = joined.trim();
   const wrapped = shellWrapper.exec(text)?.[1].trim();
   if (wrapped !== undefined) text = /^"[^"]*"$|^'[^']*'$/.test(wrapped) ? wrapped.slice(1, -1) : wrapped;
-  if (!/^[\w .,:@=+*?[\]\\/'"-]+$/.test(text)) return false;
-  const tokens = (text.match(/"[^"\n]*"|'[^'\n]*'|\S+/g) ?? []).map(t => t.replace(/^["']|["']$/g, ''));
-  if (!tokens.length || !readUtilities.test(tokens[0])) return false;
-  return !tokens.slice(1).some(t => /^--pre(?:-glob)?(?:=|$)|^--follow$|^-f$|^-wait$/i.test(t));
+  const stages = parsePlainReadStages(text);
+  if (!stages || stages.length > 4) return false;
+  const [first, ...rest] = stages;
+  if (!readUtilities.test(first[0])) return false;
+  if (first.slice(1).some(t => /^--pre(?:-glob)?(?:=|$)|^--follow$|^-f$|^-wait$/i.test(t))) return false;
+  return rest.every(stage => readPipeFilters.test(stage[0])
+    && !stage.slice(1).some(t => /^--pre(?:-glob)?(?:=|$)|^--follow$|^-f$|^-wait$|^-o$|^--output(?:=|$)/i.test(t)));
 }
 
 /** Files a tool call would touch, as the agent reported them (locations and diffs). */
@@ -149,19 +214,21 @@ function canWriteShellFile(file: string, scope?: FolderScope): boolean {
  */
 export function permissionDecision(policy: PermissionPolicy, request: RequestPermissionRequest, dangerous = dangerousCommands, scope?: FolderScope, role?: string, redirectCommands = false): 'allow' | 'deny' | 'ask' {
   const tool = request.toolCall;
-  const raw = tool.rawInput as { command?: unknown } | undefined;
-  if (tool.kind === 'execute' && typeof raw?.command === 'string' && shellGitDecision({ ...tool, title: '', rawInput: { command: raw.command } }) === 'deny') return 'deny';
+  const raw = tool.rawInput;
+  const rawCommand = shellCommandInput(raw);
+  if (tool.kind === 'execute' && typeof rawCommand === 'string' && shellGitDecision({ ...tool, title: '', rawInput: { command: rawCommand } }) === 'deny') return 'deny';
   if (isApplicationToolCall(tool)) return 'allow';
   const gitDecision = shellGitDecision(tool);
   if (gitDecision === 'deny') return 'deny';
   // Auto-approve only a single, literal git invocation. Shell operators, expansions, quoting and
   // wrappers require the ordinary policy because they may execute additional commands.
-  const command = raw && typeof raw === 'object' && Object.keys(raw).every(key => key === 'command') ? raw.command : undefined;
-  if (gitDecision === 'allow' && tool.kind === 'execute' && typeof command === 'string'
-      && /^git(?:[ \t]+[A-Za-z0-9_./:@=+\-]+)*[ \t]*$/.test(command)) return 'allow';
-  if (tool.kind === 'execute' && raw && typeof raw === 'object' && isPlainReadCommand(raw.command)) return 'allow';
-  if (tool.kind === 'execute' && typeof raw?.command === 'string') {
-    const shellCommand = raw.command;
+  const hasOnlySafeShellKeys = !!raw && typeof raw === 'object' && !Array.isArray(raw)
+    && Object.keys(raw).every(key => BENIGN_SHELL_META_KEYS.has(key));
+  if (gitDecision === 'allow' && tool.kind === 'execute' && hasOnlySafeShellKeys && typeof rawCommand === 'string'
+      && /^git(?:[ \t]+[A-Za-z0-9_./:@=+\-]+)*[ \t]*$/.test(rawCommand)) return 'allow';
+  if (tool.kind === 'execute' && isPlainReadCommand(rawCommand)) return 'allow';
+  if (tool.kind === 'execute' && typeof rawCommand === 'string') {
+    const shellCommand = rawCommand;
     const file = plainFileWritePath(shellCommand);
     if (file !== undefined) {
       if (policy === 'read-only' || role === 'conflict-resolver' || role === 'code-fixer' || !canWriteShellFile(file, scope)) return 'deny';

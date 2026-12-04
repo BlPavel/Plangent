@@ -81,7 +81,7 @@ export async function updateAgentCli(id: string): Promise<AgentUpdateResult> {
     try {
       // A plain npm install goes into Plangent's data folder on every platform; custom commands still run as written.
       const output = spec ? await installAgentCli(spec, await resolvedAgentEnv(agent)) : await run(agent.update_command, 300_000);
-      if (spec) clearAcpOptions(id);
+      clearAcpOptions(id);
       cli = { ok: true, output };
     }
     catch (e) { cli = { ok: false, error: e instanceof Error ? e.message : String(e) }; }

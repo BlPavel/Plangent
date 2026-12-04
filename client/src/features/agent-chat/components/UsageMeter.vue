@@ -79,7 +79,7 @@ const cost = computed(() => {
 
 const dash = (percent: number) => `${Math.max(percent, 2) * 0.4712} 47.12` // 2πr for r = 7.5
 const tone = (percent: number) => (percent >= 90 ? 'danger' : percent >= 75 ? 'warn' : '')
-const short = (label: string) => label.replace('5 часов', '5ч').replace(/^Неделя/, 'Нед.')
+const short = (label: string) => label.replace('5 часов', '5ч').replace('Неделя', 'Нед.')
 const tokens = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 100_000 ? 0 : 1)}k` : String(n))
 function resets(ms: number) {
   const minutes = Math.max(0, Math.round((ms - now.value) / 60_000))

@@ -24,7 +24,7 @@ import { broadcast } from '../../shared';
 import { addEvent, getSession, listSessions, history, toolCallPayload, updateSession, updateAgentTitle } from './sessions';
 import { getAcpOptions, saveAcpOptions, type AcpOptions } from '../catalog/acp-options';
 import { enqueue, queuedPrompts, editQueued } from './prompt-queue';
-import { permissionDecision, shellGitDecision, plainFileWritePath, commandToolAvailable, commandBriefing, gitToolGuidance, COMMAND_REDIRECT_REASON } from './permissions';
+import { permissionDecision, shellGitDecision, plainFileWritePath, shellCommandInput, commandToolAvailable, commandBriefing, gitToolGuidance, COMMAND_REDIRECT_REASON } from './permissions';
 import { resolvedAgentEnv } from './env';
 import { agentSessionSettings } from './session-settings';
 import { isBypassMode, selectSessionMode } from './session-modes';
@@ -220,7 +220,7 @@ export async function requestDeveloperPermission(id: string, request: ACP.Reques
       ...(conflictFiles ? { files: conflictFiles } : {}) } : undefined, session.role, redirect);
   const option = request.options.find(o => o.kind === (decision === 'allow' ? 'allow_once' : 'reject_once'));
   const gitDenied = decision === 'deny' && shellGitDecision(toolCall) === 'deny';
-  const fileWriteDenied = decision === 'deny' && toolCall.kind === 'execute' && plainFileWritePath((toolCall.rawInput as { command?: unknown } | undefined)?.command) !== undefined;
+  const fileWriteDenied = decision === 'deny' && toolCall.kind === 'execute' && plainFileWritePath(shellCommandInput(toolCall.rawInput)) !== undefined;
   const gitReason = gitDenied ? 'Shell Git command refused. ' + gitToolGuidance(session)
     : fileWriteDenied ? 'Shell file write refused by the session file policy. Check the absolute path and writable folders.'
     : decision === 'deny' && redirect && toolCall.kind === 'execute' ? COMMAND_REDIRECT_REASON : undefined;

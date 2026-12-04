@@ -1,5 +1,5 @@
 import { startAdapter, stopAdapter } from '../../../infrastructure/acp/process';
-import os from 'os';
+import path from 'node:path';
 import { getAgent } from './index';
 
 import type { Agent } from '../../../models';
@@ -17,9 +17,48 @@ export type { LimitWindow, AgentLimits } from '@contracts';
 const TTL = 5 * 60_000, MIN_GAP = 10_000, TIMEOUT = 25_000;
 const cache = new Map<string, { value: Promise<AgentLimits>; at: number }>();
 
-function provider(agent: Agent): 'claude' | 'codex' | null {
+type LimitsProvider = 'claude' | 'codex' | 'antigravity';
+
+function executableName(command: string): string {
+  const trimmed = command.trim();
+  return trimmed ? path.basename(trimmed).replace(/\.(?:cmd|exe|bat)$/i, '').toLowerCase() : '';
+}
+
+function provider(agent: Agent): LimitsProvider | null {
   const hint = `${agent.id} ${agent.command}`.toLowerCase();
-  return hint.includes('claude') ? 'claude' : hint.includes('codex') ? 'codex' : null;
+  if (hint.includes('claude')) return 'claude';
+  if (hint.includes('codex')) return 'codex';
+  if (executableName(agent.command) === 'agy' || executableName(agent.acp_command) === 'agy') return 'antigravity';
+  return null;
+}
+
+/** Spawns a one-shot CLI command that writes a single JSON object to stdout and exits. */
+async function runJsonCommand<T>(agent: Agent, command: string, args: string[]): Promise<T> {
+  const env = await resolvedAgentEnv(agent);
+  return new Promise((resolve, reject) => {
+    const child = startAdapter(command, args, env, false);
+    let stdout = '', stderr = '', done = false;
+    const finish = (error: Error | null, value?: T) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      void stopAdapter(child.pid);
+      if (error) reject(error); else resolve(value as T);
+    };
+    const timer = setTimeout(() => finish(new Error('CLI не ответил вовремя')), TIMEOUT);
+    child.on('error', e => finish(e));
+    child.stdout!.on('data', chunk => { stdout += chunk; });
+    child.stderr!.on('data', chunk => { stderr = (stderr + chunk).slice(-2000); });
+    child.on('exit', code => {
+      if (code !== 0) return finish(new Error(`CLI завершился (${code}). ${stderr.slice(-300)}`));
+      try {
+        finish(null, JSON.parse(stdout.trim()) as T);
+      } catch {
+        finish(new Error(`CLI вернул некорректный JSON. ${(stderr || stdout).slice(-300)}`));
+      }
+    });
+    child.stdin?.end();
+  });
 }
 
 /** Spawns `command args`, writes the given JSON lines and resolves with the first reply `pick` accepts. */
@@ -125,11 +164,70 @@ async function codexLimits(agent: Agent): Promise<LimitWindow[]> {
   }));
 }
 
+interface AntigravityBucket {
+  id?: string;
+  name?: string;
+  window?: string;
+  remaining_fraction?: number | null;
+  reset_time?: string | null;
+}
+interface AntigravityGroup { name?: string; buckets?: AntigravityBucket[] }
+interface AntigravityUsage { status?: string; command?: { name?: string; data?: { groups?: AntigravityGroup[] } } }
+
+const ANTIGRAVITY_WINDOWS: Record<string, { label: string; order: number }> = {
+  '5h': { label: '5 часов', order: 0 },
+  weekly: { label: 'Неделя', order: 1 },
+};
+
+function antigravityGroupLabel(name?: string): string {
+  const trimmed = name?.trim() ?? '';
+  if (!trimmed) return '';
+  if (/^gemini\s+models$/i.test(trimmed)) return 'Gemini';
+  if (/^claude\s+and\s+gpt\s+models$/i.test(trimmed)) return 'Claude / GPT';
+  return trimmed;
+}
+
+export function parseAntigravityUsage(payload: unknown): LimitWindow[] {
+  const usage = (payload && typeof payload === 'object' ? payload : {}) as AntigravityUsage;
+  if (usage.status && usage.status.toUpperCase() !== 'SUCCESS') {
+    throw new Error(`Antigravity не отдал лимиты (${usage.status})`);
+  }
+  const groups = usage.command?.data?.groups ?? [];
+  return groups.flatMap((group, groupIndex) => {
+    const groupLabel = antigravityGroupLabel(group.name);
+    const buckets = [...(group.buckets ?? [])].sort((a, b) =>
+      (ANTIGRAVITY_WINDOWS[a.window ?? '']?.order ?? 99) - (ANTIGRAVITY_WINDOWS[b.window ?? '']?.order ?? 99));
+    return buckets.flatMap((bucket, bucketIndex) => {
+      if (typeof bucket.remaining_fraction !== 'number' || !Number.isFinite(bucket.remaining_fraction)) return [];
+      const windowLabel = ANTIGRAVITY_WINDOWS[bucket.window ?? '']?.label ?? bucket.name?.trim() ?? bucket.window?.trim() ?? 'Лимит';
+      const label = groupLabel ? `${groupLabel} · ${windowLabel}` : windowLabel;
+      const resetsAt = bucket.reset_time ? Date.parse(bucket.reset_time) || null : null;
+      return [{
+        id: bucket.id?.trim() || `agy:${groupIndex}:${bucketIndex}`,
+        label,
+        percent: (1 - bucket.remaining_fraction) * 100,
+        resetsAt,
+      }];
+    });
+  });
+}
+
+async function antigravityLimits(agent: Agent): Promise<LimitWindow[]> {
+  const payload = await runJsonCommand<AntigravityUsage>(agent, agent.command || 'agy', ['-p', '/usage', '--output-format', 'json']);
+  return parseAntigravityUsage(payload);
+}
+
+const limitReaders: Record<LimitsProvider, (agent: Agent) => Promise<LimitWindow[]>> = {
+  claude: claudeLimits,
+  codex: codexLimits,
+  antigravity: antigravityLimits,
+};
+
 async function read(agent: Agent): Promise<AgentLimits> {
   const kind = provider(agent);
   if (!kind) return { agentId: agent.id, at: Date.now(), windows: [], error: 'Лимиты для этого агента недоступны' };
   try {
-    const windows = await (kind === 'claude' ? claudeLimits(agent) : codexLimits(agent));
+    const windows = await limitReaders[kind](agent);
     return { agentId: agent.id, at: Date.now(), windows: windows.map(w => ({ ...w, percent: Math.max(0, Math.min(100, Math.round(w.percent))) })) };
   } catch (error) {
     return { agentId: agent.id, at: Date.now(), windows: [], error: error instanceof Error ? error.message : String(error) };

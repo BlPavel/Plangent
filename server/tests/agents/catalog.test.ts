@@ -12,6 +12,7 @@ import { addEvent, createSession, getSession, history, initSessions } from '../.
 import { addAgentDeletion } from '../../infrastructure/db/migrations/017-agent-deletion';
 import { updateAgentCli, agentInstallPlan, agentCliStatus, installAgentCliForAgent, isCommandAvailable, managedNpmSpec } from '../../core/agents/catalog';
 import { agentPresets } from '../../core/agents/catalog/presets';
+import { parseAntigravityUsage } from '../../core/agents/catalog/limits';
 import { agentCliPath, cliBinDirs } from '../../infrastructure/acp/cli-install';
 import type { Agent } from '../../models';
 import { DATA_DIR } from '../../infrastructure/paths';
@@ -69,6 +70,56 @@ test('OpenCode preset exposes its native ACP mode and npm install source', () =>
   assert.equal(preset.layout_profile?.main?.file, 'AGENTS.md');
   assert.equal(preset.layout_profile?.skills?.dir, '.opencode/skills');
   assert.equal(preset.layout_profile?.commands?.dir, '.opencode/commands');
+});
+
+test('Antigravity preset configures agy update and parses multi-group usage limits', () => {
+  const preset = agentPresets.antigravity;
+  assert.equal(preset.command, 'agy');
+  assert.equal(preset.acp_command, 'agy');
+  assert.equal(preset.update_command, 'agy update');
+  assert.equal(managedNpmSpec(preset.update_command), null);
+
+  const windows = parseAntigravityUsage({
+    status: 'SUCCESS',
+    command: {
+      name: 'usage',
+      data: {
+        groups: [
+          {
+            name: 'Gemini Models',
+            buckets: [
+              { id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.68, reset_time: '2026-12-08T10:27:07Z' },
+              { id: 'gemini-5h', window: '5h', remaining_fraction: 0.96, reset_time: '2026-12-04T15:34:10Z' },
+            ],
+          },
+          {
+            name: 'Claude and GPT models',
+            buckets: [
+              { id: '3p-weekly', window: 'weekly', remaining_fraction: 1, reset_time: '1970-01-01T00:00:00Z' },
+              { id: '3p-5h', window: '5h', remaining_fraction: 0.75, reset_time: '2026-12-04T16:00:00Z' },
+            ],
+          },
+        ],
+      },
+    },
+  });
+  assert.equal(windows.length, 4);
+  assert.equal(windows[0].id, 'gemini-5h');
+  assert.equal(windows[0].label, 'Gemini · 5 часов');
+  assert.equal(Math.round(windows[0].percent), 4);
+  assert.equal(windows[0].resetsAt, Date.parse('2026-12-04T15:34:10Z'));
+  assert.equal(windows[1].id, 'gemini-weekly');
+  assert.equal(windows[1].label, 'Gemini · Неделя');
+  assert.equal(Math.round(windows[1].percent), 32);
+  assert.equal(windows[2].id, '3p-5h');
+  assert.equal(windows[2].label, 'Claude / GPT · 5 часов');
+  assert.equal(Math.round(windows[2].percent), 25);
+  assert.equal(windows[3].id, '3p-weekly');
+  assert.equal(windows[3].label, 'Claude / GPT · Неделя');
+  assert.equal(Math.round(windows[3].percent), 0);
+  assert.equal(windows[3].resetsAt, null);
+
+  assert.throws(() => parseAntigravityUsage({ status: 'ERROR' }), /ERROR/);
 });
 
 test('automatic install accepts only plain npm global commands', () => {
