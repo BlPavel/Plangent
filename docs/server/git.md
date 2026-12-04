@@ -28,9 +28,11 @@ without touching working files.
 Routes and MCP tools call core workflows. Preserve progress, cancellation and
 workspace ownership checks. Provider REST calls belong in
 `infrastructure/code-hosts/`, using `infrastructure/http-client/`.
-`core/workspaces/` owns task working folders. A workspace lives in `DATA_DIR/workspaces/<project>/<task>`;
-a repository on another disk keeps them next to itself (`<repo>/../.plangent-workspaces/<project>/<task>`)
-so dependency folders can be hard-linked. Removal first closes the workspace's terminals (`closeTerminals`, injected
+`core/workspaces/` owns task working folders. A workspace lives in `DATA_DIR/workspaces/<project>/<task>`.
+For a repository on another disk, new workspaces use `DATA_DIR/../.plangent-workspaces/<project>/<task>`
+and dependency files can be copied when hard links are unavailable. In packaged Electron, the folder
+is under Plangent's writable user data directory. Existing workspaces next to their repositories keep
+their saved paths and can still be removed or recreated. Removal first closes the workspace's terminals (`closeTerminals`, injected
 from `index.ts`: a shell keeps its folder open on Windows), then deletes the emptied folders. A removal that failed
 half-way leaves a folder git no longer knows: it is not treated as a worktree (no Git command runs there, it would find
 an enclosing repository), its leftovers are deleted and the next attempt completes. Creating a workspace only adds the worktree

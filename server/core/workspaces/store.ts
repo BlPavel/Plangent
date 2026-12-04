@@ -11,18 +11,25 @@ function sameVolume(a: string, b: string): boolean {
   if (process.platform === 'win32') return path.parse(path.resolve(a)).root.toLowerCase() === path.parse(path.resolve(b)).root.toLowerCase();
   try { return fs.statSync(a).dev === fs.statSync(b).dev; } catch { return true; }
 }
-/**
- * Dependency folders are hard-linked from the main folder, and hard links cannot cross disks:
- * a repository on another disk than the application data keeps its workspaces next to itself.
- */
-function workspacesRoot(repoPath: string): string {
-  return sameVolume(repoPath, DATA_DIR) ? path.resolve(DATA_DIR, 'workspaces') : path.resolve(repoPath, '..', '.plangent-workspaces');
-}
-export function workspaceFolder(project: { id: string; repo_path: string }, taskKey: string): string {
-  for (const part of [project.id, taskKey]) {
+const dataWorkspacesRoot = path.resolve(DATA_DIR, 'workspaces');
+const appWorkspacesRoot = path.resolve(DATA_DIR, '..', '.plangent-workspaces');
+
+function workspaceParts(projectId: string, taskKey: string): [string, string] {
+  const parts: [string, string] = [projectId, taskKey];
+  for (const part of parts) {
     if (!part || part === '.' || part === '..' || /[/\\:\x00-\x1f]/.test(part)) throw new DomainError('Invalid workspace path');
   }
-  return path.join(workspacesRoot(project.repo_path), project.id, taskKey);
+  return parts;
+}
+export function workspaceFolder(project: { id: string; repo_path: string }, taskKey: string): string {
+  const root = sameVolume(project.repo_path, DATA_DIR) ? dataWorkspacesRoot : appWorkspacesRoot;
+  return path.join(root, ...workspaceParts(project.id, taskKey));
+}
+export function isManagedWorkspacePath(folder: string, project: { id: string; repo_path: string }, taskKey: string): boolean {
+  const parts = workspaceParts(project.id, taskKey);
+  const legacyRoot = path.resolve(project.repo_path, '..', '.plangent-workspaces');
+  const resolved = path.resolve(folder);
+  return [dataWorkspacesRoot, appWorkspacesRoot, legacyRoot].some(root => resolved === path.join(root, ...parts));
 }
 export function getWorkspace(id: string): Workspace {
   const row = records.getWorkspaceWorkspaces(id) as Workspace | undefined;

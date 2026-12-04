@@ -12,6 +12,7 @@ release/
 
 # Runtime data (SQLite db, generated per-project state)
 /data/
+/.plangent-workspaces/
 
 # Plangent's own local runtime state (this repo also runs as a Plangent project)
 .agents/

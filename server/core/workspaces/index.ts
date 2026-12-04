@@ -8,7 +8,7 @@ import {
   serializeGit, fetchRepository, GitOperationError, type GitOperationOptions,
   localBranchHead, branches, listWorktrees, createWorktree, inspectWorktreeRemoval, removeWorktree, pruneWorktrees,
 } from '../../infrastructure/git/operations';
-import { activeWorkspace, getWorkspace, insertWorkspace, listWorkspaces, updateWorkspace, workspaceFolder } from './store';
+import { activeWorkspace, getWorkspace, insertWorkspace, isManagedWorkspacePath, listWorkspaces, updateWorkspace, workspaceFolder } from './store';
 import { openWorkspace, prepareWorkspace } from './prepare';
 import { allocatePortSlot } from './ports';
 import { moduleDependencies } from './dependencies';
@@ -115,7 +115,7 @@ export async function removeWorkspace(id: string, input: { discard?: boolean } =
   return serializeGit(project.repo_path, async () => {
     if (getWorkspace(id).status === 'removed') return getWorkspace(id);
     // Never pass arbitrary persisted paths to worktree remove.
-    if (path.resolve(workspace.path) !== workspaceFolder(project, task.key)) throw new DomainError('Invalid workspace path');
+    if (!isManagedWorkspacePath(workspace.path, project, task.key)) throw new DomainError('Invalid workspace path');
     const blockers = await removalBlockers(id);
     if (!input.discard && blockers.files.length) throw new WorkspaceRemovalError(blockers);
     await moduleDependencies.closeTerminals?.(id);
@@ -130,7 +130,7 @@ export async function removeWorkspace(id: string, input: { discard?: boolean } =
     // The path is the workspace folder itself (checked above), so only it is deleted.
     await removeLeftovers(workspace.path);
     await pruneWorktrees(project.repo_path, options);
-    // Workspaces next to the repository must not leave empty folders behind; rmdir keeps non-empty ones.
+    // Clean up empty workspace directories; rmdir keeps non-empty ones.
     for (const folder of [path.dirname(workspace.path), path.dirname(path.dirname(workspace.path))]) await fs.rmdir(folder).catch(() => {});
     return updateWorkspace(id, { status: 'removed', removed_at: new Date().toISOString() });
   });

@@ -81,6 +81,7 @@ test('workspace lifecycle, preparation, roots, permissions and library', async t
       assert.equal(workspaces.rootForTask(task.id), repo);
       assert.throws(() => workspaces.workspaceFolder(project, '../escape'));
       const created = await workspaces.createWorkspace(task.id, { branch: 'feature/new', base: 'main' });
+      assert.equal(created.path, path.join(temporary, 'data', 'workspaces', project.id, task.key));
       assert.equal(created.status, 'ready');
       assert.equal(git(created.path, 'branch', '--show-current'), 'feature/new');
       assert.equal(git(repo, 'branch', '--show-current'), 'main');
@@ -96,6 +97,24 @@ test('workspace lifecycle, preparation, roots, permissions and library', async t
       assert.ok(git(repo, 'show-ref', '--verify', 'refs/heads/feature/new'));
       const reused = await workspaces.createWorkspace(task.id, { branch: 'feature/new', base: 'main' });
       assert.equal(reused.status, 'ready');
+    });
+    await t.test('other Windows drives use the Plangent folder', { skip: process.platform !== 'win32' }, () => {
+      const otherDrive = path.parse(temporary).root.toLowerCase() === 'z:\\' ? 'Y:\\' : 'Z:\\';
+      const project = { id: 'project', repo_path: path.join(otherDrive, 'repos', 'project') };
+      assert.equal(workspaces.workspaceFolder(project, 'T-1'), path.join(temporary, '.plangent-workspaces', project.id, 'T-1'));
+    });
+    await t.test('recreating a legacy workspace removes the old folder and keeps its branch', async () => {
+      const { createWorktree } = await import('../../infrastructure/git/operations');
+      const { task, project, repo } = fixture();
+      const branch = 'feature/legacy';
+      const destination = path.resolve(repo, '..', '.plangent-workspaces', project.id, task.key);
+      await createWorktree(repo, { destination, source: { new: { branch, base: 'main' } } });
+      const legacy = workspaces.insertWorkspace({ project_id: project.id, task_id: task.id, branch, base_branch: 'main', path: destination });
+      workspaces.updateWorkspace(legacy.id, { status: 'ready' });
+      const recreated = await workspaces.recreateWorkspace(legacy.id);
+      assert.equal(recreated.path, path.join(temporary, 'data', 'workspaces', project.id, task.key));
+      assert.equal(git(recreated.path, 'branch', '--show-current'), branch);
+      assert.ok(!fs.existsSync(destination));
     });
     await t.test('only uncommitted files require discard; recreation and removal preserve unpushed commits', async () => {
       const { task, repo } = fixture();
