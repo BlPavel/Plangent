@@ -325,7 +325,13 @@ const fileCounts = computed(() => {
   for (const item of store.items) if (item.file && visibility.visible(item.id, item.closed)) counts[item.file] = (counts[item.file] ?? 0) + 1
   return counts
 })
-const locatedItems = computed(() => store.items.filter(item => item.file === store.selectedPath && !item.outdated && (item.side !== 'old' || (item.comparison_base ? item.comparison_base === store.diffEnds?.base : store.effectiveBase !== 'remote'))))
+const shownDiffBase = computed(() => store.effectiveBase === 'head' ? store.head : store.diffEnds?.base)
+const locatedItems = computed(() => store.items.filter(item => {
+  if (item.file !== store.selectedPath || item.outdated) return false
+  if (item.side !== 'old') return true
+  // Items without a saved base are relocated against HEAD by the server.
+  return shownDiffBase.value != null && (item.comparison_base ?? store.head) === shownDiffBase.value
+}))
 const locatedExternal = computed(() => (external.data?.threads ?? []).filter(t => t.path === store.selectedPath))
 const visibility = useRemarkVisibility(() => `${store.projectId}:${store.workspaceId}:${store.review?.id}:${store.selectedPath}`, () => [
   ...locatedItems.value.map(item => ({ id: item.id, closed: item.closed })),
@@ -370,6 +376,9 @@ const composeWhere = computed(() => {
 })
 
 function cancelCompose() { composing.value = null; draftError.value = ''; viewer.value?.clearSelection() }
+watch(shownDiffBase, () => {
+  if (!draftBusy.value && composing.value?.scope === 'line' && composing.value.side === 'old') cancelCompose()
+})
 function onSelect(selection: LineSelection) {
   if (reviewReadOnly.value) { viewer.value?.clearSelection(); return }
   if (!store.repository) { viewer.value?.clearSelection(); app.toast('Замечания к строкам доступны только в git-репозитории', 'error'); return }
@@ -385,9 +394,12 @@ async function saveDraft(value: { kind: 'fix' | 'question'; text: string; refs: 
   const owner = store.review?.id ?? store.projectId, where = composeWhere.value
   draftBusy.value = true; draftError.value = ''
   try {
+    const comparison = c.scope === 'line' && c.side === 'old' && shownDiffBase.value
+      ? { comparison_base: shownDiffBase.value }
+      : store.effectiveBase === 'remote' ? { comparison_ref: store.remoteRef } : {}
     await store.addDraft(c.scope === 'file'
       ? { scope: 'file', file, ...value }
-      : { scope: 'line', file, side: c.side, line_start: c.start, line_end: c.end, ...value, ...(store.effectiveBase === 'remote' ? { comparison_ref: store.remoteRef } : {}) }, origin.value.type, origin.value.id)
+      : { scope: 'line', file, side: c.side, line_start: c.start, line_end: c.end, ...value, ...comparison }, origin.value.type, origin.value.id)
     useDraftsStore().clearPrefix(`code-review:${owner}:composer:${where}:`)
     useDraftsStore().clearPrefix(`code-review:${owner}:composer:${file}:`)
     cancelCompose()
@@ -471,6 +483,7 @@ async function goto(item: CodeReviewItem) {
   const as = item.side === 'old' || (changed && store.selectedPath !== item.file) ? 'diff' : store.selectedPath === item.file ? mode.value : 'file'
   await open(item.file, as)
   if (store.selectedPath !== item.file) return
+  if (item.side === 'old' && !locatedItems.value.some(candidate => candidate.id === item.id)) return
   visibility.reveal(item.id)
   await nextTick()
   if (item.scope === 'line' && item.line_start) await viewer.value?.scrollToLine(item.line_start, item.side)

@@ -13,7 +13,7 @@
     </div>
 
     <div v-if="open" class="it-body">
-      <pre v-if="item.outdated && item.code_snippet" class="it-snippet" title="Код, к которому относилось замечание">{{ item.code_snippet }}</pre>
+      <pre v-if="item.code_snippet && (item.outdated || (showLocation && item.scope === 'line' && item.side === 'old'))" class="it-snippet" title="Код, к которому относился пункт">{{ item.code_snippet }}</pre>
       <div v-if="item.outdated" class="it-note">Код изменился, строка не найдена. Удалите пункт или превратите его в общий.</div>
 
       <div class="it-msg" :class="item.author">
@@ -232,7 +232,7 @@ const location = computed(() => {
   if (scope === 'general' || !file) return 'общее'
   const name = file.slice(file.lastIndexOf('/') + 1)
   if (scope === 'file') return name
-  return `${name}:${line_start}${line_end && line_end !== line_start ? '–' + line_end : ''}${side === 'old' ? ' (было)' : ''}`
+  return `${name}:${line_start}${line_end && line_end !== line_start ? '–' + line_end : ''}${side === 'old' ? ' (удалённые строки)' : ''}`
 })
 /** Any action on the card folds it: the state label says what happens next, the thread opens again by a click. */
 const actions = { edit: () => emit('edit'), remove: () => emit('remove'), general: () => emit('general') }

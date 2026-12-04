@@ -18,13 +18,18 @@
     <!-- After the start the settings are gone: who reviews, what they do now, their full log on demand (as in the merge request review). -->
     <template v-else>
       <div v-if="selected" class="ar-agent">
-        <span class="ar-dot" :class="selected.status" />
-        <span class="ar-name" :title="rangeLabel">{{ agentName }}</span>
-        <span class="ar-note">{{ reportSkill(selected) }}</span>
-        <span class="ar-status" role="status">{{ selected.status === 'starting' ? 'Подключается' : working(selected) ? 'Агент проверяет код…' : statusLabel(selected.status) }}</span>
-        <span class="ar-spacer" />
-        <AppButton v-if="running" size="xs" variant="ghost" :disabled="stopping" @click="stop">Остановить</AppButton>
-        <AppButton size="xs" variant="ghost" :title="journal === selected.id ? 'Вернуться к замечаниям' : 'Полный лог агента: рассуждения, команды, настройки модели'" @click="emit('update:journal', journal === selected.id ? '' : selected.id)">{{ journal === selected.id ? '← Замечания' : 'Журнал' }}</AppButton>
+        <div class="ar-summary">
+          <span class="ar-dot" :class="selected.status" />
+          <div class="ar-identity">
+            <span class="ar-name" :title="rangeLabel">{{ agentName }}</span>
+            <span class="ar-skill">{{ reportSkill(selected) }}</span>
+          </div>
+          <span class="ar-status" role="status">{{ selected.status === 'starting' ? 'Подключается' : working(selected) ? 'Агент проверяет код…' : statusLabel(selected.status) }}</span>
+        </div>
+        <div class="ar-actions">
+          <AppButton v-if="running" size="xs" variant="ghost" :disabled="stopping" @click="stop">Остановить</AppButton>
+          <AppButton size="xs" variant="ghost" :title="journal === selected.id ? 'Вернуться к замечаниям' : 'Полный лог агента: рассуждения, команды, настройки модели'" @click="emit('update:journal', journal === selected.id ? '' : selected.id)">{{ journal === selected.id ? '← Замечания' : 'Журнал' }}</AppButton>
+        </div>
       </div>
       <div v-if="selected" class="ar-usage">
         <span>Контекст и лимиты</span>
@@ -148,12 +153,16 @@ async function stop() {
 .ar-form { display: flex; flex-direction: column; gap: var(--sp-2); }
 .ar-note { color: var(--text-muted); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .ar-error { color: var(--danger-hover); overflow-wrap: anywhere; }
-.ar-agent { display: flex; align-items: center; gap: 6px; min-height: 28px; }
-.ar-usage { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; color: var(--text-muted); font-size: var(--fs-xs); }
-.ar-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ar-status { color: var(--text-muted); white-space: nowrap; }
+.ar-agent { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.ar-summary { flex: 1 1 10rem; min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--sp-1) var(--sp-2); }
+.ar-identity { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--sp-2); }
+.ar-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-1); margin-inline-start: auto; }
+.ar-usage { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); color: var(--text-muted); font-size: var(--fs-xs); }
+.ar-name { font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
+.ar-skill, .ar-status { color: var(--text-muted); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.ar-status { grid-column: 2; }
 .ar-spacer { flex: 1; }
-.ar-dot { width: 7px; height: 7px; flex-shrink: 0; border-radius: var(--radius-round); background: var(--border-strong); }
+.ar-dot { width: 7px; height: 7px; margin-block-start: calc((1lh - 7px) / 2); border-radius: var(--radius-round); background: var(--border-strong); }
 .ar-dot.thinking, .ar-dot.starting { background: var(--blue-hover); animation: ar-pulse 1.4s ease-in-out infinite; }
 .ar-dot.waiting { background: var(--warning-text); }
 .ar-dot.complete, .ar-dot.ready { background: var(--accent-hover); }

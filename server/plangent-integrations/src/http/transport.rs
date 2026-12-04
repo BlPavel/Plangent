@@ -77,6 +77,7 @@ impl ReqwestTransport {
     pub fn new() -> IntegrationsResult<Self> {
         let client = reqwest::Client::builder()
             .redirect(Policy::none())
+            .user_agent("Plangent")
             .build()
             .map_err(|_| network_error())?;
         Ok(Self { client })
@@ -138,7 +139,9 @@ impl HttpTransport for ReqwestTransport {
                     )
                 })
                 .collect();
-            let body = response.text().await.map_err(|_| network_error())?;
+            let bytes = response.bytes().await.map_err(|_| network_error())?;
+            let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+            let body = String::from_utf8_lossy(bytes).into_owned();
             Ok(RawHttpResponse {
                 status,
                 headers,
@@ -563,7 +566,8 @@ mod tests {
             assert_eq!(request.path, "/api?x=1");
             TestResponse::new(201)
                 .header("X-Reply", "yes")
-                .body("hello")
+                .header("Content-Type", "application/json")
+                .body("\u{feff}{\"ok\":true}")
         })
         .await;
         let transport = ReqwestTransport::new().expect("transport");
@@ -586,12 +590,41 @@ mod tests {
             .headers
             .iter()
             .any(|(name, value)| name.eq_ignore_ascii_case("x-reply") && value == "yes"));
-        assert_eq!(response.body, "hello");
+        assert_eq!(response.body, r#"{"ok":true}"#);
         let requests = server.requests.lock().expect("requests");
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].method, "POST");
         assert_eq!(requests[0].header("x-request"), Some("1"));
+        assert_eq!(requests[0].header("user-agent"), Some("Plangent"));
         assert_eq!(requests[0].body, "payload");
+    }
+
+    #[tokio::test]
+    async fn reqwest_transport_accepts_a_custom_user_agent() {
+        let server = start_server(|_| TestResponse::new(200)).await;
+        ReqwestTransport::new()
+            .expect("transport")
+            .send(
+                RawHttpRequest {
+                    method: "GET".into(),
+                    url: server.base_url.clone(),
+                    headers: vec![("User-Agent".into(), "CustomClient".into())],
+                    body: None,
+                    timeout: Duration::from_secs(5),
+                },
+                None,
+            )
+            .await
+            .expect("response");
+
+        let requests = server.requests.lock().expect("requests");
+        let user_agents: Vec<_> = requests[0]
+            .headers
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case("user-agent"))
+            .map(|(_, value)| value.as_str())
+            .collect();
+        assert_eq!(user_agents, ["CustomClient"]);
     }
 
     // ---- redirects ----------------------------------------------------------

@@ -154,6 +154,29 @@ function mainTabsHarness(h) {
   return { ...api, fileTabs, fileState, props, scrolls, stop: () => { scope.stop(); h.store.stop() } }
 }
 
+test('removed-line questions and remarks use the actual diff base, including HEAD', () => {
+  const { reactive } = require('vue')
+  const file = 'client/src/features/code/views/CodeTab.vue'
+  const source = fs.readFileSync(file, 'utf8')
+  const anchors = source.slice(source.indexOf('const shownDiffBase ='), source.indexOf('const locatedExternal ='))
+  const store = reactive({ selectedPath: 'a.ts', head: 'head', effectiveBase: 'head', diffEnds: null, items: [
+    { id: 'question', file: 'a.ts', side: 'old', kind: 'question', comparison_base: 'head' },
+    { id: 'fix', file: 'a.ts', side: 'old', kind: 'fix', comparison_base: 'head' },
+    { id: 'legacy', file: 'a.ts', side: 'old' },
+    { id: 'new-side', file: 'a.ts', side: 'new' },
+    { id: 'outdated', file: 'a.ts', side: 'old', comparison_base: 'head', outdated: true },
+  ] })
+  const { locatedItems } = moduleAt(file, {}, { store }, "import { computed } from 'vue';\n" + anchors + '\nexports.locatedItems = locatedItems;')
+  const visibleIds = () => plain(locatedItems.value.map(item => item.id))
+  assert.deepEqual(visibleIds(), ['question', 'fix', 'legacy', 'new-side'])
+  store.effectiveBase = 'review'
+  store.diffEnds = { base: 'earlier', end: 'head' }
+  assert.deepEqual(visibleIds(), ['new-side'])
+  assert.equal(store.items.length, 5, 'switching bases leaves the saved items available in the review list')
+  store.diffEnds = { base: 'head', end: 'later' }
+  assert.deepEqual(visibleIds(), ['question', 'fix', 'legacy', 'new-side'])
+})
+
 test('main screen restores tabs, opens search lines, closes missing files and keeps closed tabs closed on revisit', async () => {
   const { nextTick } = require('vue')
   const h = harness(), tabs = mainTabsHarness(h)

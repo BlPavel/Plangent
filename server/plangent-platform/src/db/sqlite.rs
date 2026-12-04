@@ -68,7 +68,8 @@ impl SqliteDatabase {
     /// Runs atomic work in a top-level transaction (`SAVEPOINT sp_0`).
     ///
     /// The mutex is acquired exactly once. On `Ok` the savepoint is released
-    /// (commit); on `Err` the work is rolled back and the error propagated.
+    /// (commit). If the work or commit fails, the savepoint is rolled back
+    /// and the original error is propagated.
     /// Nested atomic work must use [`SqliteTransaction::in_transaction`].
     pub fn in_transaction<T>(
         &self,
@@ -146,21 +147,19 @@ impl<'a> SqliteTransaction<'a> {
 
     fn finish<T>(self, result: DbResult<T>) -> DbResult<T> {
         let savepoint = format!("sp_{}", self.depth);
-        match result {
-            Ok(value) => {
-                self.conn
-                    .execute_batch(&format!("RELEASE SAVEPOINT {savepoint};"))?;
-                Ok(value)
-            }
-            Err(error) => {
-                // Best effort: keep the original failure even if the rollback
-                // itself fails on a broken connection.
-                let _ = self.conn.execute_batch(&format!(
-                    "ROLLBACK TO SAVEPOINT {savepoint}; RELEASE SAVEPOINT {savepoint};"
-                ));
-                Err(error)
-            }
+        let result = result.and_then(|value| {
+            self.conn
+                .execute_batch(&format!("RELEASE SAVEPOINT {savepoint};"))?;
+            Ok(value)
+        });
+        if result.is_err() {
+            // Best effort: keep the original failure even if the rollback
+            // itself fails on a broken connection.
+            let _ = self.conn.execute_batch(&format!(
+                "ROLLBACK TO SAVEPOINT {savepoint}; RELEASE SAVEPOINT {savepoint};"
+            ));
         }
+        result
     }
 }
 
@@ -425,6 +424,38 @@ mod tests {
             .unwrap();
         assert_eq!(inserted, 1);
         assert_eq!(values(&db), vec!["committed".to_string()]);
+    }
+
+    #[test]
+    fn failed_commit_rolls_back_and_the_next_transaction_is_visible() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("plangent.db");
+        let db = SqliteDatabase::open(&path).unwrap();
+        create_items(&db);
+        db.with_connection(|conn| {
+            conn.execute_batch(
+                "CREATE TABLE child (
+                    item_id INTEGER NOT NULL REFERENCES items(id) DEFERRABLE INITIALLY DEFERRED
+                );",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let reader = SqliteDatabase::open(&path).unwrap();
+
+        let error = db
+            .in_transaction(|tx| {
+                insert_conn(tx.conn(), "discarded")?;
+                tx.conn()
+                    .execute("INSERT INTO child (item_id) VALUES (999)", [])?;
+                Ok(())
+            })
+            .unwrap_err();
+        assert!(matches!(error, DbError::Query { message } if message.contains("FOREIGN KEY")));
+
+        db.in_transaction(|tx| insert_conn(tx.conn(), "committed"))
+            .unwrap();
+        assert_eq!(values(&reader), ["committed"]);
     }
 
     #[test]

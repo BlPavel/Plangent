@@ -98,8 +98,9 @@ async function loadDiff() {
     if (!mine.signal.aborted && !hunks.value) hunks.value = undefined
   }
 }
-// Switching files drops the old hunks at once so they never render against another file's content.
-watch(path, () => { hunks.value = undefined; loadError.value = null })
+// Removed rows only belong to the file and base that produced them.
+const diffBase = computed(() => store.effectiveBase === 'head' ? store.head : store.diffEnds?.base)
+watch([path, diffBase], () => { hunks.value = undefined; loadError.value = null })
 // The store keeps `file` while its content is unchanged, so a refresh alone does not refetch the
 // diff; a commit moves HEAD, and the line counts catch the rest (e.g. a file without content).
 const lineStat = computed(() => { const stat = path.value ? store.shownStats[path.value] : undefined; return stat ? `${stat.added}:${stat.deleted}` : '' })

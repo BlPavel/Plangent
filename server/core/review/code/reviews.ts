@@ -163,9 +163,11 @@ export function createReviewService(records = createCodeReviewRepository(), depe
       const data = validateDraft(root, info, input);
       checkOrigin(projectId, origin, originId);
       if (data.comparison_ref !== undefined && (typeof data.comparison_ref !== 'string' || !data.comparison_ref.startsWith('origin/'))) throw new DomainError('Invalid remote comparison');
+      if (data.comparison_base != null && (data.scope !== 'line' || data.side !== 'old' || data.comparison_ref !== undefined
+        || typeof data.comparison_base !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(data.comparison_base))) throw new DomainError('Invalid comparison base');
       const taskBase = origin === 'task' && data.side === 'old'
         ? (queries.taskBaseSelectTasks(originId) as { base_commit: string | null } | undefined)?.base_commit : null;
-      const comparison_base = data.comparison_ref && data.side === 'old' ? await remoteMergeBase(root, data.comparison_ref, info?.head ?? 'HEAD') : taskBase ?? null;
+      const comparison_base = data.comparison_ref && data.side === 'old' ? await remoteMergeBase(root, data.comparison_ref, info?.head ?? 'HEAD') : data.comparison_base ?? taskBase ?? null;
       const code_snippet = await snippet(root, info, comparison_base ? { ...data, comparison_base } : data);
       await ensureSame(root, info);
       return records.transaction(() => {

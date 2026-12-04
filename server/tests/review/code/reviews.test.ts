@@ -275,6 +275,10 @@ test('remote comparison and removed-line threads keep the local branch review id
   assert.equal((await service.current('project')).review, null)
   const old = await service.addDraft('project', { scope: 'line', file: 'code.txt', line_start: 1, side: 'old', kind: 'question', text: 'Why removed?', comparison_ref: 'origin/main' })
   assert.equal(old.item.code_snippet, 'old line'); assert.equal(old.item.comparison_base, base); assert.equal(old.review.branch, 'feature')
+  const location = { scope: 'line', file: 'code.txt', line_start: 1, side: 'old' } as const
+  const fix = await service.addDraft('project', { ...location, kind: 'fix', text: 'Restore this line', comparison_base: base })
+  assert.equal(fix.item.code_snippet, 'old line'); assert.equal(fix.item.comparison_base, base)
+  await assert.rejects(service.addDraft('project', { ...location, kind: 'question', text: 'Invalid base', comparison_base: 'HEAD' }), /Invalid comparison base/)
   const ordinary = await service.addDraft('project', { scope: 'file', file: 'code.txt', kind: 'question', text: 'Discuss' })
   assert.equal(ordinary.review.id, old.review.id)
   await service.openFile('project', old.review.id, 'code.txt', 'old')

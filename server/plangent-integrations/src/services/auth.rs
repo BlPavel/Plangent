@@ -375,9 +375,9 @@ impl AuthService {
         ctx: &AuthContext,
         session: &AuthSession,
     ) -> IntegrationsResult<()> {
-        if let Some((current, record)) = self.load_record(ctx)? {
-            if current.id == session.id {
-                self.repo.clear_session_if_matches(&record)?;
+        while let Some((current, record)) = self.load_record(ctx)? {
+            if current.id != session.id || self.repo.clear_session_if_matches(&record)? {
+                break;
             }
         }
         Ok(())
@@ -834,8 +834,10 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::http::ReqwestTransport;
     use crate::models::{ConnectionCheckStatus, CredentialStatus};
     use crate::repositories::sqlite::SqliteIntegrationsRepository;
+    use crate::repositories::NoopUsageChecker;
     use crate::test_support::{Fixture, Response, TestServer};
     use plangent_platform::secrets::{InMemoryVault, SecretResult, VaultKind};
     use serde_json::json;
@@ -886,6 +888,7 @@ mod tests {
     struct ObservedVault {
         inner: InMemoryVault,
         after_encrypt: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+        after_decrypt: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     }
 
     impl SecretVault for ObservedVault {
@@ -907,7 +910,12 @@ mod tests {
         }
 
         fn decrypt(&self, blob: &[u8]) -> SecretResult<String> {
-            self.inner.decrypt(blob)
+            let plain = self.inner.decrypt(blob)?;
+            let callback = self.after_decrypt.lock().expect("vault callback").take();
+            if let Some(callback) = callback {
+                callback();
+            }
+            Ok(plain)
         }
     }
 
@@ -921,6 +929,7 @@ mod tests {
         let vault = Arc::new(ObservedVault {
             inner: InMemoryVault::new(),
             after_encrypt: Mutex::new(None),
+            after_decrypt: Mutex::new(None),
         });
         let fixture = Fixture::with_vault(vault.clone());
         let credential = save_credential(&fixture);
@@ -956,6 +965,65 @@ mod tests {
             .load_session(&connection)
             .expect("session row")
             .is_none());
+    }
+
+    #[tokio::test]
+    async fn clearing_a_reencrypted_session_forces_a_new_login() {
+        let server = TestServer::start(|request| match request.path.as_str() {
+            "/login" => Response::new(200).header("Set-Cookie", "sid=abc; Path=/"),
+            _ => Response::new(200),
+        })
+        .await;
+        let vault = Arc::new(ObservedVault {
+            inner: InMemoryVault::new(),
+            after_encrypt: Mutex::new(None),
+            after_decrypt: Mutex::new(None),
+        });
+        let fixture = Fixture::with_vault(vault.clone());
+        let credential = save_credential(&fixture);
+        let connection = save_connection(
+            &fixture,
+            &server.base_url,
+            &credential,
+            "form",
+            json!({
+                "check_path": "/user", "login_path": "/login",
+                "username_field": "username", "password_field": "password"
+            }),
+        );
+        let repo = Arc::new(SqliteIntegrationsRepository::new(fixture.db));
+        let auth = Arc::new(AuthService::new(
+            repo.clone(),
+            vault.clone(),
+            Arc::new(ReqwestTransport::new().expect("transport")),
+            Arc::new(ConnectionsService::new(
+                repo.clone(),
+                Arc::new(NoopUsageChecker),
+            )),
+        ));
+        let ctx = auth.auth_context(&connection).expect("auth context");
+        let rejected = auth.get_session(&ctx, None).await.expect("initial login");
+        let reencrypted = vault
+            .encrypt(&serde_json::to_string(&rejected).expect("encoded session"))
+            .expect("reencrypted session");
+        let record = repo.load_session(&connection).unwrap().unwrap();
+        assert_ne!(record.secret_blob, reencrypted);
+
+        // Model a successful request saving the same session after the read.
+        *vault.after_decrypt.lock().expect("vault callback") = Some(Box::new(move || {
+            repo.save_session(
+                &record.connection_id,
+                &record.credential_id,
+                record.credential_revision,
+                &reencrypted,
+            )
+            .expect("concurrent session write");
+        }));
+        auth.clear_session(&ctx, &rejected).expect("clear session");
+        let fresh = auth.get_session(&ctx, None).await.expect("fresh login");
+
+        assert_ne!(rejected.id, fresh.id);
+        assert_eq!(server.count("POST", "/login"), 2);
     }
 
     #[tokio::test]

@@ -57,6 +57,7 @@ export type SearchEvent = {
     files: number;
     truncated: boolean;
 };
+/** For old-side line items, comparison_base may pin the displayed commit or tree instead of comparison_ref. */
 export type ReviewDraft = {
     comparison_ref?: string;
 } & Omit<CreateCodeReviewItem, 'review_id' | 'round_id' | 'author' | 'status' | 'answer' | 'carried_from_item_id' | 'outdated' | 'closed'>;
