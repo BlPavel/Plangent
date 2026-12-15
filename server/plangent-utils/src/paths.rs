@@ -263,13 +263,14 @@ mod tests {
     #[test]
     fn resolves_paths_inside_root() {
         let root = tempfile::tempdir().unwrap();
+        let canonical_root = to_host_path(&fs::canonicalize(root.path()).unwrap());
         let resolved = resolve_contained_path(root.path(), "nested/missing.txt").unwrap();
         assert_eq!(resolved.relative, "nested/missing.txt");
-        assert!(resolved.full.starts_with(to_host_path(root.path())));
+        assert!(resolved.full.starts_with(&canonical_root));
 
         let root_path = resolve_contained_path(root.path(), "").unwrap();
         assert_eq!(root_path.relative, "");
-        assert!(same_path(&root_path.full, &to_host_path(root.path())));
+        assert!(same_path(&root_path.full, &canonical_root));
     }
 
     #[test]
