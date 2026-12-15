@@ -1,11 +1,10 @@
 
 import { tasksEndpoints } from '../api'
-import type { Router } from 'vue-router'
 import { announceChanges } from '@features/code'
 import { onServerEvent } from '@core/api/events'
 import type { WorkEvent } from '@contracts'
 import { platform } from '@core/platform'
-import { useAppStore } from '@core/stores/app'
+import { compactNotificationText, useAppStore } from '@core/stores/app'
 import type { OrchestratorEvent} from '@contracts'
 import { remarksLabel } from '../utils/queue-status'
 
@@ -23,12 +22,14 @@ export function taskTarget(taskId: string, projectId?: string | null, chatId?: s
  * notification (opening the task on click) while it is not. "The agent needs you" is raised by
  * the agent-chat store when the chat turns `waiting`, so here it is only a toast.
  */
-export function startQueueNotifications(router: Router) {
+export function startQueueNotifications() {
   const app = useAppStore()
-  const focused = () => document.hasFocus()
+  const focused = () => typeof document !== 'undefined' && document.hasFocus()
+  const actionFor = (target: string, label = 'Открыть задачу') =>
+    !app.isAtTarget?.(target) ? { label, run: () => { void app.openTarget?.(target) } } : undefined
   // A finished stage that left changes in the repository offers the way to review them (only while the app is in front).
   const announce = (event: { taskId: string; taskKey?: string; projectId?: string }) => {
-    if (focused() && event.projectId && event.taskKey) void announceChanges(router, event.projectId, { id: event.taskId, key: event.taskKey })
+    if (focused() && event.projectId && event.taskKey) void announceChanges(event.projectId, { id: event.taskId, key: event.taskKey })
   }
   // «Готово к проверке» (a finished errand turn) and «исправления готовы» (the agent answered the remarks): open the Проверка tab.
   // The queue of a plan task announces itself above, so only errands and fixes are raised here.
@@ -38,10 +39,11 @@ export function startQueueNotifications(router: Router) {
     void tasksEndpoints.getProjectsByProjectIdTasksByTaskId({ params: { projectId: projectId, taskId: taskId } }).then(task => {
       const fixes = event.type === 'work:fixes_ready'
       if (!fixes && task.kind !== 'errand') return
-      const name = (task.kind === 'errand' ? '⚡ ' : '') + ([task.external_key, task.title].filter(Boolean).join(' ') || task.key)
+      const name = compactNotificationText((task.kind === 'errand' ? '⚡ ' : '') + ([task.external_key, task.title].filter(Boolean).join(' ') || task.key), 60)
       const body = fixes ? 'исправления готовы' : 'готово к проверке'
-      if (focused()) app.toast(`${name}: ${body}`, 'success')
-      platform.notify?.(name, body, taskTarget(taskId, projectId) + '&tab=check')
+      const target = taskTarget(taskId, projectId) + '&tab=check'
+      if (focused()) app.toast(`${name}: ${body}`, 'success', actionFor(target, 'Открыть проверку'))
+      platform.notify?.(name, body, target)
     }).catch(() => { /* the task is gone: nothing to announce */ })
   })
   onServerEvent<OrchestratorEvent>(event => {
@@ -49,13 +51,14 @@ export function startQueueNotifications(router: Router) {
     const key = event.taskKey
     const target = taskTarget(event.taskId, event.projectId)
     const alert = (title: string, body: string, tone: 'success' | 'warning' | 'error') => {
-      if (focused()) app.toast(`${key}: ${body}`, tone)
-      platform.notify?.(`${key}: ${title}`, body, target)
+      const shortBody = compactNotificationText(body, 110)
+      if (focused()) app.toast(`${key}: ${shortBody}`, tone, actionFor(target))
+      platform.notify?.(compactNotificationText(`${key}: ${title}`, 60), shortBody, target)
     }
     switch (event.type) {
       case 'session_waiting':
       case 'session_ready_for_execution':
-        if (focused()) app.toast(`${key}: ${event.message}`, 'warning')
+        if (focused()) app.toast(`${key}: ${compactNotificationText(event.message, 110)}`, 'warning', actionFor(target))
         break
       case 'queue_paused':
         alert('очередь на паузе', 'Этап выполнен — проверьте результат и продолжите очередь', 'warning')

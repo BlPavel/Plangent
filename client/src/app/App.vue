@@ -89,8 +89,8 @@ const appStore = useAppStore()
 const projectsStore = useProjectsStore()
 const agentsStore = useAgentsStore()
 
-startQueueNotifications(router)
-startCodeNotifications(router)
+startQueueNotifications()
+startCodeNotifications()
 const codeAttention = useCodeAttentionStore()
 const blockedQueues = useBlockedQueuesStore()
 // Decisions are displayed at their origin: Code remarks in Code, task remarks in their work.
@@ -104,8 +104,8 @@ const projectAttention = (projectId: string) => [
     taskKey: 'Код', reason: `${item.file ?? 'Общее замечание'}: ${item.text.replace(/\s+/g, ' ').trim()}`,
   }))),
 ]
-// A clicked notification opens its task, switching to the task's project first.
-platform.onNotificationClick?.(async target => {
+// A clicked notification (or toast action) opens its target, switching to its project first.
+async function openNotificationTarget(target: string) {
   const projectId = new URL(target, location.origin).searchParams.get('project')
   if (projectId && appStore.currentProject?.id !== projectId) {
     if (!projectsStore.projects.length) await projectsStore.load()
@@ -113,7 +113,9 @@ platform.onNotificationClick?.(async target => {
     if (project) appStore.currentProject = project
   }
   void router.push(target)
-})
+}
+appStore.setTargetHandlers(openNotificationTarget, () => route.fullPath)
+platform.onNotificationClick?.(openNotificationTarget)
 
 // The projects panel folds into a narrow rail; the choice is remembered.
 const sidebarCollapsed = ref(localStorage.getItem('sidebar.collapsed') === '1')

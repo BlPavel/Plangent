@@ -4,6 +4,13 @@ import type { Project, Task } from '@contracts'
 
 export interface ToastAction { label: string; run: () => void }
 
+/** Collapses whitespace and trims long notification text to a single compact line. */
+export function compactNotificationText(text: string, maxLength = 120): string {
+  const normalized = text.replace(/\s+/g, ' ').trim()
+  if (normalized.length <= maxLength) return normalized
+  return normalized.slice(0, Math.max(0, maxLength - 1)).trimEnd() + '…'
+}
+
 export const useAppStore = defineStore('app', () => {
   const currentProject = ref<Project | null>(null)
   const lastProjectKey = 'plangent:last-project-id'
@@ -59,5 +66,42 @@ export const useAppStore = defineStore('app', () => {
     confirmState.value = null
   }
 
-  return { currentProject, restoreProject, currentTask, codeScreenCount, toasts, toast, dismissToast, confirmState, confirm, resolveConfirm }
+  let targetNavigator: ((target: string) => void | Promise<void>) | undefined
+  let currentRoutePath: (() => string) | undefined
+
+  function setTargetHandlers(navigate: (target: string) => void | Promise<void>, getFullPath: () => string) {
+    targetNavigator = navigate
+    currentRoutePath = getFullPath
+  }
+
+  function openTarget(target: string) {
+    return targetNavigator?.(target)
+  }
+
+  function parseTarget(raw: string): { path: string; params: Record<string, string> } {
+    const [pathPart, queryPart = ''] = raw.split('#')[0].split('?')
+    const params: Record<string, string> = {}
+    for (const pair of queryPart.split('&')) {
+      if (!pair) continue
+      const [k, v = ''] = pair.split('=')
+      params[decodeURIComponent(k)] = decodeURIComponent(v)
+    }
+    return { path: pathPart, params }
+  }
+
+  function isAtTarget(target: string): boolean {
+    const targetUrl = parseTarget(target)
+    if (targetUrl.params.tab === 'code') {
+      return codeScreenCount.value > 0 && currentProject.value?.id === targetUrl.params.project
+    }
+    const current = currentRoutePath?.() ?? (typeof window !== 'undefined' ? window.location.pathname + window.location.search : '')
+    if (!current) return false
+    const currentUrl = parseTarget(current)
+    if (currentUrl.path !== targetUrl.path) return false
+    const targetTab = targetUrl.params.tab
+    if (targetTab && currentUrl.params.tab !== targetTab) return false
+    return true
+  }
+
+  return { currentProject, restoreProject, currentTask, codeScreenCount, toasts, toast, dismissToast, setTargetHandlers, openTarget, isAtTarget, confirmState, confirm, resolveConfirm }
 })

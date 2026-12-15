@@ -6,6 +6,7 @@ export type { ChatSession, ChatPayload, LimitWindow, AgentLimits, ChatEvent, Cha
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { platform } from '@core/platform'
+import { compactNotificationText, useAppStore } from '@core/stores/app'
 import type { AgentOptionsSource } from '../utils/agent-options'
 import type { AgentCliInstall } from '@contracts'
 import { useChatDraftsStore } from './drafts'
@@ -38,8 +39,22 @@ export const useChatStore = defineStore('agent-chat', () => {
     const previous = index < 0 ? undefined : sessions.value[index].status
     if ((session.status === 'waiting' || session.status === 'error') && previous !== session.status) {
       // A task's chat opens on click right in that task (see features/tasks taskTarget).
-      const target = session.task_id ? `/task/${session.task_id}?project=${session.project_id}&session=${session.id}` : undefined
-      platform.notify?.(session.title, session.reason || (session.status === 'error' ? 'Агент завершился с ошибкой' : 'Агент ждёт вашего ответа'), target)
+      const target = session.task_id
+        ? `/task/${session.task_id}?project=${session.project_id}&session=${session.id}`
+        : session.project_id
+          ? (session.role === 'code-fixer' ? `/?project=${session.project_id}&tab=code` : `/?project=${session.project_id}`)
+          : undefined
+      const title = compactNotificationText(session.title || 'Агент', 60)
+      const fallback = session.status === 'error' ? 'Агент завершился с ошибкой' : 'Агент ждёт вашего ответа'
+      const body = session.reason ? compactNotificationText(session.reason, 110) : fallback
+      if (typeof document !== 'undefined' && document.hasFocus()) {
+        const app = useAppStore()
+        const action = target && !app.isAtTarget?.(target)
+          ? { label: session.task_id ? 'Открыть задачу' : 'Перейти', run: () => { void app.openTarget?.(target) } }
+          : undefined
+        app.toast?.(`${title}: ${body}`, session.status === 'error' ? 'error' : 'warning', action)
+      }
+      platform.notify?.(title, body, target)
     }
     if (index < 0) sessions.value.unshift(session)
     else sessions.value[index] = session

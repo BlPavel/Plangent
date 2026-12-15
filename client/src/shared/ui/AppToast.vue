@@ -6,6 +6,7 @@
         :key="t.id"
         class="toast"
         :class="t.type"
+        title="Нажмите, чтобы скрыть"
         @click="emit('dismiss', t.id)"
       >
         {{ t.msg }}
