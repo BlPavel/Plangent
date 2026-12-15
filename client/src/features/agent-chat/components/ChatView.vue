@@ -142,7 +142,7 @@
           :selects="selects"
           :locked="locked"
           :busy="busy"
-          :agents="snap.session.role === 'errand' ? agentList : undefined"
+          :agents="['errand', 'queue-orchestrator'].includes(snap.session.role) ? agentList : undefined"
           :agent="snap.session.agent_id"
           @agent="agentChanged"
           @policy="policyChanged"

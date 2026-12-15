@@ -1,4 +1,4 @@
-import type { OrchestratorQueueSession, QueueStage, QueueStatus } from '@contracts'
+import type { OrchestratorQueueSession, QueueOrchestratorConfig, QueueStage, QueueStatus } from '@contracts'
 
 interface ChatLike { status: string; reason: string }
 
@@ -28,6 +28,8 @@ export function sessionState(s: OrchestratorQueueSession, chat?: ChatLike): Sess
       return { label: 'Ждёт команды', tone: 'progress', detail: 'Агент изучил шаги. Обсудите детали в чате или запустите выполнение.', attention: true, live: true }
     case 'waiting_for_developer':
       return { label: 'Нужна помощь', tone: 'progress', detail: asking?.reason || s.reason || 'Агент ждёт вашего ответа', attention: true, live: true }
+    case 'orchestrating':
+      return { label: 'Оркестратор', tone: 'open', attention: false, live: true }
   }
   if (asking) return { label: 'Нужна помощь', tone: 'progress', detail: asking.reason || 'Агент ждёт вашего ответа', attention: true, live: true }
   if (s.status === 'reviewing') return { label: s.kind === 'review' ? 'Ревью' : 'Изучает шаги', tone: 'open', attention: false, live: true }
@@ -76,4 +78,19 @@ export function pointsLabel(points: string[]) {
 export function remarksLabel(n: number) {
   const tens = n % 100, ones = n % 10
   return `${n} ${tens >= 11 && tens <= 14 ? 'замечаний' : ones === 1 ? 'замечание' : ones >= 2 && ones <= 4 ? 'замечания' : 'замечаний'}`
+}
+
+/** The queue's per-run orchestrator choice from the project's effective git settings. */
+export function orchestratorConfigFromSettings(values: {
+  orchestrator_enabled?: boolean
+  orchestrator_agent_id?: string
+  orchestrator_agent_model?: string
+  orchestrator_agent_effort?: string
+}): QueueOrchestratorConfig {
+  return {
+    enabled: !!values.orchestrator_enabled,
+    ...(values.orchestrator_agent_id ? { agentId: values.orchestrator_agent_id } : {}),
+    ...(values.orchestrator_agent_id && values.orchestrator_agent_model ? { model: values.orchestrator_agent_model } : {}),
+    ...(values.orchestrator_agent_id && values.orchestrator_agent_effort ? { reasoningEffort: values.orchestrator_agent_effort } : {}),
+  }
 }

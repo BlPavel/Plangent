@@ -32,6 +32,7 @@ agent({ name: 'mock' })
       .map(block => block.text ?? '')
       .filter(block => !block.startsWith('Use native file tools or a single plain shell command for file reads'))
       .join('');
+    if (process.argv.includes('--fail-prompt')) throw new Error('Mock prompt failure');
     if (text === 'shell-routing-stop') {
       const response = await ctx.client.request('session/request_permission', { sessionId: ctx.params.sessionId,
         toolCall: { toolCallId: 'shell-route', title: 'npm test', kind: 'execute', rawInput: { command: 'npm test' } },
@@ -97,6 +98,19 @@ agent({ name: 'mock' })
       while (!cancelled) await new Promise(resolve => setTimeout(resolve, 20));
       return { stopReason: 'cancelled' };
     }
+    if (process.argv.includes('--hold-incident') && text.includes('An incident occurred in queue step session')) {
+      while (!cancelled) await new Promise(resolve => setTimeout(resolve, 20));
+      return { stopReason: 'cancelled' };
+    }
+    if (process.argv.includes('--request-help')) {
+      const mcp = mcpServers.find(s => s.name === 'plangent');
+      if (mcp) {
+        const response = await fetch(mcp.url, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...Object.fromEntries(mcp.headers.map(h => [h.name, h.value])) },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'request_help', arguments: { question: 'Need help with the step' } } }) });
+        await response.text();
+      }
+      return { stopReason: 'end_turn' };
+    }
     if (process.argv.includes('--inspect-workspace')) {
       await ctx.client.notify('session/update', { sessionId: 'mock-session', update: {
         sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: JSON.stringify({ cwd: workspaceCwd, prompt: ctx.params.prompt }) },
@@ -119,8 +133,10 @@ agent({ name: 'mock' })
     if (text.includes('complete_step tool')) {
       const mcp = mcpServers.find(s => s.name === 'plangent');
       const name = 'complete_step';
+      const args = { summary: 'Done',
+        ...(process.argv.includes('--complete-with-deviation') ? { deviations: [{ summary: 'Local deviation', reason: 'Mock deviation' }] } : {}) };
       const response = await fetch(mcp.url, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...Object.fromEntries(mcp.headers.map(h => [h.name, h.value])) },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: { summary: 'Done' } } }) });
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) });
       const result = await response.json();
       if (!response.ok || result.error || result.result?.isError) throw new Error(JSON.stringify(result));
       if (text.includes('fail after complete_step tool')) throw new Error('Failure after completion');

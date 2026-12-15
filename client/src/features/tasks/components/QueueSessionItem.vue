@@ -18,6 +18,7 @@
           <code class="points" :title="(session.points ?? []).join(', ')">{{ pointsText }}</code>
           <AppBadge v-if="session.kind !== 'review' && session.queueMode === 'review_first'"  title="Агент сначала изучает шаги без правок и ждёт вашей команды">сначала обсудить</AppBadge>
           <AppBadge v-if="session.kind !== 'review' && session.permissionPolicy !== 'allow-all'" >{{ policyShort }}</AppBadge>
+          <AppBadge v-if="openDeviations.length" tone="warning" :title="openDeviationTitle">отклонений: {{ openDeviations.length }}</AppBadge>
         </div>
         <div class="session-step" :title="stepsTitle">{{ firstStepText }}</div>
       </div>
@@ -43,6 +44,7 @@
       <span class="detail-text">{{ state.detail }}</span>
       <AppButton v-if="session.status === 'ready_for_execution'" variant="primary" size="xs" @click.stop="queue.sessionAction(session.id, 'execute')">Приступить к выполнению</AppButton>
       <AppButton v-else-if="state.attention" variant="ghost" size="xs" @click.stop="$emit('open')">Ответить</AppButton>
+      <AppButton v-if="canReorchestrate" variant="blue" size="xs" :disabled="reorchestrating" title="Передать шаг оркестратору очереди для автоматического разбора" @click.stop="reorchestrate">Разобрать оркестратором</AppButton>
     </div>
 
     <div v-if="session.status === 'complete' && taskId" class="session-detail">
@@ -74,7 +76,7 @@ import { useChatStore, modelAndEffort } from '@features/agent-chat'
 import { TaskQueueKey, liveSessionMenu } from '../composables/useTaskQueue'
 import { isReviewStage, pointsLabel, remarksLabel, MODE_OPTIONS, POLICY_OPTIONS, type SessionState } from '../utils/queue-status'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   session: OrchestratorQueueSession
   stage: QueueStage
   stageNumber: number
@@ -83,7 +85,8 @@ const props = defineProps<{
   steps: PlanStep[]
   selected: boolean
   editable: boolean
-}>()
+  orchestratorEnabled?: boolean
+}>(), { orchestratorEnabled: undefined })
 const emit = defineEmits<{ select: []; open: []; dragStart: [id: string]; dragEnd: [] }>()
 
 const queue = inject(TaskQueueKey)!
@@ -126,6 +129,21 @@ const stepsTitle = computed(() => props.session.kind === 'review' ? reviewText.v
 const policyShort = computed(() => props.session.permissionPolicy === 'ask' ? 'спрашивает всё' : 'только правки')
 
 const canDrag = computed(() => props.editable && props.session.status !== 'complete' && props.session.kind !== 'review')
+
+const openDeviations = computed(() => {
+  const points = new Set(props.session.points ?? [])
+  return (queue.deviations?.value ?? []).filter(d => d.status === 'open' && (d.stepIds ?? []).some(id => points.has(id)))
+})
+const openDeviationTitle = computed(() => openDeviations.value.map(d => d.summary).join('\n') || 'Есть отклонения от плана')
+const orchestratorOn = computed(() => props.orchestratorEnabled ?? queue.queue.value?.orchestrator?.enabled ?? false)
+const canReorchestrate = computed(() => (props.session.kind ?? 'steps') === 'steps'
+  && props.session.status === 'waiting_for_developer' && orchestratorOn.value)
+const reorchestrating = ref(false)
+async function reorchestrate() {
+  if (reorchestrating.value) return
+  reorchestrating.value = true
+  try { await queue.reorchestrate(props.session.id) } finally { reorchestrating.value = false }
+}
 function onDragStart(e: DragEvent) {
   e.dataTransfer?.setData('text/plain', props.session.id)
   if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'

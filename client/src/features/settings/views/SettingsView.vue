@@ -133,6 +133,10 @@
 
     <div v-if="tab === 'git-agents'" class="tab-body"><GlobalGitAgent section="git" /></div>
     <div v-if="tab === 'review-agent'" class="tab-body"><GlobalGitAgent section="review" /></div>
+    <div v-if="tab === 'queue-orchestrator'" class="tab-body">
+      <GlobalGitAgent section="orchestrator" />
+      <CodeFixerInstructionEditor scope="global" :type="LIBRARY_SECTIONS.global['queue-orchestrator'].types[0]" />
+    </div>
 
     <div v-if="tab === 'commands'" class="tab-body"><CommandSlots /></div>
 
@@ -277,6 +281,7 @@ const description = computed(() => ({
   agents: 'Агенты подключаются по ACP (Agent Client Protocol). Plangent сам отвечает на их запросы разрешений, поэтому режимы «без подтверждений» агента не нужны.',
   'git-agents': 'Действуют во всех проектах и группах, где агенты не выбраны в их настройках → «Git» → «Агенты».',
   'review-agent': 'Действует во всех проектах и группах, где агент не выбран в их настройках → «Ревью» → «Агенты».',
+  'queue-orchestrator': 'Подключается к шагам выполнения очереди при сбоях. Действует во всех проектах и группах, где оркестратор и инструкция не заданы в их настройках → «Оркестратор очереди».',
   'mr-rules': 'Действуют во всех проектах, если проект или группа не переопределили их в своих настройках → «Git» → «Merge request».',
   skills: 'Глобальные скиллы применяются ко всем агентам во всех проектах. Скиллы проекта или группы задаются в их настройках → «Инструкции».',
   'instruction-guide': 'Действует во всех проектах, если проект или группа не переопределили его в своих настройках → «Инструкции».',

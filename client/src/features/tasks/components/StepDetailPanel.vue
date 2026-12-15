@@ -7,12 +7,14 @@
           <strong>{{ agentName }}</strong>
           <code class="points">{{ pointsText }}</code>
           <AppBadge dot  :tone="state.tone">{{ state.label }}</AppBadge>
+          <AppBadge v-if="openDeviations.length" tone="warning" :title="openDeviationTitle">отклонений: {{ openDeviations.length }}</AppBadge>
         </div>
         <ul class="detail-steps">
           <li v-for="s in sessionSteps" :key="s.id" :class="{ done: s.done }"><code>{{ s.id }}</code> <AnalysisLinks :text="s.text" /></li>
         </ul>
       </div>
       <div class="detail-actions">
+        <AppButton v-if="canReorchestrate" variant="blue" size="sm" :disabled="reorchestrating" title="Передать шаг оркестратору очереди для автоматического разбора" @click="reorchestrate">Разобрать оркестратором</AppButton>
         <AppButton v-if="session.status === 'ready_for_execution'" variant="primary" size="sm" @click="queue.sessionAction(session.id, 'execute')">Приступить к выполнению</AppButton>
         <AppMenu v-if="state.live" :items="menu" />
       </div>
@@ -29,7 +31,7 @@
 <script setup lang="ts">
 import AppEmptyState from '@shared/ui/AppEmptyState.vue'
 import AppBadge from '@shared/ui/AppBadge.vue'
-import { computed, inject } from 'vue'
+import { computed, inject, ref } from 'vue'
 import AnalysisLinks from './AnalysisLinks.vue'
 import type { Agent, OrchestratorQueueSession, PlanStep } from '@contracts'
 import { ChatView, useChatStore } from '@features/agent-chat'
@@ -39,7 +41,7 @@ import { TaskQueueKey, liveSessionMenu } from '../composables/useTaskQueue'
 import { pointsLabel, remarksLabel, sessionState } from '../utils/queue-status'
 
 
-const props = defineProps<{ workspaceId?: string | null; session?: OrchestratorQueueSession; stageNumber: number; agents: Agent[]; steps: PlanStep[] }>()
+const props = withDefaults(defineProps<{ workspaceId?: string | null; session?: OrchestratorQueueSession; stageNumber: number; agents: Agent[]; steps: PlanStep[]; orchestratorEnabled?: boolean }>(), { orchestratorEnabled: undefined })
 
 const queue = inject(TaskQueueKey)!
 const chatStore = useChatStore()
@@ -51,6 +53,20 @@ const pointsText = computed(() => props.session?.kind === 'review' ? (props.sess
 const sessionSteps = computed(() => (props.session?.points ?? []).map(p => props.steps.find(s => s.id === p)).filter((s): s is PlanStep => !!s))
 const menu = computed(() => liveSessionMenu(queue, props.session!))
 const chatId = computed(() => props.session?.sessionId)
+const openDeviations = computed(() => {
+  const points = new Set(props.session?.points ?? [])
+  return (queue.deviations?.value ?? []).filter(d => d.status === 'open' && (d.stepIds ?? []).some(id => points.has(id)))
+})
+const openDeviationTitle = computed(() => openDeviations.value.map(d => d.summary).join('\n') || 'Есть отклонения от плана')
+const orchestratorOn = computed(() => props.orchestratorEnabled ?? queue.queue.value?.orchestrator?.enabled ?? false)
+const canReorchestrate = computed(() => (props.session?.kind ?? 'steps') === 'steps'
+  && props.session?.status === 'waiting_for_developer' && orchestratorOn.value)
+const reorchestrating = ref(false)
+async function reorchestrate() {
+  if (!props.session || reorchestrating.value) return
+  reorchestrating.value = true
+  try { await queue.reorchestrate(props.session.id) } finally { reorchestrating.value = false }
+}
 const emptyText = computed(() => props.session?.kind === 'review'
   ? props.session.status === 'complete' ? 'Чат этого ревью недоступен. Замечания — в «Коде».' : 'Ревью ещё не запускалось. Здесь появится чат ревьюера, когда очередь до него дойдёт.'
   : props.session?.status === 'complete' ? 'Шаг отмечен выполненным без агента.' : 'Шаг ещё не запускался. Здесь появится чат агента, когда очередь до него дойдёт.')

@@ -35,6 +35,7 @@ export { resolveReviewSkill } from './review-skill';
 export { resolveMrReviewInstruction } from './mr-review-instruction';
 export { CODE_FIXER_PROTOCOL } from './code-fixer-instruction';
 export { resolvePlanReviewInstruction } from './plan-review-instruction';
+export { resolveQueueOrchestratorInstruction } from './instruction-texts';
 export { resolvePlanReviewSkill } from './plan-review-skill';
 export { resolveMaterialReviewInstruction } from './section-settings';
 export { resolveMaterialReviewSkill } from './section-settings';

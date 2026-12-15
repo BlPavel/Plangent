@@ -62,7 +62,7 @@ export function startQueueNotifications(router: Router) {
         void announce(event)
         break
       case 'queue_finished':
-        alert('очередь выполнена', (event.failed ? `Готово, но пропущено шагов: ${event.failed}` : 'Все шаги выполнены — можно проверять изменения') + (event.remarks !== undefined ? ` · Ревью: ${remarksLabel(event.remarks)}, они в «Коде»` : ''), event.failed ? 'warning' : 'success')
+        alert('очередь выполнена', (event.failed ? `Готово, но пропущено шагов: ${event.failed}` : 'Все шаги выполнены — можно проверять изменения') + (event.remarks !== undefined ? ` · Ревью: ${remarksLabel(event.remarks)}, они в «Коде»` : '') + (event.deviations ? ` · Отклонений от плана: ${event.deviations}` : ''), event.failed ? 'warning' : 'success')
         void announce(event)
         break
       case 'session_failed':

@@ -25,6 +25,7 @@ export const SETTINGS_NAV: NavTreeItem[] = [
     id: 'review', label: 'Ревью',
     children: [{ page: 'review-agent', label: 'Агенты' }, { page: 'mr-review', label: LIBRARY_SECTIONS.global['mr-review'].title }, { page: 'plan-review', label: 'План' }, { page: 'architecture-review', label: 'Архитектура' }, { page: 'qa-review', label: 'QA' }],
   },
+  { id: 'queue-orchestrator', label: LIBRARY_SECTIONS.global['queue-orchestrator'].title, page: 'queue-orchestrator' },
   { id: 'commands', label: 'Команды', page: 'commands' },
   { id: 'notes', label: 'Доработки', page: 'notes' },
 ]

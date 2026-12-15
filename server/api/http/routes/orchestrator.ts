@@ -15,6 +15,9 @@ import { deletePlanFile, materializePlanFile } from '../../../core/preparation/p
 import { materializeTaskAnalysis } from '../../../core/preparation/analysis';
 import { getLatestPlan, parsePlanSteps } from '../../../core/preparation/plans';
 import { broadcast } from '../../../core/shared/events';
+import { listTaskDeviations, acknowledgeDeviation, acknowledgeStaleDeviations } from '../../../core/execution/deviations';
+import { DomainError } from '../../../models/domain-error';
+import type { DeviationStatus, QueueOrchestratorConfig } from '../../../models';
 
 export const orchestratorRouter = Router({ mergeParams: true });
 const orchestratorRouterRoutes = typedRoutes(orchestratorRouter, '/api/projects/:projectId/tasks/:taskId');
@@ -32,6 +35,36 @@ function taskQueue(req: Request, res: ErrorResponse) {
   return getOrchestrator(taskId)?.queue ?? getQueue(taskId, projectId);
 }
 
+const DEVIATION_STATUSES: DeviationStatus[] = ['open', 'acknowledged', 'superseded'];
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function parseOrchestratorConfig(value: unknown): QueueOrchestratorConfig {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new DomainError('Invalid orchestrator config');
+  const input = value as Record<string, unknown>;
+  if (typeof input.enabled !== 'boolean') throw new DomainError('orchestrator.enabled must be a boolean');
+  const optionalText = (field: 'agentId' | 'model' | 'reasoningEffort', keepEmpty = false): string | undefined => {
+    const raw = input[field];
+    if (raw === undefined) return undefined;
+    if (typeof raw !== 'string') throw new DomainError(`orchestrator.${field} must be a string`);
+    const trimmed = raw.trim();
+    // For model/effort an explicit empty string means the agent's own default; omission inherits the project setting.
+    return trimmed || (keepEmpty ? '' : undefined);
+  };
+  const agentId = optionalText('agentId');
+  const model = optionalText('model', true);
+  const reasoningEffort = optionalText('reasoningEffort', true);
+  if (agentId !== undefined && !getAgent(agentId)) throw new DomainError(`Agent not found: ${agentId}`);
+  return {
+    enabled: input.enabled,
+    ...(agentId !== undefined ? { agentId } : {}),
+    ...(model !== undefined ? { model } : {}),
+    ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+  };
+}
+
 
 
 // GET /projects/:projectId/tasks/:taskId/queue
@@ -45,12 +78,20 @@ orchestratorRouterRoutes.json('PUT /api/projects/:projectId/tasks/:taskId/queue'
   const queue = taskQueue(req, res);
   if (!queue) return;
   if (isFrozen(queue)) return res.status(409).json({ error: 'Очередь выполняется — остановите её, чтобы изменить' });
-  const { stages } = req.body as { stages: StageInput[] };
+  const body = (req.body ?? {}) as { stages?: StageInput[]; orchestrator?: unknown };
+  const { stages, orchestrator } = body;
   if (!Array.isArray(stages)) return res.status(400).json({ error: 'stages array required' });
   for (const s of stages.flatMap(st => st.sessions ?? [])) {
     if (!getAgent(s.agentId)) return res.status(400).json({ error: `Agent not found: ${s.agentId}` });
   }
-  res.json(saveQueue(replaceStages(queue, stages)));
+  let config: QueueOrchestratorConfig | undefined;
+  if (orchestrator !== undefined) {
+    try { config = parseOrchestratorConfig(orchestrator); }
+    catch (error) { return res.status(400).json({ error: errorText(error) }); }
+  }
+  const updated = replaceStages(queue, stages);
+  if (config !== undefined) updated.orchestrator = config;
+  res.json(saveQueue(updated));
 });
 
 // POST /projects/:projectId/tasks/:taskId/queue/start — (re)launch from the first unfinished stage
@@ -60,9 +101,14 @@ orchestratorRouterRoutes.json('POST /api/projects/:projectId/tasks/:taskId/queue
   if (getTask(req.params.taskId)?.status === 'done') return res.status(409).json({ error: 'Завершённая задача доступна только для чтения' });
   if (isFrozen(queue)) return res.status(409).json({ error: 'Очередь уже выполняется' });
   if (!queue.stages.length) return res.status(400).json({ error: 'Очередь пуста' });
+  const options = req.body ?? {};
+  let orchestratorConfig: QueueOrchestratorConfig | undefined;
+  if (options.orchestrator !== undefined) {
+    try { orchestratorConfig = parseOrchestratorConfig(options.orchestrator); }
+    catch (error) { return res.status(400).json({ error: errorText(error) }); }
+  }
   try {
     await withWorkStart(queue.taskId, async () => {
-      const options = req.body ?? {};
       for (const field of (['base_branch', 'branch_name', 'branch', 'place'] as const)) if (options[field] !== undefined && typeof options[field] !== 'string') throw new Error('Invalid ' + field);
       await prepareWork(queue.taskId, { ...options, place: options.place === 'main' ? undefined : options.place });
       // Dependencies and the setup command are prepared only now, in the background: the first step starts at once and its commands wait.
@@ -72,6 +118,7 @@ orchestratorRouterRoutes.json('POST /api/projects/:projectId/tasks/:taskId/queue
         if (typeof options.auto_review !== 'boolean') throw new Error('Invalid auto_review');
         updateTask(queue.taskId, { auto_review: options.auto_review, ...(options.review_agent !== undefined ? { review_agent: readReviewAgent(options.review_agent) ?? null } : {}) });
       }
+      if (orchestratorConfig !== undefined) queue.orchestrator = orchestratorConfig;
       const orch = new Orchestrator(queue);
       try { await orch.start(); } catch (error) { await orch.fail(String(error)); throw error; }
     });
@@ -103,6 +150,54 @@ orchestratorRouterRoutes.json('POST /api/projects/:projectId/tasks/:taskId/queue
     if (!repeatReview(queue, req.params.sessionId)) return res.status(409).json({ error: 'Нет завершённого ревью для повторного запуска' });
     return res.json(saveQueue(queue));
   } catch (error) { return res.status(400).json({ error: String(error instanceof Error ? error.message : error) }); }
+});
+
+// POST /projects/:projectId/tasks/:taskId/queue/sessions/:sessionId/orchestrate — retry a waiting step through the orchestrator
+orchestratorRouterRoutes.json('POST /api/projects/:projectId/tasks/:taskId/queue/sessions/:sessionId/orchestrate', async (req, res) => {
+  const queue = taskQueue(req, res);
+  if (!queue) return;
+  const orch = getOrchestrator(req.params.taskId);
+  if (!orch) return res.status(409).json({ error: 'Очередь не запущена' });
+  try {
+    await orch.reorchestrateSession(req.params.sessionId);
+    res.json(orch.queue);
+  } catch (error) {
+    res.status(error instanceof DomainError ? error.status : 400).json({ error: errorText(error) });
+  }
+});
+
+// GET /projects/:projectId/tasks/:taskId/deviations — task deviation journal
+orchestratorRouterRoutes.json('GET /api/projects/:projectId/tasks/:taskId/deviations', (req, res) => {
+  const queue = taskQueue(req, res);
+  if (!queue) return;
+  const rawStatus = req.query.status as unknown;
+  if (rawStatus !== undefined && (typeof rawStatus !== 'string' || !DEVIATION_STATUSES.includes(rawStatus as DeviationStatus))) {
+    return res.status(400).json({ error: 'Invalid status' });
+  }
+  const status = rawStatus as DeviationStatus | undefined;
+  res.json(listTaskDeviations(req.params.taskId, status ? { status } : undefined));
+});
+
+// POST /projects/:projectId/tasks/:taskId/deviations/:deviationId/acknowledge
+orchestratorRouterRoutes.json('POST /api/projects/:projectId/tasks/:taskId/deviations/:deviationId/acknowledge', (req, res) => {
+  const queue = taskQueue(req, res);
+  if (!queue) return;
+  try { res.json(acknowledgeDeviation(req.params.taskId, req.params.deviationId)); }
+  catch (error) { res.status(error instanceof DomainError ? error.status : 400).json({ error: errorText(error) }); }
+});
+
+// POST /projects/:projectId/tasks/:taskId/deviations/acknowledge-stale
+orchestratorRouterRoutes.json('POST /api/projects/:projectId/tasks/:taskId/deviations/acknowledge-stale', (req, res) => {
+  const queue = taskQueue(req, res);
+  if (!queue) return;
+  const body: unknown = req.body ?? {};
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return res.status(400).json({ error: 'Invalid body' });
+  const raw = (body as { beforePlanVersion?: unknown }).beforePlanVersion;
+  if (raw !== undefined && raw !== null && (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 0)) {
+    return res.status(400).json({ error: 'Invalid beforePlanVersion' });
+  }
+  const version = (raw as number | null | undefined) ?? getLatestPlan(req.params.taskId)?.version ?? null;
+  res.json({ updated: acknowledgeStaleDeviations(req.params.taskId, version) });
 });
 
 // POST /projects/:projectId/tasks/:taskId/done

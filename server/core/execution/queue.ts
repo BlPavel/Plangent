@@ -1,9 +1,10 @@
 import * as queries from '../../infrastructure/db/repositories/execution/queue';
+import { remapDeviationPoints } from './deviations';
 import { v4 as uuidv4 } from 'uuid';
 import { broadcast } from '../shared';
 import { updateSession } from '../agents';
 import { getTask } from '../tasks';
-import type { ExecutionPolicy, OrchestratorQueueSession, QueueStage, TaskQueue } from '../../models';
+import type { ExecutionPolicy, OrchestratorQueueSession, QueueRun, QueueStage, TaskQueue } from '../../models';
 
 export function initQueues(): void {
   queries.initQueueTable();
@@ -21,6 +22,9 @@ export function initQueues(): void {
         if (id && queries.initQueuesSelectAgentSessions(id)) updateSession(id, { status: 'complete', reason: 'Очередь остановлена: приложение перезапущено' });
       }
     }
+    if (queue.orchestratorSessionId && queries.initQueuesSelectAgentSessions(queue.orchestratorSessionId)) {
+      updateSession(queue.orchestratorSessionId, { status: 'complete', reason: 'Очередь остановлена: приложение перезапущено' });
+    }
     saveQueue(queue, false);
   }
 }
@@ -30,7 +34,7 @@ export const isFrozen = (q: TaskQueue) => q.status === 'running' || q.status ===
 
 // Drop obsolete queue configuration when loading queues saved by older versions.
 function parseQueue(data: string): TaskQueue {
-  const fields: (keyof OrchestratorQueueSession)[] = ['kind', 'skillId', 'reviewContext', 'reviewId', 'remarks', 'id', 'points', 'agentId', 'queueMode', 'permissionPolicy', 'status', 'reason', 'model', 'reasoningEffort', 'sessionId', 'mode'];
+  const fields: (keyof OrchestratorQueueSession)[] = ['kind', 'skillId', 'reviewContext', 'reviewId', 'remarks', 'id', 'points', 'agentId', 'queueMode', 'permissionPolicy', 'status', 'reason', 'model', 'reasoningEffort', 'sessionId', 'mode', 'orchestratorAttempts'];
   return JSON.parse(data, (key, value) => key === 'sessions' && Array.isArray(value)
     ? value.map(session => ({ kind: 'steps', ...Object.fromEntries(fields.filter(field => field in session).map(field => [field, session[field]])) })) : value);
 }
@@ -59,7 +63,20 @@ export function archiveFinished(queue: TaskQueue): void {
   const done = queue.stages.filter(st => st.sessions.every(s => s.status === 'complete'));
   if (!done.length) return;
   queue.stages = queue.stages.filter(st => !done.includes(st));
-  queue.history = [{ id: uuidv4(), finishedAt: new Date().toISOString(), stages: done }, ...(queue.history ?? [])].slice(0, 20);
+  const run: QueueRun = { id: uuidv4(), finishedAt: new Date().toISOString(), stages: done };
+  if (queue.orchestratorSessionId) {
+    run.orchestratorSessionId = queue.orchestratorSessionId;
+    queue.orchestratorSessionId = undefined;
+  }
+  queue.history = [run, ...(queue.history ?? [])].slice(0, 20);
+}
+
+/** Keeps the chat of a run that ended without any fully completed stage (for example, a stop). */
+export function archiveOrchestratorSession(queue: TaskQueue): void {
+  if (!queue.orchestratorSessionId) return;
+  const run: QueueRun = { id: uuidv4(), finishedAt: new Date().toISOString(), stages: [], orchestratorSessionId: queue.orchestratorSessionId };
+  queue.history = [run, ...(queue.history ?? [])].slice(0, 20);
+  queue.orchestratorSessionId = undefined;
 }
 
 /** Keep the completed result and its chat; a deliberate repeat is fresh work. */
@@ -105,7 +122,8 @@ export function blockedQueues(): BlockedQueue[] {
       const row = queries.rowSelectAgentSessions(id) as { status: string } | undefined;
       return row?.status === 'waiting';
     };
-    const asking = live.find(s => s.status === 'waiting_for_developer' || s.status === 'ready_for_execution' || chatWaiting(s.sessionId));
+    const asking = live.find(s => s.status === 'waiting_for_developer' || s.status === 'ready_for_execution'
+      || (s.status !== 'orchestrating' && chatWaiting(s.sessionId)));
     if (asking) add(asking.status === 'ready_for_execution' ? 'шаг ждёт команды на выполнение' : 'агенту нужен ваш ответ');
   }
   return result;
@@ -113,8 +131,10 @@ export function blockedQueues(): BlockedQueue[] {
 
 // The planner renumbered the plan's steps (only while the queue is not executing): the queue follows.
 export function remapQueuePoints(taskId: string, idMap: Record<string, string>): void {
+  if (!Object.keys(idMap).length) return;
+  remapDeviationPoints(taskId, idMap);
   const row = queries.rowSelectTaskQueues2(taskId) as { data: string } | undefined;
-  if (!row || !Object.keys(idMap).length) return;
+  if (!row) return;
   const queue: TaskQueue = JSON.parse(row.data);
   for (const s of queue.stages.flatMap(st => st.sessions)) {
     if (s.kind !== 'review') s.points = (s.points ?? []).map(p => idMap[p.toLowerCase()] ?? p);

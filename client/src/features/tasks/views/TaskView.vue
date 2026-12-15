@@ -91,7 +91,7 @@
     <!-- Execution: plan on the left; queue or selected agent on the right. -->
     <div v-if="!taskDone && task?.kind !== 'errand'" v-show="activeTab === 'exec'" class="tab-body">
       <div v-if="!plan || !hasPlan" class="exec-no-plan">Нет плана. Создайте план на вкладке «План».</div>
-      <ExecutionWorkspace v-else :agent-open="!!selectedSession" @back="returnToQueue">
+      <ExecutionWorkspace v-else :agent-open="!!selectedSession || !!selectedOrchestratorId" @back="returnToQueue">
         <template #plan>
           <StepPicker
             :plan="plan"
@@ -110,13 +110,20 @@
             :steps="plan.steps"
             :selected-id="selectedQueueId"
             :task-done="task?.status === 'done'"
-            @select="selectedQueueId = $event"
-            @open="selectedQueueId = $event"
+            :plan-version="plan?.version ?? null"
+            :orchestrator-defaults="orchestratorDefaults"
+            :orchestrator-enabled="orchestratorEnabled"
+            @select="selectQueueSession"
+            @open="selectQueueSession"
+            @open-chat="openTaskChat"
             @start="startQueue"
           />
         </template>
         <template #agent>
-          <StepDetailPanel :workspace-id="workspace?.id ?? null" :session="selectedSession" :stage-number="selectedStage + 1" :agents="agents" :steps="plan.steps" />
+          <StepDetailPanel v-if="selectedSession" :workspace-id="workspace?.id ?? null" :session="selectedSession" :stage-number="selectedStage + 1" :agents="agents" :steps="plan.steps" :orchestrator-enabled="orchestratorEnabled" />
+          <div v-else-if="selectedOrchestratorId" class="orchestrator-chat">
+            <ChatView :key="selectedOrchestratorId" class="orchestrator-chat-view" :session-id="selectedOrchestratorId" :workspace-id="workspace?.id ?? null" />
+          </div>
         </template>
       </ExecutionWorkspace>
     </div>
@@ -134,11 +141,11 @@ import { ref, computed, onMounted, onUnmounted, watch, provide, nextTick } from 
 import { useRoute, useRouter } from 'vue-router'
 import { useAppStore } from '@core/stores/app'
 import { useAgentsStore } from '@features/agents'
-import { useProjectsStore } from '@features/projects'
+import { projectsEndpoints, useProjectsStore } from '@features/projects'
 import { useTaskSessionStore } from '../stores/taskSession'
 import { onServerEvent } from '@core/api/events'
 import { platform } from '@core/platform'
-import type { Task, Plan, AnalysisSection, PlanStep, OrchestratorEvent, Material, MaterialType, PreparationStage, StageSummary } from '@contracts'
+import type { Task, Plan, AnalysisSection, PlanStep, OrchestratorEvent, Material, MaterialType, PreparationStage, StageSummary, QueueOrchestratorConfig } from '@contracts'
 import AnalysisPanel from '../components/AnalysisPanel.vue'
 import { useAgentChatLaunch } from '../composables/useAgentChatLaunch'
 import { DocumentLinksKey } from '@shared/markdown'
@@ -168,9 +175,9 @@ import AppEmptyState from '@shared/ui/AppEmptyState.vue'
 import { type MenuItem } from '@shared/ui/AppMenu.vue'
 import FormField from '@shared/ui/FormField.vue'
 import { CodeTab, gitApi } from '@features/code'
-import { useChatStore, useComposerReveal, type NewChatRequest, type ContentBlock } from '@features/agent-chat'
+import { useChatStore, useComposerReveal, ChatView, type NewChatRequest, type ContentBlock } from '@features/agent-chat'
 import { useTaskQueue, TaskQueueKey } from '../composables/useTaskQueue'
-import { sessionState } from '../utils/queue-status'
+import { orchestratorConfigFromSettings, sessionState } from '../utils/queue-status'
 
 const route = useRoute()
 const router = useRouter()
@@ -455,10 +462,38 @@ function currentStageTab(): Tab {
 }
 const queue = useTaskQueue(pid, tid)
 provide(TaskQueueKey, queue)
+const orchestratorDefaults = ref<QueueOrchestratorConfig | null>(null)
+async function loadOrchestratorDefaults() {
+  const id = pid.value
+  if (!id) return
+  try {
+    const data = await projectsEndpoints.gitSettings({ params: { id } })
+    if (id !== pid.value) return
+    orchestratorDefaults.value = data?.values ? orchestratorConfigFromSettings(data.values) : null
+  } catch { orchestratorDefaults.value = null }
+}
+const orchestratorEnabled = computed(() => {
+  const saved = queue.queue.value?.orchestrator
+  if (saved) return saved.enabled
+  return !!orchestratorDefaults.value?.enabled
+})
 const selectedQueueId = ref<string | null>(null)
+const selectedOrchestratorId = ref<string | null>(null)
 const selectedSession = computed(() => queue.allSessions.value.find(s => s.id === selectedQueueId.value))
+function selectQueueSession(id: string) {
+  selectedOrchestratorId.value = null
+  selectedQueueId.value = id
+}
+function openTaskChat(chatId: string) {
+  const s = queue.allSessions.value.find(x => x.sessionId === chatId)
+  if (s) { selectQueueSession(s.id); activeTab.value = 'exec'; return }
+  selectedQueueId.value = null
+  selectedOrchestratorId.value = chatId
+  activeTab.value = 'exec'
+}
 async function returnToQueue() {
   selectedQueueId.value = null
+  selectedOrchestratorId.value = null
   if (route.query.session) {
     const query = { ...route.query }
     delete query.session
@@ -555,9 +590,14 @@ async function startQueue() {
   try {
     let autoReview = current.auto_review
     if (!autoReview && appStore.currentProject?.kind === 'project') autoReview = await gitApi.settings(current.project_id).then(settings => !!settings.auto_review).catch(() => false)
-    const options: import('@contracts').QueueStartBody = canChooseBranch.value && !failed
-      ? { ...executionPlace.value, auto_review: autoReview }
-      : { base_branch: failed ? workspace.value!.base_branch : '', branch_name: failed ? workspace.value!.branch : '', auto_review: autoReview }
+    const place = canChooseBranch.value && !failed
+      ? { ...executionPlace.value }
+      : { base_branch: failed ? workspace.value!.base_branch : '', branch_name: failed ? workspace.value!.branch : '' }
+    const options: import('@contracts').QueueStartBody = {
+      ...place,
+      auto_review: autoReview,
+      ...(queue.queue.value?.orchestrator ? { orchestrator: queue.queue.value.orchestrator } : {}),
+    }
     // A failed preparation: the place is rebuilt on the same branch before the queue starts.
     if (failed) await workspacesApi.recreate(current.project_id, workspace.value!.id, true)
     await queue.start(options)
@@ -567,6 +607,11 @@ async function startQueue() {
 
 // A notification (or link) may point at one of the task's chats: open the step it belongs to.
 // The chat list may still be loading when the task opens: a chat not found yet is looked up again once it arrives.
+function isOrchestratorChat(id: string) {
+  return queue.queue.value?.orchestratorSessionId === id
+    || queue.history.value.some(run => run.orchestratorSessionId === id)
+    || chatStore.sessions.some(s => s.id === id && s.role === 'queue-orchestrator')
+}
 let routeChatPending = false
 function openChatFromRoute() {
   routeChatPending = false
@@ -577,11 +622,17 @@ function openChatFromRoute() {
   if (direct && ['task-chat', 'task-reviewer'].includes(direct.role)) { activeTab.value = 'check'; return }
   if (taskDone.value) { if (typeof chatId === 'string') activeTab.value = 'plan'; return }
   if (typeof chatId !== 'string') return
+  if (isOrchestratorChat(chatId)) {
+    activeTab.value = 'exec'
+    selectedQueueId.value = null
+    selectedOrchestratorId.value = chatId
+    return
+  }
   if (analysisChats.value.some(c => c.id === chatId)) { selectedAnalysisChat.value = chatId; activeTab.value = 'analysis'; return }
   for (const type of materialTypes) if (materialChats(type).some(c => c.id === chatId)) { selectedMaterialChat.value[type] = chatId; activeTab.value = type; return }
   if (planningChats.value.some(c => c.id === chatId)) { selectedPlanningChat.value = chatId; planningOpen.value = true; activeTab.value = 'plan'; return }
   const s = queue.allSessions.value.find(x => x.sessionId === chatId)
-  if (s) { activeTab.value = 'exec'; selectedQueueId.value = s.id }
+  if (s) { activeTab.value = 'exec'; selectQueueSession(s.id) }
   else routeChatPending = true
 }
 watch(() => route.query.session, openChatFromRoute)
@@ -650,7 +701,7 @@ onMounted(async () => {
   void work.load(appStore.currentProject ? [appStore.currentProject.id] : [])
   await loadTask()
   restorePlanning()
-  await Promise.all([loadPlan(), loadAnalysis(), loadStages(), ...materialTypes.map(loadMaterial), agentsStore.load(), queue.load()])
+  await Promise.all([loadPlan(), loadAnalysis(), loadStages(), ...materialTypes.map(loadMaterial), agentsStore.load(), loadOrchestratorDefaults(), queue.load()])
   if (task.value?.kind === 'errand') activeTab.value = 'chat'
   else if (queue.queue.value?.status === 'finished') activeTab.value = 'check'
   else activeTab.value = currentStageTab()
@@ -687,7 +738,7 @@ watch(taskDone, done => { if (done && (activeTab.value === 'exec' || typeof rout
 const analysisLockedReason = computed(() => {
   if (taskDone.value) return 'Завершённая задача доступна только для чтения'
   const working = queue.sessions.value.some(s => {
-    if (!['running', 'reviewing'].includes(s.status)) return false
+    if (!['running', 'reviewing', 'orchestrating'].includes(s.status)) return false
     const id = s.sessionId
     return !id || chat(id)?.status !== 'waiting'
   })
@@ -809,4 +860,6 @@ async function closePlanEditor() {
 }
 
 .exec-no-plan { font-size: var(--fs-md); color: var(--text-muted); padding: 16px 20px; }
+.orchestrator-chat { height: 100%; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.orchestrator-chat-view { flex: 1; min-height: 0; }
 </style>

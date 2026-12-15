@@ -26,4 +26,15 @@ test('tool requirements and events remain owned by their module', () => {
   assert.deepEqual(tools.add_task_remark.required, ['scope', 'kind', 'text']);
   assert.deepEqual(tools.save_section.required, ['title', 'description']);
   assert.deepEqual(tools.add_review_remark.required, ['text']);
+  assert.deepEqual(tools.get_queue_step_log.required, ['session_id']);
+  assert.deepEqual(tools.skip_queue_step.required, ['session_id', 'reason', 'deviation']);
+});
+
+test('queue supervisor tools belong only to the queue-orchestrator role', () => {
+  for (const name of [
+    'get_queue_step_log', 'record_deviation', 'reply_to_step', 'complete_queue_step',
+    'restart_queue_step', 'skip_queue_step', 'escalate_to_developer',
+  ] as const) {
+    assert.deepEqual(Object.keys(tools[name].roles), ['queue-orchestrator'], name);
+  }
 });

@@ -1,4 +1,4 @@
-export type LibraryItemType = 'skill' | 'command' | 'main' | 'plan-template' | 'instruction-guide' | 'code-fixer-instruction' | 'commit-rules' | 'mr-rules' | 'review-skill' | 'plan-review-skill' | 'plan-review-instruction' | 'mr-review-instruction' | 'architecture-template' | 'architecture-review-instruction' | 'architecture-review-skill' | 'qa-template' | 'qa-review-instruction' | 'qa-review-skill' | 'interview-instruction';
+export type LibraryItemType = 'skill' | 'command' | 'main' | 'plan-template' | 'instruction-guide' | 'code-fixer-instruction' | 'commit-rules' | 'mr-rules' | 'review-skill' | 'plan-review-skill' | 'plan-review-instruction' | 'mr-review-instruction' | 'architecture-template' | 'architecture-review-instruction' | 'architecture-review-skill' | 'qa-template' | 'qa-review-instruction' | 'qa-review-skill' | 'interview-instruction' | 'queue-orchestrator-instruction';
 export type LibraryScope = 'global' | 'project';
 export interface InstructionTextSource {
     level: 'own' | 'group' | 'global' | 'default';

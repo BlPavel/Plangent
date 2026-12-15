@@ -1,7 +1,31 @@
 import type { Agent, ErrandReviewAgent } from './index';
-export type OrchestratorSessionStatus = 'queued' | 'reviewing' | 'ready_for_execution' | 'running' | 'waiting_for_developer' | 'complete' | 'failed' | 'stopped';
+export type OrchestratorSessionStatus = 'queued' | 'reviewing' | 'ready_for_execution' | 'running' | 'orchestrating' | 'waiting_for_developer' | 'complete' | 'failed' | 'stopped';
 export type QueueSessionMode = 'execute' | 'review_first';
 export type ExecutionPolicy = 'allow-all' | 'allow-edits' | 'ask';
+export interface QueueOrchestratorConfig {
+    enabled: boolean;
+    agentId?: string;
+    /** Omitted inherits the project orchestrator setting; an explicit empty string selects the agent's own default. */
+    model?: string;
+    /** Omitted inherits the project orchestrator setting; an explicit empty string selects the agent's own default. */
+    reasoningEffort?: string;
+}
+export type DeviationSource = 'orchestrator' | 'executor';
+export type DeviationStatus = 'open' | 'acknowledged' | 'superseded';
+export interface TaskDeviation {
+    id: string;
+    taskId: string;
+    stepIds: string[];
+    planVersion: number | null;
+    source: DeviationSource;
+    stepSessionId?: string;
+    orchestratorSessionId?: string;
+    summary: string;
+    reason: string;
+    status: DeviationStatus;
+    createdAt: string;
+    updatedAt: string;
+}
 export interface OrchestratorQueueSession {
     id: string;
     kind?: 'steps' | 'review';
@@ -21,6 +45,8 @@ export interface OrchestratorQueueSession {
     reasoningEffort?: string;
     sessionId?: string;
     mode?: 'acp';
+    /** Число завершённых вмешательств оркестратора в текущем прогоне. */
+    orchestratorAttempts?: number;
 }
 export interface QueueStage {
     id: string;
@@ -32,6 +58,8 @@ export interface QueueRun {
     id: string;
     finishedAt: string;
     stages: QueueStage[];
+    /** Чат оркестратора, использовавшийся в этом прогоне (если пробуждался). */
+    orchestratorSessionId?: string;
 }
 export type QueueStatus = 'idle' | 'running' | 'paused' | 'stopped' | 'finished' | 'failed';
 export interface TaskQueue {
@@ -46,6 +74,10 @@ export interface TaskQueue {
     reason?: string;
     // Earlier runs, newest first (see archiveFinished).
     history?: QueueRun[];
+    /** Переопределение настроек оркестратора для данной очереди; если не задано — из проекта. */
+    orchestrator?: QueueOrchestratorConfig;
+    /** ID активного чата оркестратора текущего прогона (создаётся лениво при первом инциденте). */
+    orchestratorSessionId?: string;
     updatedAt: string;
 }
 // HTTP endpoint map: full mounted paths, including the /api prefix.
@@ -63,6 +95,7 @@ export type OrchestratorGETActiveResponse = ({
     "taskKey": string;
 })[];
 export type OrchestratorPUTQueueBody = {
+    "orchestrator"?: QueueOrchestratorConfig;
     "stages": ({
         "id"?: string;
         "pauseAfter"?: false | true;
@@ -76,7 +109,7 @@ export type OrchestratorPUTQueueBody = {
             "agentId": string;
             "queueMode"?: "execute" | "review_first";
             "permissionPolicy"?: "ask" | "allow-edits" | "allow-all";
-            "status"?: "running" | "failed" | "complete" | "stopped" | "reviewing" | "queued" | "ready_for_execution" | "waiting_for_developer";
+            "status"?: "running" | "failed" | "complete" | "stopped" | "reviewing" | "queued" | "ready_for_execution" | "waiting_for_developer" | "orchestrating";
             "reason"?: string;
             "model"?: string;
             "reasoningEffort"?: string;
@@ -95,6 +128,13 @@ export type QueueStartBody = {
     place?: 'new' | 'existing' | 'main';
     auto_review?: boolean;
     review_agent?: ErrandReviewAgent;
+    orchestrator?: QueueOrchestratorConfig;
+};
+export type OrchestratorPOSTDeviationsAcknowledgeStaleBody = {
+    "beforePlanVersion"?: number;
+};
+export type OrchestratorPOSTDeviationsAcknowledgeStaleResponse = {
+    "updated": number;
 };
 export interface QueueEndpoints {
     "GET /api/queues/blocked": Endpoint<"GET /api/queues/blocked", never, OrchestratorGETBlockedResponse, Record<string, never>, "json", never>;
@@ -110,5 +150,11 @@ export interface QueueEndpoints {
     "POST /api/projects/:projectId/tasks/:taskId/queue/sessions/:sessionId/execute": Endpoint<"POST /api/projects/:projectId/tasks/:taskId/queue/sessions/:sessionId/execute", never, C.TaskQueue, Record<string, never>, "json", never>;
     "POST /api/projects/:projectId/tasks/:taskId/queue/sessions/:sessionId/skip": Endpoint<"POST /api/projects/:projectId/tasks/:taskId/queue/sessions/:sessionId/skip", never, C.TaskQueue, Record<string, never>, "json", never>;
     "POST /api/projects/:projectId/tasks/:taskId/queue/sessions/:sessionId/restart": Endpoint<"POST /api/projects/:projectId/tasks/:taskId/queue/sessions/:sessionId/restart", never, C.TaskQueue, Record<string, never>, "json", never>;
+    "POST /api/projects/:projectId/tasks/:taskId/queue/sessions/:sessionId/orchestrate": Endpoint<"POST /api/projects/:projectId/tasks/:taskId/queue/sessions/:sessionId/orchestrate", never, C.TaskQueue, Record<string, never>, "json", never>;
+    "GET /api/projects/:projectId/tasks/:taskId/deviations": Endpoint<"GET /api/projects/:projectId/tasks/:taskId/deviations", never, C.TaskDeviation[], {
+        "status"?: DeviationStatus;
+    }, "json", never>;
+    "POST /api/projects/:projectId/tasks/:taskId/deviations/:deviationId/acknowledge": Endpoint<"POST /api/projects/:projectId/tasks/:taskId/deviations/:deviationId/acknowledge", never, C.TaskDeviation, Record<string, never>, "json", never>;
+    "POST /api/projects/:projectId/tasks/:taskId/deviations/acknowledge-stale": Endpoint<"POST /api/projects/:projectId/tasks/:taskId/deviations/acknowledge-stale", OrchestratorPOSTDeviationsAcknowledgeStaleBody, OrchestratorPOSTDeviationsAcknowledgeStaleResponse, Record<string, never>, "json", never>;
     "POST /api/projects/:projectId/tasks/:taskId/done": Endpoint<"POST /api/projects/:projectId/tasks/:taskId/done", never, null | C.Task, Record<string, never>, "json", never>;
 }
