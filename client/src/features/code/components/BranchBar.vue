@@ -7,7 +7,7 @@
         <span v-else>{{ labelOf(git.lastAction) }}: готово</span>
         <span class="bb-spacer" />
         <AppButton variant="ghost" size="xs" v-if="git.operationId && git.lastAction !== 'fetch'" type="button"  @click="git.cancel()">Отменить</AppButton>
-        <AppButton variant="subtle" size="xs" v-else-if="!git.operationId" type="button"  aria-label="Скрыть" title="Скрыть" @click="git.dismiss()">✕</AppButton>
+        <AppButton v-else-if="!git.operationId" class="bb-dismiss" variant="subtle" size="xs" icon type="button" :aria-label="git.error ? 'Скрыть ошибку' : 'Скрыть'" :title="git.error ? 'Скрыть ошибку' : 'Скрыть'" @click="git.dismiss()"><IconClose /></AppButton>
       </div>
       <details v-if="git.output" class="bb-log" @toggle="logOpen = ($event.target as HTMLDetailsElement).open"><summary>Вывод git</summary><pre aria-label="Вывод git">{{ git.output }}</pre></details>
     </div>
@@ -33,6 +33,7 @@
 
 <script setup lang="ts">
 import AppButton from '@shared/ui/AppButton.vue'
+import { IconClose } from '@shared/ui/icons'
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import SplitButton from '@shared/ui/SplitButton.vue'
 import type { MenuItem } from '@shared/ui/AppMenu.vue'
@@ -102,6 +103,8 @@ async function run(action: string) { try { await git.run(action) } catch { /* sh
 .bb-feedback { padding: 6px 8px; border-radius: var(--radius-sm); background: var(--bg2); color: var(--text-muted); }
 .bb-feedback.failed { background: var(--danger-soft); color: var(--danger-hover); }
 .bb-feedback-head { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.bb-feedback.failed .bb-feedback-head { align-items: flex-start; }
+.bb-dismiss { flex-shrink: 0; }
 .bb-log { margin-top: 4px; }
 .bb-log summary { cursor: pointer; font-size: var(--fs-sm); color: var(--text-muted); }
 .bb-feedback pre { margin-top: 6px; max-height: 140px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-sm); color: var(--text-muted); }

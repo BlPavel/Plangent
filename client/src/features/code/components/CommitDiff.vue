@@ -1,9 +1,10 @@
 <template>
-  <div class="commit-diff"><span v-if="error" role="alert">{{ error }}</span>
+  <div class="commit-diff"><AppErrorNotice v-if="error" :message="error" @dismiss="error = ''" />
     <CodeView v-else-if="file" v-model:mode="mode" :file="file" :hunks="hunks" :original-path="originalPath" />
   </div>
 </template>
 <script setup lang="ts">
+import AppErrorNotice from '@shared/ui/AppErrorNotice.vue'
 import { ref, watch, onBeforeUnmount } from 'vue'
 import { CodeView, parseUnifiedDiff, type ViewerFile, type DiffHunk } from '@shared/code-viewer'
 import { codeApi } from '../api'

@@ -72,6 +72,28 @@ test('commit box: the agent suggests a message, the user edits it, adds a coauth
   } finally { screen.close() }
 })
 
+test('commit message generation errors can be dismissed and shown again on retry', async () => {
+  const git = reactive({ repository: { branch: 'feature' }, projectId: 'p', coauthors: [], settings: {} })
+  const code = reactive({ changes: [{ path: 'a.ts', status: 'M', indexStatus: 'M' }], refresh: async () => {} })
+  const screen = mount(commitBox(git, code, {
+    checkMessage: async () => ({ violations: [] }),
+    generateMessage: async () => { throw new Error('Authentication required') },
+  }))
+  try {
+    const editor = screen.root.querySelector('textarea')
+    input(editor, 'Сохранённый черновик')
+    const generate = screen.root.querySelector('[aria-label="Предложить сообщение"]')
+    const alert = () => screen.root.querySelector('[role="alert"]')
+    generate.click(); await settle()
+    assert.match(alert().textContent, /Authentication required/)
+    screen.root.querySelector('[aria-label="Скрыть ошибку"]').click(); await nextTick()
+    assert.equal(alert(), null)
+    assert.equal(editor.value, 'Сохранённый черновик')
+    generate.click(); await settle()
+    assert.match(alert().textContent, /Authentication required/)
+  } finally { screen.close() }
+})
+
 test('commit box: nothing ticked commits everything; a forbidden message needs a second click, cleanup removes it', async () => {
   const calls = []
   const git = reactive({

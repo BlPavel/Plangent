@@ -4,7 +4,10 @@
       <div class="fv-empty-title">Файл не выбран</div>
       <div class="fv-empty-text">Выберите файл слева. <kbd>Ctrl</kbd>+<kbd>P</kbd> — перейти к файлу, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> — поиск по проекту.</div>
     </div>
-    <div v-else-if="!viewerFile" class="fv-empty">{{ loadError ?? 'Загрузка…' }}</div>
+    <div v-else-if="!viewerFile" class="fv-empty">
+      <AppErrorNotice v-if="loadError" :message="loadError" @dismiss="loadError = ''" />
+      <span v-else>{{ loadError === '' ? 'Файл недоступен' : 'Загрузка…' }}</span>
+    </div>
     <CodeView
       v-else
       ref="view" v-model:mode="mode" v-model:ignore-whitespace="ignoreWhitespace"
@@ -22,6 +25,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
+import AppErrorNotice from '@shared/ui/AppErrorNotice.vue'
 import { CodeView, parseUnifiedDiff, type CodeSide, type DiffHunk, type LineMarker, type LineSelection, type ViewerFile } from '@shared/code-viewer'
 import { codeApi } from '../api'
 import { useCodeContext } from '../stores/context'

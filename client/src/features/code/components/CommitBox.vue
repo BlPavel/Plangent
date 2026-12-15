@@ -9,7 +9,7 @@
       Строка {{ violation.line }}: {{ violation.kind === 'forbidden' ? 'запрещённый текст' : 'не по формату' }} — {{ violation.text }}
     </div>
     <AppButton variant="link" size="xs" v-if="forbidden" type="button"  title="Убрать запрещённые строки из сообщения" @click="clean">Убрать запрещённое</AppButton>
-    <div v-if="error" role="alert" class="cb-error">{{ error }}</div>
+    <AppErrorNotice v-if="error" :message="error" @dismiss="error = ''" />
     <div v-else-if="done" role="status" class="cb-done">Коммит создан</div>
     <details v-if="error && shown && git.output" class="cb-log"><summary>Вывод git и хуков</summary><pre>{{ git.output }}</pre></details>
     <div class="cb-actions">
@@ -32,6 +32,7 @@
 </template>
 
 <script setup lang="ts">
+import AppErrorNotice from '@shared/ui/AppErrorNotice.vue'
 import AppBadge from '@shared/ui/AppBadge.vue'
 import AppTextarea from '@shared/ui/AppTextarea.vue'
 import AppButton from '@shared/ui/AppButton.vue'
@@ -126,7 +127,6 @@ async function commit(kind: 'staged' | 'all', overrideForbidden: boolean) {
 .commit { flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 8px; max-height: 55%; overflow: auto; border-top: 1px solid var(--border); font-size: var(--fs-sm); background: var(--bg); }
 .cb-violation { line-height: 1.4; overflow-wrap: anywhere; }
 .red { color: var(--danger-hover); } .yellow { color: var(--warning-text); }
-.cb-error { padding: 6px 8px; border-radius: var(--radius-sm); color: var(--danger-hover); background: var(--danger-soft); overflow-wrap: anywhere; }
 .cb-link { align-self: flex-start; padding: 0; font: inherit; color: var(--blue-hover); background: none; border: none; cursor: pointer; text-decoration: underline; }
 .cb-actions { display: flex; align-items: center; gap: 4px; }
 .cb-tool { position: relative; width: 26px; height: 24px; font: inherit; font-size: var(--fs-md); color: var(--text-muted); background: none; border: none; border-radius: var(--radius-sm); cursor: pointer; filter: grayscale(0.6); }

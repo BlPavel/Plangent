@@ -11,7 +11,7 @@
     </div>
 
     <div class="sp-status">
-      <template v-if="error">{{ error }}</template>
+      <AppErrorNotice v-if="error" :key="query" :message="error" @dismiss="store.searchError = null" />
       <template v-else-if="!query.trim()">Введите запрос: ищется и в именах файлов, и в их тексте</template>
       <template v-else-if="store.searching">Поиск… {{ store.matches.length }}</template>
       <template v-else-if="summary">
@@ -58,6 +58,7 @@
 
 <script setup lang="ts">
 import { useMentionDrag } from '../composables/useMentionDrag'
+import AppErrorNotice from '@shared/ui/AppErrorNotice.vue'
 import AppInput from '@shared/ui/AppInput.vue'
 import AppButton from '@shared/ui/AppButton.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'

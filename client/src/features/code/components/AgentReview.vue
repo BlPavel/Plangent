@@ -26,7 +26,8 @@
         <AppButton v-if="!running && canStart" size="sm" :disabled="starting || code.agentWorking" @click="openSetup">🤖 {{ selected ? 'Ревью ещё раз' : 'Ревью агентом' }}</AppButton>
       </div>
     </template>
-    <p v-if="error || queueError" role="alert" class="ar-error">{{ error || queueError }}</p>
+    <AppErrorNotice v-if="error" :message="error" @dismiss="error = ''" />
+    <AppErrorNotice v-else :key="selected?.id" :message="queueError" />
   </section>
 </template>
 
@@ -36,6 +37,7 @@ import type { CodeReviewLaunch, CodeReviewPreview, CodeReviewerChoice } from '@c
 import { AdditionalReviewers, ReviewAgentBar, ReviewAgentControls, statusLabel, useChatStore, type ChatSession, type ReviewAgentPick } from '@features/agent-chat'
 import { useAgentsStore } from '@features/agents'
 import { branchReviewEndpoints } from '@features/branch-review'
+import AppErrorNotice from '@shared/ui/AppErrorNotice.vue'
 import AppButton from '@shared/ui/AppButton.vue'
 import AppSelect from '@shared/ui/AppSelect.vue'
 import AppTextarea from '@shared/ui/AppTextarea.vue'
@@ -137,6 +139,5 @@ async function stop() {
 .ar-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); }
 .ar-form { display: flex; flex-direction: column; gap: var(--sp-2); }
 .ar-note { color: var(--text-muted); font-size: var(--fs-xs); overflow-wrap: anywhere; }
-.ar-error { color: var(--danger-hover); overflow-wrap: anywhere; }
 .ar-spacer { flex: 1; }
 </style>

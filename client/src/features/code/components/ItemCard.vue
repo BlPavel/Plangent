@@ -69,7 +69,7 @@
           <AppInput ref="fileInput" type="file" multiple hidden :disabled="actionBusy" @change="picked" />
           <span v-if="uploading" role="status">Прикрепляю…</span>
           <span v-else class="it-note muted">@ — файл или папка</span>
-          <div v-if="attachError" class="it-note" role="alert">{{ attachError }}</div>
+          <AppErrorNotice :message="attachError" @dismiss="attachError = ''" />
         </div>
         <div v-if="canGoto || item.outdated || mode !== 'none' || canReopen || (!readOnly && !item.closed) || $slots.extra" class="it-actions">
           <AppButton v-if="canGoto" class="it-act it-goto" size="xs" variant="ghost" type="button" @click="emit('goto')"><UIIconCode />К коду</AppButton>
@@ -95,13 +95,14 @@
           </template>
           <slot name="extra-end" />
         </div>
-        <div v-if="error" class="it-note" role="alert">{{ error }}</div>
+        <AppErrorNotice :message="error" />
       </form>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
+import AppErrorNotice from '@shared/ui/AppErrorNotice.vue'
 import AppTextarea from '@shared/ui/AppTextarea.vue'
 import { AppChip, AppInput } from '@shared/ui'
 import { useReviewAttachments } from '../composables/useReviewAttachments'

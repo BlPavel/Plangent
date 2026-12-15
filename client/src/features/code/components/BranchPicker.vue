@@ -19,7 +19,7 @@
         <span>от</span>
         <div class="from-select"><BranchSelect block v-model="base" :options="baseOptions" small placeholder="Ветка-источник" label="От ветки" /></div>
       </div>
-      <div v-if="error" role="alert" class="error">{{ error }}</div>
+      <AppErrorNotice :message="error" @dismiss="error = ''" />
       <div class="actions">
         <span class="muted hint">Esc — закрыть</span>
         <AppButton variant="subtle" size="sm" type="button"  @click="emit('close')">Закрыть</AppButton>
@@ -29,6 +29,7 @@
   </div>
 </template>
 <script setup lang="ts">
+import AppErrorNotice from '@shared/ui/AppErrorNotice.vue'
 import AppButton from '@shared/ui/AppButton.vue'
 import AppInput from '@shared/ui/AppInput.vue'
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
@@ -114,7 +115,6 @@ onBeforeUnmount(() => { disposed = true; document.removeEventListener('pointerdo
 .create { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
 .from { display: flex; align-items: center; gap: 8px; color: var(--text-muted); }
 .from-select { flex: 1; min-width: 0; }
-.error { color: var(--danger-hover); overflow-wrap: anywhere; white-space: pre-wrap; max-height: 160px; overflow: auto; }
 .hint { flex: 1; font-size: var(--fs-xs); color: var(--text-faint); }
 
 /* Local layout for action groups. */

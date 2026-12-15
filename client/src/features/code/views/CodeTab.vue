@@ -26,7 +26,9 @@
       <AppButton variant="ghost" size="xs" type="button" @click="showRight('conflicts')">Конфликты</AppButton>
     </div>
     <ReviewBanners :isolated="work" @open-items="openFirstUnresolved" />
-    <div v-if="store.error" class="ct-error">{{ store.error }} <AppButton variant="link" size="xs" type="button"  @click="store.refresh()">Повторить</AppButton></div>
+    <AppErrorNotice :message="store.error" @dismiss="store.error = null">
+    <AppButton variant="link" size="xs" type="button" @click="store.refresh()">Повторить</AppButton>
+    </AppErrorNotice>
 
     <div class="ct-body" :style="{ gridTemplateColumns: `${leftCollapsed ? RAIL : leftWidth}px 0 minmax(0, 1fr) 0 ${rightCollapsed ? RAIL : rightWidth}px` }">
       <PaneRail
@@ -154,6 +156,7 @@
 <script setup lang="ts">
 import { useMentionDrag } from '../composables/useMentionDrag'
 import { useRemarkVisibility } from '@core/composables/useRemarkVisibility'
+import AppErrorNotice from '@shared/ui/AppErrorNotice.vue'
 import AppClosedItemNotice from '@shared/ui/AppClosedItemNotice.vue'
 import { takeCodeOpen } from '../navigation'
 import { useCodeScreen } from '@core/composables/useCodeScreen'
@@ -648,7 +651,6 @@ watch(() => [props.projectId, props.workspaceId] as const, ([id]) => { void begi
 @keyframes ct-spin { to { transform: rotate(360deg); } }
 .ct-op { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex-shrink: 0; padding: 6px 14px; font-size: var(--fs-sm); border-bottom: 1px solid var(--border); background: var(--warning-bg, var(--bg2)); box-shadow: inset 3px 0 0 var(--warning); }
 .ct-op-text { flex: 1 1 320px; min-width: 0; color: var(--text); }
-.ct-error { padding: 6px 14px; font-size: var(--fs-sm); color: var(--danger-hover); background: var(--danger-soft); border-bottom: 1px solid var(--border); }
 .ct-link { padding: 0 6px; font: inherit; font-size: var(--fs-sm); color: var(--blue-hover); background: none; border: none; cursor: pointer; white-space: nowrap; }
 .ct-link:hover { text-decoration: underline; }
 .ct-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 300px 0 minmax(0, 1fr) 0 380px; }

@@ -23,7 +23,8 @@
       <AppButton type="button" size="xs" variant="ghost" @click="cancel">Отмена</AppButton>
       <AppButton type="submit" size="xs" variant="blue" :disabled="(!text.trim() && !files.length) || busy || uploading">Сохранить</AppButton>
     </div>
-    <div v-if="error || attachError" class="ic-error">{{ error || attachError }}</div>
+    <AppErrorNotice v-if="error" :message="error" />
+    <AppErrorNotice v-else :message="attachError" @dismiss="attachError = ''" />
   </form>
 </template>
 
@@ -34,6 +35,7 @@ import { useReviewAttachments } from '../composables/useReviewAttachments'
 import { useDraft } from '@core/composables/useDraft'
 import { useDraftsStore } from '@core/stores/drafts'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import AppErrorNotice from '@shared/ui/AppErrorNotice.vue'
 import AppButton from '@shared/ui/AppButton.vue'
 import { AppChip, AppInput, AppSegmented, AppTextarea } from '@shared/ui'
 import { SuggestMenu, useMentionFiles, type SuggestItem } from '@features/agent-chat'
@@ -138,7 +140,6 @@ onMounted(() => { area.value?.focus() })
 .ic-text { width: 100%; box-sizing: border-box; resize: vertical; padding: 6px 8px; font: inherit; font-size: var(--fs-md); color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); }
 .ic-actions { display: flex; align-items: center; gap: 6px; }
 .ic-hint { flex: 1; font-size: var(--fs-xs); color: var(--text-faint); }
-.ic-error { font-size: var(--fs-sm); color: var(--danger-hover); }
 .ic-files { display: flex; flex-wrap: wrap; gap: 4px; }
 .ic-file { display: inline-flex; align-items: center; gap: 4px; max-width: 240px; padding: 1px 2px 1px 6px; font-size: var(--fs-sm); background: var(--bg3); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ic-file button { width: 16px; height: 16px; padding: 0; font: inherit; color: var(--text-muted); background: none; border: none; cursor: pointer; }

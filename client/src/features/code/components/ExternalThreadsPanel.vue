@@ -7,7 +7,7 @@
       <a v-if="store.data?.mr" class="ep-link" :href="store.data.mr.url" target="_blank" rel="noreferrer">Открыть в GitLab</a>
       <AppButton size="xs" variant="ghost" :disabled="store.loading" title="Подтянуть обсуждения МР текущей ветки из GitLab" @click="store.pull()">{{ store.loading ? 'Загрузка…' : store.data ? 'Обновить' : 'Подтянуть замечания из МР' }}</AppButton>
     </div>
-    <div v-if="store.error" class="ep-error">{{ store.error }}</div>
+    <AppErrorNotice v-if="store.error" :message="store.error" class="ep-error" @dismiss="store.error = ''" />
     <div v-else-if="store.data && !store.data.mr" class="ep-muted ep-pad">Для текущей ветки нет МР.</div>
     <div v-else-if="store.data && !store.data.threads.length" class="ep-muted ep-pad">В МР пока нет комментариев.</div>
     <div v-if="store.data?.threads.length" class="ep-list">
@@ -19,6 +19,7 @@
 </template>
 
 <script setup lang="ts">
+import AppErrorNotice from '@shared/ui/AppErrorNotice.vue'
 import AppButton from '@shared/ui/AppButton.vue'
 import { computed } from 'vue'
 import { useRemarkVisibility } from '@core/composables/useRemarkVisibility'
@@ -42,6 +43,6 @@ const shown = computed(() => (store.data?.threads ?? []).filter(t => visibility.
 .ep-muted { font-size: var(--fs-sm); color: var(--text-muted); }
 .ep-pad { padding: 0 12px 8px; }
 .ep-link { font-size: var(--fs-sm); color: var(--blue-hover); }
-.ep-error { margin: 0 12px 6px; font-size: var(--fs-sm); color: var(--danger-hover); }
+.ep-error { margin: 0 12px 6px; }
 .ep-list { overflow-y: auto; padding: 0 8px 6px; }
 </style>

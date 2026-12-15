@@ -60,7 +60,7 @@
       </section>
       <section v-else-if="agent.setup" class="rp-setup" aria-label="Другой агент">
         <ReviewAgentBar expanded :project-id="projectId" :fallback-agent-id="defaultAgentId" :disabled="agent.sending" @change="pick = $event" />
-        <p v-if="agent.error" class="rp-error">{{ agent.error }}</p>
+        <AppErrorNotice :message="agent.error" @dismiss="agent.error = ''" />
         <div class="rp-setup-foot">
           <AppButton variant="ghost" size="sm" :disabled="agent.sending" @click="agent.setup = null">Отмена</AppButton>
           <AppButton variant="blue" size="sm" :disabled="!pick || agent.sending" :title="`Ему уйдёт ${setupCount} ${plural(setupCount, 'пункт', 'пункта', 'пунктов')}`" @click="startWith(agent.setup.ids)">{{ agent.sending ? 'Запуск…' : 'Выбрать агента' }}</AppButton>
@@ -75,7 +75,7 @@
         >{{ agent.sending ? 'Отправка…' : `Отправить${pending ? ' ' + pending : ''}` }}</AppButton>
         <FinishReview v-if="store.liveReview && !readOnly" class="rp-finish" />
       </div>
-      <div v-if="agent.error && !agent.setup" class="rp-error">{{ agent.error }}</div>
+      <AppErrorNotice v-if="!agent.setup" :message="agent.error" class="rp-error" @dismiss="agent.error = ''" />
 
       <!-- A permission the agent asked outside any item (it did not say what it works on). -->
       <div v-for="permission in loosePermissions" :key="permission.permissionId" class="rp-permission">
@@ -125,6 +125,7 @@
 <script setup lang="ts">
 import { useDraft } from '@core/composables/useDraft'
 import { useRemarkVisibilityStore } from '@core/stores/remark-visibility'
+import AppErrorNotice from '@shared/ui/AppErrorNotice.vue'
 import AppClosedItemsToggle from '@shared/ui/AppClosedItemsToggle.vue'
 import { useDraftsStore } from '@core/stores/drafts'
 import { computed, ref } from 'vue'
@@ -279,7 +280,7 @@ async function saveGeneral(value: { kind: 'fix' | 'question'; text: string; refs
 .rp-link { padding: 0; font: inherit; font-size: var(--fs-sm); font-weight: 400; color: var(--blue-hover); background: none; border: none; cursor: pointer; }
 .rp-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-shrink: 0; padding: 8px 12px 4px; }
 .rp-finish { margin-left: auto; }
-.rp-error { margin: 0 12px 4px; font-size: var(--fs-sm); color: var(--danger-hover); }
+.rp-error { margin: 0 12px 4px; }
 .rp-permission { margin: 4px 12px; padding: 6px 8px; font-size: var(--fs-sm); border: 1px solid var(--blue); border-radius: var(--radius-sm); background: var(--blue-soft); }
 .rp-permission-head { font-size: var(--fs-xs); font-weight: 600; color: var(--text-muted); }
 .rp-permission-title { margin: 2px 0 6px; font-family: var(--font-mono); font-size: var(--fs-sm); overflow-wrap: anywhere; }

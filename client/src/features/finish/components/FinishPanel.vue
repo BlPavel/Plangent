@@ -1,6 +1,7 @@
 <template>
   <section class="finish">
-    <div v-if="store.error || localError" role="alert" class="fp-alert">{{ store.error || localError }}</div>
+    <AppErrorNotice v-if="store.error" :message="store.error" @dismiss="store.error = ''" />
+    <AppErrorNotice v-else :message="localError" @dismiss="localError = ''" />
 
     <form v-if="!store.run || finished" class="fp-form" @submit.prevent="start">
       <p v-if="store.run && finished" class="fp-last">
@@ -40,7 +41,7 @@
           </div>
           <template v-if="switching && !workspaceId">
             <BranchSelect block :model-value="branch ?? ''" :options="branchOptions" small placeholder="Выберите ветку" label="Переключиться на ветку" :disabled="switchBusy" @update:model-value="switchTo" />
-            <small v-if="switchError" role="alert" class="fp-warn">{{ switchError }}</small>
+            <AppErrorNotice :message="switchError" @dismiss="switchError = ''" />
           </template>
           <template v-if="needsBranchName">
             <BranchNameInput v-model="branchName" :prefixes="prefixes" placeholder="ABC-1-short-name" label="Имя новой ветки" />
@@ -56,7 +57,7 @@
             <span class="fp-caption">Целевая ветка МР</span>
             <BranchSelect block v-model="options.targetBranch" :options="targets.map(name => ({ value: name, label: 'origin/' + name }))" small placeholder="Выберите ветку" label="Целевая ветка МР" />
             <AppButton type="button" size="sm" class="fp-branch-action" :disabled="refreshingBranches" @click="refreshBranches">{{ refreshingBranches ? 'Обновление из origin…' : 'Обновить ветки из origin' }}</AppButton>
-            <small v-if="branchesError" role="alert" class="fp-warn">{{ branchesError }}</small>
+            <AppErrorNotice :message="branchesError" @dismiss="branchesError = ''" />
             <small>{{ mrDefaults }}</small>
           </div>
         </section>
@@ -93,7 +94,7 @@
         <AppBadge dot  :tone="statusBadge">{{ statuses[store.run.status] || store.run.status }}</AppBadge>
         <span class="fp-muted">{{ statusHint }}</span>
       </p>
-      <div v-if="store.run.error" role="alert" class="fp-alert">{{ store.run.error }}</div>
+      <AppErrorNotice :key="store.run.id" :message="store.run.error" />
       <p v-if="store.run.mr_url" class="fp-mr">МР: <a :href="store.run.mr_url" target="_blank" rel="noopener">{{ store.run.mr_url }}</a></p>
 
       <div v-if="store.run.stage === 'confirmation'" class="fp-commits">
@@ -164,6 +165,7 @@ import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import { useAppStore } from '@core/stores/app'
 import { CommitDiff, CoauthorsField, GitAgentNote, useGitStore } from '@features/code'
 import AppButton from '@shared/ui/AppButton.vue'
+import AppErrorNotice from '@shared/ui/AppErrorNotice.vue'
 import BranchNameInput from '@shared/ui/BranchNameInput.vue'
 import BranchSelect from '@shared/ui/BranchSelect.vue'
 import { FINISH_SCENARIOS } from '../finish-scenarios'
@@ -369,7 +371,6 @@ async function rollback() { if (await app.confirm('Откатить коммит
 
 <style scoped>
 .finish { container-type: inline-size; display: flex; flex-direction: column; gap: 14px; padding: 14px; font-size: var(--fs-md); }
-.fp-alert { padding: 6px 10px; border-radius: var(--radius-sm); color: var(--danger-hover); background: var(--danger-soft); overflow-wrap: anywhere; white-space: pre-wrap; }
 .fp-form { display: flex; flex-direction: column; gap: 16px; }
 .fp-last { font-size: var(--fs-sm); color: var(--text-muted); }
 .fp-last a, .fp-mr a { color: var(--blue-hover); overflow-wrap: anywhere; }

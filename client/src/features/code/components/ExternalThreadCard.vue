@@ -29,11 +29,11 @@
           <AppButton type="button" size="xs" variant="ghost" @click="editingId = null; editText = ''">Отмена</AppButton>
           <AppButton type="submit" size="xs" variant="blue" :disabled="!editText.trim() || noteBusy">{{ noteBusy ? 'Сохранение…' : 'Сохранить в GitLab' }}</AppButton>
         </div>
-        <div v-if="error" class="et-error">{{ error }}</div>
+        <AppErrorNotice :message="error" class="et-error" @dismiss="error = ''" />
       </form>
       <div v-else class="et-body">{{ note.body }}</div>
     </div>
-    <div v-if="error && !replying && editingId === null" class="et-error">{{ error }}</div>
+    <AppErrorNotice v-if="!replying && editingId === null" :message="error" class="et-error" @dismiss="error = ''" />
     <div v-if="$slots.after" class="et-after"><slot name="after" /></div>
     <form v-if="replying" class="et-reply" @submit.prevent="send" @keydown.esc.stop.prevent="replying = false">
       <AppTextarea block v-model="text"  rows="3" placeholder="Ответ уйдёт в обсуждение GitLab. Ctrl+Enter — отправить" spellcheck="false" @keydown.ctrl.enter.prevent="send" @keydown.meta.enter.prevent="send" />
@@ -42,13 +42,14 @@
         <AppButton type="button" size="xs" variant="ghost" @click="replying = false">Отмена</AppButton>
         <AppButton type="submit" size="xs" variant="blue" :disabled="!text.trim() || busy">{{ busy ? 'Отправка…' : 'Отправить в GitLab' }}</AppButton>
       </div>
-      <div v-if="error" class="et-error">{{ error }}</div>
+      <AppErrorNotice :message="error" class="et-error" @dismiss="error = ''" />
     </form>
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
+import AppErrorNotice from '@shared/ui/AppErrorNotice.vue'
 import AppBadge from '@shared/ui/AppBadge.vue'
 import AppTextarea from '@shared/ui/AppTextarea.vue'
 import { useDraft } from '@core/composables/useDraft'
@@ -136,5 +137,5 @@ async function send() {
 .et-reply textarea.control { width: 100%; height: auto; padding: 6px 10px; resize: vertical; line-height: 1.45; }
 .et-actions { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
 .et-actions .et-muted { flex: 1; }
-.et-error { margin-top: 4px; color: var(--danger-hover); }
+.et-error { margin-top: 4px; }
 </style>

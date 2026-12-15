@@ -5,8 +5,8 @@
       <div v-if="op.commit" class="cp-sub">{{ op.kind === 'merge' ? 'Вливается' : 'Применяется' }} <code>{{ op.commit.sha.slice(0, 7) }}</code> «{{ op.commit.subject }}»</div>
     </div>
 
-    <div v-if="session?.status === 'error'" class="cp-error" role="alert">Агент остановился с ошибкой: {{ session.reason }}</div>
-    <div v-if="store.error" class="cp-error" role="alert">{{ store.error }}</div>
+    <AppErrorNotice v-if="session?.status === 'error'" :key="session.id" :message="'Агент остановился с ошибкой: ' + session.reason" />
+    <AppErrorNotice :message="store.error" @dismiss="store.error = ''" />
 
     <!-- One main action per state: start, wait, answer the agent's questions, or (once everything is handled) ask for a redo. -->
     <form v-if="store.mode === 'start'" class="cp-send" @submit.prevent="send">
@@ -63,6 +63,7 @@
 </template>
 
 <script setup lang="ts">
+import AppErrorNotice from '@shared/ui/AppErrorNotice.vue'
 import AppBadge from '@shared/ui/AppBadge.vue'
 import AppTextarea from '@shared/ui/AppTextarea.vue'
 import { useDraft } from '@core/composables/useDraft'
@@ -117,7 +118,6 @@ async function sendAnswers() {
 .cp-sub { color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cp-status { display: flex; align-items: center; gap: 8px; color: var(--text-muted); }
 .cp-status span { flex: 1; min-width: 0; }
-.cp-error { padding: 6px 8px; border-radius: var(--radius-sm); color: var(--danger-hover); background: var(--danger-soft); white-space: pre-wrap; }
 .cp-send { display: flex; flex-direction: column; gap: 6px; }
 .cp-send-actions { display: flex; justify-content: flex-end; }
 .cp-files { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
