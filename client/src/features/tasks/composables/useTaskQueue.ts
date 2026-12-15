@@ -1,7 +1,7 @@
 import { computed, ref, type InjectionKey, type Ref } from 'vue'
 import { tasksEndpoints } from '../api'
 import { useAppStore } from '@core/stores/app'
-import type { OrchestratorQueueSession, PlanStep, QueueStage, TaskQueue } from '@contracts'
+import type { OrchestratorQueueSession, OrchestratorPUTQueueBody, PlanStep, QueueOrchestratorConfig, QueueStage, TaskDeviation, TaskQueue } from '@contracts'
 import type { MenuItem } from '@shared/ui/AppMenu.vue'
 import { isReviewStage } from '../utils/queue-status'
 
@@ -23,6 +23,9 @@ const draftSession = (s: NewQueueSession): OrchestratorQueueSession => ({ ...s, 
 export function useTaskQueue(projectId: Ref<string | undefined>, taskId: Ref<string | undefined>) {
   const app = useAppStore()
   const queue = ref<TaskQueue | null>(null)
+  const deviations = ref<TaskDeviation[]>([])
+  /** New deviations reported by the last `queue_finished` event of this task. */
+  const finishedDeviations = ref<number | null>(null)
   const params = () => ({ projectId: projectId.value!, taskId: taskId.value! })
 
   const stages = computed(() => queue.value?.stages ?? [])
@@ -37,7 +40,13 @@ export function useTaskQueue(projectId: Ref<string | undefined>, taskId: Ref<str
 
   async function load() {
     if (!projectId.value || !taskId.value) return
-    try { queue.value = await tasksEndpoints.getQueue({ params: params() }) } catch (e) { app.toast(String(e), 'error') }
+    const target = params()
+    try { queue.value = await tasksEndpoints.getQueue({ params: target }) } catch (e) { app.toast(String(e), 'error') }
+    if (typeof tasksEndpoints.deviations !== 'function') return
+    try {
+      const list = await tasksEndpoints.deviations({ params: target })
+      if (target.taskId === taskId.value && target.projectId === projectId.value) deviations.value = list ?? []
+    } catch (e) { app.toast(String(e), 'error') }
   }
 
   /** The last failed command, for dialogs that show it next to their own form. */
@@ -48,23 +57,28 @@ export function useTaskQueue(projectId: Ref<string | undefined>, taskId: Ref<str
   }
 
   // Optimistic: the new layout shows at once, the server's answer replaces it.
-  let pendingLayout: Promise<boolean> | null = null
-  async function setStages(next: QueueStage[]) {
-    if (!queue.value || frozen.value) return
-    const target = params()
-    queue.value = { ...queue.value, stages: next }
-    const previous = pendingLayout
+  // Both layout edits and orchestrator settings save the whole queue, so they share one serial chain.
+  let pendingSave: Promise<boolean> | null = null
+  async function persist(target: ReturnType<typeof params>, body: OrchestratorPUTQueueBody) {
+    const previous = pendingSave
     const save = async () => {
       await previous
       if (target.taskId !== taskId.value || target.projectId !== projectId.value) return false
-      const saved = await run(() => tasksEndpoints.saveQueue({ params: target, body: { stages: next } }))
-      if (saved && pendingLayout === request && target.taskId === taskId.value && target.projectId === projectId.value) queue.value = saved
+      const saved = await run(() => tasksEndpoints.saveQueue({ params: target, body }))
+      if (saved && pendingSave === request && target.taskId === taskId.value && target.projectId === projectId.value) queue.value = saved
       return !!saved
     }
     const request = save()
-    pendingLayout = request
-    await request
-    if (pendingLayout === request) pendingLayout = null
+    pendingSave = request
+    void request.finally(() => { if (pendingSave === request) pendingSave = null })
+    return request
+  }
+  async function setStages(next: QueueStage[]) {
+    if (!queue.value || frozen.value) return
+    const target = params()
+    const orchestrator = queue.value.orchestrator
+    queue.value = { ...queue.value, stages: next }
+    await persist(target, { stages: next, ...(orchestrator ? { orchestrator } : {}) })
   }
 
   function edit(change: (stages: QueueStage[]) => void) {
@@ -151,8 +165,13 @@ export function useTaskQueue(projectId: Ref<string | undefined>, taskId: Ref<str
   }
   const start = async (options: import('@contracts').QueueStartBody = {}) => {
     const target = params()
-    if (pendingLayout && !await pendingLayout) return
+    while (pendingSave) {
+      const current = pendingSave
+      if (!await current) return
+      if (pendingSave === current) break
+    }
     if (target.taskId !== taskId.value || target.projectId !== projectId.value) return
+    finishedDeviations.value = null
     return command(() => tasksEndpoints.start({ params: target, body: options }))
   }
   const stop = () => command(() => tasksEndpoints.stop({ params: params() }))
@@ -161,14 +180,52 @@ export function useTaskQueue(projectId: Ref<string | undefined>, taskId: Ref<str
   const clearHistory = () => command(() => tasksEndpoints.clearhistory({ params: params() }))
   const sessionAction = (id: string, action: SessionAction) => command(() => tasksEndpoints[action]({ params: { ...params(), sessionId: id } }))
 
-  function applyEvent(event: { type: string; taskId?: unknown; queue?: unknown }) {
-    if (event.type === 'queue_updated' && event.taskId === taskId.value) queue.value = event.queue as TaskQueue
+  /** Save the queue's own orchestrator override together with the current stages. */
+  async function setOrchestratorConfig(config: QueueOrchestratorConfig) {
+    if (!queue.value || frozen.value) return
+    const target = params()
+    const stages = queue.value.stages
+    queue.value = { ...queue.value, orchestrator: config }
+    await persist(target, { stages, orchestrator: config })
+  }
+
+  const reorchestrate = (sessionId: string) => command(() => tasksEndpoints.orchestrate({ params: { ...params(), sessionId } }))
+
+  async function acknowledgeDeviation(id: string) {
+    const target = params()
+    return run(async () => {
+      const updated = await tasksEndpoints.acknowledgeDeviation({ params: { ...target, deviationId: id } })
+      if (updated && target.taskId === taskId.value && target.projectId === projectId.value) {
+        deviations.value = deviations.value.map(d => d.id === updated.id ? updated : d)
+      }
+      return updated
+    })
+  }
+
+  async function acknowledgeStaleDeviations() {
+    const target = params()
+    const result = await run(() => tasksEndpoints.acknowledgeStaleDeviations({ params: target, body: {} }))
+    if (result && target.taskId === taskId.value && target.projectId === projectId.value && typeof tasksEndpoints.deviations === 'function') {
+      try {
+        const list = await tasksEndpoints.deviations({ params: target })
+        if (target.taskId === taskId.value && target.projectId === projectId.value) deviations.value = list ?? []
+      } catch { /* the deviations_updated event will bring the fresh list */ }
+    }
+    return result
+  }
+
+  function applyEvent(event: { type: string; taskId?: unknown; queue?: unknown; deviations?: unknown }) {
+    if (event.taskId !== taskId.value) return
+    if (event.type === 'queue_updated') queue.value = event.queue as TaskQueue
+    else if (event.type === 'deviations_updated' && Array.isArray(event.deviations)) deviations.value = event.deviations as TaskDeviation[]
+    else if (event.type === 'queue_finished' && typeof event.deviations === 'number') finishedDeviations.value = event.deviations
   }
 
   return {
-    queue, stages, sessions, history, allSessions, frozen, assigned, lastError, load, applyEvent,
+    queue, stages, sessions, history, allSessions, frozen, assigned, deviations, finishedDeviations, lastError, load, applyEvent,
     addSessions, addFromPlan, removeSession, removeStage, updateSession, updateStage, moveSession, mergeStages, splitSession, clearFinished, clearAll,
     start, stop, pauseAfterStage, resume, clearHistory, sessionAction,
+    setOrchestratorConfig, reorchestrate, acknowledgeDeviation, acknowledgeStaleDeviations,
   }
 }
 

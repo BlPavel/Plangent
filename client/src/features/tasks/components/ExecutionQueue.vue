@@ -7,6 +7,7 @@
         <span v-if="summary" class="queue-summary">{{ summary }}</span>
       </div>
       <div class="queue-controls">
+        <AppButton v-if="currentOrchestratorChat" size="sm" variant="subtle" title="Открыть чат оркестратора этого запуска" :data-orchestrator-chat="currentOrchestratorChat" @click="$emit('open-chat', currentOrchestratorChat)">Чат оркестратора</AppButton>
         <template v-if="status === 'running'">
           <AppButton
             size="sm"
@@ -37,6 +38,20 @@
       <template v-if="pendingCount"> Невыполненные шаги запустятся снова, когда вы продолжите очередь.</template>
     </div>
     <div v-else-if="frozen" class="banner subtle">Очередь выполняется и не редактируется. Чтобы что-то поменять, остановите её.</div>
+
+    <div class="orchestrator-config" data-orchestrator-config>
+      <div class="orchestrator-head">
+        <AppSwitch :model-value="orchestratorConfig.enabled" :disabled="!editable" @update:model-value="setOrchestratorEnabled">Оркестратор очереди</AppSwitch>
+        <span class="orchestrator-hint">Подключается к шагам, только когда у исполнителя возникла проблема</span>
+      </div>
+      <div class="orchestrator-controls">
+        <AppSelect :popup-max-width="220" size="sm" :disabled="!editable" heading="Агент оркестратора очереди" :model-value="orchestratorConfig.agentId" :options="orchestratorAgentOptions" placeholder="Агент из настроек проекта" @update:model-value="setOrchestratorAgent" />
+        <AppSelect v-if="orchestratorModels.length" :popup-max-width="220" size="sm" :disabled="!editable" prefix="Модель" :model-value="orchestratorConfig.model" :options="[{ value: '', label: 'По умолчанию агента' }, ...orchestratorModels]" @update:model-value="setOrchestratorModel" />
+        <AppSelect v-if="orchestratorEfforts.length" :popup-max-width="220" size="sm" :disabled="!editable" prefix="Рассуждения" :model-value="orchestratorConfig.reasoningEffort" :options="[{ value: '', label: 'По умолчанию агента' }, ...orchestratorEfforts]" @update:model-value="setOrchestratorEffort" />
+      </div>
+    </div>
+
+    <DeviationsPanel :plan-version="planVersion ?? null" @open-chat="$emit('open-chat', $event)" />
 
     <div v-if="!stages.length" class="queue-empty">
       <template v-if="history.length">Предыдущая очередь выполнена — она в истории ниже. Добавьте шаги, чтобы собрать новую.</template>
@@ -92,6 +107,7 @@
               :steps="steps"
               :selected="selectedId === s.id"
               :editable="editable"
+              :orchestrator-enabled="resolvedOrchestratorEnabled"
               @select="$emit('select', s.id)"
               @open="$emit('open', s.id)"
               @drag-start="dragId = $event"
@@ -124,7 +140,10 @@
       </AppButton>
       <div v-if="showHistory" class="history-runs">
         <div v-for="run in history" :key="run.id" class="history-run">
-          <div class="history-date">{{ formatDate(run.finishedAt) }}</div>
+          <div class="history-date">
+            <span>{{ formatDate(run.finishedAt) }}</span>
+            <AppButton v-if="run.orchestratorSessionId" variant="link" size="xs" :data-orchestrator-chat="run.orchestratorSessionId" @click="$emit('open-chat', run.orchestratorSessionId!)">Чат оркестратора</AppButton>
+          </div>
           <template v-for="(stage, i) in run.stages" :key="stage.id">
             <QueueSessionItem
               v-for="s in stage.sessions"
@@ -138,6 +157,7 @@
               :steps="steps"
               :selected="selectedId === s.id"
               :editable="false"
+              :orchestrator-enabled="resolvedOrchestratorEnabled"
               @select="$emit('select', s.id)"
               @open="$emit('open', s.id)"
             />
@@ -151,18 +171,30 @@
 <script setup lang="ts">
 import AppBadge from '@shared/ui/AppBadge.vue'
 import { IconChevronRight as UIIconChevronRight } from '@shared/ui/icons'
-import { computed, inject, ref } from 'vue'
-import type { Agent, OrchestratorQueueSession, PlanStep, QueueStage } from '@contracts'
+import { computed, inject, ref, watch } from 'vue'
+import type { Agent, OrchestratorQueueSession, PlanStep, QueueOrchestratorConfig, QueueStage } from '@contracts'
 import AppButton from '@shared/ui/AppButton.vue'
 import AppMenu, { type MenuItem } from '@shared/ui/AppMenu.vue'
+import AppSelect from '@shared/ui/AppSelect.vue'
+import AppSwitch from '@shared/ui/AppSwitch.vue'
 import { useAppStore } from '@core/stores/app'
-import { useChatStore } from '@features/agent-chat'
+import { useChatStore, modelAndEffort } from '@features/agent-chat'
+import { projectsEndpoints } from '@features/projects'
 import { TaskQueueKey } from '../composables/useTaskQueue'
-import { isReviewStage, queueStatusLabel, sessionState, stageColor } from '../utils/queue-status'
+import { isReviewStage, orchestratorConfigFromSettings, queueStatusLabel, sessionState, stageColor } from '../utils/queue-status'
 import QueueSessionItem from './QueueSessionItem.vue'
+import DeviationsPanel from './DeviationsPanel.vue'
 
-const props = defineProps<{ agents: Agent[]; steps: PlanStep[]; selectedId: string | null; taskDone: boolean }>()
-defineEmits<{ select: [id: string]; open: [id: string]; start: [] }>()
+const props = withDefaults(defineProps<{
+  agents: Agent[]
+  steps: PlanStep[]
+  selectedId: string | null
+  taskDone: boolean
+  planVersion?: number | null
+  orchestratorDefaults?: QueueOrchestratorConfig | null
+  orchestratorEnabled?: boolean
+}>(), { orchestratorEnabled: undefined })
+defineEmits<{ select: [id: string]; open: [id: string]; 'open-chat': [id: string]; start: [] }>()
 
 const queue = inject(TaskQueueKey)!
 const app = useAppStore()
@@ -172,6 +204,71 @@ const stages = computed(() => queue.stages.value)
 const status = computed(() => queue.queue.value?.status ?? 'idle')
 const frozen = computed(() => queue.frozen.value)
 const editable = computed(() => !frozen.value && !props.taskDone)
+const currentOrchestratorChat = computed(() => queue.queue.value?.orchestratorSessionId ?? null)
+
+// ── Queue orchestrator: settings prefilled from the project, editable before a run ──
+const loadedDefaults = ref<QueueOrchestratorConfig | null>(null)
+const orchestratorDefaults = computed(() => props.orchestratorDefaults ?? loadedDefaults.value)
+const orchestratorConfig = computed(() => {
+  const saved = queue.queue.value?.orchestrator
+  const defaults = orchestratorDefaults.value
+  const agentId = saved?.agentId ?? defaults?.agentId ?? ''
+  // Project model/effort belong to the project's orchestrator agent; another agent inherits its own defaults.
+  const inheritsDefaults = agentId === (defaults?.agentId ?? '')
+  return {
+    enabled: saved?.enabled ?? defaults?.enabled ?? false,
+    agentId,
+    model: saved?.model ?? (inheritsDefaults ? defaults?.model ?? '' : ''),
+    reasoningEffort: saved?.reasoningEffort ?? (inheritsDefaults ? defaults?.reasoningEffort ?? '' : ''),
+  }
+})
+const resolvedOrchestratorEnabled = computed(() => {
+  if (props.orchestratorEnabled !== undefined) return props.orchestratorEnabled
+  const saved = queue.queue.value?.orchestrator
+  return saved ? saved.enabled : !!orchestratorDefaults.value?.enabled
+})
+const orchestratorAgentOptions = computed(() => props.agents.map(a => ({ value: a.id, label: a.name })))
+const orchestratorChoices = computed(() => modelAndEffort(chatStore.agentOptions?.[orchestratorConfig.value.agentId]))
+const orchestratorModels = computed(() => orchestratorChoices.value.models)
+const orchestratorEfforts = computed(() => orchestratorChoices.value.efforts)
+watch(() => orchestratorConfig.value.agentId, id => {
+  if (id && !chatStore.agentOptions?.[id]) void chatStore.fetchAgentOptions(id)
+}, { immediate: true })
+
+let defaultsProject = ''
+async function loadOrchestratorDefaults(id: string) {
+  if (props.orchestratorDefaults != null) return
+  defaultsProject = id
+  try {
+    const data = await projectsEndpoints.gitSettings({ params: { id } })
+    const current = queue.queue.value?.projectId ?? app.currentProject?.id
+    if (id === current && data?.values) loadedDefaults.value = orchestratorConfigFromSettings(data.values)
+  } catch { /* keep the current defaults */ }
+}
+watch(() => [queue.queue.value?.projectId, app.currentProject?.id] as const, ([queueProject, currentProject]) => {
+  const id = queueProject ?? currentProject
+  if (id && defaultsProject !== id && props.orchestratorDefaults == null) void loadOrchestratorDefaults(id)
+}, { immediate: true })
+
+function saveOrchestrator(patch: Partial<{ enabled: boolean; agentId: string; model: string; reasoningEffort: string }>) {
+  if (!editable.value) return
+  const saved = queue.queue.value?.orchestrator
+  const config: QueueOrchestratorConfig = {
+    enabled: patch.enabled ?? saved?.enabled ?? orchestratorDefaults.value?.enabled ?? false,
+  }
+  const agentId = patch.agentId !== undefined ? patch.agentId : saved?.agentId
+  if (agentId) config.agentId = agentId
+  // Keep an explicit empty string: it means the agent's own default, while an omitted field inherits the project's.
+  const model = 'model' in patch ? patch.model : saved?.model
+  if (model !== undefined) config.model = model
+  const reasoningEffort = 'reasoningEffort' in patch ? patch.reasoningEffort : saved?.reasoningEffort
+  if (reasoningEffort !== undefined) config.reasoningEffort = reasoningEffort
+  void queue.setOrchestratorConfig(config)
+}
+const setOrchestratorEnabled = (enabled: boolean) => saveOrchestrator({ enabled })
+const setOrchestratorAgent = (agentId: string) => saveOrchestrator({ agentId, model: '', reasoningEffort: '' })
+const setOrchestratorModel = (model: string) => saveOrchestrator({ model })
+const setOrchestratorEffort = (reasoningEffort: string) => saveOrchestrator({ reasoningEffort })
 
 const hasReview = computed(() => stages.value.some(stage => stage.sessions.some(session => session.kind === 'review')))
 function addReview() {
@@ -195,6 +292,7 @@ const summary = computed(() => {
     attention && `${attention} ждёт вас`,
     waiting && `${waiting} в очереди`,
     doneCount.value && `${doneCount.value} готово`,
+    queue.finishedDeviations?.value ? `новых отклонений: ${queue.finishedDeviations.value}` : '',
   ].filter(Boolean).join(' · ')
 })
 const statusText = computed(() => status.value === 'idle' && !stages.value.length ? 'Пусто' : queueStatusLabel(status.value))
@@ -267,6 +365,10 @@ function drop(to: { stageId: string } | { index: number }) {
 .banner { font-size: var(--fs-sm); line-height: 1.45; padding: 8px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg2); color: var(--text-muted); }
 .banner.warn { border-color: var(--warning); background: var(--warning-soft); color: var(--warning-text); }
 .banner.subtle { border-style: dashed; }
+.orchestrator-config { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); background: var(--bg2); }
+.orchestrator-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.orchestrator-hint { font-size: var(--fs-xs); color: var(--text-faint); }
+.orchestrator-controls { display: flex; flex-wrap: wrap; gap: 6px; }
 .queue-hint { font-size: var(--fs-sm); color: var(--text-faint); line-height: 1.45; margin-top: -2px; }
 .queue-empty { font-size: var(--fs-md); color: var(--text-muted); padding: 16px; border: 1px dashed var(--border-strong); border-radius: var(--radius); text-align: center; line-height: 1.5; }
 
@@ -292,7 +394,7 @@ function drop(to: { stageId: string } | { index: number }) {
 .history > button svg.open { transform: rotate(90deg); }
 .history-runs { display: flex; flex-direction: column; gap: 12px; }
 .history-run { display: flex; flex-direction: column; gap: 4px; }
-.history-date { font-size: var(--fs-xs); color: var(--text-faint); }
+.history-date { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--fs-xs); color: var(--text-faint); }
 .history-session { opacity: 0.8; }
 .stage-parallel { font-size: var(--fs-xs); color: var(--text-muted); }
 .stage-current { font-size: var(--fs-xs); color: var(--blue-hover); font-weight: 600; }
