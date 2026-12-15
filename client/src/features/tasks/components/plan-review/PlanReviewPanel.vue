@@ -3,7 +3,7 @@
     <header class="toolbar">
       <strong>{{ L.title }}</strong>
       <span class="spacer" />
-      <AppButton v-if="canLaunch && state.reviews.value.length" size="sm" variant="ghost" :pressed="setupOpen" :disabled="phase === 'running'" :title="phase === 'running' ? 'Ревьюер ещё работает' : 'Настроить и запустить новый раунд ревью'" @click="setupOpen = !setupOpen">Новый раунд</AppButton>
+      <AppButton v-if="canLaunch && state.reviews.value.length" size="sm" variant="ghost" :pressed="setupOpen" :disabled="launchBlocked" :title="launchBlocked ? 'Ревьюер ещё работает' : 'Настроить и запустить новый раунд ревью'" @click="setupOpen = !setupOpen; journal = ''">Новый раунд</AppButton>
       <AppButton size="sm" variant="ghost" icon title="Скрыть панель ревью" aria-label="Скрыть панель ревью" @click="$emit('close')">✕</AppButton>
     </header>
     <p v-if="locked" class="muted">{{ L.frozen }}</p>
@@ -21,7 +21,7 @@
       </div>
       <p v-if="unfinishedText" class="warn">{{ unfinishedText }}</p>
       <div class="setup-actions">
-        <AppButton size="sm" variant="blue" :disabled="state.busy.value || phase === 'running' || !choice.agent_id" @click="launch">{{ state.reviews.value.length ? 'Запустить новый раунд' : 'Запустить ревью' }}</AppButton>
+        <AppButton size="sm" variant="blue" :disabled="state.busy.value || launchBlocked || !choice.agent_id" @click="launch">{{ state.reviews.value.length ? 'Запустить новый раунд' : 'Запустить ревью' }}</AppButton>
       </div>
     </section>
     <div v-if="state.error.value" class="error-box" role="alert">
@@ -32,54 +32,60 @@
       <label v-if="state.reviews.value.length > 1">Раунд
         <AppSelect v-model="state.selected.value" :options="state.reviews.value.map((r, i) => ({ value: r.id, label: 'Раунд ' + r.round + (i === 0 ? ' · последний' : '') }))" label="Раунд ревью" :popup-max-width="220" size="sm" />
       </label>
-      <p class="phase" :class="'phase-' + phase" role="status"><span class="phase-dot" />{{ reviewerName }} · {{ phaseText }}</p>
-      <p v-if="phase === 'stalled' || phase === 'failed'" role="status" class="warn">{{ stalledText }}</p>
-      <p v-if="!isLatest" class="warn">Это не последний раунд: решения здесь уже не уходят {{ L.recipient }}. Вернитесь к последнему раунду.</p>
-      <p v-if="summaryLine" class="counts">{{ summaryLine }}</p>
-      <p v-if="nextStep" class="next" role="status">{{ nextStep }}</p>
-      <h3>Сводка</h3>
-      <MessageMarkdown v-if="detail.review.overview" :text="detail.review.overview" />
-      <p v-else class="muted">Сводка появится после ответа ревьюера.</p>
-      <template v-if="target === 'plan'">
-        <h3>Покрытие материалов</h3>
-        <p class="muted">Как план выглядел на момент ревью: {{ detail.review.coverage.length ? 'что из требований покрыто шагами.' : 'ревьюер ещё не сохранил таблицу.' }}</p>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>Статус</th><th>Источник</th><th>Требование</th><th>Шаги</th><th>Замечание</th></tr></thead>
-            <tbody><tr v-for="(row, index) in detail.review.coverage" :key="index">
-              <td :title="coverageLabels[row.status]" :aria-label="coverageLabels[row.status]">{{ coverageIcons[row.status] }}</td><td>{{ row.criterion ? 'QA ' + row.criterion : 'Анализ' }}</td><td>{{ row.requirement }}</td>
-              <td>{{ row.steps.join(', ') || '—' }}</td>
-              <td><AppButton variant="link" size="md" v-if="row.remark_id" type="button"  @click="focusCard(row.remark_id)">→ замечание {{ cardNumber(row.remark_id) }}</AppButton></td>
-            </tr></tbody>
-          </table>
-        </div>
-        <p v-if="detail.review.coverage.length" class="muted">Таблица — справка: здесь ничего не нажимается. Решения принимаются в карточках ниже.</p>
+      <ReviewAgentControls v-if="reviewerChat" v-model:journal="journal" :session="reviewerChat" :agent-name="reviewerName"
+        :skill="reviewerSkill" :status="reviewerAnswering ? 'Ревьюер отвечает в карточках…' : phaseText"
+        :running="reviewerWorking" :stopping="stopping" @stop="stopReviewer" />
+      <p v-else class="phase" :class="'phase-' + phase" role="status"><span class="phase-dot" />{{ phaseText }}</p>
+      <ChatView v-if="journal && journal === reviewerChat?.id" :key="journal" :session-id="journal" class="review-journal" />
+      <template v-else>
+        <p v-if="phase === 'stalled' || phase === 'failed'" role="status" class="warn">{{ stalledText }}</p>
+        <p v-if="!isLatest" class="warn">Это не последний раунд: решения здесь уже не уходят {{ L.recipient }}. Вернитесь к последнему раунду.</p>
+        <p v-if="summaryLine" class="counts">{{ summaryLine }}</p>
+        <p v-if="nextStep" class="next" role="status">{{ nextStep }}</p>
+        <h3>Сводка</h3>
+        <MessageMarkdown v-if="detail.review.overview" :text="detail.review.overview" />
+        <p v-else class="muted">Сводка появится после ответа ревьюера.</p>
+        <template v-if="target === 'plan'">
+          <h3>Покрытие материалов</h3>
+          <p class="muted">Как план выглядел на момент ревью: {{ detail.review.coverage.length ? 'что из требований покрыто шагами.' : 'ревьюер ещё не сохранил таблицу.' }}</p>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Статус</th><th>Источник</th><th>Требование</th><th>Шаги</th><th>Замечание</th></tr></thead>
+              <tbody><tr v-for="(row, index) in detail.review.coverage" :key="index">
+                <td :title="coverageLabels[row.status]" :aria-label="coverageLabels[row.status]">{{ coverageIcons[row.status] }}</td><td>{{ row.criterion ? 'QA ' + row.criterion : 'Анализ' }}</td><td>{{ row.requirement }}</td>
+                <td>{{ row.steps.join(', ') || '—' }}</td>
+                <td><AppButton variant="link" size="md" v-if="row.remark_id" type="button"  @click="focusCard(row.remark_id)">→ замечание {{ cardNumber(row.remark_id) }}</AppButton></td>
+              </tr></tbody>
+            </table>
+          </div>
+          <p v-if="detail.review.coverage.length" class="muted">Таблица — справка: здесь ничего не нажимается. Решения принимаются в карточках ниже.</p>
+        </template>
+        <header class="toolbar">
+          <h3>Замечания ({{ detail.remarks.length }})</h3>
+          <div class="toolbar-actions">
+            <AppButton v-if="!readonly && countOf('discussing')" size="sm" :variant="askCount ? 'blue' : 'ghost'" :disabled="locked || state.busy.value || !askCount || reviewerWorking || !isLatest" :title="askCount ? (reviewerWorking ? 'Ревьюер ещё отвечает: дождитесь конца хода' : 'Ваши сообщения в обсуждаемых карточках уйдут ревьюеру одной пачкой') : 'Нажмите «Обсудить» в карточке и напишите ревьюеру'" @click="ask">
+              Отправить ревьюеру{{ askCount ? ` (${askCount})` : '' }}
+            </AppButton>
+            <AppButton v-if="!readonly" size="sm" :variant="canSend ? 'blue' : 'ghost'" :disabled="locked || state.busy.value || !canSend || !isLatest" :title="sendHint" @click="openSend">
+              Отправить {{ L.recipient }} ({{ acceptedCount }})
+            </AppButton>
+          </div>
+        </header>
+        <AppClosedItemsToggle v-model="visibility.preference.showClosed" :hidden-count="visibility.hiddenCount.value" />
+        <p v-if="activityText" class="activity" role="status"><span class="phase-dot" />{{ activityText }}</p>
+        <p v-else-if="reportChat" class="report-link" role="status">{{ L.recipientNom }} вносил изменения. Отчёт о том, что и как исправлено, он пишет в своём чате, там же можно задать вопрос или попросить поправить.
+          <AppButton variant="link" size="md" type="button"  @click="$emit('openPlanner', reportChat)">Открыть {{ L.recipientChat }}</AppButton></p>
+        <AppClosedItemNotice v-for="remark in activeRemarks" :key="remark.id" :notice="visibility.notice(remark.id, isClosed(remark))" @reveal="visibility.reveal(remark.id)">
+        <RemarkCard :task-id="taskId"
+          :ref="el => setCard(remark.id, el)"
+          :remark="remark" :target="target" :number="cardNumber(remark.id)" :readonly="readonly || locked" :busy="state.busy.value" :selected="focused === remark.id" :planner="plannerState(remark)" :reviewer-working="reviewerWorking"
+          @highlight="$emit('highlight', $event)" @open-planner="remark.planner_session_id && $emit('openPlanner', remark.planner_session_id)" @edit="(text, suggestion) => state.run(() => api.edit(projectId, taskId, detail!.review.id, remark.id, text, suggestion))"
+          @decision="(status, comment) => state.run(() => api.decision(projectId, taskId, detail!.review.id, remark.id, status, comment))"
+        />
+        </AppClosedItemNotice>
       </template>
-      <header class="toolbar">
-        <h3>Замечания ({{ detail.remarks.length }})</h3>
-        <div class="toolbar-actions">
-          <AppButton v-if="!readonly && countOf('discussing')" size="sm" :variant="askCount ? 'blue' : 'ghost'" :disabled="locked || state.busy.value || !askCount || reviewerWorking || !isLatest" :title="askCount ? (reviewerWorking ? 'Ревьюер ещё отвечает: дождитесь конца хода' : 'Ваши сообщения в обсуждаемых карточках уйдут ревьюеру одной пачкой') : 'Нажмите «Обсудить» в карточке и напишите ревьюеру'" @click="ask">
-            Отправить ревьюеру{{ askCount ? ` (${askCount})` : '' }}
-          </AppButton>
-          <AppButton v-if="!readonly" size="sm" :variant="canSend ? 'blue' : 'ghost'" :disabled="locked || state.busy.value || !canSend || !isLatest" :title="sendHint" @click="openSend">
-            Отправить {{ L.recipient }} ({{ acceptedCount }})
-          </AppButton>
-        </div>
-      </header>
-      <AppClosedItemsToggle v-model="visibility.preference.showClosed" :hidden-count="visibility.hiddenCount.value" />
-      <p v-if="activityText" class="activity" role="status"><span class="phase-dot" />{{ activityText }}</p>
-      <p v-else-if="reportChat" class="report-link" role="status">{{ L.recipientNom }} вносил изменения. Отчёт о том, что и как исправлено, он пишет в своём чате, там же можно задать вопрос или попросить поправить.
-        <AppButton variant="link" size="md" type="button"  @click="$emit('openPlanner', reportChat)">Открыть {{ L.recipientChat }}</AppButton></p>
-      <AppClosedItemNotice v-for="remark in activeRemarks" :key="remark.id" :notice="visibility.notice(remark.id, isClosed(remark))" @reveal="visibility.reveal(remark.id)">
-      <RemarkCard :task-id="taskId"
-        :ref="el => setCard(remark.id, el)"
-        :remark="remark" :target="target" :number="cardNumber(remark.id)" :readonly="readonly || locked" :busy="state.busy.value" :selected="focused === remark.id" :planner="plannerState(remark)" :reviewer-working="reviewerWorking"
-        @highlight="$emit('highlight', $event)" @open-planner="remark.planner_session_id && $emit('openPlanner', remark.planner_session_id)" @edit="(text, suggestion) => state.run(() => api.edit(projectId, taskId, detail!.review.id, remark.id, text, suggestion))"
-        @decision="(status, comment) => state.run(() => api.decision(projectId, taskId, detail!.review.id, remark.id, status, comment))"
-      />
-      </AppClosedItemNotice>
     </template>
-    <p v-if="detail && !detail.remarks.length" class="muted">{{ phase === 'running' ? 'Замечаний пока нет: ревьюер ещё работает.' : 'Ревьюер не нашёл замечаний.' }}</p>
+    <p v-if="detail && !journal && !detail.remarks.length" class="muted">{{ phase === 'running' ? 'Замечаний пока нет: ревьюер ещё работает.' : phase === 'done' ? 'Ревьюер не нашёл замечаний.' : 'Замечаний пока нет.' }}</p>
     <AppModal v-model="sendOpen" size="small" :title="'Отправить ' + L.recipient" confirm-label="Отправить" @confirm="send">
       <p class="muted">Принятых карточек: {{ acceptedCount }}. {{ L.recipientNom }} исправит {{ L.subject }}.</p>
       <AppSelect v-model="recipient" :options="recipientOptions" label="Кому отправить принятые карточки" block :popup-max-width="360" />
@@ -93,7 +99,8 @@ import { useRemarkVisibility } from '@core/composables/useRemarkVisibility'
 import AppClosedItemsToggle from '@shared/ui/AppClosedItemsToggle.vue'
 import AppClosedItemNotice from '@shared/ui/AppClosedItemNotice.vue'
 import { useAgentsStore } from '@features/agents'
-import { useChatStore, ChatComposer } from '@features/agent-chat'
+import { agentChatEndpoints, useChatStore, ChatComposer, ChatView, ReviewAgentControls } from '@features/agent-chat'
+import { errorText } from '@shared/utils/errorText'
 import AppButton from '@shared/ui/AppButton.vue'
 import AppSelect from '@shared/ui/AppSelect.vue'
 import AppModal from '@shared/ui/AppModal.vue'
@@ -143,7 +150,23 @@ const sendHint = computed(() => undecided.value ? `Сначала решите �
 const isLatest = computed(() => !detail.value || detail.value.review.id === state.reviews.value[0]?.id)
 // The reviewer is live while its chat works. An «open» review whose chat has stopped will never be completed by itself.
 const reviewerChat = computed(() => chats.sessions.find(s => s.id === detail.value?.review.session_id))
-const reviewerDown = computed(() => detail.value?.review.status === 'open' && !['starting', 'thinking', 'waiting'].includes(reviewerChat.value?.status || ''))
+const journal = ref(''), stoppingSession = ref('')
+const stopping = computed(() => !!stoppingSession.value && stoppingSession.value === reviewerChat.value?.id)
+const isWorking = (status?: string) => ['starting', 'thinking', 'waiting'].includes(status ?? '')
+watch(() => reviewerChat.value?.id, () => { journal.value = '' })
+async function stopReviewer() {
+  const id = reviewerChat.value?.id
+  if (!id || stoppingSession.value) return
+  stoppingSession.value = id
+  state.error.value = ''
+  try {
+    const result = await agentChatEndpoints.postAgentSessionsByIdByAction({ params: { id, action: 'cancel' }, body: {} })
+    if ('session' in result) chats.put(result.session)
+  } catch (cause) {
+    if (reviewerChat.value?.id === id) state.error.value = errorText(cause)
+  } finally { stoppingSession.value = '' }
+}
+const reviewerDown = computed(() => detail.value?.review.status === 'open' && !isWorking(reviewerChat.value?.status))
 const stalled = ref(false)
 let stalledTimer: ReturnType<typeof setTimeout> | undefined
 // A fresh review's chat may not be in the store yet: it counts as stalled only if it stays so.
@@ -151,14 +174,17 @@ watch(reviewerDown, down => { clearTimeout(stalledTimer); if (down) stalledTimer
 onBeforeUnmount(() => clearTimeout(stalledTimer))
 const phase = computed(() => {
   const status = detail.value?.review.status
-  return !status ? 'none' : status === 'failed' ? 'failed' : status === 'completed' ? 'done' : stalled.value && reviewerDown.value ? 'stalled' : 'running'
+  return !status ? 'none' : status === 'failed' ? 'failed' : status === 'completed' ? 'done' :
+    reviewerChat.value?.metadata.review_stopped && !reviewerWorking.value ? 'stopped' : stalled.value && reviewerDown.value ? 'stalled' : 'running'
 })
 // Cards under discussion wait for the reviewer's chat to answer.
-const reviewerWorking = computed(() => ['starting', 'thinking', 'waiting'].includes(reviewerChat.value?.status || ''))
+const reviewerWorking = computed(() => isWorking(reviewerChat.value?.status))
+const launchBlocked = computed(() => phase.value === 'running' || !!stoppingSession.value || state.reviews.value.some(review =>
+  chats.sessions.some(session => session.id === review.session_id && isWorking(session.status))))
 // Completing the report precedes the end of its agent turn. Only sent discussion messages mean an answer is pending.
 const reviewerAnswering = computed(() => reviewerWorking.value && !!detail.value?.remarks.some(r =>
   r.status === 'discussing' && r.messages.at(-1)?.author === 'developer' && !!r.messages.at(-1)?.sent))
-const phaseText = computed(() => ({ none: '', running: 'Ревью выполняется…', stalled: 'Ревьюер остановился', failed: 'Ревью не удалось', done: 'Ревью завершено' })[phase.value])
+const phaseText = computed(() => ({ none: '', running: 'Ревью выполняется…', stopped: 'Ревью остановлено', stalled: 'Ревьюер остановился', failed: 'Ревью не удалось', done: 'Ревью завершено' })[phase.value])
 const stalledText = computed(() => {
   const why = reviewerChat.value?.status === 'error' ? 'Агент завершился с ошибкой' + (reviewerChat.value.reason ? ': ' + reviewerChat.value.reason : '') + '. ' : ''
   return phase.value === 'failed'
@@ -197,6 +223,7 @@ const reviewerName = computed(() => {
   const session = chats.sessions.find(s => s.id === detail.value?.review.session_id)
   return agents.agents.find(a => a.id === session?.agent_id)?.name || 'Ревьюер'
 })
+const reviewerSkill = computed(() => skills.value.find(s => s.id === detail.value?.review.skill_id)?.title ?? '')
 const coverageIcons = { covered: '✅', missing: '❌', partial: '⚠' }
 const coverageLabels = { covered: 'Покрыто', missing: 'Не покрыто', partial: 'Частично' }
 // Identifiers of a document (D…/Q…) are looked up like the steps of a plan.
@@ -241,7 +268,7 @@ async function loadSkills(p: string, t: string) {
 }
 watch(() => [props.projectId, props.taskId, props.target, state.reviews.value[0]?.id], loadSetup, { immediate: true })
 async function launch() {
-  if (props.locked || props.readonly || !choice.value.agent_id) return
+  if (props.locked || props.readonly || launchBlocked.value || !choice.value.agent_id) return
   // The wish is the text (its @path mentions are read by the reviewer in the project) and the attached text files.
   const blocks = wishField.value?.content() ?? []
   const wish = blocks.flatMap(b => b.type === 'text' ? [b.text] : []).join('\n')
@@ -287,6 +314,7 @@ watch(state.selected, () => { focused.value = ''; emit('highlight', []) })
 </script>
 <style scoped>
 .review-panel { flex: 0 0 44%; min-width: 0; overflow-y: auto; padding: 16px; border-left: 1px solid var(--border); display: flex; flex-direction: column; gap: 12px; font-size: var(--fs-md); }
+.review-journal { flex: 1; min-height: 0; }
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 h3, p { margin: 0; } h3 { font-size: var(--fs-md); }
 .muted { color: var(--text-muted); }

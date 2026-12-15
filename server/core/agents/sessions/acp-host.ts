@@ -673,10 +673,11 @@ export function stopIdleSessions(now = Date.now()): void {
 setInterval(stopIdleSessions, 1_000).unref();
 export function sessionAvailability(id: string) {
   const session = getSession(id), state = live.get(id);
-  const busy = ['starting', 'thinking', 'waiting'].includes(session.status) || !!(state?.busy || state?.loading || state?.stopping);
+  const booting = starting.has(id);
+  const busy = booting || ['starting', 'thinking', 'waiting'].includes(session.status) || !!(state?.busy || state?.loading || state?.stopping);
   const capabilities = session.metadata.agentCapabilities as { loadSession?: boolean } | undefined;
   const resumable = !!state || !session.acp_session_id || !!capabilities?.loadSession;
-  return { busy, resumable, available: !busy };
+  return { busy, resumable, available: !busy, booting };
 }
 export function snapshot(id: string) {
   const state = live.get(id);

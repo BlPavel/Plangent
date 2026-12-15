@@ -23,6 +23,7 @@ test('reviewer MCP and planner delivery preserve scoped cards, decisions, histor
   const { askReviewer } = await import('../../../core-services').then(() => import('../../../core/review/plan/reviewer'));
   const { candidates, deliver } = await import('../../../core-services').then(() => import('../../../core/review/plan/planner-transport'));
   const { mcpRouter, sessionMcpConfig, allowed } = await import('../../../core-services').then(() => import('../../../api/mcp/server'));
+  const { agentSessionsRouter } = await import('../../../api/http/routes/agent-sessions');
   const { killProcessTree } = await import('../../../infrastructure/terminal/adapter');
   sessions.initSessions(); initQueues();
   host.configureSessionHost({ mcp: () => [], terminate: killProcessTree });
@@ -32,6 +33,7 @@ test('reviewer MCP and planner delivery preserve scoped cards, decisions, histor
   const task = createTask({ project_id: project.id, key: 'TASK' });
   const service = planReviews();
   const app = express(); app.use(express.json()); app.use('/mcp', mcpRouter);
+  app.use('/api/agent-sessions', agentSessionsRouter);
   const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
   process.env.PLANGENT_URL = 'http://127.0.0.1:' + (server.address() as { port: number }).port;
   const untilReady = async (id: string) => {
@@ -142,6 +144,23 @@ test('reviewer MCP and planner delivery preserve scoped cards, decisions, histor
     assert.equal(untouched.messages[0].sent, false);
     const other = createTask({ project_id: project.id, key: 'OTHER' });
     await assert.rejects(deliver(project.id, other.id, failing.review.id, {}), /not found/i);
+
+    const holdingAgent = createAgent({ name: 'Holding reviewer', acp_command: process.execPath,
+      acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs'), '--hold-plan-review'] });
+    const active = await launch(project.id, task.id, { agent_id: holdingAgent.id });
+    assert.equal(sessions.getSession(active.session_id).status, 'thinking');
+    service.addRemark(project.id, task.id, active.review.id, { steps: [], kind: 'risk', text: 'Keep this finding' });
+    const sessionUrl = process.env.PLANGENT_URL + '/api/agent-sessions/' + active.session_id;
+    const response = await fetch(sessionUrl + '/cancel', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    });
+    assert.equal(response.status, 200);
+    const stopped = sessions.getSession(active.session_id);
+    assert.equal(stopped.status, 'ready');
+    assert.equal(stopped.metadata.review_stopped, true);
+    const journal = await (await fetch(sessionUrl)).json() as { events: { type: string; payload: { stopReason?: string } }[] };
+    assert.ok(journal.events.some(event => event.type === 'turn_end' && event.payload.stopReason === 'cancelled'));
+    assert.equal(service.detail(project.id, task.id, active.review.id).remarks[0].text, 'Keep this finding');
   } finally {
     stopWatchPlanFile(task.id);
     await host.shutdownSessions();

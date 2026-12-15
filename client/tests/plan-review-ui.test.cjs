@@ -30,18 +30,24 @@ const { parse, compileScript } = require('@vue/compiler-sfc');
 async function component(file) {
   const bundle = await build({
     entryPoints: [path.resolve(file)], bundle: true, write: false, platform: 'node', format: 'cjs',
-    external: ['vue', 'pinia'], loader: { '.css': 'empty' }, alias: { '@core': path.resolve('client/src/core'), '@shared': path.resolve('client/src/shared') },
+    external: ['vue', 'pinia'], loader: { '.css': 'empty' }, alias: { '@core': path.resolve('client/src/core'), '@shared': path.resolve('client/src/shared'), '@features': path.resolve('client/src/features') },
     plugins: [{ name: 'vue-test', setup(build) {
       build.onResolve({ filter: /^@features\/(agents|agent-chat)$/ }, args => ({ path: args.path, namespace: 'mock' }));
       build.onLoad({ filter: /.*/, namespace: 'mock' }, () => ({ contents: `
+        export { default as ReviewAgentControls } from '@features/agent-chat/components/ReviewAgentControls.vue';
+        export { agentChatEndpoints } from '@features/agent-chat/api';
+        export const ChatView = { props: ['sessionId'], render() { return 'Log of ' + this.sessionId; } };
         export const ChatComposer = { setup(_, { expose }) { expose({ content: () => [], clear: () => {} }); return () => null; } };
         export const useAgentsStore = () => ({ agents: [{id: 'agent', name: 'Test Agent'}] });
         export const ensureAgentCli = async () => ({ installed: true, state: 'done' });
         export const getAgentInstallMode = async () => 'ask';
         export const useChatStore = () => ({ sessions: globalThis.reviewTestSessions ?? [{id: 'session', agent_id: 'agent', model: 'saved-model', metadata: {reasoningEffort: 'high'}}],
+          put(session) { const index = this.sessions.findIndex(s => s.id === session.id); this.sessions[index] = session; },
           agentOptions: { agent: {} }, fetchAgentOptions: async () => {} });
         export const modelAndEffort = () => ({models: [{value:'saved-model',label:'Saved model'}], efforts:[{value:'high',label:'High'}]});
       `, loader: 'js' }));
+      build.onResolve({ filter: /^\.\/UsageMeter\.vue$/ }, () => ({ path: 'meter', namespace: 'meter' }));
+      build.onLoad({ filter: /.*/, namespace: 'meter' }, () => ({ contents: 'export default { render: () => null };' }));
       build.onLoad({ filter: /\.vue$/ }, args => {
         const { descriptor } = parse(fs.readFileSync(args.path, 'utf8'), { filename: args.path });
         return { contents: compileScript(descriptor, { id: args.path, inlineTemplate: true }).content, loader: 'ts', resolveDir: path.dirname(args.path) };
@@ -221,6 +227,44 @@ test('completed preparation reviews show card activity only for a sent unanswere
       await refresh(); assert.ok(activity(), target + ': the reviewer is answering a sent question');
       remark.messages.push({ id: 'answer', author: 'reviewer', text: 'Because', sent: true });
       await refresh(); assert.equal(activity(), '', 'a recorded answer ends card activity before the turn ends');
+    } finally { app.unmount(); delete globalThis.reviewTestSessions; }
+  }
+});
+
+test('plan, architecture and QA can stop from the journal and return to saved remarks', async () => {
+  const { reactive } = require('vue');
+  const Panel = await component('client/src/features/tasks/components/plan-review/PlanReviewPanel.vue');
+  for (const target of ['plan', 'architecture', 'qa']) {
+    const session = { id: 'reviewer', agent_id: 'agent', status: 'thinking', metadata: {} };
+    globalThis.reviewTestSessions = reactive([session]);
+    const review = { id: 'round', task_id: 't', target, round: 1, session_id: session.id, status: 'open', coverage: [] };
+    const remark = { id: 'finding', steps: [], kind: 'risk', text: 'Saved finding', suggestion: '', status: 'open', decision: '', messages: [] };
+    const cancellations = [];
+    global.fetch = async (url, options) => {
+      let value;
+      if (url.endsWith('/agent-sessions/reviewer/cancel')) {
+        cancellations.push(options.method);
+        value = { session: { ...session, status: 'ready', metadata: { review_stopped: true } } };
+      } else if (url.endsWith('/round')) value = { review, remarks: [remark] };
+      else if (url.includes('/skills')) value = [];
+      else value = [review];
+      return new Response(JSON.stringify(value), { status: 200 });
+    };
+    const app = createApp({ render: () => h(Panel, { projectId: 'p', taskId: 't', target, locked: false, readonly: false }) });
+    app.mount('#app');
+    try {
+      await flush(); await flush();
+      assert.equal(button('Новый раунд').disabled, true);
+      await click('Журнал');
+      assert.match(document.body.textContent, /Log of reviewer/);
+      assert.doesNotMatch(document.body.textContent, /Saved finding/);
+      await click('Остановить');
+      assert.deepEqual(cancellations, ['POST']);
+      assert.match(document.body.textContent, /Ревью остановлено/);
+      assert.equal(button('Новый раунд').disabled, false);
+      assert.doesNotMatch(document.body.textContent, /Остановить/);
+      await click('← Замечания');
+      assert.match(document.body.textContent, /Saved finding/);
     } finally { app.unmount(); delete globalThis.reviewTestSessions; }
   }
 });

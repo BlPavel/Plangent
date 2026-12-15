@@ -11,6 +11,7 @@ import type { RepositoryInfo } from '../../../infrastructure/git/operations';
 import type { CodeReview, CodeReviewItem, CodeReviewMessageKind, CreateCodeReviewItem, UpdateCodeReviewItem } from '../../../models/code-review';
 
 import { cancelReviewerQueue } from '../kernel/reviewer-queue';
+import { stopReviewTurns } from '../kernel/stop';
 import { captureRound } from './rounds';
 import type { AgentSession } from '../../agents';
 import { broadcast } from '../../shared';
@@ -249,15 +250,11 @@ export function createReviewService(records = createCodeReviewRepository(), depe
     const host = dependencies.cancelSession && dependencies.closeSession ? null : await import('../../agents');
     const cancel = dependencies.cancelSession ?? host!.cancelSession;
     const close = dependencies.closeSession ?? host!.closeSession;
-    const running = () => [...new Set(activeSessions(reviewId).map(session => session.id))];
-    const sessions = running();
     for (const round of store.listRounds(reviewId)) if (round.session_id) cancelReviewerQueue(round.session_id);
-    for (const id of sessions) await cancel(id).catch(() => undefined);
-    for (let waited = 0; waited < 5000 && running().length; waited += 250) await new Promise(resolve => setTimeout(resolve, 250));
-    for (const id of running()) {
+    const sessions = await stopReviewTurns(() => activeSessions(reviewId), cancel, async id => {
       await close(id).catch(() => undefined);
       queries.stopUpdateAgentSessions(id);
-    }
+    });
     return exclusive(projectId, async () => {
       if (releaseUnanswered(reviewId)) notify(reviewId);
       return { stopped: sessions.length };

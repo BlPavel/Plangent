@@ -146,6 +146,23 @@ export function createPlanReviewService(records = createPlanReviewRepository()) 
     notify(taskId, id);
     return detail(projectId, taskId, id);
   }
+  function requeueUnanswered(projectId: string, taskId: string, id: string) {
+    const { remarks } = detail(projectId, taskId, id);
+    let changed = false;
+    records.transaction(() => {
+      for (const { status, messages } of remarks) {
+        if (status !== 'discussing') continue;
+        for (const message of [...messages].reverse()) {
+          if (message.author === 'reviewer') break;
+          if (message.author === 'developer' && message.sent) {
+            queries.requeuePlanReviewMessage(message.id);
+            changed = true;
+          }
+        }
+      }
+    });
+    if (changed) notify(taskId, id);
+  }
   function onSaved(event: PlanSaved) {
     records.transaction(() => {
       for (const r of store.listReviews(event.taskId, 'plan')) {
@@ -162,7 +179,7 @@ export function createPlanReviewService(records = createPlanReviewRepository()) 
     });
     if (store.listReviews(event.taskId, event.type).length) notify(event.taskId);
   }
-  return { list, create, readyCriteria, detail, addRemark, setOverview, setStatus, decision, addMessage, revise, sent, delivered, onSaved, onMaterialChanged };
+  return { list, create, readyCriteria, detail, addRemark, setOverview, setStatus, decision, addMessage, revise, sent, delivered, requeueUnanswered, onSaved, onMaterialChanged };
 }
 let service: ReturnType<typeof createPlanReviewService> | undefined;
 export const planReviews = () => service ??= createPlanReviewService();

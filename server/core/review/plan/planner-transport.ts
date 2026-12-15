@@ -24,7 +24,10 @@ export function candidates(projectId: string, taskId: string, target: ReviewTarg
   reviewTask(projectId, taskId);
   const written = target === 'plan' ? getLatestPlan(taskId) : getLatestMaterial(taskId, target);
   const chats = listSessions(projectId).filter(s => s.task_id === taskId && (target === 'plan' ? s.role === 'planner' : s.role === 'material-author' && s.metadata.material_type === target))
-    .map(s => ({ id: s.id, title: s.title, ...sessionAvailability(s.id) }));
+    .map(s => {
+      const { busy, resumable, available } = sessionAvailability(s.id);
+      return { id: s.id, title: s.title, busy, resumable, available };
+    });
   const author = written?.author === 'agent' ? chats.find(s => s.id === written.session_id) : undefined;
   return { sessions: chats, default_session_id: author?.available ? author.id : null };
 }

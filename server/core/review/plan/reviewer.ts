@@ -1,10 +1,11 @@
 import { pendingThreads, sendReviewBatch } from '../kernel';
+import { stopReviewTurns } from '../kernel/stop';
 import { markAgentWorkFinished } from '../../agents';
 import { planReviews } from './index';
 import { reviewTask, assertUnfrozen } from './context';
 import { DomainError } from '../../../models/domain-error';
 import { selectAgent } from '../../agents';
-import { createAgentSession, getSession, updateSession } from '../../agents';
+import { cancelSession, closeSession, createAgentSession, getSession, sessionAvailability, updateSession } from '../../agents';
 import type { AgentSession } from '../../agents';
 import type { PlanRemark, PlanMessage } from '../../../models/plan-review';
 import { analysisToolContext } from '../../preparation';
@@ -111,6 +112,24 @@ export function reviewerOutput(session: AgentSession, name: string, input: Recor
 }
 /** Cards the developer discusses with the reviewer that hold comments the reviewer has not received yet. */
 export const waitingForReviewer = (remarks: (PlanRemark & { messages: PlanMessage[] })[]) => pendingThreads(remarks.filter(r => r.status === 'discussing'), r => r.messages);
+
+export async function stopReviewer(session: AgentSession) {
+  const reviewId = session.metadata.plan_review_id;
+  if (session.role !== 'plan-reviewer' || !session.task_id || typeof reviewId !== 'string') throw new DomainError('Not a plan reviewer', 403);
+  const service = planReviews();
+  const detail = service.detail(session.project_id, session.task_id, reviewId);
+  if (detail.review.session_id !== session.id) throw new DomainError('Review session mismatch', 403);
+  const active = () => {
+    const { busy, booting } = sessionAvailability(session.id);
+    return busy ? [{ id: session.id, status: getSession(session.id).status, booting }] : [];
+  };
+  const stopped = await stopReviewTurns(active, cancelSession, closeSession);
+  if (!stopped.length) return;
+  service.requeueUnanswered(session.project_id, session.task_id, reviewId);
+  const current = getSession(session.id);
+  updateSession(session.id, { status: ['starting', 'thinking', 'waiting'].includes(current.status) ? 'ready' : current.status,
+    reason: 'Остановлено разработчиком', metadata: { ...current.metadata, review_stopped: true } });
+}
 /** Sends the pending discussion comments of all cards to the reviewer's chat in one message. */
 export async function askReviewer(projectId: string, taskId: string, reviewId: string) {
   reviewTask(projectId, taskId);

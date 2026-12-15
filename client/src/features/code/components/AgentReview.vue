@@ -17,24 +17,9 @@
     </div>
     <!-- After the start the settings are gone: who reviews, what they do now, their full log on demand (as in the merge request review). -->
     <template v-else>
-      <div v-if="selected" class="ar-agent">
-        <div class="ar-summary">
-          <span class="ar-dot" :class="selected.status" />
-          <div class="ar-identity">
-            <span class="ar-name" :title="rangeLabel">{{ agentName }}</span>
-            <span class="ar-skill">{{ reportSkill(selected) }}</span>
-          </div>
-          <span class="ar-status" role="status">{{ selected.status === 'starting' ? 'Подключается' : working(selected) ? 'Агент проверяет код…' : statusLabel(selected.status) }}</span>
-        </div>
-        <div class="ar-actions">
-          <AppButton v-if="running" size="xs" variant="ghost" :disabled="stopping" @click="stop">Остановить</AppButton>
-          <AppButton size="xs" variant="ghost" :title="journal === selected.id ? 'Вернуться к замечаниям' : 'Полный лог агента: рассуждения, команды, настройки модели'" @click="emit('update:journal', journal === selected.id ? '' : selected.id)">{{ journal === selected.id ? '← Замечания' : 'Журнал' }}</AppButton>
-        </div>
-      </div>
-      <div v-if="selected" class="ar-usage">
-        <span>Контекст и лимиты</span>
-        <UsageMeter :agent-id="selected.agent_id" :usage="(selected.metadata.usage as UsageInfo | undefined) ?? null" placement="below" show-unavailable />
-      </div>
+      <ReviewAgentControls v-if="selected" :session="selected" :agent-name="agentName" :range-label="rangeLabel"
+        :skill="reportSkill(selected)" :status="working(selected) ? 'Агент проверяет код…' : statusLabel(selected.status)"
+        :running="running" :stopping="stopping" :journal="journal" @stop="stop" @update:journal="emit('update:journal', $event)" />
       <div v-if="reports.length > 1 || (!running && canStart)" class="ar-row">
         <AppSelect v-if="reports.length > 1" :model-value="selected?.id ?? ''" @update:model-value="selectedId = $event" :options="reports.map(s => ({ value: s.id, label: reportAgent(s), description: reportSkill(s) + ' · ' + statusLabel(s.status) }))" label="Ревьюеры" title="Выбрать журнал ревьюера" variant="subtle" size="sm" />
         <span class="ar-spacer" />
@@ -48,7 +33,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import type { CodeReviewLaunch, CodeReviewPreview, CodeReviewerChoice } from '@contracts'
-import { AdditionalReviewers, ReviewAgentBar, UsageMeter, statusLabel, useChatStore, type ChatSession, type ReviewAgentPick, type UsageInfo } from '@features/agent-chat'
+import { AdditionalReviewers, ReviewAgentBar, ReviewAgentControls, statusLabel, useChatStore, type ChatSession, type ReviewAgentPick } from '@features/agent-chat'
 import { useAgentsStore } from '@features/agents'
 import { branchReviewEndpoints } from '@features/branch-review'
 import AppButton from '@shared/ui/AppButton.vue'
@@ -153,19 +138,5 @@ async function stop() {
 .ar-form { display: flex; flex-direction: column; gap: var(--sp-2); }
 .ar-note { color: var(--text-muted); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .ar-error { color: var(--danger-hover); overflow-wrap: anywhere; }
-.ar-agent { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
-.ar-summary { flex: 1 1 10rem; min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--sp-1) var(--sp-2); }
-.ar-identity { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--sp-2); }
-.ar-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-1); margin-inline-start: auto; }
-.ar-usage { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); color: var(--text-muted); font-size: var(--fs-xs); }
-.ar-name { font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
-.ar-skill, .ar-status { color: var(--text-muted); font-size: var(--fs-xs); overflow-wrap: anywhere; }
-.ar-status { grid-column: 2; }
 .ar-spacer { flex: 1; }
-.ar-dot { width: 7px; height: 7px; margin-block-start: calc((1lh - 7px) / 2); border-radius: var(--radius-round); background: var(--border-strong); }
-.ar-dot.thinking, .ar-dot.starting { background: var(--blue-hover); animation: ar-pulse 1.4s ease-in-out infinite; }
-.ar-dot.waiting { background: var(--warning-text); }
-.ar-dot.complete, .ar-dot.ready { background: var(--accent-hover); }
-.ar-dot.error { background: var(--danger-hover); }
-@keyframes ar-pulse { 50% { opacity: 0.35; } }
 </style>

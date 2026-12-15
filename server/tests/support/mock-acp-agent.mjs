@@ -63,7 +63,8 @@ agent({ name: 'mock' })
       } });
       return { stopReason: 'end_turn' };
     }
-    if (process.argv.includes('--hold-task-review') && text.includes('get_task_review_brief')) {
+    if ((process.argv.includes('--hold-task-review') && text.includes('get_task_review_brief'))
+      || (process.argv.includes('--hold-plan-review') && text.includes('get_plan_review_brief'))) {
       while (!cancelled) await new Promise(resolve => setTimeout(resolve, 20));
       return { stopReason: 'cancelled' };
     }

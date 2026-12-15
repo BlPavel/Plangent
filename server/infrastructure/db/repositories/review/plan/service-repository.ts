@@ -16,5 +16,6 @@ export function createPlanReviewRepository(db: Database.Database = getDb()) {
     queueSelectTaskQueues: (...params: unknown[]) => queries.queueSelectTaskQueues(db).get(...params),
     sentUpdatePlanReviewMessages: (...params: unknown[]) => queries.sentUpdatePlanReviewMessages(db).run(...params),
     deliveredUpdatePlanReviewMessages: (...params: unknown[]) => queries.deliveredUpdatePlanReviewMessages(db).run(...params),
+    requeuePlanReviewMessage: (id: string) => queries.requeuePlanReviewMessage(db).run(id),
   };
 }

@@ -8,3 +8,4 @@ export const hasQueueSelectSqliteMaster = (db: Database.Database) => db.prepare(
 export const queueSelectTaskQueues = (db: Database.Database) => db.prepare('SELECT data FROM task_queues WHERE task_id=?');
 export const sentUpdatePlanReviewMessages = (db: Database.Database) => db.prepare('UPDATE plan_review_messages SET sent=1 WHERE remark_id=? AND sent=0');
 export const deliveredUpdatePlanReviewMessages = (db: Database.Database) => db.prepare('UPDATE plan_review_messages SET sent=1 WHERE remark_id=? AND sent=0');
+export const requeuePlanReviewMessage = (db: Database.Database) => db.prepare("UPDATE plan_review_messages SET sent=0 WHERE id=? AND author='developer' AND sent=1");

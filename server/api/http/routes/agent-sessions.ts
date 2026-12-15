@@ -57,7 +57,12 @@ agentSessionsRouterRoutes.json('POST /api/agent-sessions/:id/:action', async (re
         if (req.body.gitForTurn === true && (!['chat', 'task-chat', 'errand'].includes(session.role) || getProject(session.project_id)?.kind !== 'project')) throw new Error('Git permission is unavailable for this session');
         await runAgentWork(id, content, req.body.gitForTurn === true); break;
       }
-      case 'cancel': await cancelSession(id); break;
+      case 'cancel':
+        if (session.role === 'plan-reviewer' && typeof session.metadata.plan_review_id === 'string') {
+          const { stopReviewer } = await import('../../../core/review/plan/reviewer');
+          await stopReviewer(session);
+        } else await cancelSession(id);
+        break;
       case 'close': await closeSession(id); updateSession(id, { status: 'ready', reason: '' }); break;
       case 'retry': await closeSession(id); await runAgentWork(id); break;
       case 'permission': answerPermission(id, req.body.permissionId ?? '', req.body.optionId ?? ''); break;

@@ -20,10 +20,13 @@ test('Code review UI previews both ranges, starts read-only review, shows empty 
     rounds: [], review: null, agentWorking: false, refresh: async () => {}, stopAgent: async id => { stopped.push(id) } })
   const git = reactive({ branches: [{ name: 'origin/main', ref: 'refs/remotes/origin/main' }], baseRef: 'origin/main' })
   const chats = reactive({ sessions: [], put(session) { this.sessions.push(session) } })
+  const ReviewAgentControls = loader({
+    '@shared/ui/AppButton.vue': { default: Button }, './UsageMeter.vue': { default: { render: () => null } },
+  })('client/src/features/agent-chat/components/ReviewAgentControls.vue').default
   const load = loader({
     '@shared/ui/AppButton.vue': { default: Button }, '@shared/ui/AppSelect.vue': { default: Select }, '@shared/ui/BranchSelect.vue': { default: Select },
     '@shared/markdown': { MessageMarkdown: { props: ['text'], setup: props => () => h('div', props.text) } },
-    '@features/agent-chat': { AdditionalReviewers: { setup: () => () => null }, ReviewAgentBar: Picker, UsageMeter: { setup: () => () => h('i') }, useChatStore: () => chats, statusLabel: status => status },
+    '@features/agent-chat': { AdditionalReviewers: { setup: () => () => null }, ReviewAgentBar: Picker, ReviewAgentControls, useChatStore: () => chats, statusLabel: status => status },
     '@features/agents': { useAgentsStore: () => ({ agents: [{ id: 'reviewer', name: 'Ревьюер' }] }), ensureAgentCli: async () => ({ installed: true, state: 'done' }), getAgentInstallMode: async () => 'ask' },
     '@features/branch-review': { branchReviewEndpoints: { getProjectsByProjectIdBranchReviewSkills: async () => [{ id: 'skill', title: 'Skill' }] } },
     '../stores/context': { useCodeContext: () => code, useGitContext: () => git },

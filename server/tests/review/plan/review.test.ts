@@ -101,6 +101,22 @@ test('delivery validates all cards before changing any; rejected remarks cannot 
     assert.throws(() => f.service.sent('p','t',f.review.id,[a.id,a.id],'planner'));
   } finally { f.db.close(); }
 });
+test('stopping a review releases only discussion messages that still need an answer', () => {
+  const f = fixture();
+  const args = ['p', 't', f.review.id] as const;
+  try {
+    const card = f.add();
+    f.service.decision(...args, card.id, { status: 'discussing', comment: 'First question' });
+    f.service.delivered(...args, [card.id]);
+    f.service.addMessage(...args, card.id, 'reviewer', 'First answer');
+    f.service.addMessage(...args, card.id, 'developer', 'Follow-up');
+    f.service.delivered(...args, [card.id]);
+    f.service.requeueUnanswered(...args);
+    assert.deepEqual(f.detail().remarks[0].messages.map(({ text, sent }) => [text, sent]), [
+      ['First question', true], ['First answer', true], ['Follow-up', false],
+    ]);
+  } finally { f.db.close(); }
+});
 test('idMap remaps references simultaneously; a deleted id stays deleted when its number is reused', () => {
   const f = fixture();
   try {
