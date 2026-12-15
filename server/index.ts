@@ -10,6 +10,7 @@ import { configureSessionHost, shutdownSessions } from './core/agents/sessions/a
 import { sessionMcpConfig } from './api/mcp/server';
 import { killProcessTree } from './infrastructure/terminal/adapter';
 import { shutdownTerminals } from './core/terminals';
+import { shutdownFiles } from './core/files';
 import { createApp } from './api/http/server';
 import { DATA_DIR, getDb } from './infrastructure/db/schema';
 import { configureSecretVault, DevFileVault, SecretVault } from './infrastructure/secrets';
@@ -72,6 +73,7 @@ export async function startServer(port = DEFAULT_PORT, vault?: SecretVault): Pro
 
 export async function shutdown(): Promise<void> {
   await shutdownAgentProxy();
+  shutdownFiles();
   await Promise.all([shutdownSessions(), shutdownTerminals()]);
 }
 process.once('SIGTERM', () => { void shutdown().finally(() => process.exit()); });

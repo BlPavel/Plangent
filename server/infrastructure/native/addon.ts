@@ -2,7 +2,7 @@
  * Loading of the shared native addon `plangent-node.node`.
  *
  * The addon exports one constructor per Rust module section (`Git`,
- * `Terminals`, `Integrations`). Every adapter loads it through this module, so
+ * `Terminals`, `Integrations`, `Files`). Every adapter loads it through this module, so
  * the file is looked up and cached once per process. Requests are typed objects
  * encoded as JSON; failures cross the boundary as `NativeError` values of
  * `NativeCallResult`.
@@ -74,6 +74,60 @@ export interface NativeTerminals {
 export type NativeTerminalsConstructor = new (
   onEvent: (event: NativeTerminalEvent) => void,
 ) => NativeTerminals;
+
+/** Filesystem watch event delivered by the native `Files` module. */
+export interface NativeWatchEvent {
+  kind: 'invalidated' | 'changed';
+  root: string;
+}
+
+/** One item of the native content search stream. */
+export interface NativeFilesSearchItem {
+  done: boolean;
+  /** JSON-serialized `ContentSearchEvent` (`match` or `done`). */
+  event?: string | null;
+  error?: NativeError | null;
+}
+
+/**
+ * Files section of the addon: the Rust `Files` class.
+ *
+ * The constructor registers the single filesystem watch event receiver of the
+ * process; path checks are synchronous, reads and searches return promises.
+ */
+export interface NativeFiles {
+  // Paths and pure checks (synchronous)
+  resolveProjectPath(root: string, target: string): NativeCallResult;
+  resolveCodePath(root: string, target: string, allowRoot: boolean): NativeCallResult;
+  isBinary(bytes: Buffer): boolean;
+  validateSearchQuery(query: unknown): NativeCallResult;
+  relevantChange(relativePath: string): boolean;
+
+  // Reads, listings and path search (asynchronous)
+  readBytes(root: string, target: string, maxBytes?: number | null): Promise<NativeCallResult>;
+  readFile(root: string, target: string): Promise<NativeCallResult>;
+  listDirectory(root: string, query: unknown): Promise<NativeCallResult>;
+  listFiles(root: string, query: unknown): Promise<NativeCallResult>;
+  findPaths(root: string, query: unknown): Promise<NativeCallResult>;
+  invalidatePathCache(root: string): void;
+
+  // Streaming content search with cancellation
+  beginOperation(): string;
+  cancelOperation(operation: string): void;
+  endOperation(operation: string): void;
+  searchStart(operation: string, root: string, query: unknown): Promise<NativeCallResult>;
+  searchNext(stream: string): Promise<NativeFilesSearchItem>;
+  searchClose(stream: string): void;
+
+  // Filesystem watching
+  watch(root: string, options?: unknown): NativeCallResult;
+  unwatch(id: string): void;
+  shutdown(): void;
+}
+
+export type NativeFilesConstructor = new (
+  onEvent: (event: NativeWatchEvent) => void,
+) => NativeFiles;
 
 /**
  * Callbacks of an external JS secret vault (Electron `SafeStorageVault`).
@@ -160,6 +214,7 @@ export interface NativeAddonBinding<GitConstructor extends new () => unknown = n
   Git: GitConstructor;
   Terminals: NativeTerminalsConstructor;
   Integrations: NativeIntegrationsConstructor;
+  Files: NativeFilesConstructor;
 }
 
 // ---------------------------------------------------------------------------

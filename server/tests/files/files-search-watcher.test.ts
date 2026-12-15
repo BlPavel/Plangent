@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileTree, readCodeFile, readBytes, MAX_FILE_SIZE } from '../../core/files/files';
-import { searchCode, searchPattern, type SearchEvent } from '../../core/files/search';
+import { searchCode, validateSearchQuery, type SearchEvent } from '../../core/files/search';
 import { relevantChange, subscribeCode } from '../../core/files/watcher';
 import { searchFixture, writeSearchFixture } from '../support/search-fixture';
 
@@ -38,7 +38,9 @@ async function collect(root: string, options: Parameters<typeof searchCode>[1]):
   return events;
 }
 
-test('search pattern handles literal punctuation, case and whole-word boundaries', () => {
+test('search query validation and pattern matching handle literal punctuation, case and whole-word boundaries', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'plangent-search-pattern-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
   const cases = [
     [{ query: 'a.b' }, 'A.B', true],
     [{ query: 'a.b' }, 'axb', false],
@@ -47,10 +49,18 @@ test('search pattern handles literal punctuation, case and whole-word boundaries
     [{ query: 'needle', wholeWord: true }, '_needle', false],
     [{ query: 'needle', caseSensitive: true }, 'Needle', false],
   ] as const;
-  for (const [options, line, expected] of cases) {
-    assert.equal(searchPattern(options).test(line), expected, JSON.stringify({ options, line }));
+  for (const [index, [options, line, expected]] of cases.entries()) {
+    const file = `line-${index}.txt`;
+    await fs.writeFile(path.join(root, file), line + '\n');
+    validateSearchQuery(options);
+    const events = await collect(root, options);
+    assert.equal(events.some(event => event.type === 'match' && event.path === file), expected,
+      JSON.stringify({ options, line }));
   }
-  assert.throws(() => searchPattern({ query: 'first\r\nsecond' }), /one non-empty line/);
+  assert.throws(() => validateSearchQuery({ query: 'first\r\nsecond' }), /one non-empty line/);
+  await assert.rejects(collect(root, { query: 'first\r\nsecond' }), /one non-empty line/);
+  assert.throws(() => validateSearchQuery({ query: '(?=a)', regex: true }), /Invalid regular/);
+  await assert.rejects(collect(root, { query: '(?=a)', regex: true }), /Invalid regular/);
 });
 
 test('portable file and search examples on a temporary repository', async t => {
@@ -141,6 +151,24 @@ test('Git streaming limits and cancellation while consuming results', async t =>
   assert.equal((await iterator.next()).value?.type, 'match');
   controller.abort();
   await assert.rejects(iterator.next(), { name: 'AbortError' });
+});
+
+test('content search returns exact match and file limits without truncation', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'plangent-search-limits-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  await fs.writeFile(path.join(root, 'exact.txt'), 'Needle\n'.repeat(2000));
+  assert.deepEqual((await collect(root, { query: 'Needle', mask: 'exact.txt' })).at(-1),
+    { type: 'done', matches: 2000, files: 1, truncated: false });
+  for (let n = 0; n < 199; n++) {
+    await fs.writeFile(path.join(root, `limit-${String(n).padStart(3, '0')}.txt`), 'match\n');
+  }
+  await fs.writeFile(path.join(root, 'limit-199.txt'), 'match\nmatch\n');
+  const events = await collect(root, { query: 'match', mask: 'limit-*' });
+  assert.equal(events.filter(event => event.type === 'match' && event.path === 'limit-199.txt').length, 2);
+  assert.deepEqual(events.at(-1), { type: 'done', matches: 201, files: 200, truncated: false });
+  await fs.writeFile(path.join(root, 'limit-200.txt'), 'match\n');
+  assert.deepEqual((await collect(root, { query: 'match', mask: 'limit-*' })).at(-1),
+    { type: 'done', matches: 201, files: 200, truncated: true });
 });
 
 test('watcher debounces, shares root, handles HEAD and releases last subscription', async t => {

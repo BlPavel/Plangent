@@ -47,6 +47,8 @@ function auditDependencies() {
 // bridge that may depend on the platform and the domains.
 const DEPENDENCY_LEVELS = {
   'plangent-platform': 0,
+  'plangent-utils': 0,
+  'plangent-files': 1,
   'plangent-git': 1,
   'plangent-integrations': 1,
   'plangent-terminals': 1,

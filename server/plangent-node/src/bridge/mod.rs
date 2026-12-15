@@ -9,9 +9,11 @@ use std::time::Duration;
 use napi::bindgen_prelude::{Buffer, Unknown};
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi::{Result, Status};
+use plangent_files::{ContentSearchEvent, FilesError, FilesResult, ReadBytesOutcome};
 use plangent_git::{GitContext, GitError, IndexStages};
 use plangent_integrations::{IntegrationError, IntegrationsResult};
 use plangent_terminals::{TerminalError, TerminalResult};
+use plangent_utils::paths::{PathError, PathResult};
 
 /// Progress receiver with plain `(chunk: string)` JavaScript callback.
 ///
@@ -177,6 +179,55 @@ impl From<IntegrationError> for NativeError {
     }
 }
 
+/// A files failure that crossed the Node boundary.
+///
+/// `code` and `status` match the existing server HTTP contract:
+/// `invalid_path` / `invalid_input` / `not_a_file` → 400,
+/// `permission_denied` → 403, `not_found` → 404, `too_large` → 413,
+/// `cancelled` → 499, `files_io` → 500.
+impl From<FilesError> for NativeError {
+    fn from(error: FilesError) -> Self {
+        let message = error.to_string();
+        let (code, status) = match &error {
+            FilesError::InvalidPath { .. } => ("invalid_path", 400),
+            FilesError::InvalidInput { .. } => ("invalid_input", 400),
+            FilesError::NotAFile => ("not_a_file", 400),
+            FilesError::PermissionDenied { .. } => ("permission_denied", 403),
+            FilesError::NotFound { .. } => ("not_found", 404),
+            FilesError::TooLarge { .. } => ("too_large", 413),
+            FilesError::Cancelled => ("cancelled", 499),
+            FilesError::Io { .. } => ("files_io", 500),
+        };
+        Self {
+            code: code.to_owned(),
+            message,
+            output: None,
+            status,
+            details: None,
+        }
+    }
+}
+
+/// A path validation failure that crossed the Node boundary.
+impl From<PathError> for NativeError {
+    fn from(error: PathError) -> Self {
+        let message = error.to_string();
+        let (code, status) = match &error {
+            PathError::InvalidPath { .. } => ("invalid_path", 400),
+            PathError::NotFound { .. } => ("not_found", 404),
+            PathError::PermissionDenied { .. } => ("permission_denied", 403),
+            PathError::Io { .. } => ("files_io", 500),
+        };
+        Self {
+            code: code.to_owned(),
+            message,
+            output: None,
+            status,
+            details: None,
+        }
+    }
+}
+
 fn detail(value: serde_json::Value) -> Option<String> {
     serde_json::to_string(&value).ok()
 }
@@ -303,6 +354,97 @@ impl NativeCallResult {
         }
     }
 
+    /// Encodes a files result as a successful JSON payload or a typed error.
+    pub fn files<T: serde::Serialize>(result: FilesResult<T>) -> Self {
+        match result {
+            Ok(value) => Self::files_json(&value),
+            Err(error) => Self::files_error(error),
+        }
+    }
+
+    /// Encodes an infallible files value as a successful JSON payload.
+    pub fn files_json<T: serde::Serialize>(value: &T) -> Self {
+        match serde_json::to_string(value) {
+            Ok(json) => Self {
+                ok: true,
+                error: None,
+                json: Some(json),
+                bytes: None,
+            },
+            Err(error) => Self::failure(
+                "files_io",
+                format!("Could not serialize the files result: {error}"),
+                500,
+            ),
+        }
+    }
+
+    /// Encodes a path validation result as JSON or a typed error.
+    pub fn files_path<T: serde::Serialize>(result: PathResult<T>) -> Self {
+        match result {
+            Ok(value) => Self::files_json(&value),
+            Err(error) => Self {
+                ok: false,
+                error: Some(error.into()),
+                json: None,
+                bytes: None,
+            },
+        }
+    }
+
+    pub fn files_error(error: FilesError) -> Self {
+        Self {
+            ok: false,
+            error: Some(error.into()),
+            json: None,
+            bytes: None,
+        }
+    }
+
+    /// Encodes a bounded read outcome: bytes cross as `Buffer` next to
+    /// `{ path, size }`, a size overflow as `{ tooLarge: true, path, size }`.
+    pub fn files_read_bytes(result: FilesResult<ReadBytesOutcome>) -> Self {
+        match result {
+            Ok(ReadBytesOutcome::Bytes { path, size, bytes }) => {
+                let json = serde_json::to_string(&ReadBytesJson { path: &path, size });
+                match json {
+                    Ok(json) => Self {
+                        ok: true,
+                        error: None,
+                        json: Some(json),
+                        bytes: Some(bytes.into()),
+                    },
+                    Err(error) => Self::failure(
+                        "files_io",
+                        format!("Could not serialize the files result: {error}"),
+                        500,
+                    ),
+                }
+            }
+            Ok(ReadBytesOutcome::TooLarge { path, size }) => {
+                let json = serde_json::to_string(&TooLargeJson {
+                    too_large: true,
+                    path: &path,
+                    size,
+                });
+                match json {
+                    Ok(json) => Self {
+                        ok: true,
+                        error: None,
+                        json: Some(json),
+                        bytes: None,
+                    },
+                    Err(error) => Self::failure(
+                        "files_io",
+                        format!("Could not serialize the files result: {error}"),
+                        500,
+                    ),
+                }
+            }
+            Err(error) => Self::files_error(error),
+        }
+    }
+
     pub fn failure(code: &str, message: impl Into<String>, status: u32) -> Self {
         Self {
             ok: false,
@@ -356,6 +498,61 @@ impl NativeSearchItem {
             error: Some(error.into()),
         }
     }
+}
+
+/// One item of a files content search stream: an event, a failure or the end.
+#[napi(object)]
+pub struct NativeFilesSearchItem {
+    pub done: bool,
+    pub event: Option<String>,
+    pub error: Option<NativeError>,
+}
+
+impl NativeFilesSearchItem {
+    pub fn done() -> Self {
+        Self {
+            done: true,
+            event: None,
+            error: None,
+        }
+    }
+
+    pub fn from_event(event: &ContentSearchEvent) -> Self {
+        let done = matches!(event, ContentSearchEvent::Done { .. });
+        match serde_json::to_string(event) {
+            Ok(json) => Self {
+                done,
+                event: Some(json),
+                error: None,
+            },
+            Err(error) => Self::failed(FilesError::Io {
+                message: format!("Could not serialize a search event: {error}"),
+            }),
+        }
+    }
+
+    pub fn failed(error: FilesError) -> Self {
+        Self {
+            done: true,
+            event: None,
+            error: Some(error.into()),
+        }
+    }
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReadBytesJson<'a> {
+    path: &'a str,
+    size: u64,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TooLargeJson<'a> {
+    too_large: bool,
+    path: &'a str,
+    size: u64,
 }
 
 #[napi(object)]
@@ -682,5 +879,197 @@ mod tests {
         let error = failed.error.expect("the typed error");
         assert_eq!(error.code, "not_found");
         assert_eq!(error.status, 404);
+    }
+
+    #[test]
+    fn maps_every_files_error_to_its_code_and_status() {
+        let cases = [
+            (
+                FilesError::InvalidPath {
+                    message: "bad path".to_owned(),
+                },
+                "invalid_path",
+                400,
+            ),
+            (
+                FilesError::InvalidInput {
+                    message: "bad input".to_owned(),
+                },
+                "invalid_input",
+                400,
+            ),
+            (FilesError::NotAFile, "not_a_file", 400),
+            (
+                FilesError::PermissionDenied {
+                    message: "denied".to_owned(),
+                },
+                "permission_denied",
+                403,
+            ),
+            (
+                FilesError::NotFound {
+                    message: "gone".to_owned(),
+                },
+                "not_found",
+                404,
+            ),
+            (FilesError::TooLarge { size: 2048 }, "too_large", 413),
+            (FilesError::Cancelled, "cancelled", 499),
+            (
+                FilesError::Io {
+                    message: "boom".to_owned(),
+                },
+                "files_io",
+                500,
+            ),
+        ];
+
+        for (error, code, status) in cases {
+            let message = error.to_string();
+            let mapped: NativeError = error.into();
+            assert_eq!(mapped.code, code);
+            assert_eq!(mapped.status, status);
+            assert_eq!(mapped.message, message);
+            assert_eq!(mapped.output, None);
+            assert_eq!(mapped.details, None);
+        }
+    }
+
+    #[test]
+    fn maps_every_path_error_to_its_code_and_status() {
+        let cases = [
+            (
+                PathError::InvalidPath {
+                    message: "bad path".to_owned(),
+                },
+                "invalid_path",
+                400,
+            ),
+            (
+                PathError::NotFound {
+                    message: "gone".to_owned(),
+                },
+                "not_found",
+                404,
+            ),
+            (
+                PathError::PermissionDenied {
+                    message: "denied".to_owned(),
+                },
+                "permission_denied",
+                403,
+            ),
+            (
+                PathError::Io {
+                    message: "boom".to_owned(),
+                },
+                "files_io",
+                500,
+            ),
+        ];
+
+        for (error, code, status) in cases {
+            let message = error.to_string();
+            let mapped: NativeError = error.into();
+            assert_eq!(mapped.code, code);
+            assert_eq!(mapped.status, status);
+            assert_eq!(mapped.message, message);
+            assert_eq!(mapped.output, None);
+            assert_eq!(mapped.details, None);
+        }
+    }
+
+    #[test]
+    fn encodes_files_results_as_json_values_or_typed_errors() {
+        let ok = NativeCallResult::files(Ok(serde_json::json!({ "id": "entry" })));
+        assert!(ok.ok);
+        assert_eq!(ok.json.as_deref(), Some("{\"id\":\"entry\"}"));
+        assert!(ok.error.is_none());
+
+        let failed = NativeCallResult::files_error(FilesError::PermissionDenied {
+            message: "denied".into(),
+        });
+        assert!(!failed.ok);
+        assert!(failed.json.is_none());
+        let error = failed.error.expect("the typed error");
+        assert_eq!(error.code, "permission_denied");
+        assert_eq!(error.status, 403);
+    }
+
+    #[test]
+    fn encodes_read_bytes_outcomes() {
+        let bytes = NativeCallResult::files_read_bytes(Ok(ReadBytesOutcome::Bytes {
+            path: "src/a.ts".to_owned(),
+            size: 3,
+            bytes: vec![1, 2, 3],
+        }));
+        assert!(bytes.ok);
+        assert_eq!(
+            bytes.json.as_deref(),
+            Some("{\"path\":\"src/a.ts\",\"size\":3}")
+        );
+        assert_eq!(
+            bytes.bytes.map(|buffer| buffer.to_vec()),
+            Some(vec![1, 2, 3])
+        );
+        assert!(bytes.error.is_none());
+
+        let too_large = NativeCallResult::files_read_bytes(Ok(ReadBytesOutcome::TooLarge {
+            path: "big.bin".to_owned(),
+            size: 2048,
+        }));
+        assert!(too_large.ok);
+        assert_eq!(
+            too_large.json.as_deref(),
+            Some("{\"tooLarge\":true,\"path\":\"big.bin\",\"size\":2048}")
+        );
+        assert!(too_large.bytes.is_none());
+        assert!(too_large.error.is_none());
+
+        let failed = NativeCallResult::files_read_bytes(Err(FilesError::TooLarge { size: 5 }));
+        assert!(!failed.ok);
+        assert!(failed.json.is_none());
+        let error = failed.error.expect("the typed error");
+        assert_eq!(error.code, "too_large");
+        assert_eq!(error.status, 413);
+    }
+
+    #[test]
+    fn encodes_files_search_items() {
+        let matched = NativeFilesSearchItem::from_event(&ContentSearchEvent::Match {
+            path: "a.ts".to_owned(),
+            line: 2,
+            text: "needle".to_owned(),
+        });
+        assert!(!matched.done);
+        assert_eq!(
+            matched.event.as_deref(),
+            Some("{\"type\":\"match\",\"path\":\"a.ts\",\"line\":2,\"text\":\"needle\"}")
+        );
+        assert!(matched.error.is_none());
+
+        let done_event = NativeFilesSearchItem::from_event(&ContentSearchEvent::Done {
+            matches: 1,
+            files: 1,
+            truncated: false,
+        });
+        assert!(done_event.done);
+        assert_eq!(
+            done_event.event.as_deref(),
+            Some("{\"type\":\"done\",\"matches\":1,\"files\":1,\"truncated\":false}")
+        );
+        assert!(done_event.error.is_none());
+
+        let failed = NativeFilesSearchItem::failed(FilesError::Cancelled);
+        assert!(failed.done);
+        assert!(failed.event.is_none());
+        let error = failed.error.expect("the typed error");
+        assert_eq!(error.code, "cancelled");
+        assert_eq!(error.status, 499);
+
+        let end = NativeFilesSearchItem::done();
+        assert!(end.done);
+        assert!(end.event.is_none());
+        assert!(end.error.is_none());
     }
 }
