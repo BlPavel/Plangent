@@ -1,4 +1,4 @@
-import fs from 'node:fs/promises';
+import nodeFs from 'node:fs/promises';
 import path from 'node:path';
 import spawn from 'cross-spawn';
 import { killProcessTree } from '../../infrastructure/terminal/adapter';
@@ -11,6 +11,11 @@ import { workspaceEnv } from './ports';
 import { syncWorkspaceLibrary } from '../library';
 import { serializeGit } from '../../infrastructure/git/operations';
 import { gitAdapter } from '../../infrastructure/git/adapter';
+
+// Workspace preparation operates on physical files, including whole Electron ASAR archives.
+const fs = process.versions.electron
+  ? (require('original-fs') as typeof import('node:fs')).promises
+  : nodeFs;
 
 /** Common shell globs, also on Electron's Node versions without fs.glob. */
 function globRegex(pattern: string): RegExp {
