@@ -51,6 +51,50 @@ async function field(label, value) {
   input.dispatchEvent(new window.Event(input.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true })); await flush();
 }
 
+test('new project can override the current group or be saved without a group', async () => {
+  const savedGroups = [];
+  const open = ref(true);
+  const Modal = { props: ['modelValue'], emits: ['confirm'], setup(props, { emit, slots }) {
+    return () => props.modelValue ? h('div', [slots.default(), h('button', { onClick: () => emit('confirm') }, 'Создать')]) : null;
+  } };
+  const FolderPicker = { props: ['modelValue'], emits: ['update:modelValue'], setup(props, { emit }) {
+    return () => h('input', { 'aria-label': 'Путь к репозиторию', value: props.modelValue, onInput: event => emit('update:modelValue', event.target.value) });
+  } };
+  const ProjectForm = require('./client-test-loader.cjs').loader({
+    '@shared/ui/AppModal.vue': { default: Modal },
+    './FolderPicker.vue': { default: FolderPicker },
+    './DocsSourceFields.vue': { default: { render: () => null } },
+    '@core/api/events': { onServerEvent: () => () => {} },
+    '@core/stores/app': { useAppStore: () => ({ toast() {} }) },
+    '../api': { projectsEndpoints: { postProjectsGitPreview: async () => ({ clone_url: '', host_project_path: '' }) } },
+    '../stores/projects': { useProjectsStore: () => ({
+      groups: [{ id: 'current', name: 'Текущая группа' }, { id: 'other', name: 'Другая группа' }],
+      members: () => [], byId: () => null,
+      async create(data) { savedGroups.push(data.group_id); return { id: 'new', ...data }; },
+    }) },
+  }, { localStorage: { getItem: () => null } })('client/src/features/projects/components/ProjectFormModal.vue').default;
+  const host = document.createElement('div'); document.body.append(host);
+  const app = createApp({ render: () => h(ProjectForm, { kind: 'project', groupId: 'current', modelValue: open.value, 'onUpdate:modelValue': value => { open.value = value; } }) });
+  app.mount(host);
+  try {
+    for (const label of ['Без группы', 'Другая группа']) {
+      open.value = true; await flush();
+      const group = host.querySelector('button[aria-label="Группа"]');
+      assert.match(group.textContent, /Текущая группа/);
+      assert.equal(group.disabled, false);
+      group.click(); await flush();
+      const option = [...document.querySelectorAll('[role="option"]')].find(item => item.textContent.includes(label));
+      assert.ok(option, label); option.click(); await flush();
+      assert.ok(group.textContent.includes(label));
+      await field('Название', 'Fixture');
+      const folder = host.querySelector('input[aria-label="Путь к репозиторию"]');
+      folder.value = 'D:/fixture'; folder.dispatchEvent(new window.Event('input', { bubbles: true }));
+      await click('Создать');
+    }
+    assert.deepEqual(savedGroups, [null, 'other']);
+  } finally { app.unmount(); host.remove(); }
+});
+
 test('functional connection and docs forms apply presets, save normalized data, replace passwords, probe and select branches', async () => {
   const requests = [];
   const connection = { id: 'connection', name: 'Fixture', base_url: 'https://docs.example.test', credential_mode: 'own', credential_id: 'account', organization_id: null, auth_strategy: 'basic', auth_config: { check_path: '/who' }, last_check_status: 'needs_update', last_check_message: '' };

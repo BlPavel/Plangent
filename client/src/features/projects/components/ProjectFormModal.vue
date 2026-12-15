@@ -39,8 +39,8 @@
           <label>Путь к репозиторию</label>
           <FolderPicker v-model="form.repo_path" />
         </div>
-        <FormField v-model="form.group_id" label="Группа" type="select" :disabled="!!groupId" :hint="groupId ? 'Проект создаётся в этой группе' : ''">
-          <option value="">— без группы —</option>
+        <FormField v-model="form.group_id" label="Группа" type="select" :disabled="cloning">
+          <option value="">Без группы</option>
           <option v-for="g in projectsStore.groups" :key="g.id" :value="g.id">🗂️ {{ g.name }}</option>
         </FormField>
       </template>

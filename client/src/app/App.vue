@@ -191,7 +191,7 @@ const newMenuAnchor = computed(() => (sidebarCollapsed.value ? newMenuRail.value
 const newMenuOpen = ref(false)
 const showCreate = ref(false)
 const createKind = ref<ProjectKind>('project')
-// A project created while a group is open goes into that group.
+// The current group is the initial choice in the project form.
 const createGroupId = ref<string | null>(null)
 const appVersion = ref('')
 
