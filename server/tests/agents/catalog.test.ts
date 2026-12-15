@@ -106,6 +106,7 @@ test('Antigravity preset configures agy update and parses multi-group usage limi
   assert.equal(windows.length, 4);
   assert.equal(windows[0].id, 'gemini-5h');
   assert.equal(windows[0].label, 'Gemini · 5 часов');
+  assert.equal(windows[0].modelGroup, 'gemini');
   assert.equal(Math.round(windows[0].percent), 4);
   assert.equal(windows[0].resetsAt, Date.parse('2026-12-04T15:34:10Z'));
   assert.equal(windows[1].id, 'gemini-weekly');
@@ -113,6 +114,7 @@ test('Antigravity preset configures agy update and parses multi-group usage limi
   assert.equal(Math.round(windows[1].percent), 32);
   assert.equal(windows[2].id, '3p-5h');
   assert.equal(windows[2].label, 'Claude / GPT · 5 часов');
+  assert.equal(windows[2].modelGroup, 'claude-gpt');
   assert.equal(Math.round(windows[2].percent), 25);
   assert.equal(windows[3].id, '3p-weekly');
   assert.equal(windows[3].label, 'Claude / GPT · Неделя');

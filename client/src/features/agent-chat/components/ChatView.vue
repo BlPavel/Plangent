@@ -134,7 +134,7 @@
             <AppButton v-if="canUseGit" type="button" variant="subtle" size="xs" :pressed="gitForTurn" title="Разрешить Git-действия на один ход" @click="gitForTurn = !gitForTurn">Git</AppButton>
           </template>
           <template #status>
-            <UsageMeter :agent-id="snap.session.agent_id" :usage="usage" />
+            <UsageMeter :agent-id="snap.session.agent_id" :model="usageModel" :usage="usage" />
           </template>
         </ChatComposer>
         <AgentSettingsBar
@@ -217,7 +217,10 @@ const selects = computed(() => agentSelects(meta.value).map(select => {
   return { ...select, current: listed ?? select.current }
 }))
 
-// Context usage is per chat; subscription limits are per agent account (see UsageMeter).
+const usageModel = computed(() => {
+  const select = selects.value.find(s => s.kind === 'model')
+  return select?.options.find(o => o.value === select.current)?.label ?? snap.value?.session.model
+})
 const usage = computed(() => meta.value.usage ?? null)
 
 type Row = ChatEvent & { live?: boolean }

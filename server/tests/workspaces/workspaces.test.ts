@@ -204,6 +204,38 @@ test('workspace lifecycle, preparation, roots, permissions and library', async t
       unsyncItem(item);
       for (const root of [repo, created.path]) assert.ok(!fs.existsSync(path.join(root, 'AGENTS.md')));
     });
+    await t.test('tracked CRLF CLAUDE.md and AGENTS.md stay clean after sync and watched workspaces remove cleanly', async () => {
+      const { project, task, repo } = fixture();
+      const library = await import('../../core-services').then(() => import('../../core/library'));
+      const { writeItemContent } = await import('../../core-services').then(() => import('../../core/library/library-manager'));
+      const { syncAll } = await import('../../core-services').then(() => import('../../core/library/syncer'));
+      const { subscribeCode } = await import('../../core/files');
+      git(repo, 'config', 'core.autocrlf', 'false');
+      const body = 'Line one\nLine two';
+      const tracked = '<!-- plangent:main:start -->\r\nLine one\r\nLine two\r\n<!-- plangent:main:end -->\r\n';
+      fs.writeFileSync(path.join(repo, 'AGENTS.md'), tracked);
+      fs.writeFileSync(path.join(repo, 'CLAUDE.md'), tracked);
+      git(repo, 'add', 'AGENTS.md', 'CLAUDE.md');
+      git(repo, 'commit', '-m', 'Track main instructions with CRLF');
+      git(repo, 'push', 'origin', 'main');
+      const item = library.createLibraryItem({ type: 'main', slug: 'main', title: 'Main', scope: 'project', targets: [project.id] });
+      writeItemContent(item, body);
+      const created = await workspaces.createWorkspace(task.id, { branch: 'feature/crlf-watch', base: 'main' });
+      await syncAll();
+      assert.equal(fs.readFileSync(path.join(created.path, 'AGENTS.md'), 'utf8'), tracked);
+      assert.equal(fs.readFileSync(path.join(created.path, 'CLAUDE.md'), 'utf8'), tracked);
+      assert.equal(git(created.path, 'status', '--porcelain'), '');
+      assert.deepEqual((await workspaces.removalBlockers(created.id)).files, []);
+      // Active watcher on the workspace folder (e.g. open Проверка tab) must not block removal with EBUSY.
+      const stop = subscribeCode(created.path, project.id, () => {}, created.id);
+      try {
+        await workspaces.removeWorkspace(created.id);
+        assert.ok(!fs.existsSync(created.path));
+        assert.equal(workspaces.activeWorkspace(task.id), null);
+      } finally {
+        stop();
+      }
+    });
     await t.test('copy globs, command, failure, readiness gate and session permissions', async () => {
       const { repo, project, task } = fixture();
       fs.writeFileSync(path.join(repo, '.env'), 'TOKEN=fixture');

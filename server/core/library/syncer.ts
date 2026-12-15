@@ -57,9 +57,12 @@ function isOurFile(filePath: string): boolean {
 }
 
 function safeWrite(targetPath: string, content: string): void {
-  if (fs.existsSync(targetPath) && !isOurFile(targetPath)) {
-    console.warn(`[syncer] Skipping ${targetPath} — not our file`);
-    return;
+  if (fs.existsSync(targetPath)) {
+    if (!isOurFile(targetPath)) {
+      console.warn(`[syncer] Skipping ${targetPath} — not our file`);
+      return;
+    }
+    if (fs.readFileSync(targetPath, 'utf-8') === content) return;
   }
   fs.mkdirSync(path.dirname(targetPath), { recursive: true });
   writeLibraryFile(targetPath, content);
@@ -91,38 +94,42 @@ function buildFileContent(item: LibraryItem, body: string): string {
 function upsertMainSection(mainFile: string, slug: string, content: string): void {
   const start = PLANGENT_MARKER_START(slug);
   const end = PLANGENT_MARKER_END(slug);
-  const block = `${start}\n${content.trim()}\n${end}`;
 
   if (!fs.existsSync(mainFile)) {
+    const block = `${start}\n${content.trim()}\n${end}`;
     fs.mkdirSync(path.dirname(mainFile), { recursive: true });
     writeLibraryFile(mainFile, block + '\n');
     return;
   }
 
-  let existing = fs.readFileSync(mainFile, 'utf-8');
+  const existing = fs.readFileSync(mainFile, 'utf-8');
+  // Preserve the file's existing line endings so tracked CLAUDE.md / AGENTS.md stay clean in Git on Windows.
+  const eol = existing.includes('\r\n') ? '\r\n' : '\n';
+  const body = content.trim().replace(/\r?\n/g, eol);
+  const block = `${start}${eol}${body}${eol}${end}`;
   const startIdx = existing.indexOf(start);
   const endIdx = existing.indexOf(end);
 
-  if (startIdx !== -1 && endIdx !== -1) {
-    existing = existing.slice(0, startIdx) + block + existing.slice(endIdx + end.length);
-  } else {
-    existing = existing.trimEnd() + '\n\n' + block + '\n';
-  }
+  const next = startIdx !== -1 && endIdx !== -1
+    ? existing.slice(0, startIdx) + block + existing.slice(endIdx + end.length)
+    : existing.trimEnd() + eol + eol + block + eol;
 
-  writeLibraryFile(mainFile, existing);
+  if (next === existing) return;
+  writeLibraryFile(mainFile, next);
 }
 
 function removeMainSection(mainFile: string, slug: string): void {
   if (!fs.existsSync(mainFile)) return;
   const start = PLANGENT_MARKER_START(slug);
   const end = PLANGENT_MARKER_END(slug);
-  let existing = fs.readFileSync(mainFile, 'utf-8');
+  const existing = fs.readFileSync(mainFile, 'utf-8');
   const startIdx = existing.indexOf(start);
   const endIdx = existing.indexOf(end);
   if (startIdx === -1 || endIdx === -1) return;
-  existing = (existing.slice(0, startIdx) + existing.slice(endIdx + end.length)).replace(/\n{3,}/g, '\n\n');
-  if (existing.trim()) {
-    writeLibraryFile(mainFile, existing);
+  const eol = existing.includes('\r\n') ? '\r\n' : '\n';
+  const next = (existing.slice(0, startIdx) + existing.slice(endIdx + end.length)).replace(/(?:\r?\n){3,}/g, eol + eol);
+  if (next.trim()) {
+    if (next !== existing) writeLibraryFile(mainFile, next);
   } else {
     deleteLibraryFile(mainFile);
   }

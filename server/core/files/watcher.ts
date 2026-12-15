@@ -1,9 +1,19 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { filesAdapter } from '../../infrastructure/files/adapter';
 import { invalidateRepositoryState, watchRepositoryState } from './repository-state';
 
 import type { CodeChangeEvent } from '@contracts';
 export type { CodeChangeEvent } from '@contracts';
 interface Subscription { workspaceId?: string; projectId: string; notify: (event: CodeChangeEvent) => void }
+
+const activeWatchers = new Map<string, Set<() => void>>();
+
+function watchKey(root: string): string {
+  let resolved = path.resolve(root);
+  try { resolved = fs.realpathSync(resolved); } catch { /* folder may already be gone */ }
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
 
 export function relevantChange(file: string): boolean {
   return filesAdapter.relevantChange(file);
@@ -13,6 +23,7 @@ export function relevantChange(file: string): boolean {
 export function subscribeCode(root: string, projectId: string, notify: Subscription['notify'], workspaceId?: string): () => void {
   const registration = filesAdapter.watch(root);
   const canonicalRoot = registration.root;
+  const key = watchKey(canonicalRoot);
   const release = registration.recursive ? watchRepositoryState(canonicalRoot) : undefined;
   const unsubscribe = filesAdapter.subscribeWatchEvents(canonicalRoot, event => {
     // Cached Git snapshots go stale with any event, even ones that do not notify the screen.
@@ -23,16 +34,35 @@ export function subscribeCode(root: string, projectId: string, notify: Subscript
     notify({ type: 'code:changed', projectId, ...(workspaceId ? { workspaceId } : {}) });
   });
   let stopped = false;
-  return () => {
+  const stop = () => {
     if (stopped) return;
     stopped = true;
+    const set = activeWatchers.get(key);
+    set?.delete(stop);
+    if (set && !set.size) activeWatchers.delete(key);
     unsubscribe();
     filesAdapter.unwatch(registration.id);
     release?.();
   };
+  let set = activeWatchers.get(key);
+  if (!set) { set = new Set(); activeWatchers.set(key, set); }
+  set.add(stop);
+  return stop;
+}
+
+/** Stops every active watcher on a root so Windows can delete its folder without EBUSY. */
+export function unwatchRoot(root: string): void {
+  const keys = new Set([watchKey(root), process.platform === 'win32' ? path.resolve(root).toLowerCase() : path.resolve(root)]);
+  for (const key of keys) {
+    const set = activeWatchers.get(key);
+    if (!set) continue;
+    for (const stop of [...set]) stop();
+  }
+  filesAdapter.invalidatePathCache(root);
 }
 
 /** Closes every active working tree watcher of the process. */
 export function shutdownFiles(): void {
+  activeWatchers.clear();
   filesAdapter.shutdown();
 }

@@ -91,6 +91,8 @@ export interface LimitWindow {
     label: string;
     percent: number;
     resetsAt: number | null;
+    /** Model group for grouped subscription limits. Omitted for account-wide windows. */
+    modelGroup?: 'gemini' | 'claude-gpt' | 'other';
 }
 export interface AgentLimits {
     agentId: string;

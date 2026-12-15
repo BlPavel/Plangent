@@ -10,10 +10,15 @@ export const useFinishStore = defineStore('finish', () => {
  const run = computed(() => runs.value[scope.value] ?? null)
  // version: which load a result belongs to; mutation: which request owns `busy` (a reload must not leave it stuck).
  let version = 0, mutation = 0
- const stop = onServerEvent<{ type: string; projectId?: string; run?: FinishRun }>(event => {
+ const stop = onServerEvent<{ type: string; projectId?: string; runId?: string; title?: string; message?: string; run?: FinishRun }>(event => {
   if (event.type === 'finish:changed' && event.projectId === projectId.value && event.run) {
    const key = event.run.workspace_id ?? '', current = runs.value[key]
    if (!current || current.id === event.run.id || over(current)) runs.value = { ...runs.value, [key]: event.run }
+  }
+  if (event.type === 'finish:notification' && event.projectId === projectId.value && event.title?.startsWith('Ошибка')) {
+   if (event.runId && run.value?.id === event.runId || !event.runId && !scope.value) {
+    error.value = event.message || event.title
+   }
   }
   if (event.type === 'events:connected' && projectId.value) void load(projectId.value, run.value?.id, scope.value || undefined)
  })

@@ -294,7 +294,7 @@ test('shared usage meter shows session context and account limits with details b
   const chats = Meter.testChatStore()
   chats.limits.agent = { windows: [{ id: 'five-hour', label: '5 часов', percent: 40, resetsAt: null }] }
   chats.fetchLimits = async () => {}
-  const props = reactive({ agentId: 'agent', usage: { used: 250, size: 1000 }, placement: 'below' })
+  const props = reactive({ agentId: 'agent', model: '', usage: { used: 250, size: 1000 }, placement: 'below' })
   const app = createApp({ render: () => h(Meter, props) }).use(pinia)
   const { innerWidth, innerHeight } = window
   window.innerWidth = 800; window.innerHeight = 600
@@ -314,6 +314,27 @@ test('shared usage meter shows session context and account limits with details b
     props.usage = { used: 750, size: 1000 }
     await nextTick()
     assert.match(document.querySelector('[aria-label="Контекст и лимиты агента"]').textContent, /75%/)
+
+    chats.limits.agent.windows = [
+      { id: '3p-5h', label: 'Claude / GPT · 5 часов', modelGroup: 'claude-gpt', percent: 83, resetsAt: null },
+      { id: 'gemini-5h', label: 'Gemini · 5 часов', modelGroup: 'gemini', percent: 47, resetsAt: null },
+      { id: 'gemini-weekly', label: 'Gemini · Неделя', modelGroup: 'gemini', percent: 13, resetsAt: null },
+    ]
+    const trigger = document.querySelector('[aria-label="Контекст и лимиты агента"]')
+    props.model = 'Gemini 4 Neon'
+    await nextTick()
+    assert.match(trigger.textContent, /Gemini.*47%/)
+    assert.doesNotMatch(trigger.textContent, /83%/)
+    assert.match(popover.textContent, /Gemini.*Gemini.*Claude \/ GPT/)
+
+    props.model = 'claude-sonnet'
+    await nextTick()
+    assert.match(trigger.textContent, /Claude \/ GPT.*83%/)
+    assert.match(popover.textContent, /Claude \/ GPT.*Gemini/)
+
+    props.model = 'unknown'
+    await nextTick()
+    assert.equal(trigger.textContent.trim(), '75%')
   } finally {
     app.unmount()
     window.innerWidth = innerWidth; window.innerHeight = innerHeight

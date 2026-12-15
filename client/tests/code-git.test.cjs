@@ -608,3 +608,36 @@ test('file tree renders only the rows in view and shares icons through one sprit
     assert.equal(document.querySelectorAll('[id="cv-icon-file-type-typescript-official"]').length, 1)
   } finally { tree.close() }
 })
+
+test('finish store keeps close-work notification errors for the active run only', async () => {
+  const { createPinia, setActivePinia } = require('pinia')
+  const load = require('./client-test-loader.cjs').loader
+  const listeners = new Set()
+  const modules = load({
+    '@core/api/events': {
+      onServerEvent(fn) {
+        listeners.add(fn)
+        return () => listeners.delete(fn)
+      },
+    },
+    '../api': {
+      finishApi: {
+        get: async () => null,
+        active: async () => null,
+      },
+    },
+  })
+  setActivePinia(createPinia())
+  const { useFinishStore } = modules('client/src/features/finish/stores/finish.ts')
+  const store = useFinishStore()
+  await store.load('p1', undefined, 'w1')
+  const emit = event => { for (const fn of listeners) fn(event) }
+  emit({ type: 'finish:changed', projectId: 'p1', run: { id: 'r1', workspace_id: 'w1', status: 'complete', stage: 'done' } })
+  assert.equal(store.run?.id, 'r1')
+  // Unrelated run error must not leak into this workspace.
+  emit({ type: 'finish:notification', projectId: 'p1', runId: 'other', title: 'Ошибка закрытия работы', message: 'other error' })
+  assert.equal(store.error, '')
+  // Close failure for this run stays visible in the finish panel.
+  emit({ type: 'finish:notification', projectId: 'p1', runId: 'r1', title: 'Ошибка закрытия работы', message: 'Завершение выполнено, но закрыть работу не удалось: EBUSY' })
+  assert.match(store.error, /EBUSY/)
+})

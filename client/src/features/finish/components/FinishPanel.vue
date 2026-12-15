@@ -7,6 +7,10 @@
       <p v-if="store.run && finished" class="fp-last">
         Прошлое завершение: {{ statuses[store.run.status] || store.run.status }}<template v-if="store.run.mr_url"> · <a :href="store.run.mr_url" target="_blank" rel="noopener">МР</a></template>
       </p>
+      <div v-if="closable && store.run?.status === 'complete'" class="fp-close fp-close-top">
+        <p>Изменения оформлены. Закройте работу: рабочее место уберётся, ветка останется.</p>
+        <AppButton type="button" size="sm" variant="blue" @click="emit('close')">Закрыть работу</AppButton>
+      </div>
 
       <header class="fp-heading">
         <h2>Завершение работы</h2>
@@ -77,10 +81,10 @@
         <p v-if="startHint" class="fp-hint fp-warn" role="status">{{ startHint }}</p>
         <GitAgentNote />
       </div>
-      <!-- A work is closed here too: after its МР, or without commits at all. -->
-      <div v-if="closable" class="fp-close">
-        <p>{{ store.run?.status === 'complete' ? 'Изменения оформлены. Закройте работу: рабочее место уберётся, ветка останется.' : 'Или закройте работу без коммитов: изменения останутся в ветке как есть.' }}</p>
-        <AppButton type="button" size="sm" :variant="store.run?.status === 'complete' ? 'blue' : 'subtle'" @click="emit('close')">Закрыть работу</AppButton>
+      <!-- A work is closed here too: without commits at all. -->
+      <div v-if="closable && store.run?.status !== 'complete'" class="fp-close">
+        <p>Или закройте работу без коммитов: изменения останутся в ветке как есть.</p>
+        <AppButton type="button" size="sm" variant="subtle" @click="emit('close')">Закрыть работу</AppButton>
       </div>
     </form>
 
@@ -456,6 +460,7 @@ textarea.control { height: auto; padding: 6px 10px; resize: vertical; line-heigh
 .fp-footer { padding: 14px; gap: 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg2); }
 .fp-auto { display: flex; flex-direction: column; gap: 2px; }
 .fp-close { display: flex; align-items: center; gap: var(--sp-3); }
+.fp-close-top { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg2); }
 .fp-close p { flex: 1; margin: 0; font-size: var(--fs-sm); color: var(--text-muted); }
 .fp-launch {display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px solid var(--border); }
 .fp-launch-copy { min-width: 0; }

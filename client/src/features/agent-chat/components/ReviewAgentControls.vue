@@ -15,7 +15,7 @@
   </div>
   <div class="ar-usage">
     <span>Контекст и лимиты</span>
-    <UsageMeter :agent-id="session.agent_id" :usage="(session.metadata.usage as UsageInfo | undefined) ?? null" placement="below" show-unavailable />
+    <UsageMeter :agent-id="session.agent_id" :model="session.model" :usage="(session.metadata.usage as UsageInfo | undefined) ?? null" placement="below" show-unavailable />
   </div>
 </template>
 

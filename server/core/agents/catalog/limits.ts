@@ -179,12 +179,11 @@ const ANTIGRAVITY_WINDOWS: Record<string, { label: string; order: number }> = {
   weekly: { label: 'Неделя', order: 1 },
 };
 
-function antigravityGroupLabel(name?: string): string {
+function antigravityGroup(name?: string): { label: string; modelGroup: NonNullable<LimitWindow['modelGroup']> } {
   const trimmed = name?.trim() ?? '';
-  if (!trimmed) return '';
-  if (/^gemini\s+models$/i.test(trimmed)) return 'Gemini';
-  if (/^claude\s+and\s+gpt\s+models$/i.test(trimmed)) return 'Claude / GPT';
-  return trimmed;
+  if (/^gemini\s+models$/i.test(trimmed)) return { label: 'Gemini', modelGroup: 'gemini' };
+  if (/^claude\s+and\s+gpt\s+models$/i.test(trimmed)) return { label: 'Claude / GPT', modelGroup: 'claude-gpt' };
+  return { label: trimmed, modelGroup: 'other' };
 }
 
 export function parseAntigravityUsage(payload: unknown): LimitWindow[] {
@@ -194,7 +193,7 @@ export function parseAntigravityUsage(payload: unknown): LimitWindow[] {
   }
   const groups = usage.command?.data?.groups ?? [];
   return groups.flatMap((group, groupIndex) => {
-    const groupLabel = antigravityGroupLabel(group.name);
+    const { label: groupLabel, modelGroup } = antigravityGroup(group.name);
     const buckets = [...(group.buckets ?? [])].sort((a, b) =>
       (ANTIGRAVITY_WINDOWS[a.window ?? '']?.order ?? 99) - (ANTIGRAVITY_WINDOWS[b.window ?? '']?.order ?? 99));
     return buckets.flatMap((bucket, bucketIndex) => {
@@ -205,6 +204,7 @@ export function parseAntigravityUsage(payload: unknown): LimitWindow[] {
       return [{
         id: bucket.id?.trim() || `agy:${groupIndex}:${bucketIndex}`,
         label,
+        modelGroup,
         percent: (1 - bucket.remaining_fraction) * 100,
         resetsAt,
       }];

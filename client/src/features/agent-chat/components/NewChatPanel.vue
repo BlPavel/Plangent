@@ -20,7 +20,7 @@
         <template v-if="git" #tools>
           <AppButton type="button" variant="subtle" size="xs" :pressed="gitForTurn" title="Разрешить Git-действия на один ход" @click="gitForTurn = !gitForTurn">Git</AppButton>
         </template>
-        <template #status><UsageMeter v-if="agentId" :agent-id="agentId" /></template>
+        <template #status><UsageMeter v-if="agentId" :agent-id="agentId" :model="usageModel" /></template>
       </ChatComposer>
       <AgentSettingsBar :policy="fixedPolicy ?? policy" :selects="resolvedSelects" :locked="!!fixedPolicy" @policy="policy = $event" @change="pick">
         <span v-if="optionsState === 'loading'" class="options-note">Загружаю модели агента…</span>
@@ -30,7 +30,7 @@
       </AgentSettingsBar>
       <!-- Compact: no message to write, the first message is `initialText` as is. -->
       <div v-if="compact" class="new-chat-foot">
-        <UsageMeter v-if="agentId" :agent-id="agentId" />
+        <UsageMeter v-if="agentId" :agent-id="agentId" :model="usageModel" />
         <AppButton class="new-chat-send" variant="blue" size="sm" :disabled="!agentId || busy || starting" @click="start([{ type: 'text', text: initialText ?? '' }])">{{ starting ? 'Подготовка…' : busy ? 'Отправка…' : sendLabel || 'Начать' }}</AppButton>
       </div>
       <div v-if="error || localError" class="new-chat-error">{{ error || localError }}</div>
@@ -94,6 +94,10 @@ const gitForTurn = ref(false)
 const agents = useAgentsStore()
 const agentId = ref(''), policy = ref(props.defaultPolicy || 'ask'), localError = ref('')
 const { resolvedSelects, commands, state: optionsState, installRequired, installMode, installing, install, launch, pick, retry } = useAgentLaunchOptions(agentId, () => ({ agentId: props.defaultAgentId, model: props.defaultModel, effort: props.defaultEffort }))
+const usageModel = computed(() => {
+  const select = resolvedSelects.value.find(s => s.kind === 'model')
+  return select?.options.find(o => o.value === select.current)?.label ?? select?.current
+})
 const starting = ref(false)
 async function installAgent() {
   localError.value = ''

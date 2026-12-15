@@ -1,5 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { unwatchRoot } from '../files';
+import { closeSession, listSessions } from '../agents';
 import { getProject } from '../projects';
 import { getTask } from '../tasks';
 import type { Workspace } from '../../models';
@@ -119,6 +121,11 @@ export async function removeWorkspace(id: string, input: { discard?: boolean } =
     const blockers = await removalBlockers(id);
     if (!input.discard && blockers.files.length) throw new WorkspaceRemovalError(blockers);
     await moduleDependencies.closeTerminals?.(id);
+    // Idle agent processes and file watchers also keep handles on the folder on Windows.
+    for (const session of listSessions(project.id).filter(s => s.task_id === workspace.task_id || s.metadata.workspace_id === id)) {
+      await closeSession(session.id).catch(() => {});
+    }
+    unwatchRoot(workspace.path);
     if (await isWorktree(workspace.path)) {
       try {
         await removeWorktree(project.repo_path, { path: workspace.path, discardChanges: !!input.discard }, options);

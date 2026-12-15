@@ -38,7 +38,7 @@
 
     <div v-if="agent.session" class="rp-agent-usage">
       <span>Контекст и лимиты</span>
-      <UsageMeter :agent-id="agent.session.agent_id" :usage="usage" placement="below" show-unavailable />
+      <UsageMeter :agent-id="agent.session.agent_id" :model="agent.session.model" :usage="usage" placement="below" show-unavailable />
     </div>
 
     <ChatView v-if="reviewerJournal" :key="reviewerJournal" :session-id="reviewerJournal" class="rp-journal" />

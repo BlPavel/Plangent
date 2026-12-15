@@ -55,8 +55,8 @@ import { useChatStore } from '../stores/sessions'
 
 export interface UsageInfo { used: number; size: number; cost?: { amount: number; currency: string } | null }
 
-/** Two rings: this chat's context window and the agent account's tightest subscription limit. */
-const props = defineProps<{ agentId: string; usage?: UsageInfo | null; placement?: 'above' | 'below'; showUnavailable?: boolean }>()
+/** Two rings: this chat's context window and its tightest applicable subscription limit. */
+const props = defineProps<{ agentId: string; model?: string | null; usage?: UsageInfo | null; placement?: 'above' | 'below'; showUnavailable?: boolean }>()
 const store = useChatStore()
 const root = ref<HTMLElement>()
 const open = ref(false)
@@ -66,8 +66,19 @@ function hideSoon() { clearTimeout(closeTimer); closeTimer = setTimeout(() => { 
 const now = ref(Date.now())
 
 const limits = computed(() => store.limits[props.agentId])
-const windows = computed(() => limits.value?.windows ?? [])
-const tightest = computed(() => [...windows.value].sort((a, b) => b.percent - a.percent)[0] ?? null)
+const modelGroup = computed(() => {
+  const model = props.model?.replaceAll('_', '-') ?? ''
+  if (/\b(?:gemini|neon)\b/i.test(model)) return 'gemini'
+  if (/\b(?:claude|gpt)\b/i.test(model)) return 'claude-gpt'
+  return null
+})
+const accountWindows = computed(() => limits.value?.windows ?? [])
+const modelWindows = computed(() => accountWindows.value.filter(w => w.modelGroup === modelGroup.value))
+const windows = computed(() => [...modelWindows.value, ...accountWindows.value.filter(w => w.modelGroup !== modelGroup.value)])
+const tightest = computed(() => {
+  const applicable = modelWindows.value.length ? modelWindows.value : accountWindows.value.filter(w => !w.modelGroup)
+  return [...applicable].sort((a, b) => b.percent - a.percent)[0] ?? null
+})
 const context = computed(() => {
   const u = props.usage
   return u?.size ? { used: u.used, size: u.size, percent: Math.min(100, Math.round((u.used / u.size) * 100)) } : null

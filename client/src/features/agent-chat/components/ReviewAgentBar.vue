@@ -4,7 +4,7 @@
       <span class="rab-label" :class="{ expanded }">{{ expanded ? 'Другой агент' : label || 'Агент ревью' }}</span>
       <span v-if="expanded" class="rab-spacer" />
       <span v-else class="rab-value" :title="summary">{{ summary || 'Загрузка…' }}</span>
-      <UsageMeter v-if="agentId" :agent-id="agentId" placement="below" />
+      <UsageMeter v-if="agentId" :agent-id="agentId" :model="usageModel" placement="below" />
       <AppButton v-if="touched" variant="link" size="xs" :disabled="disabled" title="Вернуть агента из настроек проекта" @click="reset">сбросить</AppButton>
       <AppButton v-if="!expanded" variant="link" size="xs" :disabled="disabled" :aria-expanded="editing" @click="editing = !editing">{{ editing ? 'Готово' : 'Изменить' }}</AppButton>
     </div>
@@ -61,6 +61,7 @@ const agentList = computed(() => agents.agents.map(a => ({ value: a.id, label: a
 const modelSelect = computed(() => resolvedSelects.value.find(s => s.kind === 'model'))
 const effortSelect = computed(() => resolvedSelects.value.find(s => s.category === 'thought_level'))
 const labelOf = (select: AgentSelect | undefined, fallback = '') => select?.options.find(o => o.value === select.current)?.label ?? fallback
+const usageModel = computed(() => labelOf(modelSelect.value, modelSelect.value?.current || (base.value?.agentId === agentId.value ? base.value?.model : '')))
 const summary = computed(() => {
   if (!agentId.value) return ''
   const own = base.value?.agentId === agentId.value ? base.value : null

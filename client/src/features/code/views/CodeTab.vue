@@ -139,12 +139,19 @@
             <ReviewPanel :project-id="projectId" :origin="origin" :default-agent-id="defaultAgentId" :agent-review="agentReview" @goto="goto" @open-ref="openRef" @show-change="showChange" />
           </div>
         </template>
-        <!-- Kept mounted: the finish run reports its progress (and the tab's badge) while another tab is open. -->
-        <div v-if="store.repository" v-show="rightTab === 'finish'" class="ct-scroll">
+        <!-- Kept mounted: the finish run reports its progress (and the tab's badge) while another tab is open.
+             In a work it stays mounted even if the folder lost its .git after a partial close, so «Закрыть работу» remains available. -->
+        <div v-if="store.repository || work" v-show="rightTab === 'finish'" class="ct-scroll">
           <FinishPanel :key="projectId + (task?.id || '') + (work ? workspaceId ?? '' : '')" :project-id="projectId" :task="task" :workspace-id="work ? workspaceId ?? undefined : undefined" :blocked="finishBlocked || git.writeBlocked" :branch="store.branch" :closable="work && !finishBlocked" @attention="showRight('finish')" @close="emit('close-work')" />
+        </div>
+        <div v-else-if="rightTab === 'finish'" class="ct-scroll ct-empty-tab">
+          <p class="ct-muted">Папка не под git — завершение недоступно.</p>
         </div>
         <div v-if="store.repository && rightTab === 'mr'" class="ct-scroll">
           <TaskMrPanel :key="projectId + (task?.id || '')" :project-id="projectId" :task-id="task?.id" stacked />
+        </div>
+        <div v-else-if="rightTab === 'mr'" class="ct-scroll ct-empty-tab">
+          <p class="ct-muted">Папка не под git — МР недоступны.</p>
         </div>
       </aside>
     </div>
@@ -674,6 +681,7 @@ watch(() => [props.projectId, props.workspaceId] as const, ([id]) => { void begi
 .ct-count { margin-left: 5px; padding: 0 5px; font-size: var(--fs-xs); font-weight: 600; border-radius: var(--radius-pill); background: var(--bg3); color: var(--text-muted); }
 .ct-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .ct-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+.ct-empty-tab { padding: 14px; }
 /* The last block fills the pane; toolbars above it (comparison switch) keep their height. */
 .ct-pane > * { flex-shrink: 0; }
 .ct-pane > :last-child { flex: 1; min-height: 0; }
