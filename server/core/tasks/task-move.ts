@@ -28,6 +28,9 @@ export async function moveTask(taskId: string, targetId: string): Promise<Task> 
   if (queries.moveTaskSelectTasks(to.id, task.key)) {
     throw new Error(`В «${to.name}» уже есть задача ${task.key}`);
   }
+  if (task.external_key && queries.moveTaskSelectExternalKey(to.id, task.external_key)) {
+    throw new Error(`В «${to.name}» уже есть работа с номером «${task.external_key}»`);
+  }
 
   const chats = listSessions(from.id).filter(s => s.task_id === task.id);
   for (const chat of chats) await closeSession(chat.id);

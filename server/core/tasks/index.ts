@@ -24,8 +24,22 @@ function validateWorkFields(data: Partial<Task>): void {
   if (data.close_reason != null && !['done', 'cancelled'].includes(data.close_reason)) throw new Error('Invalid close reason');
   if (data.closed_at != null && (typeof data.closed_at !== 'string' || !Number.isFinite(Date.parse(data.closed_at)))) throw new Error('Invalid closed_at');
   if (data.origin_task_id != null && (typeof data.origin_task_id !== 'string' || !getTask(data.origin_task_id))) throw new Error('Origin task not found');
-  // Номер задачи: any short line (a tracker key, a number); several works may share it.
+  // Номер задачи: unique within a project (any short line: a tracker key, a number).
   if (data.external_key != null && (typeof data.external_key !== 'string' || data.external_key.length > 100 || /[\r\n\0]/.test(data.external_key))) throw new Error('Номер задачи: одна строка до 100 символов');
+}
+
+function normalizeExternalKey(value: string | null | undefined): string | null {
+  if (value == null) return null;
+  const trimmed = value.trim();
+  return trimmed || null;
+}
+
+function assertUniqueExternalKey(projectId: string, externalKey: string | null, excludeId?: string): void {
+  if (!externalKey) return;
+  const exists = excludeId
+    ? queries.externalKeyConflictTasks(projectId, externalKey, excludeId)
+    : queries.externalKeyExistsTasks(projectId, externalKey);
+  if (exists) throw new Error(`Задача или поручение с номером «${externalKey}» уже существует`);
 }
 
 export function listTasks(project_id: string): Task[] {
@@ -42,11 +56,13 @@ export function createTask(data: { project_id: string; key?: string; title?: str
   const id = uuidv4();
   validateWorkFields(data);
   if (data.key !== undefined && (typeof data.key !== 'string' || !data.key.trim())) throw new Error('Invalid task key');
+  const externalKey = normalizeExternalKey(data.external_key);
   return transaction(() => {
+    assertUniqueExternalKey(data.project_id, externalKey);
     const lastNumber = (queries.lastNumberSelectTasks(data.project_id) as { key: string }[])
       .reduce((max, row) => { const match = /^Задача-(\d+)$/.exec(row.key); return match ? Math.max(max, Number(match[1])) : max; }, 0);
     const key = data.key ?? 'Задача-' + (lastNumber + 1);
-    queries.createTaskInsertTasks(id, data.project_id, key, data.title ?? null, data.description ?? null, data.jira_url ?? null, data.branch_name ?? null, data.kind ?? 'task', +(data.auto_review ?? false), data.closed_at ?? null, data.close_reason ?? null, data.origin_task_id ?? null, data.external_key ?? null, data.review_agent ? JSON.stringify(data.review_agent) : null);
+    queries.createTaskInsertTasks(id, data.project_id, key, data.title ?? null, data.description ?? null, data.jira_url ?? null, data.branch_name ?? null, data.kind ?? 'task', +(data.auto_review ?? false), data.closed_at ?? null, data.close_reason ?? null, data.origin_task_id ?? null, externalKey, data.review_agent ? JSON.stringify(data.review_agent) : null);
     if (data.description?.trim()) {
       moduleDependencies.preparation.createAnalysisSection({ task_id: id, title: 'Описание задачи', description: data.description, kind: 'source', author: 'developer' });
     }
@@ -58,16 +74,20 @@ export function createTask(data: { project_id: string; key?: string; title?: str
 }
 
 export function updateTask(id: string, data: Partial<Task>): Task | null {
-    const current = getTask(id);
-  if (!current) return null;
   validateWorkFields(data);
   if (data.finish_scenario != null && !['nothing','commits','push','full'].includes(data.finish_scenario)) throw new Error('Invalid finish scenario');
   if (data.target_branch != null && (typeof data.target_branch !== 'string' || /[\r\n\0]/.test(data.target_branch))) throw new Error('Invalid target branch');
   if (data.base_branch != null && (typeof data.base_branch !== 'string' || /[\r\n\0]/.test(data.base_branch))) throw new Error('Invalid base branch');
-  const u = { ...current, ...Object.fromEntries(Object.entries(data).filter(([,v]) => v !== undefined)) };
-  queries.updateTaskUpdateTasks(u.key, u.title ?? null, u.description ?? null, u.jira_url ?? null, u.branch_name ?? null, u.status, u.finish_scenario ?? null, u.target_branch ?? null, u.external_key ?? null, u.base_branch ?? null, u.kind, +u.auto_review, u.closed_at ?? null, u.close_reason ?? null, u.origin_task_id ?? null, u.review_agent ? JSON.stringify(u.review_agent) : null, id);
-  broadcast({ type: 'task_updated', taskId: id, projectId: current.project_id });
-  return getTask(id);
+  const normalizedData = data.external_key !== undefined ? { ...data, external_key: normalizeExternalKey(data.external_key) } : data;
+  return transaction(() => {
+    const current = getTask(id);
+    if (!current) return null;
+    const u = { ...current, ...Object.fromEntries(Object.entries(normalizedData).filter(([,v]) => v !== undefined)) };
+    assertUniqueExternalKey(current.project_id, u.external_key ?? null, id);
+    queries.updateTaskUpdateTasks(u.key, u.title ?? null, u.description ?? null, u.jira_url ?? null, u.branch_name ?? null, u.status, u.finish_scenario ?? null, u.target_branch ?? null, u.external_key ?? null, u.base_branch ?? null, u.kind, +u.auto_review, u.closed_at ?? null, u.close_reason ?? null, u.origin_task_id ?? null, u.review_agent ? JSON.stringify(u.review_agent) : null, id);
+    broadcast({ type: 'task_updated', taskId: id, projectId: current.project_id });
+    return getTask(id);
+  }, 'immediate');
 }
 
 export async function deleteTask(id: string, input: { discard?: boolean } = {}): Promise<boolean> {

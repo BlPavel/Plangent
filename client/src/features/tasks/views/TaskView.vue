@@ -225,7 +225,7 @@ async function saveTitle() {
     editingTitle.value = false
     void work.load(pid.value ? [pid.value] : [])
     appStore.toast('Сохранено', 'success')
-  } catch (e: unknown) { appStore.toast(String(e), 'error') }
+  } catch (e: unknown) { appStore.toast(e instanceof Error ? e.message : String(e), 'error') }
   finally { savingTitle.value = false }
 }
 const plan = ref<Plan | null>(null)
@@ -790,7 +790,7 @@ async function markDoneTask() {
     await tasksEndpoints.postProjectsByProjectIdTasksByTaskIdDone({ params: { projectId: pid.value, taskId: tid.value } })
     appStore.toast('Задача завершена', 'success')
     await loadTask()
-  } catch (e: unknown) { appStore.toast(String(e), 'error') }
+  } catch (e: unknown) { appStore.toast(e instanceof Error ? e.message : String(e), 'error') }
 }
 
 async function reopenTask() {
@@ -835,7 +835,7 @@ async function closePlanEditor() {
     await loadStages()
     cancelPlanDraft()
     appStore.toast('План сохранён', 'success')
-  } catch (e: unknown) { appStore.toast(String(e), 'error') }
+  } catch (e: unknown) { appStore.toast(e instanceof Error ? e.message : String(e), 'error') }
   finally { savingPlan.value = false }
 }
 </script>
