@@ -16,7 +16,7 @@ import {
   gitAdapter, isNotRepository,
   type ChangeKind, type CommitPlan, type CommitPlanOutcome, type ConflictState,
   type CreateWorktree, type DiffFile, type GitOperationOptions as AdapterOptions,
-  type RefInfo, type WorktreeInfo,
+  type RefInfo, type RepositoryStatus, type WorktreeInfo,
 } from './adapter';
 import { GitOperationError } from './errors';
 import { codePath } from '../files/code-path';
@@ -95,6 +95,10 @@ async function headMessage(root: string, head: string | null): Promise<string | 
 export async function repositoryInfo(root: string): Promise<RepositoryInfo | null> {
   if (!await isRepository(root)) return null;
   const status = await adapter().repository.status(root);
+  return repositoryInfoFromStatus(root, status);
+}
+
+async function repositoryInfoFromStatus(root: string, status: RepositoryStatus): Promise<RepositoryInfo> {
   return {
     branch: status.branch,
     head: status.head,
@@ -104,10 +108,9 @@ export async function repositoryInfo(root: string): Promise<RepositoryInfo | nul
 }
 
 export async function trackingInfo(root: string) {
-  const info = await repositoryInfo(root);
-  if (!info) return null;
+  if (!await isRepository(root)) return null;
   const status = await adapter().repository.status(root);
-  const origin = await originUrl(root);
+  const [info, origin] = await Promise.all([repositoryInfoFromStatus(root, status), originUrl(root)]);
   return {
     ...info,
     upstream: status.upstream?.reference ?? null,

@@ -53,9 +53,9 @@
             </template>
           </ChangesList>
         </div>
-        <template v-if="leftTab === 'changes' && store.repository">
-          <BranchBar :key="'branch' + projectId" :task="task" />
-          <CommitBox v-if="!store.openedReviewId" :key="projectId" :task-id="task?.id" />
+        <template v-if="leftTab === 'changes'">
+          <BranchBar v-if="git.repository" :key="'branch' + projectId" :task="task" />
+          <CommitBox v-if="store.repository && !store.openedReviewId" :key="projectId" :task-id="task?.id" />
         </template>
         <div v-show="leftTab === 'files'" class="ct-pane">
           <FileTree draggable @drag-path="dragMention"

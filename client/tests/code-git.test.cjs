@@ -356,6 +356,32 @@ test('code screen count survives overlapping mounts and returns to zero after na
   returned.close(); assert.equal(state.codeScreenCount, 0)
 })
 
+test('Git tracking is available before coauthors and survives failed branch loading', async () => {
+  let resolveCoauthors, rejectBranches
+  const authors = new Promise(resolve => { resolveCoauthors = resolve })
+  const branches = new Promise((_resolve, reject) => { rejectBranches = reject })
+  const { useGitStore } = require('./client-test-loader.cjs').loader({
+    '@core/api/events': { onServerEvent: () => () => {} },
+    '../api': { gitApi: {
+      repository: async () => ({ branch: 'feature' }), branches: () => branches,
+      settings: async () => ({}), coauthors: () => authors,
+    } },
+  })('client/src/features/code/stores/git.ts')
+  const git = useGitStore('tracking')
+  const started = git.start('p')
+  await Promise.resolve()
+  assert.equal(git.repository?.branch, 'feature')
+
+  rejectBranches(new Error('Could not list branches'))
+  await started
+  assert.equal(git.repository?.branch, 'feature')
+
+  git.stop()
+  resolveCoauthors([{ name: 'Author', email: 'a@example.com' }])
+  await Promise.resolve()
+  assert.equal(git.coauthors.length, 0)
+})
+
 test('named git stores keep their branches and lifecycle separate', async () => {
   const handlers = new Set()
   const { useGitStore } = require('./client-test-loader.cjs').loader({

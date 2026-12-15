@@ -87,7 +87,7 @@ export const gitApi = {
     }
   },
   checkMessage: (p: string, input: import('./git-types').CommitInput, workspaceId?: string) => workspaceApi(workspaceId).post<Endpoints['POST /api/projects/:projectId/git/commit-message']['response']>(git(p) + '/commit-message', input),
-  generateMessage: (p: string, input: { taskId?: string; includeDescription: boolean }, workspaceId?: string) => workspaceApi(workspaceId).post<Endpoints['POST /api/projects/:projectId/git/generate-message']['response']>(git(p) + '/generate-message', input),
+  generateMessage: (p: string, input: Endpoints['POST /api/projects/:projectId/git/generate-message']['body'], workspaceId?: string) => workspaceApi(workspaceId).post<Endpoints['POST /api/projects/:projectId/git/generate-message']['response']>(git(p) + '/generate-message', input),
 }
 
 export const codeEndpoints = {

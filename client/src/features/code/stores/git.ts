@@ -29,13 +29,16 @@ export const useGitStore = (instance = 'main') => defineStore(instance === 'main
   async function refresh() {
     const p = projectId.value, w = workspaceId.value, token = ++generation
     if (!p) return
+    const current = () => token === generation && p === projectId.value && w === workspaceId.value
     try {
-      const [info, refs, prefs, authors] = await Promise.all([
-        gitApi.repository(p, w), gitApi.branches(p, w), gitApi.settings(p, w), gitApi.coauthors(p, w),
+      await Promise.all([
+        gitApi.repository(p, w).then(info => { if (current()) repository.value = info }),
+        Promise.all([gitApi.branches(p, w), gitApi.settings(p, w)]).then(([refs, prefs]) => {
+          if (current()) { branches.value = refs; settings.value = prefs }
+        }),
+        gitApi.coauthors(p, w).then(authors => { if (current()) coauthors.value = authors }),
       ])
-      if (token !== generation || p !== projectId.value || w !== workspaceId.value) return
-      repository.value = info; branches.value = refs; settings.value = prefs; coauthors.value = authors
-    } catch (cause) { if (p === projectId.value && token === generation) error.value = String(cause) }
+    } catch (cause) { if (current()) error.value = String(cause) }
   }
   /** Events of other projects (and file changes of another folder) do not reload this store; an event without a project still does. */
   function concerns(event: { type: string; projectId?: string; workspaceId?: string; session?: { project_id?: string } }): boolean {
