@@ -21,9 +21,10 @@ export function commandBriefing(session: AgentSession): string {
     : NATIVE_READ_GUIDANCE;
   return [
     commands,
+    'Keep independent file reads, listings and searches in separate calls. Avoid pipelines, nested shell commands and command separators for these operations.',
     'Never use shell commands for Git changes.',
     gitToolGuidance(session),
-    'After a tool failure, check the reason. If the tool was unsuitable or the call was malformed, continue with the correct available tool or arguments. Respect denied permissions and cancelled approvals. Continue independent work and report the specific blocker if the requested operation cannot proceed.',
+    'After a tool failure, check the reason and finish the current request. For a routing or argument error, use the permitted tool or correct the arguments. If permission was denied or approval was cancelled, skip that operation and continue independent work. If that is impossible, send a final reply explaining the specific blocker.',
   ].join('\n');
 }
 import { isInside } from '../../shared';

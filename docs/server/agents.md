@@ -147,6 +147,12 @@ Each turn includes shell and Git guidance based on the MCP tools available to
 the session, including ordinary chats, errands and plan execution.
 The guidance tells the agent to recover from tool selection and argument errors
 and to report blockers when an operation cannot proceed.
+If the adapter ends without a reply immediately after a native shell routing
+refusal or a recognized sandbox permission failure, Plangent sends one internal
+follow-up in the active turn. It directs the agent to use the permitted tool for
+a routing refusal or to skip an operation denied by the sandbox. If the adapter
+again ends silently at the refusal, the chat displays a notice. Cancelling the
+turn suppresses the follow-up.
 The adapter receives the working directory and file permissions separately.
 External references enter the prompt only through explicit `@key` mentions.
 Role and task briefings still

@@ -4,6 +4,7 @@ let cancelled = false;
 let mcpServers = [];
 let workspaceCwd = '';
 let currentMode = 'read-only';
+let shellFailure = '';
 function reportedModes() {
   if (!process.argv.includes('--codex-modes')) return {};
   const options = ['read-only', 'workspace-write', 'danger-full-access'].map(value => ({ value, name: value }));
@@ -31,6 +32,34 @@ agent({ name: 'mock' })
       .map(block => block.text ?? '')
       .filter(block => !block.startsWith('Use native file tools or a single plain shell command for file reads'))
       .join('');
+    if (text === 'shell-routing-stop') {
+      const response = await ctx.client.request('session/request_permission', { sessionId: ctx.params.sessionId,
+        toolCall: { toolCallId: 'shell-route', title: 'npm test', kind: 'execute', rawInput: { command: 'npm test' } },
+        options: [{ optionId: 'no', kind: 'reject_once', name: 'Reject' }],
+      });
+      if (response.outcome.optionId !== 'no') throw new Error('Expected the shell command to be refused');
+      shellFailure = 'routing';
+      return { stopReason: 'end_turn' };
+    }
+    if (text === 'shell-permission-stop' || text === 'shell-permission-stop-again') {
+      shellFailure = text;
+      await ctx.client.notify('session/update', { sessionId: ctx.params.sessionId, update: {
+        sessionUpdate: 'tool_call', toolCallId: 'shell-denial', title: 'List files', kind: 'execute', status: 'failed',
+        rawOutput: 'permission check failed for unsandboxed command: user denied permission to run command',
+      } });
+      return { stopReason: 'end_turn' };
+    }
+    if (text.startsWith('Continue the last developer request.')) {
+      const refusal = shellFailure;
+      shellFailure = '';
+      if (refusal === 'shell-permission-stop-again') return { stopReason: 'end_turn' };
+      const hint = refusal === 'routing' ? 'Use the permitted tool' : 'Do not retry it';
+      if (!refusal || !text.includes(hint)) throw new Error('Unexpected shell recovery prompt');
+      await ctx.client.notify('session/update', { sessionId: ctx.params.sessionId, update: {
+        sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `continued after ${refusal}` },
+      } });
+      return { stopReason: 'end_turn' };
+    }
     if (text === 'terminal-deltas') {
       const toolCallId = 'exec-stream';
       await ctx.client.notify('session/update', { sessionId: 'mock-session', update: {

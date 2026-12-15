@@ -93,6 +93,19 @@ test('stdio ACP lifecycle persists coalesced messages, serializes queue, resolve
       await until(() => repository.history(session.id).some(e => e.type === 'permission_result' && e.payload.decision === 'deny' && String(e.payload.gitReason).includes('run_command')));
       await until(() => repository.getSession(session.id).status === 'ready');
       assert.equal(host.snapshot(session.id).permissions.length, 0);
+      for (const [prompt, reply] of [['shell-routing-stop', 'continued after routing'], ['shell-permission-stop', 'continued after shell-permission-stop']]) {
+        const previous = repository.history(session.id).length;
+        await host.sendPrompt(session.id, [{ type: 'text', text: prompt }]);
+        await until(() => repository.getSession(session.id).status === 'ready');
+        const events = repository.history(session.id).slice(previous);
+        assert.equal(events.filter(e => e.type === 'user').length, 1);
+        assert.equal(events.filter(e => e.type === 'turn_end').length, 1);
+        assert.equal(events.find(e => e.type === 'assistant')?.payload.text, reply);
+        assert.equal(host.snapshot(session.id).permissions.length, 0);
+      }
+      await host.sendPrompt(session.id, [{ type: 'text', text: 'shell-permission-stop-again' }]);
+      await until(() => repository.getSession(session.id).status === 'ready');
+      assert.ok(repository.history(session.id).some(e => e.type === 'notice' && String(e.payload.text).includes('завершил ход без ответа после отказа')));
       await host.sendPrompt(session.id, [{ type: 'text', text: 'permission-other' }]);
       await until(() => host.snapshot(session.id).permissions.length === 1);
       const { callTool, allowed } = await import('../../../core-services').then(() => import('../../../api/mcp/server'));
