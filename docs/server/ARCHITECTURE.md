@@ -24,8 +24,8 @@ Core modules:
 
 - `shared/`: domain-independent helpers.
 - `files/`: safe paths, reads, trees, search and watchers. `repository-state.ts` shares
-  `git ls-files`/`git status` snapshots of the Code screen's reads for roots under a recursive
-  watcher (any file event drops them); checks before Git writes call `infrastructure/git` directly.
+  `git status` snapshots of the Code screen's reads for roots under a recursive watcher
+  (any file event drops them); checks before Git writes call `infrastructure/git` directly.
 - `integrations/`: a thin facade over the Rust integrations domain; keeps the
   public functions for accounts, connections and authorization lifecycle.
 - `settings/`: application/git settings, agent choices and level resolution.
@@ -74,9 +74,13 @@ including dev, build and optional ones:
   `DevFileVault` (`.dev-secret-key`) and `InMemoryVault`; ciphertexts are
   binary-compatible with `infrastructure/secrets/` (`plangent-v1:<kind>`). A
   later `db::postgres` joins next to `db::sqlite` without touching the domains.
-- Level 1 — the domain crates `server/plangent-git/`, `server/plangent-terminals/`
-  and `server/plangent-integrations/`. Each may depend locally only on
-  `plangent-platform`; domain ↔ domain links are forbidden.
+  Alongside it, `server/plangent-utils/` is a lightweight Level 0 crate with
+  shared OS detection (`os`) and path containment/normalization utilities
+  (`paths`) for domains that need neither the database nor secret storage.
+- Level 1 — the domain crates `server/plangent-files/`, `server/plangent-git/`,
+  `server/plangent-terminals/` and `server/plangent-integrations/`. Each may depend
+  locally only on Level 0 crates (`plangent-platform`, `plangent-utils`);
+  domain ↔ domain links are forbidden.
 - Level 2 — `server/plangent-node/`, the shared Node-API module
   (`server/native/plangent-node.node`, loaded by `infrastructure/native/addon.ts`).
   It converts the requests, results and errors of every section across the
