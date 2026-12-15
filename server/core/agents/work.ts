@@ -1,7 +1,7 @@
 import type { ContentBlock } from '../../infrastructure/acp/types';
 import type { AgentSession, Agent } from '../../models';
 import { getAgent } from './catalog';
-import { createSession, getSession, updateSession } from './sessions/sessions';
+import { createSession, getSession, publishSession, updateSession } from './sessions/sessions';
 import { sendPrompt, startSession, sessionSignals } from './sessions/acp-host';
 import { resolveAgentChoice } from '../settings';
 export { resolveAgentChoice } from '../settings';
@@ -48,21 +48,28 @@ export function waitForAgentTurn(id: string, timeoutMs = 120_000) {
   return { result, dispose: () => dispose() };
 }
 
-export function completeAgentWork(id: string, summary: string): boolean {
+export function completeAgentWork(id: string, summary: string, afterWrite?: () => void, options?: { silent?: boolean }): boolean {
   const session = getSession(id);
   if (session.status === 'complete' || session.metadata.step_completed
     || session.role === 'errand' && (session.metadata.work_done || session.metadata.auto_review_turn)) return false;
+  const notify = !options?.silent;
   // Errands commit completion only after a successful turn; interrupted completion can be retried.
-  if (session.role === 'executor') updateSession(id, { metadata: { ...session.metadata, step_completed: true } });
-  updateSession(id, { status: 'complete', reason: summary });
-  markAgentWorkFinished(id);
-  sessionSignals.emit('complete', id, summary);
+  if (session.role === 'executor') updateSession(id, { metadata: { ...session.metadata, step_completed: true } }, notify);
+  updateSession(id, { status: 'complete', reason: summary }, notify);
+  afterWrite?.();
+  markAgentWorkFinished(id, notify);
+  if (notify) sessionSignals.emit('complete', id, summary);
   return true;
 }
+/** Publish a silently committed completion (used after the surrounding transaction succeeds). */
+export function publishWorkCompletion(id: string, summary: string): void {
+  publishSession(getSession(id));
+  sessionSignals.emit('complete', id, summary);
+}
 /** The owner has saved the result; let the agent finish its current turn before reclaiming its process. */
-export function markAgentWorkFinished(id: string): void {
+export function markAgentWorkFinished(id: string, notify = true): void {
   const session = getSession(id);
-  updateSession(id, { metadata: { ...session.metadata, workFinishedAt: Date.now() } });
+  updateSession(id, { metadata: { ...session.metadata, workFinishedAt: Date.now() } }, notify);
 }
 export function requestAgentHelp(id: string, question: string): void {
   updateSession(id, { status: 'waiting', reason: question });

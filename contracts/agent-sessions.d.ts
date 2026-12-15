@@ -128,7 +128,7 @@ export interface AgentSession {
     project_id: string;
     task_id: string | null;
     step_ids: string[];
-    role: 'errand' | 'task-chat' | 'task-reviewer' | 'plan-reviewer' | 'chat' | 'analyst' | 'material-author' | 'planner' | 'executor' | 'librarian' | 'code-fixer' | 'committer' | 'conflict-resolver';
+    role: 'errand' | 'task-chat' | 'task-reviewer' | 'plan-reviewer' | 'chat' | 'analyst' | 'material-author' | 'planner' | 'executor' | 'librarian' | 'code-fixer' | 'committer' | 'conflict-resolver' | 'queue-orchestrator';
     agent_id: string;
     model: string;
     acp_session_id: string | null;

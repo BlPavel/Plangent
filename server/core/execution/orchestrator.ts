@@ -11,11 +11,14 @@ import { resolvePlanTemplate } from '../library';
 import { buildPrompt, EXECUTION_REPORT } from '../preparation';
 import { captureTaskBaseCommit } from '../git';
 import { createAgentSession as createChat, getSession as getChat, updateSession as updateChat } from '../agents';
-import { runAgentWork, closeSession, cancelSession as cancelChat, enableExecution, onAgentEvent} from '../agents';
+import { runAgentWork, closeSession, cancelSession as cancelChat, enableExecution, onAgentEvent, waitForSessionTurnEnd } from '../agents';
 import { getPlanFilePath } from '../tasks';
 import { materializePlanFile, watchPlanFile, stopWatchPlanFile } from '../preparation';
-import { archiveFinished, isActive, repeatReview, saveQueue } from './queue';
+import { archiveFinished, archiveOrchestratorSession, isActive, repeatReview, saveQueue } from './queue';
+import { QueueSupervisor } from './supervisor';
+import { countRunDeviations, supersedeDeviationsForSteps } from './deviations';
 import { broadcast } from '../shared';
+import { DomainError } from '../../models/domain-error';
 import type { launchTaskReview, taskReviewCount } from '../review';
 
 // Per-task orchestrator of a running (or paused) queue
@@ -28,17 +31,32 @@ for (const signal of ['help', 'error-state']) onAgentEvent(signal, (id: string, 
   const chat = getChat(id);
   const orch = chat.task_id ? active.get(chat.task_id) : undefined;
   const session = orch?.sessions().find(s => s.sessionId === id);
-  if (orch && session && isActive(session)) {
-    if (signal === 'error-state' && session.kind === 'review') void orch.failReview(session, reason);
-    else orch.waitForDeveloper(session, reason, false);
+  if (!orch || !session || !isActive(session)) return;
+  // Events of an executor whose step is being handled by the orchestrator are stale.
+  if (session.status === 'orchestrating') return;
+  if (signal === 'error-state' && session.kind === 'review') { void orch.failReview(session, reason); return; }
+  if (orch.supervisor && (session.kind ?? 'steps') === 'steps' && session.status === 'running' && session.queueMode !== 'review_first') {
+    void orch.supervisor.handleIncident(session, signal === 'help' ? 'request_help' : 'agent_error', reason)
+      .catch(error => orch.waitForDeveloper(session, String(error)));
+    return;
   }
+  orch.waitForDeveloper(session, reason, false);
 });
 // The developer answered (message or permission): the session is working again.
 onAgentEvent('thinking', (id: string) => {
   const chat = getChat(id);
   const orch = chat.task_id ? active.get(chat.task_id) : undefined;
   const session = orch?.sessions().find(s => s.sessionId === id);
-  if (orch && session && (session.status === 'waiting_for_developer' || session.status === 'ready_for_execution')) orch.resumeWork(session, chat.policy === 'read-only');
+  if (!orch || !session) return;
+  if (session.status === 'orchestrating') {
+    orch.supervisor?.cancelStepIncident(session.id);
+    orch.resumeWork(session, chat.policy === 'read-only');
+    return;
+  }
+  if (session.status === 'waiting_for_developer' || session.status === 'ready_for_execution') {
+    orch.supervisor?.cancelStepIncident(session.id);
+    orch.resumeWork(session, chat.policy === 'read-only');
+  }
 });
 
 // A queue session's agents were shut down on purpose: their chats must not keep showing
@@ -56,7 +74,15 @@ export function getOrchestrator(taskId: string): Orchestrator | undefined {
   return active.get(taskId);
 }
 
+function isOrchestrating(session: OrchestratorQueueSession): boolean {
+  return session.status === 'orchestrating';
+}
+
 export class Orchestrator {
+  supervisor!: QueueSupervisor;
+  /** Chats of the executors launched during the current run, for the deviations count. */
+  runStepSessionIds: string[] = [];
+
   constructor(readonly queue: TaskQueue) {
     active.set(queue.taskId, this);
   }
@@ -65,7 +91,7 @@ export class Orchestrator {
     return this.queue.stages.flatMap(st => st.sessions);
   }
 
-  private save(): void { saveQueue(this.queue); }
+  save(): void { saveQueue(this.queue); }
 
   /** "- p2. Step text" lines for the visible chat messages. */
   private stepList(points: string[]): string {
@@ -88,10 +114,16 @@ export class Orchestrator {
       if (s.status === 'complete') continue;
       if (s.kind === 'review') { Object.assign(s, { status: 'queued', reason: undefined }); continue; }
       const pending = (s.points ?? []).filter(p => !done.has(p));
+      s.orchestratorAttempts = 0;
       if (!pending.length) { s.status = 'complete'; continue; }
       Object.assign(s, { points: pending, status: 'queued', reason: undefined });
     }
     archiveFinished(this.queue);
+    archiveOrchestratorSession(this.queue);
+    this.queue.orchestratorSessionId = undefined;
+    if (this.supervisor) await this.supervisor.dispose();
+    this.runStepSessionIds = [];
+    this.supervisor = new QueueSupervisor(this);
     Object.assign(this.queue, { status: 'running', stageIndex: 0, pauseRequested: false, reason: undefined });
     updateTask(this.queue.taskId, { status: 'in_progress' });
     this.emit({ type: 'task_status', status: 'in_progress' });
@@ -111,6 +143,8 @@ export class Orchestrator {
   async onChatTurnEnd(id: string): Promise<void> {
     const session = this.sessions().find(s => s.sessionId === id);
     if (!session || !isActive(session)) return;
+    // The step is under the orchestrator: late executor events must not escalate it again.
+    if (session.status === 'orchestrating') return;
     const chat = getChat(id);
     if (session.kind === 'review') {
       if (chat.status === 'waiting') { this.waitForDeveloper(session, chat.reason, false); return; }
@@ -119,8 +153,79 @@ export class Orchestrator {
       session.status = 'running'; await this.completeSession(session); return;
     }
     if (chat.policy === 'read-only') { await this.markReadyForExecution(session.id); return; }
-    if (chat.status === 'complete') { session.status = 'running'; await this.completeSession(session); }
-    else this.waitForDeveloper(session, chat.reason || 'Агент остановился без отчёта');
+    if (chat.status === 'complete') { session.status = 'running'; await this.completeSession(session); return; }
+    const reason = chat.reason || 'Агент остановился без отчёта';
+    if (this.supervisor && (session.kind ?? 'steps') === 'steps' && session.status === 'running' && session.queueMode !== 'review_first') {
+      await this.supervisor.handleIncident(session, 'turn_end_no_report', reason);
+      return;
+    }
+    this.waitForDeveloper(session, reason);
+  }
+
+  /** Marks a step as handled by the orchestrator for the current run. */
+  setOrchestrating(session: OrchestratorQueueSession): void {
+    session.status = 'orchestrating';
+    session.reason = undefined;
+    this.save();
+  }
+
+  /** Orchestrator decision: send a message to the step's executor chat. */
+  async reply(session: OrchestratorQueueSession, message: string): Promise<void> {
+    if (!session.sessionId) throw new Error('У шага нет активного чата');
+    // request_help can be reported before the current turn finishes. Wait for its actual end while the
+    // step is still orchestrating, so that turn_end stays part of the current incident instead of a new one.
+    await waitForSessionTurnEnd(session.sessionId);
+    session.status = 'running';
+    session.reason = undefined;
+    this.save();
+    await runAgentWork(session.sessionId, [{ type: 'text', text: message }]);
+  }
+
+  /** Orchestrator decision: accept the step as completed (like manualComplete) with a summary. */
+  async complete(session: OrchestratorQueueSession, summary: string): Promise<void> {
+    if (!isActive(session)) return;
+    if (session.sessionId) {
+      await cancelChat(session.sessionId);
+      updateChat(session.sessionId, { status: 'complete', reason: summary });
+    }
+    session.status = 'running';
+    await this.completeSession(session);
+  }
+
+  /** Orchestrator decision: restart the step in a fresh chat. */
+  async restart(session: OrchestratorQueueSession, _reason?: string): Promise<void> {
+    await this.restartSession(session.id);
+  }
+
+  /** Orchestrator decision: skip the step with the orchestrator's reason. */
+  async skip(session: OrchestratorQueueSession, reason: string): Promise<void> {
+    await this.skipStep(session.id, reason);
+  }
+
+  /** Orchestrator decision: hand the step to the developer with a structured summary. */
+  escalate(session: OrchestratorQueueSession, summary: string, options?: string[]): void {
+    const reason = options?.length ? `${summary}\n${options.map(option => `- ${option}`).join('\n')}` : summary;
+    this.waitForDeveloper(session, reason);
+  }
+
+  /** Retry the orchestrator for a step waiting for the developer (for example, after switchAgent). */
+  async reorchestrateSession(sessionId: string): Promise<void> {
+    if (!this.supervisor || !['running', 'paused'].includes(this.queue.status)) {
+      throw new DomainError('Очередь не запущена', 409);
+    }
+    const session = this.sessions().find(s => s.id === sessionId);
+    if (!session || (session.kind ?? 'steps') !== 'steps' || session.status !== 'waiting_for_developer' || session.queueMode === 'review_first') {
+      throw new DomainError('Шаг не ждёт разработчика', 409);
+    }
+    if (!this.supervisor.isOrchestratorEnabled()) throw new DomainError('Оркестратор очереди выключен', 400);
+    const existingChatId = this.queue.orchestratorSessionId;
+    let existingAgentId: string | undefined;
+    if (existingChatId) {
+      try { existingAgentId = getChat(existingChatId).agent_id; } catch { /* deleted chat: a new one uses the cascade */ }
+    }
+    const agentId = existingAgentId ?? this.supervisor.agentChoice().agentId;
+    if (!getAgent(agentId)) throw new DomainError('Агент оркестратора не найден', 400);
+    await this.supervisor.handleIncident(session, 'manual_retry', 'Повторный разбор шага оркестратором');
   }
 
   // The session needs the developer. The executor chat is flagged `waiting` too (unless the
@@ -152,6 +257,7 @@ export class Orchestrator {
     if (repeatReview(this.queue, id)) { this.save(); return; }
     const session = this.sessions().find(s => s.id === id);
     if (!session || session.status === 'complete') return;
+    this.supervisor?.cancelStepIncident(id);
     await this.killSessionProcess(session);
     markChatsStopped(session, 'Шаг начат заново в новом чате');
     session.reason = undefined;
@@ -221,6 +327,7 @@ const chat = createChat({ project_id: projectId, task_id: taskId, // Plangent's 
       agent_id: agent.id, model: agent.model, step_ids: points, role: 'executor',
       policy: session.queueMode === 'review_first' ? 'read-only' : session.permissionPolicy, title: `${task.key} · ${points.join(', ')}` });
     session.sessionId = chat.id;
+    if (!this.runStepSessionIds.includes(chat.id)) this.runStepSessionIds.push(chat.id);
     session.mode = 'acp';
     session.status = session.queueMode === 'review_first' ? 'reviewing' : 'running';
     this.save();
@@ -230,7 +337,12 @@ const chat = createChat({ project_id: projectId, task_id: taskId, // Plangent's 
         ? `Study the steps and explain how you will execute them. Do not change anything yet. Respond in the developer’s language, Russian by default:\n${this.stepList(session.points ?? [])}`
         : `Execute the steps:\n${this.stepList(session.points ?? [])}` }]);
     } catch (err) {
-      this.waitForDeveloper(session, String(err));
+      if (isOrchestrating(session)) return;
+      if (this.supervisor && (session.kind ?? 'steps') === 'steps' && session.status === 'running' && session.queueMode !== 'review_first') {
+        await this.supervisor.handleIncident(session, 'agent_error', String(err));
+      } else {
+        this.waitForDeveloper(session, String(err));
+      }
     }
   }
 
@@ -249,6 +361,12 @@ const chat = createChat({ project_id: projectId, task_id: taskId, // Plangent's 
       await materializePlanFile(task, updatePlan(plan.id, content, plan)!, project.repo_path);
       broadcast({ type: 'plan_updated', taskId: task.id });
     }
+    if ((session.kind ?? 'steps') === 'steps') {
+      const chatIds = session.sessionId ? [session.sessionId] : [];
+      if (countRunDeviations(this.queue.taskId, chatIds) === 0) {
+        supersedeDeviationsForSteps(this.queue.taskId, session.points ?? [], session.sessionId);
+      }
+    }
     this.save();
     this.emit({ type: 'session_complete', sessionId: session.id });
     await this.maybeAdvance();
@@ -263,6 +381,7 @@ const chat = createChat({ project_id: projectId, task_id: taskId, // Plangent's 
   async manualComplete(sessionId: string): Promise<void> {
     const session = this.sessions().find(s => s.id === sessionId);
     if (!session || !isActive(session)) return;
+    this.supervisor?.cancelStepIncident(sessionId);
     if (session.sessionId) { await cancelChat(session.sessionId); updateChat(session.sessionId, { status: 'complete' }); }
     session.status = 'running';
     await this.completeSession(session);
@@ -316,12 +435,17 @@ const chat = createChat({ project_id: projectId, task_id: taskId, // Plangent's 
 
   // Developer skips one session: it stops and the rest of the queue goes on.
   async skipSession(sessionId: string): Promise<void> {
+    await this.skipStep(sessionId, 'Пропущен разработчиком');
+  }
+
+  private async skipStep(sessionId: string, reason: string): Promise<void> {
     const session = this.sessions().find(s => s.id === sessionId);
     if (!session || !isActive(session)) return;
+    this.supervisor?.cancelStepIncident(sessionId);
     await this.killSessionProcess(session);
     markChatsStopped(session, 'Шаг пропущен');
     session.status = 'failed';
-    session.reason = 'Пропущен разработчиком';
+    session.reason = reason;
     this.save();
     await this.maybeAdvance();
   }
@@ -344,6 +468,7 @@ const chat = createChat({ project_id: projectId, task_id: taskId, // Plangent's 
   // and run again (for their undone points) when the queue is relaunched.
   async stop(reason = 'Остановлена разработчиком'): Promise<void> {
     active.delete(this.queue.taskId);
+    await this.supervisor?.dispose(reason);
     const inFlight = this.sessions().filter(s => isActive(s) || (s.kind === 'review' && s.status === 'queued'));
     // An executor that already reported complete_step has finished its steps: they are checked off, not lost to the stop.
     const reported = inFlight.filter(s => s.kind !== 'review' && s.sessionId && s.status === 'running' && getChat(s.sessionId).status === 'complete');
@@ -383,16 +508,18 @@ const chat = createChat({ project_id: projectId, task_id: taskId, // Plangent's 
     if (task) stopWatchPlanFile(task.id);
   }
 
-  private finish(): void {
+  private async finish(): Promise<void> {
     active.delete(this.queue.taskId);
     const failed = this.sessions().filter(s => s.status === 'failed').length;
     const reviewed = this.sessions().filter(s => s.kind === 'review');
     const remarks = reviewed.length ? reviewed.reduce((n, s) => n + (s.remarks ?? 0), 0) : undefined;
+    const deviations = countRunDeviations(this.queue.taskId, this.runStepSessionIds, this.queue.orchestratorSessionId);
+    await this.supervisor?.dispose();
     Object.assign(this.queue, { status: 'finished', pauseRequested: false, reason: undefined, stageIndex: 0 });
     archiveFinished(this.queue);
     this.save();
     this.stopWatching();
-    this.emit({ type: 'queue_finished', failed, remarks });
+    this.emit({ type: 'queue_finished', failed, remarks, deviations });
   }
 
   fail(reason: string): void {

@@ -12,11 +12,14 @@ export function createSession(data: Parameters<typeof repository.createSession>[
   broadcast({ type: 'agent_session', session });
   return session;
 }
-export function updateSession(id: string, data: Partial<AgentSession>): AgentSession {
+export function updateSession(id: string, data: Partial<AgentSession>, notify = true): AgentSession {
   if (data.policy && data.policy !== 'read-only' && (['librarian', 'committer', 'plan-reviewer', 'task-reviewer'].includes(getSession(id).role) || getSession(id).metadata.mr_private)) throw new Error('Librarian sessions are read-only');
   const session = repository.updateSession(id, data);
-  broadcast({ type: 'agent_session', session });
+  if (notify) broadcast({ type: 'agent_session', session });
   return session;
+}
+export function publishSession(session: AgentSession): void {
+  broadcast({ type: 'agent_session', session });
 }
 export function updateAgentTitle(id: string, title: string | null | undefined): void {
   if (typeof title !== 'string') return;

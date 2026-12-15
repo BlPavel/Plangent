@@ -221,4 +221,4 @@ export function buildPrompt(ctx: TaskAgentContext): string {
 }
 
 
-export const EXECUTION_REPORT = '\nWhen all assigned steps are done, call the Plangent MCP complete_step tool with a summary. If blocked, call request_help. Do not rely on plan checkboxes as completion signals.';
+export const EXECUTION_REPORT = '\nWhen all assigned steps are done, call the Plangent MCP complete_step tool with a summary. If you had to make local departures from the plan, include an optional deviations list with { summary, reason } entries in the same complete_step call. If blocked, call request_help. Do not rely on plan checkboxes as completion signals.';

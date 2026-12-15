@@ -62,7 +62,7 @@ agentSessionsRouterRoutes.json('POST /api/agent-sessions/:id/:action', async (re
       case 'retry': await closeSession(id); await runAgentWork(id); break;
       case 'permission': answerPermission(id, req.body.permissionId ?? '', req.body.optionId ?? ''); break;
       case 'agent':
-        if (session.role !== 'errand' || typeof req.body.agent_id !== 'string') throw new Error('Агента можно сменить только в чате поручения');
+        if (!['errand', 'queue-orchestrator'].includes(session.role) || typeof req.body.agent_id !== 'string') throw new Error('Агента можно сменить только в чате поручения или оркестратора очереди');
         await switchAgent(id, req.body.agent_id); break;
       case 'model': await setModel(id, req.body.model ?? ''); break;
       case 'mode': await setMode(id, String(req.body.mode)); break;

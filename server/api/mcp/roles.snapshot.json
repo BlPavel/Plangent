@@ -6,7 +6,18 @@
     "request_help",
     "report_progress",
     "get_review",
-    "reply_review_item"
+    "reply_review_item",
+    "get_task_context"
+  ],
+  "queue-orchestrator": [
+    "get_task_context",
+    "get_queue_step_log",
+    "record_deviation",
+    "reply_to_step",
+    "complete_queue_step",
+    "restart_queue_step",
+    "skip_queue_step",
+    "escalate_to_developer"
   ],
   "branch-review": [
     "get_review_brief",

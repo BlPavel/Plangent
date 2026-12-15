@@ -528,6 +528,7 @@ export async function sendPrompt(id: string, content: ACP.ContentBlock[], gitFor
   if (session.metadata.needsContext || withBriefing) updateSession(id, { metadata: { ...getSession(id).metadata, needsContext: false,
     ...(briefing ? { briefed: true } : {}) } });
   addEvent(id, 'user', { content, text, ...(withBriefing ? { briefing: true } : {}) });
+  sessionSignals.emit('turn_start', id, text);
   void state.connection.prompt({ sessionId: session.acp_session_id!, prompt }).then(result => {
     if (state.stopping) return;
     flush(id, state);
@@ -559,8 +560,9 @@ export async function sendPrompt(id: string, content: ACP.ContentBlock[], gitFor
       editQueued(id, next.id);
       broadcast({ type: 'agent_queue', sessionId: id });
       const queued = JSON.parse(next.content) as ACP.ContentBlock[] | { content: ACP.ContentBlock[]; gitForTurn: boolean };
-      void sendPrompt(id, Array.isArray(queued) ? queued : queued.content, !Array.isArray(queued) && queued.gitForTurn === true).catch(error => updateSession(id, { status: 'error', reason: String(error) }));
-    }
+      void sendPrompt(id, Array.isArray(queued) ? queued : queued.content, !Array.isArray(queued) && queued.gitForTurn === true)
+        .catch(error => { updateSession(id, { status: 'error', reason: String(error) }); sessionSignals.emit('turn_idle', id); });
+    } else sessionSignals.emit('turn_idle', id);
   });
 }
 /**
@@ -678,6 +680,30 @@ export function sessionAvailability(id: string) {
   const resumable = !!state || !session.acp_session_id || !!capabilities?.loadSession;
   return { busy, resumable, available: !busy };
 }
+/** Whether a prompt turn is actually running in the live ACP process (not merely a waiting chat status). */
+export function sessionTurnActive(id: string): boolean {
+  const state = live.get(id);
+  return !!(starting.has(id) || state?.busy || state?.loading);
+}
+/** Resolves when the chat has no running turn; a queued next prompt keeps it waiting until it finishes too. */
+export async function waitForSessionTurnEnd(id: string): Promise<void> {
+  while (sessionTurnActive(id)) {
+    await new Promise<void>(resolve => {
+      function finish() {
+        sessionSignals.off('turn_idle', done);
+        sessionSignals.off('error-state', done);
+        resolve();
+      }
+      function done(sessionId: string) { if (sessionId === id) finish(); }
+      sessionSignals.on('turn_idle', done);
+      sessionSignals.on('error-state', done);
+      if (!sessionTurnActive(id)) finish();
+    });
+    // Let the prompt's `finally` finish clearing the busy state and dispatching the next turn.
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
+}
+
 export function snapshot(id: string) {
   const state = live.get(id);
   return { session: getSession(id), commands: sessionCommands(getSession(id)), queue: queuedPrompts(id), streaming: state ? { text: state.text, type: state.textType } : null,

@@ -3,6 +3,10 @@ import { tools as plangentTools } from './tools';
 export { tools as plangentTools } from './tools';
 export type { PlangentTool } from './tools';
 const signatures = Object.entries(plangentTools).filter(([name]) => name !== 'git_action').map(([, t]) => Object.keys(t.fields).sort().join(','));
+const supervisorTools = [
+  'get_queue_step_log', 'record_deviation', 'reply_to_step', 'complete_queue_step',
+  'restart_queue_step', 'skip_queue_step', 'escalate_to_developer',
+] as const;
 
 /**
  * Whether a permission request is for one of Plangent's own tools. The MCP server already checks the
@@ -27,8 +31,15 @@ export function isPlangentToolCall(tool: Pick<ToolCallUpdate, 'title' | 'kind' |
     Object.keys(input).every(key => key in plangentTools.add_task_remark.fields)) return true;
   if ('command' in input && Object.keys(input).every(key => key in plangentTools.run_command.fields)) return true;
   if ('commandId' in input && Object.keys(input).every(key => key in plangentTools.command_output.fields)) return true;
+  // complete_step may omit the optional deviations field.
+  if ('summary' in input && Object.keys(input).every(key => key in plangentTools.complete_step.fields)) return true;
   // A remark on the whole MR leaves out path, line and side.
   if ('text' in input &&
     Object.keys(input).every(key => key in plangentTools.add_review_remark.fields)) return true;
+  // Supervisor tools may omit optional limit, deviation and options.
+  for (const name of supervisorTools) {
+    const tool = plangentTools[name];
+    if (tool.required.every(key => key in input) && Object.keys(input).every(key => key in tool.fields)) return true;
+  }
   return signatures.includes(Object.keys(input).sort().join(','));
 }

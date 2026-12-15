@@ -1,4 +1,4 @@
-import type { Task, PlanStep, TaskQueue, MaterialType, StageSummary } from './index';
+import type { Task, PlanStep, TaskQueue, MaterialType, StageSummary, TaskDeviation } from './index';
 export interface QueueEventBase {
     taskId: string;
     projectId?: string;
@@ -32,6 +32,10 @@ export type OrchestratorEvent = QueueEventBase & ({
     type: 'queue_finished';
     failed: number;
     remarks?: number;
+    deviations?: number;
+} | {
+    type: 'deviations_updated';
+    deviations: TaskDeviation[];
 } | {
     type: 'queue_paused';
     stageIndex: number;
