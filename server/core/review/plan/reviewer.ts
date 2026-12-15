@@ -111,7 +111,7 @@ export function reviewerOutput(session: AgentSession, name: string, input: Recor
   return service.setStatus(session.project_id, session.task_id!, review.id, 'completed');
 }
 /** Cards the developer discusses with the reviewer that hold comments the reviewer has not received yet. */
-export const waitingForReviewer = (remarks: (PlanRemark & { messages: PlanMessage[] })[]) => pendingThreads(remarks.filter(r => r.status === 'discussing'), r => r.messages);
+export const waitingForReviewer = (remarks: (PlanRemark & { messages: PlanMessage[] })[]) => pendingThreads(remarks.filter(r => !r.closed && r.status === 'discussing'), r => r.messages);
 
 export async function stopReviewer(session: AgentSession) {
   const reviewId = session.metadata.plan_review_id;

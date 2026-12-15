@@ -74,7 +74,7 @@ test('accepted delivery applies only on changed plan save by recipient; discussi
     assert.equal(f.detail().remarks[0].status, 'sent');
     f.save({ sessionId: 'another-planner' });
     assert.equal(f.detail().remarks[0].status, 'sent');
-    f.service.addMessage('p','t',f.review.id,a.id,'planner','answer: I will fix it');
+    f.service.addMessage('p','t',f.review.id,a.id,'planner','change: I will fix it');
     assert.equal(f.detail().remarks[0].status, 'sent');
     f.service.addMessage('p','t',f.review.id,b.id,'planner','disagree: Explanation');
     assert.equal(f.detail().remarks[1].status, 'answered');
@@ -83,9 +83,21 @@ test('accepted delivery applies only on changed plan save by recipient; discussi
     const applied = f.detail().remarks[0];
     assert.equal(applied.status, 'applied');
     assert.equal(applied.applied_version, 2);
+    assert.equal(applied.closed, false);
     assert.equal(f.detail().remarks[1].status, 'answered');
+    // A planner reply asking to discuss after saving the plan moves the card back to answered, never closed.
+    f.service.addMessage('p','t',f.review.id,a.id,'planner','questions: Need clarification');
+    assert.equal(f.detail().remarks[0].status, 'answered');
+    assert.equal(f.detail().remarks[0].applied_version, null);
+    assert.equal(f.detail().remarks[0].closed, false);
+    // Explicitly closing keeps the status, and a late planner reply does not reopen a closed card.
+    f.service.decision('p','t',f.review.id,a.id,{ closed: true });
+    assert.equal(f.detail().remarks[0].closed, true);
+    f.service.addMessage('p','t',f.review.id,a.id,'planner','options: Option A or B');
+    assert.equal(f.detail().remarks[0].closed, true);
     f.service.decision('p','t',f.review.id,b.id,{ status: 'accepted', comment: 'Now fix' });
     assert.equal(f.detail().remarks[1].status, 'accepted');
+    assert.equal(f.detail().remarks[1].closed, false);
   } finally { f.db.close(); }
 });
 test('delivery validates all cards before changing any; rejected remarks cannot be sent', () => {

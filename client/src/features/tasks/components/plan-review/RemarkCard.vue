@@ -1,5 +1,5 @@
 <template>
-  <AppItemCard as="article" :selected="selected" :dimmed="remark.status === 'rejected'">
+  <AppItemCard as="article" :selected="selected" :dimmed="remark.closed || remark.status === 'rejected'">
     <template #title>
       <strong>{{ number }} · {{ remarkKinds[remark.kind] }}</strong>
       <AppButton variant="link" size="md" type="button"  :title="L.highlight" @click="show">
@@ -38,14 +38,23 @@
         <MessageMarkdown :text="body(message).text" />
       </div>
       <template v-if="!readonly">
-        <div v-if="!['sent', 'applied', 'accepted', 'rejected'].includes(remark.status)" class="actions">
+        <div v-if="remark.closed" class="actions">
+          <AppButton size="sm" variant="subtle" :disabled="busy" title="Открыть карточку снова" @click="remark.status === 'rejected' ? $emit('decision', 'open', '') : $emit('close', false)">Вернуть</AppButton>
+        </div>
+        <div v-else-if="!['sent', 'applied', 'accepted', 'rejected'].includes(remark.status)" class="actions">
           <AppButton size="sm" variant="primary" :disabled="busy" :title="`Согласен: ${L.recipientNom.toLowerCase()} исправит ${L.subject}. Можно добавить уточнение`" @click="mode = 'accepted'">Принять</AppButton>
           <AppButton size="sm" variant="blue" :disabled="busy" :title="`Есть вопрос или сомнение: ревьюер ответит в карточке, ${L.subject} по ней не изменится`" @click="mode = 'discussing'">Обсудить</AppButton>
-          <AppButton size="sm" variant="danger-ghost" :disabled="busy" :title="`Не согласен: карточка не уйдёт ${L.recipient}`" @click="reject">Отклонить</AppButton>
+          <AppButton v-if="remark.status === 'answered'" size="sm" variant="danger-ghost" :disabled="busy" title="Закрыть карточку без дальнейших правок" @click="$emit('close', true)">Закрыть</AppButton>
+          <AppButton v-else size="sm" variant="danger-ghost" :disabled="busy" :title="`Не согласен: карточка не уйдёт ${L.recipient}`" @click="reject">Отклонить</AppButton>
           <AppButton size="sm" variant="subtle" :disabled="busy" :title="`Переписать замечание самому: ${L.recipient} получит именно этот текст`" @click="startEdit">Править текст</AppButton>
         </div>
+        <div v-else-if="remark.status === 'applied'" class="actions">
+          <AppButton size="sm" variant="primary" :disabled="busy" title="Подтвердить правку и закрыть карточку" @click="$emit('close', true)">Закрыть</AppButton>
+          <AppButton size="sm" variant="subtle" :disabled="busy" title="Вернуть карточку в доработку" @click="$emit('decision', 'open', '')">Вернуть в доработку</AppButton>
+        </div>
         <div v-else class="actions">
-          <AppButton size="sm" variant="subtle" :disabled="busy" :title="remark.status === 'sent' || remark.status === 'applied' ? 'Снять отправку и вернуть карточку в «Без решения»' : 'Снять решение и вернуть карточку в «Без решения»'" @click="$emit('decision', 'open', '')">Вернуть</AppButton>
+          <AppButton size="sm" variant="danger-ghost" :disabled="busy" title="Закрыть карточку" @click="$emit('close', true)">Закрыть</AppButton>
+          <AppButton size="sm" variant="subtle" :disabled="busy" :title="remark.status === 'sent' ? 'Снять отправку и вернуть карточку в «Без решения»' : 'Снять решение и вернуть карточку в «Без решения»'" @click="$emit('decision', 'open', '')">Вернуть</AppButton>
         </div>
         <form v-if="mode" @submit.prevent="submit">
           <label>{{ mode === 'accepted' ? `Уточнение для ${L.recipientGen} (необязательно)` : 'Вопрос или возражение ревьюеру' }}
@@ -72,10 +81,9 @@ import type { Remark, ReviewTarget } from '../../plan-review/types'
 import { remarkKinds, reviewLabels } from '../../plan-review/labels'
 const props = withDefaults(defineProps<{ taskId: string; remark: Remark; target?: ReviewTarget; number: number; readonly: boolean; busy: boolean; selected: boolean; planner?: 'working' | 'waiting' | 'idle' | 'missing' | ''; reviewerWorking?: boolean }>(), { target: 'plan' })
 const L = computed(() => reviewLabels[props.target])
-const emit = defineEmits<{ highlight: [ids: string[]]; decision: [status: Remark['status'], comment: string]; 'open-planner': []; edit: [text: string, suggestion: string] }>()
-// A decided card starts folded to its status line; its title and quote toggle it (and show where it points), the status line toggles it.
-// A status change leaves it as it is. What the agent does with the card is shown outside the fold, so it is seen either way.
-const open = ref(!['accepted', 'rejected', 'applied'].includes(props.remark.status))
+const emit = defineEmits<{ highlight: [ids: string[]]; decision: [status: 'open' | 'accepted' | 'discussing' | 'rejected', comment: string]; close: [closed: boolean]; 'open-planner': []; edit: [text: string, suggestion: string] }>()
+// A closed or accepted card starts folded to its status line; applied and answered cards stay open until the developer closes them.
+const open = ref(!props.remark.closed && props.remark.status !== 'accepted')
 function show() { open.value = !open.value; emit('highlight', props.remark.steps.filter(s => !s.deleted).map(s => s.id)) }
 const mode = useDraft<'accepted' | 'discussing' | null>(() => `task:${props.taskId}:plan-remark:${props.remark.id}:mode`, () => null), draft = useDraft(() => `task:${props.taskId}:plan-remark:${props.remark.id}:draft`, () => '')
 const editing = useDraft(() => `task:${props.taskId}:plan-remark:${props.remark.id}:editing`, () => false), editText = useDraft(() => `task:${props.taskId}:plan-remark:${props.remark.id}:editText`, () => ''), editSuggestion = useDraft(() => `task:${props.taskId}:plan-remark:${props.remark.id}:editSuggestion`, () => '')

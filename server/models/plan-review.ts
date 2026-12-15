@@ -25,7 +25,7 @@ export interface PlanRemark {
   /** The place of a material card that has no identifier: a quote from the document. */
   quote: string;
   status: RemarkStatus; decision: string; sent_status: 'accepted' | 'discussing' | null;
-  planner_session_id: string | null; outdated: boolean; applied_version: number | null; created_at: string;
+  planner_session_id: string | null; outdated: boolean; applied_version: number | null; closed: boolean; created_at: string;
   /** The card as the reviewer first wrote it, kept when text or suggestion are rewritten after a discussion. */
   original: { text: string; suggestion: string } | null;
 }

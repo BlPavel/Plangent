@@ -38,6 +38,7 @@ export interface PlanReviewRemark {
     } | null;
     outdated: boolean;
     applied_version: number | null;
+    closed: boolean;
     planner_session_id?: string | null;
     messages: {
         id: string;
@@ -138,6 +139,7 @@ export type PlanReviewPOSTResponse = {
         "planner_session_id": null | string;
         "outdated": boolean;
         "applied_version": null | number;
+        "closed": boolean;
         "created_at": string;
         "original": null | {
             "text": string;
@@ -152,8 +154,9 @@ export type PlanReviewGETSkillsResponse = ({
     "origin": "group" | "global" | "direct";
 })[];
 export type PlanReviewPUTIdRemarksRidDecisionBody = {
-    status: 'accepted' | 'discussing' | 'rejected';
+    status?: 'open' | 'accepted' | 'discussing' | 'rejected';
     comment?: string;
+    closed?: boolean;
 };
 export type PlanReviewPUTIdRemarksRidTextBody = {
     text: string;
@@ -210,6 +213,7 @@ export type PlanReviewPOSTLaunchResponse = {
         "planner_session_id": null | string;
         "outdated": boolean;
         "applied_version": null | number;
+        "closed": boolean;
         "created_at": string;
         "original": null | {
             "text": string;

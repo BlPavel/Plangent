@@ -95,10 +95,10 @@ export function createPlanReviewService(records = createPlanReviewRepository()) 
   }
   function decision(projectId: string, taskId: string, id: string, key: string, input: Record<string, unknown>) {
     scoped(projectId, taskId, id);
-    const result = decide(card(id, key), input.status, input.comment);
+    const result = decide(card(id, key), input.status, input.comment, input.closed);
     records.transaction(() => {
       store.saveRemark(result);
-      if (result.decision) store.addMessage(key, 'developer', result.decision);
+      if (input.status !== undefined && result.decision) store.addMessage(key, 'developer', result.decision);
     });
     notify(taskId, id);
     return detail(projectId, taskId, id);
@@ -150,8 +150,8 @@ export function createPlanReviewService(records = createPlanReviewRepository()) 
     const { remarks } = detail(projectId, taskId, id);
     let changed = false;
     records.transaction(() => {
-      for (const { status, messages } of remarks) {
-        if (status !== 'discussing') continue;
+      for (const { status, closed, messages } of remarks) {
+        if (closed || status !== 'discussing') continue;
         for (const message of [...messages].reverse()) {
           if (message.author === 'reviewer') break;
           if (message.author === 'developer' && message.sent) {

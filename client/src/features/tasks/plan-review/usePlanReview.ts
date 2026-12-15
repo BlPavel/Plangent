@@ -43,7 +43,7 @@ export function usePlanReview(project: Ref<string>, task: Ref<string>, target: R
   onScopeDispose(() => { alive = false; ++request; stop() })
   const counts = computed(() => {
     const result: Record<string, number> = {}
-    for (const r of detail.value?.remarks ?? []) if (r.status === 'open') {
+    for (const r of detail.value?.remarks ?? []) if (!r.closed && r.status === 'open') {
       for (const step of r.steps) if (!step.deleted) result[step.id] = (result[step.id] || 0) + 1
     }
     return result

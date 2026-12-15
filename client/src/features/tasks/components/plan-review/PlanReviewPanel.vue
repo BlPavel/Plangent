@@ -81,6 +81,7 @@
           :remark="remark" :target="target" :number="cardNumber(remark.id)" :readonly="readonly || locked" :busy="state.busy.value" :selected="focused === remark.id" :planner="plannerState(remark)" :reviewer-working="reviewerWorking"
           @highlight="$emit('highlight', $event)" @open-planner="remark.planner_session_id && $emit('openPlanner', remark.planner_session_id)" @edit="(text, suggestion) => state.run(() => api.edit(projectId, taskId, detail!.review.id, remark.id, text, suggestion))"
           @decision="(status, comment) => state.run(() => api.decision(projectId, taskId, detail!.review.id, remark.id, status, comment))"
+          @close="closed => state.run(() => api.close(projectId, taskId, detail!.review.id, remark.id, closed))"
         />
         </AppClosedItemNotice>
       </template>
@@ -117,28 +118,30 @@ const target = toRef(props, 'target')
 const L = computed(() => reviewLabels[props.target])
 const state = usePlanReview(toRef(props, 'projectId'), toRef(props, 'taskId'), target)
 const detail = state.detail, agents = useAgentsStore(), chats = useChatStore()
-const isClosed = (remark: Remark) => remark.status === 'applied' || remark.status === 'rejected'
+const isClosed = (remark: Remark) => !!remark.closed
 const visibility = useRemarkVisibility(() => `${props.projectId}:${props.taskId}:${props.target}:${detail.value?.review.id}`, () => (detail.value?.remarks ?? []).map(r => ({ id: r.id, closed: isClosed(r) })))
 const activeRemarks = computed(() => (detail.value?.remarks ?? []).filter(r => visibility.visible(r.id, isClosed(r))))
+const openRemarks = computed(() => (detail.value?.remarks ?? []).filter(r => !isClosed(r)))
 watch(state.counts, counts => emit('counts', counts), { immediate: true })
 const wishField = ref<InstanceType<typeof ChatComposer>>(), skill = ref(''), skills = ref<Skill[]>([])
 const origins = { direct: 'проект', group: 'группа', global: 'везде' }
 const choice = ref<Launch>({ agent_id: '' })
-const acceptedCount = computed(() => detail.value?.remarks.filter(r => r.status === 'accepted').length || 0)
-const countOf = (status: string) => detail.value?.remarks.filter(r => r.status === status).length || 0
+const countOf = (status: string) => openRemarks.value.filter(r => r.status === status).length
+const closedCount = computed(() => (detail.value?.remarks ?? []).filter(r => isClosed(r)).length)
+const acceptedCount = computed(() => countOf('accepted'))
 // Cards that wait for the developer: no decision yet, being discussed with the reviewer, or the planner has answered.
 const undecided = computed(() => countOf('open') + countOf('discussing') + countOf('answered'))
 watch(undecided, n => emit('attention', props.readonly ? 0 : n), { immediate: true })
 // Comments under «Обсудить» pile up in their cards and leave for the reviewer in one batch, like replies in the code review.
 // What is happening right now, next to the buttons that started it: sending, the reviewer answering, the planner fixing the plan.
 const sending = ref('')
-const plannerWorking = computed(() => detail.value?.remarks.some(r => plannerState(r) === 'working') ?? false)
+const plannerWorking = computed(() => openRemarks.value.some(r => plannerState(r) === 'working'))
 const activityText = computed(() => sending.value
   || (plannerWorking.value ? `${L.value.recipientNom} исправляет ${L.value.subject} по принятым карточкам…` : '')
   || (reviewerAnswering.value && phase.value === 'done' ? 'Ревьюер отвечает в карточках…' : ''))
 // The planner's report is written in its chat; the panel points there once cards have gone to it.
 const reportChat = computed(() => detail.value?.remarks.filter(r => ['sent', 'applied', 'answered'].includes(r.status) && r.planner_session_id).at(-1)?.planner_session_id || '')
-const askCount = computed(() => detail.value?.remarks.filter(r => r.status === 'discussing' && r.messages.some(m => m.author === 'developer' && !m.sent)).length || 0)
+const askCount = computed(() => openRemarks.value.filter(r => r.status === 'discussing' && r.messages.some(m => m.author === 'developer' && !m.sent)).length)
 async function ask() {
   if (props.locked || props.readonly || !askCount.value) return
   sending.value = 'Отправляю сообщения ревьюеру…'
@@ -193,19 +196,20 @@ const stalledText = computed(() => {
 })
 const summaryLine = computed(() => {
   const parts: [string, number][] = [['Без решения', countOf('open')], ['Принято', countOf('accepted')], ['С ревьюером', countOf('discussing')],
-    ['Отправлено', countOf('sent')], [`${L.value.recipientNom} ответил`, countOf('answered')], [`Учтено ${L.value.subjectIn}`, countOf('applied')], ['Отклонено', countOf('rejected')]]
+    ['Отправлено', countOf('sent')], [`${L.value.recipientNom} ответил`, countOf('answered')], [`Учтено ${L.value.subjectIn}`, countOf('applied')], ['Закрыто', closedCount.value]]
   return parts.filter(([, n]) => n).map(([label, n]) => label + ' ' + n).join(' · ')
 })
 // One line telling what to do next, from the state of the cards.
 const nextStep = computed(() => {
   if (!detail.value || !detail.value.remarks.length || props.readonly) return ''
   if (props.locked) return 'Очередь выполняется. Решения можно будет принимать, когда она закончится или будет остановлена.'
-  if (countOf('answered')) return `${L.value.recipientNom} ответил. Прочитайте ответы и решите по карточкам: принять, отклонить или обсудить с ревьюером.`
+  if (countOf('answered')) return `${L.value.recipientNom} ответил. Прочитайте ответы и решите по карточкам: принять, закрыть или обсудить с ревьюером.`
   if (askCount.value) return 'Ваши сообщения ждут отправки. Нажмите «Отправить ревьюеру»: он ответит в карточках.'
   if (countOf('discussing')) return `Есть карточки в обсуждении с ревьюером. Когда он ответит, примите или отклоните их — тогда ${L.value.recipient} можно будет отправить принятые.`
   if (countOf('open')) return `Решите по каждой карточке: «Принять» — исправить ${L.value.subject}, «Обсудить» — спросить ревьюера, «Отклонить» — не согласен.`
   if (acceptedCount.value) return `По всем карточкам есть решения. Нажмите «Отправить ${L.value.recipient}»: он исправит ${L.value.subject} по принятым.`
   if (countOf('sent')) return `${L.value.recipientNom} работает над отправленными карточками. Ответы и правки появятся здесь.`
+  if (countOf('applied')) return 'Проверьте правки и закройте учтённые карточки — или верните в доработку, если нужно поправить ещё.'
   return props.target === 'plan' ? 'Все замечания разобраны. Можно запускать очередь на вкладке «Выполнение» или проверить план ещё раз.'
     : 'Все замечания разобраны. Можно отметить раздел готовым или проверить документ ещё раз.'
 })
@@ -228,7 +232,7 @@ const coverageIcons = { covered: '✅', missing: '❌', partial: '⚠' }
 const coverageLabels = { covered: 'Покрыто', missing: 'Не покрыто', partial: 'Частично' }
 // Identifiers of a document (D…/Q…) are looked up like the steps of a plan.
 function focusStep(id: string) {
-  const remark = detail.value?.remarks.find(r => r.status === 'open' && r.steps.some(s => !s.deleted && s.id === id))
+  const remark = detail.value?.remarks.find(r => !r.closed && r.status === 'open' && r.steps.some(s => !s.deleted && s.id === id))
   if (remark) focusCard(remark.id)
 }
 defineExpose({ focusStep })

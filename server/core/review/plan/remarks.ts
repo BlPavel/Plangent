@@ -35,10 +35,18 @@ export function quoteOf(value: unknown, content: string): string {
   if (quote && !squash(content).includes(quote)) throw new DomainError('The quote is not in the document');
   return quote;
 }
-export function decide(r: PlanRemark, status: unknown, comment: unknown): PlanRemark {
+export function decide(r: PlanRemark, status: unknown, comment: unknown, closed?: unknown): PlanRemark {
+  if (closed !== undefined && typeof closed !== 'boolean') throw new DomainError('Invalid closed flag');
+  if (status === undefined) {
+    if (closed === undefined) throw new DomainError('Invalid decision');
+    return { ...r, closed };
+  }
   if (!['open', 'accepted', 'discussing', 'rejected'].includes(String(status))) throw new DomainError('Invalid decision');
+  const nextStatus = status as RemarkStatus;
+  // Rejecting closes the card; active decisions reopen it unless explicitly overridden.
+  const nextClosed = closed ?? (nextStatus === 'rejected');
   // A sent or applied card may be reopened or discussed again: otherwise a planner that disagrees or never answers leaves it stuck.
-  return { ...r, status: status as RemarkStatus, decision: text(comment, status === 'discussing'), sent_status: null, applied_version: null };
+  return { ...r, status: nextStatus, decision: text(comment, nextStatus === 'discussing'), sent_status: null, applied_version: null, closed: nextClosed };
 }
 function blocks(content: string): Map<string, string> {
   const result = new Map<string, string>();

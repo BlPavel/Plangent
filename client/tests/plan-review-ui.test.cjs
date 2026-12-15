@@ -77,7 +77,7 @@ test('plan review UI decisions, delivery, live remapping, answers, another round
   let reviews = [{ id:'r1', task_id:'t', round:1, plan_version:1, session_id:'session', skill_id:'skill', overview:'Summary', coverage:[
     {requirement:'A requirement',steps:['p1'],status:'partial',remark_id:'one'}], status:'completed' }];
   const makeRemark = (id, step) => ({id, steps:[{id:step,deleted:false}],kind:'coverage',text:'Card '+id,suggestion:'Fix it',
-    status:'open',decision:'',outdated:false,applied_version:null,messages:[]});
+    status:'open',decision:'',outdated:false,applied_version:null,closed:false,messages:[]});
   let detail = {review:reviews[0], remarks:[makeRemark('one','p1'),makeRemark('two','p2'),makeRemark('three','p3')]};
   global.fetch = async (url, options) => {
     const input = options.body ? JSON.parse(options.body) : undefined;
@@ -88,8 +88,13 @@ test('plan review UI decisions, delivery, live remapping, answers, another round
     else if (url.endsWith('/recipients')) result = { sessions: [{ id: 'planner', title: 'Planner', available: true, busy: false }], default_session_id: 'planner' };
     else if (url.endsWith('/decision')) {
       const id = url.split('/').at(-2), card = detail.remarks.find(r => r.id === id);
-      card.status = input.status; card.decision = input.comment;
-      if (input.comment) card.messages.push({id:'m'+calls.length,author:'developer',text:input.comment,sent:false});
+      if (input.status !== undefined) {
+        card.status = input.status; card.decision = input.comment;
+        card.closed = input.closed ?? (input.status === 'rejected');
+        if (input.comment) card.messages.push({id:'m'+calls.length,author:'developer',text:input.comment,sent:false});
+      } else if (input.closed !== undefined) {
+        card.closed = input.closed;
+      }
       result = detail;
     } else if (url.endsWith('/discuss')) {
       for (const card of detail.remarks) for (const message of card.messages) message.sent = true;
@@ -152,6 +157,12 @@ test('plan review UI decisions, delivery, live remapping, answers, another round
   assert.match(document.body.textContent,/Открыть чат планировщика/);
   assert.match(document.body.textContent,/Планировщик ответил/);
   assert.deepEqual(counts.at(-1),{p9:1});
+  cards = document.querySelectorAll('article');
+  // Applied cards stay open until the developer explicitly closes them (like code review).
+  assert.match(cards[0].textContent, /Card one/);
+  assert.match(cards[0].textContent, /Учтено в плане/);
+  assert.match(cards[1].textContent, /Card two/);
+  await click('Закрыть', cards[0]);
   cards = document.querySelectorAll('article');
   assert.match(cards[0].textContent, /Card two/);
   assert.equal([...cards].some(card => /Card one/.test(card.textContent)), false);

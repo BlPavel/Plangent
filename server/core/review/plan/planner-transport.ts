@@ -37,9 +37,10 @@ export async function deliver(projectId: string, taskId: string, reviewId: strin
   if (active.has(taskId)) throw new DomainError('Planner delivery in progress', 409);
   const service = planReviews();
   const detail = service.detail(projectId, taskId, reviewId);
-  // The planner gets the accepted cards, and only once every card has a decision.
-  if (detail.remarks.some(r => ['open', 'discussing', 'answered'].includes(r.status))) throw new DomainError('Every card needs a decision before sending', 409);
-  const cards = detail.remarks.filter(r => r.status === 'accepted');
+  // The planner gets the accepted open cards, and only once every open card has a decision.
+  const activeRemarks = detail.remarks.filter(r => !r.closed);
+  if (activeRemarks.some(r => ['open', 'discussing', 'answered'].includes(r.status))) throw new DomainError('Every card needs a decision before sending', 409);
+  const cards = activeRemarks.filter(r => r.status === 'accepted');
   if (!cards.length) throw new DomainError('No accepted cards to send', 409);
   const target = detail.review.target;
   const selection = candidates(projectId, taskId, target);
@@ -111,7 +112,7 @@ export function items(session: AgentSession) {
 }
 export function reply(session: AgentSession, input: Record<string, unknown>) {
   const detail = batch(session);
-  if (!detail.assigned.some(r => r.id === input.id && ['sent', 'applied'].includes(r.status))) throw new DomainError('Card is not assigned to this session', 403);
+  if (!detail.assigned.some(r => r.id === input.id && ['sent', 'applied', 'answered'].includes(r.status))) throw new DomainError('Card is not assigned to this session', 403);
   const response = parseReply(input);
   return planReviews().addMessage(session.project_id, session.task_id!, detail.review.id, String(input.id), 'planner',
     response.kind + ': ' + response.text);
