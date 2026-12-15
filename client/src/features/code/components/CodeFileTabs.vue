@@ -4,13 +4,16 @@
     <div ref="viewport" class="cft-scroll" data-file-tabs-viewport @scroll="measure" @wheel="wheel">
       <AppTabs
         rich bare draggable @tab-dragstart="(path, event) => dragMention(event, path)" :model-value="active ?? ''" :items="files.map(file => ({ value: file.path, label: nameOf(file.path), title: file.path }))" label="Открытые файлы"
-        @update:model-value="emit('select', $event)" @tab-middle="emit('close', $event)"
+        @update:model-value="selectTab" @tab-click="clickTab" @tab-contextmenu="openTabMenu" @tab-middle="emit('close', $event)"
       >
         <template #item="{ item }">
           <!-- eslint-disable-next-line vue/no-v-html -- bundled icon set, not user input -->
           <span class="cft-icon" v-html="iconSvg(fileIconName(item.label))" />
           <span class="cft-name">{{ item.label }}</span>
           <span v-if="statuses[item.value]" class="cft-status" :class="'st-' + statusClass(statuses[item.value])">{{ statuses[item.value] }}</span>
+          <AppButton v-if="item.value === active" variant="subtle" size="xs" icon :title="'Действия с вкладкой ' + item.label" :aria-label="'Действия с вкладкой ' + item.label" aria-haspopup="menu" :aria-expanded="menuFile?.path === item.value" @click.stop="toggleTabMenu(item.value, $event)" @mousedown.middle.stop>
+            <IconChevron />
+          </AppButton>
           <AppButton variant="subtle" size="xs" icon tabindex="-1" title="Закрыть" :aria-label="'Закрыть ' + item.label" @click.stop="emit('close', item.value)" @mousedown.middle.stop>
             <UIIconClose />
           </AppButton>
@@ -21,34 +24,79 @@
     <div class="cft-menu">
       <AppMenu :title="`Открытые файлы (${files.length})`" icon="chevron" :items="fileMenu" :min-width="280" />
     </div>
+    <AppMenu v-if="menuFile && tabMenu" v-model:open="menuOpen" :anchor="tabMenu.anchor" :title="'Действия с вкладкой ' + nameOf(menuFile.path)" align="left" :items="tabActions" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import type { LineStat } from '@contracts'
+import { platform } from '@core/platform'
 import { useMentionDrag } from '../composables/useMentionDrag'
-import { IconClose as UIIconClose } from '@shared/ui/icons'
+import { IconChevron, IconClose as UIIconClose } from '@shared/ui/icons'
 import AppButton from '@shared/ui/AppButton.vue'
 import AppTabs from '@shared/ui/AppTabs.vue'
-import AppMenu from '@shared/ui/AppMenu.vue'
+import AppMenu, { type MenuItem } from '@shared/ui/AppMenu.vue'
 import { fileIconName, iconSvg } from '@shared/code-viewer'
+import type { SideOpenFile } from '../stores/side-panel'
 
 
 /** Tabs of the open files; `statuses` marks changed files by their git letter. */
-const props = defineProps<{ files: { path: string }[]; active: string | null; statuses: Record<string, string> }>()
+const props = defineProps<{ files: SideOpenFile[]; active: string | null; statuses: Record<string, string>; stats?: Record<string, LineStat> }>()
 const dragMention = useMentionDrag()
-const emit = defineEmits<{ select: [path: string]; close: [path: string]; 'close-all': [] }>()
+const emit = defineEmits<{
+  select: [path: string]; close: [path: string]; 'close-all': []; 'close-others': [path: string];
+  'show-in-tree': [path: string]; 'show-mode': [path: string, mode: SideOpenFile['mode']];
+}>()
 const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1)
 const statusClass = (status: string) => (status === '?' ? 'A' : status === 'C' ? 'R' : status)
 const fileMenu = computed(() => [
   ...props.files.map(file => ({
     label: (file.path === props.active ? '✓ ' : '') + nameOf(file.path),
     hint: file.path,
-    action: () => emit('select', file.path),
+    action: () => selectTab(file.path),
   })),
   { separator: true },
   { label: 'Закрыть все файлы', action: () => emit('close-all') },
 ])
+
+const tabMenu = shallowRef<{ path: string; anchor: HTMLElement } | null>(null)
+const menuFile = computed(() => props.files.find(file => file.path === tabMenu.value?.path))
+const menuOpen = computed({
+  get: () => !!menuFile.value,
+  set: open => { if (!open) tabMenu.value = null },
+})
+const tabActions = computed<MenuItem[]>(() => {
+  const file = menuFile.value
+  if (!file) return []
+  const { path, mode } = file
+  return [
+    { label: mode === 'diff' ? 'Показать файл' : 'Показать diff', disabled: mode !== 'diff' && (!Object.hasOwn(props.statuses, path) || props.stats?.[path]?.binary), action: () => emit('show-mode', path, mode === 'diff' ? 'file' : 'diff') },
+    { label: 'Показать в дереве', action: () => emit('show-in-tree', path) },
+    { label: 'Копировать относительный путь', action: () => void platform.setClipboardText(path).catch(() => {}) },
+    { separator: true },
+    { label: 'Закрыть вкладку', action: () => emit('close', path) },
+    { label: 'Закрыть остальные', disabled: props.files.length < 2, action: () => emit('close-others', path) },
+    { label: 'Закрыть все', action: () => emit('close-all') },
+  ]
+})
+function selectTab(path: string) {
+  if (path === props.active) return
+  tabMenu.value = null
+  emit('select', path)
+}
+function openTabMenu(path: string, event: MouseEvent) {
+  const anchor = (event.currentTarget as HTMLElement).closest<HTMLElement>('[role="tab"]')
+  if (anchor) tabMenu.value = { path, anchor }
+}
+function toggleTabMenu(path: string, event: MouseEvent) {
+  if (tabMenu.value?.path === path) tabMenu.value = null
+  else openTabMenu(path, event)
+}
+function clickTab(path: string, event: MouseEvent) {
+  if (path === props.active) toggleTabMenu(path, event)
+}
+watch(menuFile, file => { if (!file) tabMenu.value = null })
 
 const viewport = ref<HTMLElement>()
 const overflowing = ref(false), canLeft = ref(false), canRight = ref(false)

@@ -404,6 +404,60 @@ test('named git stores keep their branches and lifecycle separate', async () => 
 })
 
 
+test('file tab actions use the clicked tab and preserve ordinary switching', async () => {
+  const actions = []
+  const component = require('./client-test-loader.cjs').loader({
+    '../composables/useMentionDrag': { useMentionDrag: () => () => {} },
+    '@shared/code-viewer': { fileIconName: () => '', iconSvg: () => '' },
+    '@shared/composables/usePopover': { usePopover: () => ({ style: require('vue').ref({}) }) },
+    '@core/platform': { platform: { setClipboardText: async path => { actions.push(['copy', path]) } } },
+  })('client/src/features/code/components/CodeFileTabs.vue').default
+  const files = reactive([{ path: 'src/a.ts', mode: 'file' }, { path: 'test/b.ts', mode: 'file' }])
+  const state = reactive({ active: files[0].path })
+  const screen = mount({ setup: () => () => h(component, {
+    files, active: state.active, statuses: { 'src/a.ts': 'M' },
+    onSelect: path => { state.active = path },
+    onShowMode: (path, mode) => { files.find(file => file.path === path).mode = mode },
+    onShowInTree: path => actions.push(['tree', path]),
+    onClose: path => actions.push(['close', path]),
+    onCloseOthers: path => actions.push(['others', path]),
+    onCloseAll: () => actions.push(['all']),
+  }) })
+  const menu = () => document.querySelector('[role="menu"]')
+  const action = label => [...menu().querySelectorAll('[role="menuitem"]')].find(item => item.textContent === label)
+  const [first, second] = screen.root.querySelectorAll('[role="tab"]')
+  const context = tab => tab.dispatchEvent(new window.Event('contextmenu', { bubbles: true, cancelable: true }))
+  try {
+    second.click(); await nextTick()
+    assert.equal(state.active, 'test/b.ts')
+    assert.equal(menu(), null)
+    second.click(); await nextTick()
+    assert.equal(action('Показать diff').disabled, true)
+    action('Показать в дереве').click(); await nextTick()
+    assert.equal(menu(), null)
+
+    context(first); await nextTick()
+    assert.equal(state.active, 'test/b.ts')
+    action('Копировать относительный путь').click(); await nextTick()
+    context(first); await nextTick()
+    action('Закрыть остальные').click(); await nextTick()
+    context(first); await nextTick()
+    action('Закрыть вкладку').click(); await nextTick()
+    assert.deepEqual(actions, [['tree', 'test/b.ts'], ['copy', 'src/a.ts'], ['others', 'src/a.ts'], ['close', 'src/a.ts']])
+
+    first.click(); await nextTick()
+    screen.root.querySelector('[aria-label="Действия с вкладкой a.ts"]').click(); await nextTick()
+    action('Показать diff').click(); await nextTick()
+    assert.equal(files[0].mode, 'diff')
+    first.click(); await nextTick()
+    action('Показать файл').click(); await nextTick()
+    assert.equal(files[0].mode, 'file')
+    first.click(); await nextTick()
+    action('Закрыть все').click(); await nextTick()
+    assert.deepEqual(actions.at(-1), ['all'])
+  } finally { screen.close() }
+})
+
 test('overflowing file tabs support wheel, paging, active reveal and a full-path file menu', async () => {
   let observer
   class ResizeObserverMock {

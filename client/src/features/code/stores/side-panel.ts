@@ -49,6 +49,12 @@ export const useSidePanelStore = defineStore('code-side-panel', () => {
     if (state.active === path) state.active = (state.files[index] ?? state.files[index - 1])?.path ?? null
   }
   function closeAll(state: SidePlaceState) { state.files = []; state.active = null }
+  function closeOthers(state: SidePlaceState, path: string) {
+    const file = state.files.find(file => file.path === path)
+    if (!file) return
+    state.files = [file]
+    state.active = path
+  }
   /** A removed work's folder or a deleted project leaves nothing to come back to. */
   function forgetWorkspace(workspaceId: string) {
     for (const target of [places, mainPlaces]) {
@@ -61,5 +67,5 @@ export const useSidePanelStore = defineStore('code-side-panel', () => {
     }
   }
 
-  return { places, mainPlaces, place, mainPlace, open, close, closeAll, forgetWorkspace, forgetProject }
+  return { places, mainPlaces, place, mainPlace, open, close, closeAll, closeOthers, forgetWorkspace, forgetProject }
 })

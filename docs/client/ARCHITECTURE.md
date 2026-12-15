@@ -63,6 +63,9 @@ empty when revisiting that place; deleting a project or workspace clears both li
 `CodeFileTabs` handles overflow in both locations: paging arrows, mouse-wheel
 scrolling, automatic active-tab reveal, and an open-file menu with full paths.
 The menu also holds the close-all action to keep it away from scrolling controls.
+Click the active tab or its chevron, or right-click any tab, to open actions for
+that file. Mode switching uses the current comparison. Closing other tabs or
+all tabs applies only to the current panel.
 
 Rules and verification:
 

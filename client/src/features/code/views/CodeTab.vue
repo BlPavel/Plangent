@@ -70,8 +70,20 @@
       <div class="ct-resizer" :class="{ off: leftCollapsed }" role="separator" aria-orientation="vertical" aria-label="Ширина левой панели" title="Потяните, чтобы изменить ширину; двойной клик — сбросить" tabindex="0" @pointerdown="startResize($event, 'left')" @dblclick="leftWidth = 300" @keydown="resizeKey($event, 'left')" />
 
       <main class="ct-center">
-        <CodeFileTabs v-if="fileState.files.length" :files="fileState.files" :active="fileState.active" :statuses="fileStatuses"
-          @select="activate" @close="closeFile" @close-all="closeAllFiles" />
+        <CodeFileTabs
+          v-if="fileState.files.length"
+          :key="sidePlaceKey(projectId, workspaceId ?? null)"
+          :files="fileState.files"
+          :active="fileState.active"
+          :statuses="fileStatuses"
+          :stats="store.shownStats"
+          @select="activate"
+          @close="closeFile"
+          @close-all="closeAllFiles"
+          @close-others="closeOtherFiles"
+          @show-in-tree="showInTree($event, true)"
+          @show-mode="open"
+        />
         <FileViewer
           class="ct-viewer"
           ref="viewer" v-model:mode="mode" :project-id="projectId"
@@ -169,7 +181,7 @@ import BaseSwitcher from '../components/BaseSwitcher.vue'
 import ChangesList from '../components/ChangesList.vue'
 import FileViewer from '../components/FileViewer.vue'
 import CodeFileTabs from '../components/CodeFileTabs.vue'
-import { useSidePanelStore } from '../stores/side-panel'
+import { sidePlaceKey, useSidePanelStore } from '../stores/side-panel'
 import HistoryMenu from '../components/HistoryMenu.vue'
 import ItemComposer from '../components/ItemComposer.vue'
 import ItemView from '../components/ItemView.vue'
@@ -465,13 +477,18 @@ async function closeAllFiles() {
   fileTabs.closeAll(fileState.value)
   await store.selectFile(null)
 }
+async function closeOtherFiles(path: string) {
+  fileTabs.closeOthers(fileState.value, path)
+  await activate(path)
+}
 // Refresh closes a file that disappeared; restarting the store must preserve remembered tabs.
 watch(() => store.selectedPath, path => {
   if (ready && path === null && fileState.value.active) void closeFile(fileState.value.active)
 })
 const openChange = (change: GitChange) => open(change.path, 'diff')
 
-async function showInTree(path: string) {
+async function showInTree(path: string, select = false) {
+  if (select && store.selectedPath !== path) void activate(path)
   leftCollapsed.value = false
   leftTab.value = 'files'
   await nextTick()

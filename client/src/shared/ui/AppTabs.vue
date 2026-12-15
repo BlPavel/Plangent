@@ -1,7 +1,7 @@
 <template>
   <div :role="segmented ? 'group' : 'tablist'" :aria-label="label" :aria-orientation="variant === 'side' ? 'vertical' : 'horizontal'" class="tabs" :class="[variant, { segmented, rich, bare, compact, large, shrink }]">
     <template v-for="item in items" :key="item.value">
-      <div v-if="rich" :draggable="draggable && !item.disabled" @dragstart="emit('tab-dragstart', item.value, $event)" role="tab" :data-id="item.value" :aria-selected="modelValue === item.value" :aria-disabled="item.disabled || undefined" :title="item.title" :tabindex="modelValue === item.value || (!items.some(i => i.value === modelValue && !i.disabled) && items.find(i => !i.disabled) === item) ? 0 : -1" :class="{ active: modelValue === item.value, disabled: item.disabled }" @click="!item.disabled && emit('update:modelValue', item.value)" @dblclick="emit('tab-dblclick', item.value)" @contextmenu.prevent="emit('tab-contextmenu', item.value, $event)" @mousedown.middle.prevent="emit('tab-middle', item.value)" @keydown="key($event, item.value)"><slot name="item" :item="item">{{ item.label }}</slot></div>
+      <div v-if="rich" :draggable="draggable && !item.disabled" @dragstart="emit('tab-dragstart', item.value, $event)" role="tab" :data-id="item.value" :aria-selected="modelValue === item.value" :aria-disabled="item.disabled || undefined" :title="item.title" :tabindex="modelValue === item.value || (!items.some(i => i.value === modelValue && !i.disabled) && items.find(i => !i.disabled) === item) ? 0 : -1" :class="{ active: modelValue === item.value, disabled: item.disabled }" @click="!item.disabled && clickTab(item.value, $event)" @dblclick="emit('tab-dblclick', item.value)" @contextmenu.prevent="emit('tab-contextmenu', item.value, $event)" @mousedown.middle.prevent="emit('tab-middle', item.value)" @keydown="key($event, item.value)"><slot name="item" :item="item">{{ item.label }}</slot></div>
       <button v-else type="button" :role="segmented ? undefined : 'tab'" :aria-selected="segmented ? undefined : modelValue === item.value" :aria-pressed="segmented ? modelValue === item.value : undefined" :disabled="item.disabled" :title="item.title ?? (shrink ? item.label : undefined)" :tabindex="modelValue === item.value || (!items.some(i => i.value === modelValue && !i.disabled) && items.find(i => !i.disabled) === item) ? 0 : -1" :class="{ active: modelValue === item.value }" @click="emit('update:modelValue', item.value)" @keydown="key($event, item.value)"><span class="tab-label">{{ item.label }}</span><AppCount class="tab-count" v-if="item.count !== undefined" :value="item.count" /></button>
     </template>
   </div>
@@ -31,6 +31,7 @@ const props = withDefaults(defineProps<{
     large?: boolean;
 }>(), { variant: 'line' });
 const emit = defineEmits<{
+    'tab-click': [value: string, event: MouseEvent];
     'tab-dblclick': [value: string];
     'tab-contextmenu': [value: string, event: MouseEvent];
     'tab-middle': [value: string];
@@ -39,6 +40,10 @@ const emit = defineEmits<{
         value: string
     ];
 }>();
+function clickTab(value: string, event: MouseEvent) {
+    emit('tab-click', value, event);
+    emit('update:modelValue', value);
+}
 function key(event: KeyboardEvent, value: string) { if (props.rich && event.target !== event.currentTarget) return; if (['INPUT', 'TEXTAREA'].includes((event.target as HTMLElement)?.tagName)) return; if (props.rich && ['Enter', ' '].includes(event.key)) { event.preventDefault(); if (!props.items.find(i => i.value === value)?.disabled) emit('update:modelValue', value); return; } if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key))
     return; event.preventDefault(); const items = props.items.filter(i => !i.disabled); const at = items.findIndex(i => i.value === value); const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (at + (['ArrowLeft', 'ArrowUp'].includes(event.key) ? -1 : 1) + items.length) % items.length; const item = items[next]; if (!item)
     return; emit('update:modelValue', item.value); const buttons = (event.currentTarget as HTMLElement).parentElement?.querySelectorAll<HTMLElement>(props.rich ? '[role=tab]:not([aria-disabled=true])' : 'button:not(:disabled)'); buttons?.[next]?.focus(); }

@@ -3,7 +3,19 @@
     <template v-if="!place.blocked && active">
       <div class="csp-resizer" role="separator" aria-orientation="vertical" aria-label="Ширина колонки файла" title="Потяните, чтобы изменить ширину; двойной клик — сбросить" tabindex="0" @pointerdown="startResize($event, 'file')" @dblclick="fileWidth = FILE_DEFAULT" @keydown="resizeKey($event, 'file')" />
       <section class="csp-file" :style="{ width: fileWidth + 'px' }" aria-label="Открытый файл">
-        <CodeFileTabs :files="state.files" :active="state.active" :statuses="statuses" @select="activate" @close="closeFile" @close-all="closeAll" />
+        <CodeFileTabs
+          :key="sidePlaceKey(place.projectId, place.workspaceId)"
+          :files="state.files"
+          :active="state.active"
+          :statuses="statuses"
+          :stats="code.shownStats"
+          @select="activate"
+          @close="closeFile"
+          @close-all="closeAll"
+          @close-others="closeOthers"
+          @show-in-tree="selectList('files', $event)"
+          @show-mode="open"
+        />
         <FileViewer ref="viewer" v-model:mode="mode" class="csp-viewer" :project-id="place.projectId" @select="selectLines">
           <template #notes="{ path }">
             <div v-if="selection && selection.path === path" class="csp-sel">
@@ -60,7 +72,7 @@ import { FileTree, type LineSelection } from '@shared/code-viewer'
 import { useCodeStore, type CompareBase } from '../stores/code'
 import { useGitStore } from '../stores/git'
 import { provideCodeStores } from '../stores/context'
-import { useSidePanelStore, type SideListTab } from '../stores/side-panel'
+import { sidePlaceKey, useSidePanelStore, type SideListTab } from '../stores/side-panel'
 import BaseSwitcher from './BaseSwitcher.vue'
 import ChangesList from './ChangesList.vue'
 import CodeFileTabs from './CodeFileTabs.vue'
@@ -183,11 +195,19 @@ async function closeAll() {
   panels.closeAll(state.value)
   await code.selectFile(null)
 }
+async function closeOthers(path: string) {
+  panels.closeOthers(state.value, path)
+  if (code.selectedPath !== path) await activate(path)
+}
 /** A search hit: a line opens the file there; a file found by name opens like in the changes list. */
 const openFound = (path: string, line?: number) => open(path, line || !code.changes.some(change => change.path === path) ? 'file' : 'diff', line)
-async function selectList(tab: SideListTab) {
+async function selectList(tab: SideListTab, path = code.selectedPath) {
   state.value.list = tab
-  if (tab === 'files') { await nextTick(); if (code.selectedPath) tree.value?.reveal(code.selectedPath) }
+  if (tab === 'files' && path) {
+    if (code.selectedPath !== path) void activate(path)
+    await nextTick()
+    tree.value?.reveal(path)
+  }
   if (tab === 'search') { await nextTick(); search.value?.focus() }
 }
 
