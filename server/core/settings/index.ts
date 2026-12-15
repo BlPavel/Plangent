@@ -15,7 +15,7 @@ import { DomainError } from '../../models/domain-error';
 import { resolveGitSettings, validateGitSettings, withoutProjectOnly, type GitSettings } from './git-settings';
 export * from './git-settings';
 /** Explicit choices take precedence over saved choices, purpose settings and project defaults. */
-export function resolveAgentChoice(projectId: string, choices: { explicit?: string | null; saved?: string | null; purpose?: 'git' | 'review' | 'conflict' } = {}) {
+export function resolveAgentChoice(projectId: string, choices: { explicit?: string | null; saved?: string | null; purpose?: 'git' | 'review' | 'conflict' | 'orchestrator' } = {}) {
   const project = moduleDependencies.projects.getProject(projectId);
   const settings = choices.purpose ? effectiveGitSettings(projectId).values : null;
   const purpose = choices.purpose === 'conflict' && !settings?.conflict_agent_id ? 'git' : choices.purpose;
@@ -59,6 +59,17 @@ export function conflictAgent(id: string) {
   const choice = resolveAgentChoice(id, { purpose: 'conflict' });
   if (!choice.agentId) throw new DomainError('Выберите агента для конфликтов в настройках');
   return choice;
+}
+/** Who supervises stuck queue steps: the configured orchestrator agent, else the project's default. */
+export function orchestratorAgent(id: string, explicit?: { agentId?: string; model?: string; effort?: string }): { agentId: string; model: string; effort: string } {
+  const choice = resolveAgentChoice(id, { purpose: 'orchestrator', explicit: explicit?.agentId });
+  if (!choice.agentId) throw new DomainError('Выберите агента для оркестратора очереди в настройках');
+  // An explicit empty string picks the agent's own default; an omitted field inherits the project choice.
+  return {
+    agentId: choice.agentId,
+    model: explicit?.model !== undefined ? explicit.model : choice.model,
+    effort: explicit?.effort !== undefined ? explicit.effort : choice.effort,
+  };
 }
 function configuredAgent(id: string, kind: 'git' | 'review', missing: string): { agentId: string; model: string; effort: string } {
   const choice = resolveAgentChoice(id, { purpose: kind });

@@ -1,7 +1,14 @@
 <template>
   <div class="git-agent">
+    <div v-if="kind === 'orchestrator'" class="ga-enabled">
+      <div class="ga-head">
+        <AppSwitch :model-value="enabled" @update:model-value="setEnabled">Включать оркестратора для новых очередей</AppSwitch>
+        <AppButton v-if="enabledOwn" variant="link" size="xs" :title="enabledResetTitle" @click="resetEnabled">сбросить</AppButton>
+      </div>
+      <small v-if="!enabledOwn" class="ga-hint">Сейчас: {{ enabled ? 'включён' : 'выключен' }} {{ enabledSourceText }}.</small>
+    </div>
     <div class="ga-head">
-      <span class="ga-label">{{ kind === 'review' ? 'Агент для ревью и правок' : kind === 'conflict' ? 'Агент для конфликтов' : 'Агент для коммитов и МР' }}</span>
+      <span class="ga-label">{{ label }}</span>
       <AppButton v-if="own" variant="link" size="xs" :title="'Вернуть ' + inheritedName" @click="reset">сбросить</AppButton>
     </div>
     <div class="ga-row">
@@ -13,6 +20,7 @@
     <small class="ga-hint">
       <template v-if="kind === 'review'">Разбирает МР и ветки на вкладке «Ревью»: пишет сводку и черновики замечаний, отвечает на вопросы по коду. Там он работает только на чтение. Во вкладке «Код» он выполняет ваши замечания; «Разрешения» — что ему можно без вопросов (опасные команды спрашиваются всегда). git он не меняет.</template>
       <template v-else-if="kind === 'conflict'">Разрешает конфликты merge и rebase, которые вы запустили сами («Разрешить с агентом» во вкладке «Код»). Правит только конфликтные файлы; add, continue и abort делаете вы. Здесь нужна модель посильнее.</template>
+      <template v-else-if="kind === 'orchestrator'">Подключается к шагам выполнения очереди, только когда у исполнителя возникла проблема: проверяет факты в режиме чтения, разбирает типовые сбои, фиксирует отклонения от плана, а серьёзные вопросы эскалирует вам. Без оркестратора любой такой сбой сразу переходит к вам.</template>
       <template v-else>Пишет сообщения коммитов («✨»), разбивает изменения в «Завершении работ» и готовит описание МР. Работает только на чтение: файлы и git он не меняет, коммиты делает Plangent.</template>
       <template v-if="!own"> Сейчас: {{ inheritedName }}.</template>
     </small>
@@ -24,21 +32,29 @@ import { computed, watch } from 'vue'
 import type { ProjectGitSettings } from '@contracts'
 import AppSelect from '@shared/ui/AppSelect.vue'
 import AppButton from '@shared/ui/AppButton.vue'
+import AppSwitch from '@shared/ui/AppSwitch.vue'
 import { useAgentsStore } from '@features/agents'
 import { useChatStore, modelAndEffort, POLICIES, POLICY_HEADING } from '@features/agent-chat'
 
 /** The git agent of a project, group or the whole app; empty agent — the level below decides (in the end the project's own agent). */
-const props = withDefaults(defineProps<{ modelValue: ProjectGitSettings; inherited: ProjectGitSettings; source?: string; fallback: string; kind?: 'git' | 'review' | 'conflict' }>(), { kind: 'git', source: undefined })
+const props = withDefaults(defineProps<{ modelValue: ProjectGitSettings; inherited: ProjectGitSettings; source?: string; enabledSource?: string; fallback: string; kind?: 'git' | 'review' | 'conflict' | 'orchestrator' }>(), { kind: 'git', source: undefined, enabledSource: undefined })
 const emit = defineEmits<{ 'update:modelValue': [value: ProjectGitSettings] }>()
 const agents = useAgentsStore(), chat = useChatStore()
 if (!agents.agents.length) void agents.load()
 
-const keys = computed(() => ({ id: `${props.kind}_agent_id`, model: `${props.kind}_agent_model`, effort: `${props.kind}_agent_effort` }) as { id: 'git_agent_id'; model: 'git_agent_model'; effort: 'git_agent_effort' })
+const AGENT_KEYS = {
+  git: { id: 'git_agent_id', model: 'git_agent_model', effort: 'git_agent_effort' },
+  review: { id: 'review_agent_id', model: 'review_agent_model', effort: 'review_agent_effort' },
+  conflict: { id: 'conflict_agent_id', model: 'conflict_agent_model', effort: 'conflict_agent_effort' },
+  orchestrator: { id: 'orchestrator_agent_id', model: 'orchestrator_agent_model', effort: 'orchestrator_agent_effort' },
+} as const
+const keys = computed(() => AGENT_KEYS[props.kind])
 const own = computed(() => Object.hasOwn(props.modelValue, keys.value.id))
 const pick = (key: 'id' | 'model' | 'effort') => (own.value ? props.modelValue[keys.value[key]] : props.inherited[keys.value[key]]) ?? ''
 const agentId = computed(() => pick('id'))
 const model = computed(() => pick('model'))
 const effort = computed(() => pick('effort'))
+const label = computed(() => props.kind === 'review' ? 'Агент для ревью и правок' : props.kind === 'conflict' ? 'Агент для конфликтов' : props.kind === 'orchestrator' ? 'Агент оркестратора очереди' : 'Агент для коммитов и МР')
 const nameOf = (id?: string) => agents.agents.find(a => a.id === id)?.name ?? id
 const inheritedName = computed(() => {
   const id = props.inherited[keys.value.id]
@@ -46,6 +62,12 @@ const inheritedName = computed(() => {
   const where = props.source === 'group' ? 'из группы' : 'из глобальных настроек'
   return [nameOf(id), props.inherited[keys.value.model], props.inherited[keys.value.effort]].filter(Boolean).join(' · ') + ' (' + where + ')'
 })
+/** Whether the orchestrator is on by default for new queues: the own value, else the inherited one. */
+const enabledOwn = computed(() => Object.hasOwn(props.modelValue, 'orchestrator_enabled'))
+const enabled = computed(() => Boolean(props.modelValue.orchestrator_enabled ?? props.inherited.orchestrator_enabled))
+const enabledOrigin = computed(() => props.enabledSource ?? props.source)
+const enabledSourceText = computed(() => enabledOrigin.value === 'group' ? 'из группы' : enabledOrigin.value === 'global' ? 'из глобальных настроек' : 'по умолчанию')
+const enabledResetTitle = computed(() => 'Вернуть ' + (enabledOrigin.value === 'group' ? 'значение группы' : enabledOrigin.value === 'global' ? 'глобальное значение' : 'значение по умолчанию'))
 /** What the review agent may do in the Код tab without asking; the empty value is the built-in choice. */
 const policy = computed(() => (own.value ? props.modelValue.review_agent_policy : props.inherited.review_agent_policy) ?? '')
 const policyOptions = [{ value: '', label: 'По умолчанию: разрешать правки' }, ...POLICIES.filter(o => o.value !== 'read-only')]
@@ -63,6 +85,12 @@ function set(key: 'model' | 'effort', value: string) {
 function setPolicy(value: string) {
   emit('update:modelValue', { ...props.modelValue, review_agent_id: agentId.value, review_agent_model: model.value, review_agent_effort: effort.value, review_agent_policy: value })
 }
+function setEnabled(value: boolean) { emit('update:modelValue', { ...props.modelValue, orchestrator_enabled: value }) }
+function resetEnabled() {
+  const next = { ...props.modelValue }
+  delete next.orchestrator_enabled
+  emit('update:modelValue', next)
+}
 function reset() {
   emit('update:modelValue', Object.fromEntries(Object.entries(props.modelValue).filter(([key]) => !key.startsWith(props.kind + '_agent_'))))
 }
@@ -70,6 +98,7 @@ function reset() {
 
 <style scoped>
 .git-agent { display: flex; flex-direction: column; gap: 6px; }
+.ga-enabled { display: flex; flex-direction: column; gap: 2px; }
 .ga-head { display: flex; align-items: center; gap: 8px; min-height: 18px; }
 .ga-label { font-size: var(--fs-md); font-weight: 500; color: var(--text); }
 .ga-row { display: flex; flex-wrap: wrap; gap: 6px; }

@@ -10,6 +10,7 @@ export const defaultGitSettings: GitSettings = {
   git_agent_id: '', git_agent_model: '', git_agent_effort: '',
   review_agent_id: '', review_agent_model: '', review_agent_effort: '', review_agent_policy: '', review_skill_id: '',
   conflict_agent_id: '', conflict_agent_model: '', conflict_agent_effort: '',
+  orchestrator_enabled: false, orchestrator_agent_id: '', orchestrator_agent_model: '', orchestrator_agent_effort: '',
 };
 
 /** A group has no repository: the base branch and the people on merge requests are each project's own. */

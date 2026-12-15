@@ -20,6 +20,10 @@
         <ProjectGitPanel :project-id="project.id" section="mr" />
         <CodeFixerInstructionEditor scope="project" :type="LIBRARY_SECTIONS.project.mr.types[0]" :project-id="project.id" />
       </template>
+      <template v-else-if="page === 'queue-orchestrator'">
+        <ProjectGitPanel :project-id="project.id" section="orchestrator" />
+        <CodeFixerInstructionEditor scope="project" :type="LIBRARY_SECTIONS.project['queue-orchestrator'].types[0]" :project-id="project.id" />
+      </template>
       <SkillsManager v-else-if="page === 'items'" class="skills" scope="project" :project-id="project.id">
         <template #settings="{ type }">
           <ProjectGitPanel v-if="isProject && type === 'review-skill'" :project-id="project.id" section="review-skills" />
@@ -42,7 +46,7 @@
 </template>
 
 <script lang="ts">
-export type ProjectSettingsPage = 'general' | 'git-agents' | 'review-agent' | 'workspace-files' | 'workspace-setup' | 'hosting' | 'branches' | 'mr' | 'items' | 'guide' | 'fixer' | 'commits' | 'plan-template' | 'architecture-template' | 'qa-template' | 'mr-review' | 'plan-review' | 'architecture-review' | 'qa-review'
+export type ProjectSettingsPage = 'general' | 'git-agents' | 'review-agent' | 'queue-orchestrator' | 'workspace-files' | 'workspace-setup' | 'hosting' | 'branches' | 'mr' | 'items' | 'guide' | 'fixer' | 'commits' | 'plan-template' | 'architecture-template' | 'qa-template' | 'mr-review' | 'plan-review' | 'architecture-review' | 'qa-review'
 </script>
 
 <script setup lang="ts">
@@ -94,6 +98,7 @@ const nav = computed<NavTreeItem[]>(() => [
     id: 'review', label: 'Ревью',
     children: [{ page: 'review-agent', label: 'Агенты' }, { page: 'mr-review', label: LIBRARY_SECTIONS.project['mr-review'].title }, { page: 'plan-review', label: 'План' }, { page: 'architecture-review', label: 'Архитектура' }, { page: 'qa-review', label: 'QA' }],
   },
+  { id: 'queue-orchestrator', label: LIBRARY_SECTIONS.project['queue-orchestrator'].title, page: 'queue-orchestrator' },
 ])
 const header = computed(() => navTreePage(nav.value, page.value))
 // The templates and the review instructions are texts: the nearest level applies, like in the global settings.
@@ -107,6 +112,7 @@ const inherits = computed(() => isProject.value && props.project.group_id
 const description = computed(() => ({
   'git-agents': inherits.value,
   'review-agent': inherits.value,
+  'queue-orchestrator': inherits.value,
   'workspace-files': `Для каждой работы Plangent создаёт отдельную рабочую копию проекта (git worktree) на своей ветке, поэтому параллельные работы не мешают друг другу. В неё попадает только закоммиченное: файлы вне git нужно скопировать. ${inherits.value}`,
   'workspace-setup': `Рабочая копия создаётся без зависимостей и сборки: их готовит эта команда. ${inherits.value}`,
   branches: inherits.value,

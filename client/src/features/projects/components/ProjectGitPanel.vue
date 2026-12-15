@@ -19,6 +19,13 @@
         :model-value="gitSettings" section="review" :inherited="inherited" :sources="inheritedSources" :group="project.kind === 'group'" @update:model-value="change"
       />
     </template>
+    <template v-else-if="section === 'orchestrator'">
+      <GitAgentFields
+        kind="orchestrator" :model-value="gitSettings" :inherited="inherited"
+        :source="inheritedSources.orchestrator_agent_id" :enabled-source="inheritedSources.orchestrator_enabled"
+        :fallback="project.kind === 'group' ? 'Агент по умолчанию каждого проекта' : 'Агент по умолчанию'" @update:model-value="change"
+      />
+    </template>
     <div v-else-if="section === 'review-skills'" class="review-default">
       <div class="review-default-row">
         <span>Скилл по умолчанию</span>
@@ -53,7 +60,7 @@ import GitSettingsFields from './GitSettingsFields.vue'
 import GitAgentFields from './GitAgentFields.vue'
 
 /** One page of the project or group settings kept in the git settings: git agents, the review agent, workspace, branches or merge requests. Saves as you edit. */
-const props = defineProps<{ projectId: string; section: 'review-skills' | 'branches' | 'mr' | 'agent' | 'review-agent' | 'workspace-files' | 'workspace-setup' }>()
+const props = defineProps<{ projectId: string; section: 'review-skills' | 'branches' | 'mr' | 'agent' | 'review-agent' | 'orchestrator' | 'workspace-files' | 'workspace-setup' }>()
 const app = useAppStore(), projects = useProjectsStore()
 const project = computed(() => projects.byId(props.projectId))
 

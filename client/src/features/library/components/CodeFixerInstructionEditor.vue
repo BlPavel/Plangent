@@ -12,11 +12,14 @@ import type { LibraryScope } from '@contracts'
 import InstructionTextEditor from './InstructionTextEditor.vue'
 
 /** One editor for every rule text with project / group / global levels and a built-in default. */
-const props = withDefaults(defineProps<{ scope: LibraryScope; projectId?: string; type?: 'code-fixer-instruction' | 'commit-rules' | 'mr-rules' | 'plan-review-instruction' | 'mr-review-instruction' | 'architecture-review-instruction' | 'qa-review-instruction' | 'interview-instruction' }>(), { type: 'code-fixer-instruction' })
+const props = withDefaults(defineProps<{ scope: LibraryScope; projectId?: string; type?: 'code-fixer-instruction' | 'commit-rules' | 'mr-rules' | 'plan-review-instruction' | 'mr-review-instruction' | 'architecture-review-instruction' | 'qa-review-instruction' | 'interview-instruction' | 'queue-orchestrator-instruction' }>(), { type: 'code-fixer-instruction' })
 const COMMON = 'Общая инструкция для всех проектов. Если своя не задана, применяется встроенная.'
 const LEVELS = 'Действует ближайший уровень: проект, группа, глобальный; если нигде не задано — предустановленный текст.'
 const CONFIG = {
   'interview-instruction': { description: COMMON },
+  'queue-orchestrator-instruction': {
+    description: 'Ваши правила для оркестратора очереди: когда он действует сам, а когда эскалирует вопрос разработчику. Доступные действия и требования к отчёту агент получает от Plangent — здесь это описывать не нужно. ' + LEVELS,
+  },
   'qa-review-instruction': { description: 'Правила для агента, который проверяет материал QA: что искать, на что не обращать внимания. ' + LEVELS },
   'architecture-review-instruction': { description: 'Правила для агента, который проверяет материал «Архитектура»: что искать, на что не обращать внимания. ' + LEVELS },
   'code-fixer-instruction': {

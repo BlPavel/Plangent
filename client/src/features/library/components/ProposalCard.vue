@@ -91,7 +91,8 @@ const TYPE: Record<LibraryProposal['type'], [string, string]> = { skill: ['Но�
   'commit-rules': ['Новые правила коммитов', 'Изменение правил коммитов'], 'mr-rules': ['Новые правила МР', 'Изменение правил МР'], 'plan-template': ['Новый шаблон плана', 'Изменение шаблона плана'],
   'plan-review-instruction': ['Новая инструкция ревью плана', 'Изменение инструкции ревью плана'], 'mr-review-instruction': ['Новая инструкция ревью кода', 'Изменение инструкции ревью кода'], 'interview-instruction': ['Новая инструкция уточняющего интервью', 'Изменение инструкции уточняющего интервью'],
   'architecture-template': ['Новый шаблон «Как писать архитектуру»', 'Изменение шаблона «Как писать архитектуру»'], 'architecture-review-instruction': ['Новая инструкция ревью архитектуры', 'Изменение инструкции ревью архитектуры'],
-  'qa-template': ['Новый шаблон «Как писать QA»', 'Изменение шаблона «Как писать QA»'], 'qa-review-instruction': ['Новая инструкция ревью QA', 'Изменение инструкции ревью QA'] }
+  'qa-template': ['Новый шаблон «Как писать QA»', 'Изменение шаблона «Как писать QA»'], 'qa-review-instruction': ['Новая инструкция ревью QA', 'Изменение инструкции ревью QA'],
+  'queue-orchestrator-instruction': ['Новая инструкция оркестратора очереди', 'Изменение инструкции оркестратора очереди'] }
 const kindLabel = computed(() => proposal.value ? TYPE[proposal.value.type][proposal.value.action === 'create' ? 0 : 1] : '')
 
 // A group's item proposed from one of its projects is applied as that project's own copy: the level is fixed.

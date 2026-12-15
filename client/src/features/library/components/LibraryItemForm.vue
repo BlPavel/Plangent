@@ -132,6 +132,7 @@ const typeHint = computed(() => ({
   'interview-instruction': 'Общая инструкция из глобальных настроек.',
   'plan-review-instruction': 'Что проверять в плане. Редактируется во вкладке «Ревью плана».',
   'mr-review-instruction': 'Общая инструкция для проверки кода. Редактируется в разделе «Ревью → Код».',
+  'queue-orchestrator-instruction': 'Инструкция оркестратора очереди: когда он действует сам, а когда эскалирует к разработчику.',
 }[form.type]))
 
 function slugify(s: string): string {

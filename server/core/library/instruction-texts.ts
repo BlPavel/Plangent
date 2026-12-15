@@ -1,10 +1,10 @@
 import { moduleDependencies } from './dependencies';
 import { readItemContent } from './library-manager';
-import { availableLibraryItems, closestLibraryItem, resolveLibraryItem } from './section-settings';
+import { availableLibraryItems, closestLibraryItem, resolveInstructionText, resolveLibraryItem } from './section-settings';
 import { getProject } from '../projects';
 import type { InstructionTextState, InstructionTextSource, LibraryItem } from '../../../contracts';
 import { isTextInstructionType } from '../../../common/library-registry';
-import { DEFAULT_CODE_FIXER_INSTRUCTION, DEFAULT_COMMIT_RULES, DEFAULT_INSTRUCTION_GUIDE, DEFAULT_INTERVIEW_INSTRUCTION, DEFAULT_MR_REVIEW_INSTRUCTION, DEFAULT_MR_RULES, DEFAULT_PLAN_REVIEW_INSTRUCTION, DEFAULT_PLAN_TEMPLATE } from './builtins';
+import { DEFAULT_CODE_FIXER_INSTRUCTION, DEFAULT_COMMIT_RULES, DEFAULT_INSTRUCTION_GUIDE, DEFAULT_INTERVIEW_INSTRUCTION, DEFAULT_MR_REVIEW_INSTRUCTION, DEFAULT_MR_RULES, DEFAULT_PLAN_REVIEW_INSTRUCTION, DEFAULT_PLAN_TEMPLATE, DEFAULT_QUEUE_ORCHESTRATOR_INSTRUCTION } from './builtins';
 
 export { TEXT_INSTRUCTION_TYPES, isTextInstructionType, isGlobalOnlyType } from '../../../common/library-registry';
 import { isGlobalOnlyType } from '../../../common/library-registry';
@@ -24,6 +24,7 @@ export function defaultInstructionText(type: TextInstructionType): string {
     case 'plan-review-instruction': return DEFAULT_PLAN_REVIEW_INSTRUCTION;
     case 'mr-review-instruction': return DEFAULT_MR_REVIEW_INSTRUCTION;
     case 'interview-instruction': return DEFAULT_INTERVIEW_INSTRUCTION;
+    case 'queue-orchestrator-instruction': return DEFAULT_QUEUE_ORCHESTRATOR_INSTRUCTION;
     case 'plan-template': return DEFAULT_PLAN_TEMPLATE;
     default: {
       const kind = kinds.find(k => k.templateType === type || k.reviewInstructionType === type);
@@ -52,6 +53,11 @@ export function instructionTextFor(type: TextInstructionType, projectId: string,
     item_id: item?.id ?? null,
     content: item ? readItemContent(item) : defaultInstructionText(type),
   };
+}
+
+/** The queue orchestrator instruction in force for a project: own, group, global, otherwise the built-in text. */
+export function resolveQueueOrchestratorInstruction(projectId: string): string {
+  return resolveInstructionText('queue-orchestrator-instruction', projectId, DEFAULT_QUEUE_ORCHESTRATOR_INSTRUCTION);
 }
 
 /** Editor state and agent reads share the same enabled/availability/priority rules. */

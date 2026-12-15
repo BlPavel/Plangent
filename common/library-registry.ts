@@ -18,6 +18,7 @@ export const LIBRARY_TYPES = {
   'architecture-review-instruction': text('Ревью архитектуры'), 'qa-review-instruction': text('Ревью QA'),
   'review-skill': item('скилл ревью', 'Скилл ревью', 'Скиллы ревью'), 'plan-review-skill': item('скилл ревью плана', 'Ревью плана'),
   'architecture-review-skill': item('Ревью архитектуры'), 'qa-review-skill': item('Ревью QA'),
+  'queue-orchestrator-instruction': text('Оркестратор очереди'),
 } satisfies Record<LibraryItemType, { title: string; editorTitle?: string; formTitle?: string; listTitle?: string; scopes: readonly LibraryScope[]; singlePerLevel: boolean; text: boolean }>;
 
 /** The item form exposes lists/templates; other texts have dedicated editors. Order is UI order. */
@@ -45,6 +46,7 @@ export const LIBRARY_SECTIONS = {
     'qa-template': section('Как писать', ['qa-template']), 'plan-review': section('Ревью плана', ['plan-review-instruction']),
     'mr-review': section('Код', ['mr-review-instruction']), 'architecture-review': section('Ревью', ['architecture-review-instruction']),
     'qa-review': section('Ревью', ['qa-review-instruction']), interview: section('Уточняющее интервью', ['interview-instruction']),
+    'queue-orchestrator': section('Оркестратор очереди', ['queue-orchestrator-instruction']),
   },
   project: {
     items: section('Элементы', ['main', 'skill', 'review-skill', 'command']),
@@ -55,6 +57,7 @@ export const LIBRARY_SECTIONS = {
     'qa-template': section('Как писать', ['qa-template']),
     'mr-review': section('Код', ['mr-review-instruction']), 'plan-review': section('Ревью плана', ['plan-review-instruction']),
     'architecture-review': section('Ревью', ['architecture-review-instruction']), 'qa-review': section('Ревью', ['qa-review-instruction']),
+    'queue-orchestrator': section('Оркестратор очереди', ['queue-orchestrator-instruction']),
   },
 };
 export function librarySection(scope: LibraryScope, id: string) {

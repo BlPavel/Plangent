@@ -19,6 +19,10 @@ export interface ProjectGitSettings {
     conflict_agent_id?: string;
     conflict_agent_model?: string;
     conflict_agent_effort?: string;
+    orchestrator_enabled?: boolean;
+    orchestrator_agent_id?: string;
+    orchestrator_agent_model?: string;
+    orchestrator_agent_effort?: string;
     workspace_copy_files?: string[];
     workspace_link_dirs?: string[];
     workspace_setup_command?: string;
@@ -105,6 +109,10 @@ export type ProjectsGETGitDefaultsResponse = {
         "conflict_agent_id"?: string;
         "conflict_agent_model"?: string;
         "conflict_agent_effort"?: string;
+        "orchestrator_enabled"?: false | true;
+        "orchestrator_agent_id"?: string;
+        "orchestrator_agent_model"?: string;
+        "orchestrator_agent_effort"?: string;
     };
     "values": {
         "commit_pattern": string;
@@ -134,6 +142,10 @@ export type ProjectsGETGitDefaultsResponse = {
         "conflict_agent_id": string;
         "conflict_agent_model": string;
         "conflict_agent_effort": string;
+        "orchestrator_enabled": boolean;
+        "orchestrator_agent_id": string;
+        "orchestrator_agent_model": string;
+        "orchestrator_agent_effort": string;
     };
     "sources": {
         [key: string]: string;
@@ -168,6 +180,10 @@ export type ProjectsGETIdGitSettingsResponse = {
         "conflict_agent_id": string;
         "conflict_agent_model": string;
         "conflict_agent_effort": string;
+        "orchestrator_enabled": boolean;
+        "orchestrator_agent_id": string;
+        "orchestrator_agent_model": string;
+        "orchestrator_agent_effort": string;
     };
     "sources": {
         [key: string]: string;
@@ -237,6 +253,10 @@ export type ProjectsPOSTBody = {
         "conflict_agent_id"?: string;
         "conflict_agent_model"?: string;
         "conflict_agent_effort"?: string;
+        "orchestrator_enabled"?: false | true;
+        "orchestrator_agent_id"?: string;
+        "orchestrator_agent_model"?: string;
+        "orchestrator_agent_effort"?: string;
     };
     "source_type"?: "folder" | "docs";
     "connection_id"?: null | string;
@@ -286,6 +306,10 @@ export type ProjectsPATCHIdBody = {
         "conflict_agent_id"?: string;
         "conflict_agent_model"?: string;
         "conflict_agent_effort"?: string;
+        "orchestrator_enabled"?: false | true;
+        "orchestrator_agent_id"?: string;
+        "orchestrator_agent_model"?: string;
+        "orchestrator_agent_effort"?: string;
     };
     "source_type"?: "folder" | "docs";
     "connection_id"?: null | string;
