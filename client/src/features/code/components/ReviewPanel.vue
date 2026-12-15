@@ -53,10 +53,9 @@
         <AppSegmented v-if="!agent.ownFixer" v-model="choice" :options="[{ value: 'work', label: 'Агент работы' }, { value: 'new', label: 'Новый агент' }]" label="Кому отправлять замечания" />
         <p class="rp-muted rp-note">{{ agent.ownFixer ? 'Агент прочитает задачу, план и отчёты, когда получит замечания.' : choice === 'work' ? 'Тот же чат, что делал работу: знает весь контекст, но его контекст растёт.' : 'Новая сессия с чистым контекстом в папке этой работы. Можно выбрать ту же модель, что у исполнителя.' }}<template v-if="agent.ownFixer && agent.workChat"> Прежний чат останется в журнале.</template></p>
         <ReviewAgentBar v-if="choice === 'new'" expanded :project-id="projectId" :fallback-agent-id="workAgentId" @change="pick = $event" />
-        <p v-if="agent.ownFixer && agent.error" class="rp-error">{{ agent.error }}</p>
         <div class="rp-setup-foot">
           <AppButton variant="ghost" size="sm" :disabled="agent.sending" @click="choosing = false">Отмена</AppButton>
-          <AppButton variant="blue" size="sm" :disabled="(choice === 'new' && !pick) || agent.busy || agent.sending" :title="agent.ownFixer ? 'Замечания уйдут новому агенту по «Отправить»' : 'Агент запустится по «Отправить»'" @click="applyChoice">{{ agent.ownFixer ? (agent.sending ? 'Запуск…' : agent.workChat ? 'Сменить' : 'Выбрать') : 'Готово' }}</AppButton>
+          <AppButton variant="blue" size="sm" :disabled="(choice === 'new' && !pick) || agent.busy || agent.sending" :title="agent.ownFixer ? 'Замечания уйдут новому агенту по «Отправить»' : 'Агент запустится по «Отправить»'" @click="applyChoice">{{ agent.ownFixer ? (agent.workChat ? 'Сменить' : 'Выбрать') : 'Готово' }}</AppButton>
         </div>
       </section>
       <section v-else-if="agent.setup" class="rp-setup" aria-label="Другой агент">
@@ -206,14 +205,10 @@ function openSetup() {
   pick.value = null
   choosing.value = true
 }
-async function applyChoice() {
-  if (agent.ownFixer) {
-    if (pick.value && await agent.replaceFixer({ agent_id: pick.value.agent_id, model: pick.value.model, effort: pick.value.effort })) choosing.value = false
-    return
-  }
+function applyChoice() {
   if (choice.value === 'new') {
     if (!pick.value) return
-    agent.planned = { kind: 'new', request: { agent_id: pick.value.agent_id, policy: permissionPolicy(pick.value.policy), model: pick.value.model, mode: pick.value.mode, config: pick.value.config, content: [] } }
+    agent.planned = { kind: 'new', effort: pick.value.effort, request: { agent_id: pick.value.agent_id, policy: permissionPolicy(pick.value.policy), model: pick.value.model, mode: pick.value.mode, config: pick.value.config, content: [] } }
   } else agent.planned = { kind: 'work' }
   choosing.value = false
 }

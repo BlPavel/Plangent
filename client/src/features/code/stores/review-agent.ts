@@ -35,14 +35,15 @@ export const useReviewAgentStore = defineStore('code-review-agent', () => {
    * remarks; «Другой агент» sets up a separate fixer in the work's folder.
    */
   const work = ref<{ projectId: string; taskId: string; workspaceId?: string; kind?: 'task' | 'errand' } | null>(null)
-  /** A task has its own follow-up agent: created by the first «Отправить» from the executor's agent, changed with `replaceFixer`. */
+  /** A task has its own follow-up agent, created or replaced when remarks are sent. */
   const ownFixer = computed(() => work.value?.kind === 'task')
   /**
    * Who takes the next «Отправить» in a work, chosen with «изменить» (nothing starts until then):
    * the work's own chat, or a new session — always a fresh one, even with the very agent and model of the executor.
    */
-  const planned = ref<{ kind: 'work' } | { kind: 'new'; request: NewChatRequest } | null>(null)
-  watch(() => [work.value?.taskId, code.review?.id], () => { planned.value = null })
+  const planned = ref<{ kind: 'work' } | { kind: 'new'; request: NewChatRequest; effort?: string } | null>(null)
+  watch([() => work.value?.taskId, () => work.value?.workspaceId], () => { planned.value = null })
+  watch(() => code.review?.id, (_id, previous) => { if (previous) planned.value = null })
   /** The work's own chat (errand or task chat), the default taker of a work's remarks. */
   const workChat = computed(() => work.value ? chats.sessions.find(s => s.task_id === work.value!.taskId && ['errand', 'task-chat'].includes(s.role)) ?? null : null) // the list is newest first
 
@@ -122,34 +123,30 @@ export const useReviewAgentStore = defineStore('code-review-agent', () => {
     if (await sendReviewerDiscussions(ids)) return
     if (!sessionId.value && !work.value) { setup.value = { ids }; return }
     const choice = planned.value
-    if (choice?.kind === 'new' && work.value) { await start(work.value.projectId, choice.request, '', ids); if (!error.value) planned.value = null; return }
+    const place = work.value
+    const replacement = ownFixer.value && choice?.kind === 'new' ? choice : null
+    if (choice?.kind === 'new' && place && !replacement) { await start(place.projectId, choice.request, '', ids); if (!error.value) planned.value = null; return }
+    const taskItems = replacement ? ids ?? pendingIds() : null
+    if (taskItems?.length === 0) { error.value = 'Нет замечаний этой задачи для отправки'; return }
     sending.value = true
     try {
       let id = ownFixer.value || choice?.kind === 'work' ? workChat.value?.id ?? null : sessionId.value
-      if (!id && work.value) {
-        const chat = await tasksEndpoints.postProjectsByProjectIdTasksByTaskIdChat({ params: { projectId: work.value.projectId, taskId: work.value.taskId }, body: {} })
+      if (place && (!id || replacement)) {
+        const chat = await tasksEndpoints.postProjectsByProjectIdTasksByTaskIdChat({
+          params: { projectId: place.projectId, taskId: place.taskId },
+          body: replacement ? { replace: true, agent_id: replacement.request.agent_id, model: replacement.request.model || undefined, reasoning_effort: replacement.effort || undefined } : {},
+        })
         chats.put(chat); id = chat.id
+        // Retry a failed dispatch in the chat that was already created.
+        if (replacement && planned.value === choice) planned.value = null
+        if (code.review?.id !== review.id) return
       }
       const role = chats.sessions.find(s => s.id === id)?.role
-      await code.sendRound(review.id, id!, '', ids ?? (role === 'code-fixer' ? sendableIds() : pendingIds()))
+      await code.sendRound(review.id, id!, '', taskItems ?? ids ?? (role === 'code-fixer' ? sendableIds() : pendingIds()))
       expectTurn()
       planned.value = null
     }
     catch (cause) { error.value = cause instanceof Error ? cause.message : String(cause) }
-    finally { sending.value = false }
-  }
-
-  /** A task's follow-up agent is replaced by a new one (its context ran out, or another agent suits better); the old chat stays as a journal. */
-  async function replaceFixer(pick: { agent_id: string; model?: string; effort?: string }) {
-    if (!work.value) return false
-    error.value = ''
-    sending.value = true
-    try {
-      const chat = await tasksEndpoints.postProjectsByProjectIdTasksByTaskIdChat({ params: { projectId: work.value.projectId, taskId: work.value.taskId },
-        body: { replace: true, agent_id: pick.agent_id, model: pick.model || undefined, reasoning_effort: pick.effort || undefined } })
-      chats.put(chat)
-      return true
-    } catch (cause) { error.value = cause instanceof Error ? cause.message : String(cause); return false }
     finally { sending.value = false }
   }
 
@@ -202,5 +199,5 @@ export const useReviewAgentStore = defineStore('code-review-agent', () => {
     finally { stopping.value = false }
   }
 
-  return { work, ownFixer, replaceFixer, planned, workChat, setup, sending, awaiting, stopping, error, sessionId, session, busy, permissions, focusItem, send, start, answerPermission, stop }
+  return { work, ownFixer, planned, workChat, setup, sending, awaiting, stopping, error, sessionId, session, busy, permissions, focusItem, send, start, answerPermission, stop }
 })

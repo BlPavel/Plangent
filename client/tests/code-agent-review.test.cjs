@@ -77,7 +77,7 @@ test('manual branch entry and its client API have been removed', () => {
   assert.doesNotMatch(fs.readFileSync('client/src/features/branch-review/api.ts', 'utf8'), /branch-review\/(?:branches|fetch|open)['"]/)
 })
 
-test('a finished task review lets the developer pick a fixer before the first send', async () => {
+for (const existing of [false, true]) test(`a task review ${existing ? 'replaces' : 'creates'} the selected fixer only on send`, async () => {
   const { createPinia } = require('pinia')
   const empty = { render: () => null }
   const requests = [], batches = []
@@ -85,10 +85,15 @@ test('a finished task review lets the developer pick a fixer before the first se
     sessions: [{ id: 'auto-review', role: 'task-reviewer', task_id: 'task', status: 'complete' }],
     snapshots: {}, connect() {}, async load() {}, put(session) { this.sessions.unshift(session) },
   })
+  if (existing) chats.sessions.unshift({ id: 'old-fixer', role: 'task-chat', task_id: 'task', agent_id: 'old-agent', status: 'complete', metadata: {} })
   const code = reactive({
-    review: { id: 'review' }, rounds: [{ session_id: 'auto-review' }], messages: [],
+    review: existing ? { id: 'review' } : null, rounds: [{ session_id: 'auto-review' }], messages: [],
     items: [{ id: 'remark', author: 'developer', status: 'draft', origin_id: 'task', closed: false }],
-    async sendRound(...args) { batches.push(args); chats.sessions[0].status = 'thinking' },
+    async sendRound(...args) {
+      batches.push(args)
+      if (existing && batches.length === 1) throw new Error('Ошибка отправки')
+      chats.sessions[0].status = 'thinking'
+    },
   })
   const load = loader({
     '../stores/code': { useCodeStore: () => code },
@@ -97,7 +102,7 @@ test('a finished task review lets the developer pick a fixer before the first se
       return { id: 'fixer', role: 'task-chat', task_id: 'task', agent_id: request.body.agent_id, status: 'ready', metadata: {} }
     } } },
     '@features/agent-chat': { useChatStore: () => chats, ReviewAgentBar: Picker, ChatView: empty, UsageMeter: empty },
-    '@features/agents': { useAgentsStore: () => ({ agents: [{ id: 'reviewer', name: 'Выбранный агент' }] }) },
+    '@features/agents': { permissionPolicy: () => 'allow-edits', useAgentsStore: () => ({ agents: [{ id: 'reviewer', name: 'Выбранный агент' }] }) },
     '@core/stores/app': { useAppStore: () => ({}) },
     './AgentReview.vue': { default: empty }, './RecentReviews.vue': { default: empty },
     './FinishReview.vue': { default: empty }, './ItemComposer.vue': { default: empty }, './ItemView.vue': { default: empty },
@@ -110,17 +115,25 @@ test('a finished task review lets the developer pick a fixer before the first se
   useReviewAgentStore(pinia).work = { projectId: 'project', taskId: 'task', kind: 'task' }
   app.mount(root)
   try {
-    const choose = button(root, 'выбрать агента')
+    const choose = button(root, existing ? 'сменить агента' : 'выбрать агента')
     assert.equal(choose.disabled, false)
     choose.click(); await flush()
-    button(root, 'Выбрать').click(); await flush()
-    assert.equal(requests.length, 1)
-    assert.deepEqual({ ...requests[0].body }, { replace: true, agent_id: 'reviewer', model: 'model', reasoning_effort: 'high' })
+    button(root, existing ? 'Сменить' : 'Выбрать').click(); await flush()
+    assert.equal(requests.length, 0)
     assert.equal(batches.length, 0)
+    assert.equal(chats.sessions[0].id, existing ? 'old-fixer' : 'auto-review')
+    code.review = { id: 'review' }; await flush()
     assert.match(root.textContent, /Выбранный агент/)
     button(root, 'Отправить 1').click(); await flush()
     assert.equal(requests.length, 1)
-    assert.deepEqual(batches[0].slice(0, 3), ['review', 'fixer', ''])
+    assert.deepEqual({ ...requests[0].body }, { replace: true, agent_id: 'reviewer', model: 'model', reasoning_effort: 'high' })
+    assert.deepEqual([...batches[0].slice(0, 3), [...batches[0][3]]], ['review', 'fixer', '', ['remark']])
+    if (existing) {
+      assert.match(root.textContent, /Ошибка отправки/)
+      button(root, 'Отправить 1').click(); await flush()
+      assert.equal(requests.length, 1)
+      assert.equal(batches[1][1], 'fixer')
+    }
     assert.equal(button(root, 'сменить агента').disabled, true)
   } finally { app.unmount(); root.remove() }
 })
