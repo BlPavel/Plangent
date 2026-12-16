@@ -1070,6 +1070,14 @@ mod tests {
     #[tokio::test]
     async fn limits_stored_output_but_delivers_progress() {
         let directory = TempDir::new().expect("temp directory");
+        // A controlled config produces enough output without `git help -a`
+        // discovering every installed Git command on a busy Windows runner.
+        let config = directory.path().join("output.config");
+        std::fs::write(
+            &config,
+            format!("[test]\nvalue = {}\n", "output".repeat(1024)),
+        )
+        .expect("output config");
         let received = Arc::new(AtomicUsize::new(0));
         let seen = Arc::clone(&received);
         let context = GitContext::new()
@@ -1078,9 +1086,19 @@ mod tests {
             .with_progress(move |chunk| {
                 seen.fetch_add(chunk.len(), Ordering::SeqCst);
             });
-        let output = run_git(directory.path(), &["help", "-a"], None, &context)
-            .await
-            .expect("git help -a");
+        let output = run_git(
+            directory.path(),
+            &[
+                OsString::from("config"),
+                OsString::from("--file"),
+                config.into_os_string(),
+                OsString::from("--list"),
+            ],
+            None,
+            &context,
+        )
+        .await
+        .expect("git config output");
         assert!(output.output.len() <= 256);
         assert!(output.output_truncated);
         assert!(received.load(Ordering::SeqCst) > 256);
@@ -1089,12 +1107,12 @@ mod tests {
     #[cfg(windows)]
     fn credential_writer() -> ProcessSpec {
         ProcessSpec {
-            program: OsString::from("powershell.exe"),
+            program: OsString::from("cmd.exe"),
             args: vec![
-                OsString::from("-NoProfile"),
-                OsString::from("-NonInteractive"),
-                OsString::from("-Command"),
-                OsString::from("Write-Output 'https://user:secret@example.com/repo.git'; exit 1"),
+                OsString::from("/d"),
+                OsString::from("/s"),
+                OsString::from("/c"),
+                OsString::from("echo https://user:secret@example.com/repo.git& exit /b 1"),
             ],
             cwd: std::env::current_dir().expect("current directory"),
             stdin: None,
