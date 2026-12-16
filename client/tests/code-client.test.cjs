@@ -714,7 +714,7 @@ test('review completion notifications use the existing channels, link to Code an
   const notificationsModule = moduleAt('client/src/features/code/notifications.ts', {
     '@core/api/events': { onServerEvent: callback => { handler = callback; return () => {} } },
     '@core/platform': { platform: { notify: (...args) => { if (!focused) notifications.push(args) } } },
-    '@core/stores/app': { useAppStore: () => ({ toast: (...args) => toasts.push(args) }) },
+    '@core/stores/app': { compactNotificationText: text => text, useAppStore: () => ({ toast: (...args) => toasts.push(args), openTarget: route => routes.push(route) }) },
     '@features/agent-chat': { useChatStore: () => chats }, './api': {},
     './navigation': moduleAt('client/src/features/code/navigation.ts'),
   }, { document: { hasFocus: () => focused } })

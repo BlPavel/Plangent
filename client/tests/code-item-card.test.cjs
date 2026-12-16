@@ -594,7 +594,7 @@ test('actions preserve drafts until the server confirms success', async () => {
 test('inline and panel actions use the provided workspace and preserve failed HTTP replies across remounts', async () => {
   const View = await component('client/src/features/code/components/ItemView.vue', {
     [path.resolve('client/src/features/code/stores/review-agent.ts').replace(/\\/g, '/')]: 'export const useReviewAgentStore = () => ({ busy: false, focusItem: null, permissions: [] })',
-    [path.resolve('client/src/core/stores/app.ts').replace(/\\/g, '/')]: 'export const useAppStore = () => ({ toast() {} })',
+    [path.resolve('client/src/core/stores/app.ts').replace(/\\/g, '/')]: 'export const compactNotificationText = (text) => text; export const useAppStore = () => ({ toast() {} })',
   })
   const originalFetch = global.fetch
   const settle = async () => { await new Promise(resolve => setImmediate(resolve)); await nextTick() }

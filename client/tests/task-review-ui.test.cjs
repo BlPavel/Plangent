@@ -128,7 +128,7 @@ test('queue completion notifications include task review counts', () => {
     '../utils/queue-status': (() => { const out = {}; vm.runInNewContext(ts.transpileModule(fs.readFileSync('client/src/features/tasks/utils/queue-status.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports: out }); return out; })(),
     '@core/api/events': { onServerEvent: handler => { onEvent = handler; } },
     '@core/platform': { platform: { notify: (...args) => notifications.push(args) } },
-    '@core/stores/app': { useAppStore: () => ({ toast: (...args) => toasts.push(args) }) },
+    '@core/stores/app': { compactNotificationText: text => text, useAppStore: () => ({ toast: (...args) => toasts.push(args) }) },
   };
   const source = ts.transpileModule(fs.readFileSync('client/src/features/tasks/composables/useQueueNotifications.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
   vm.runInNewContext(source, { exports, URLSearchParams, document: { hasFocus: () => true }, require: name => mocks[name] });
