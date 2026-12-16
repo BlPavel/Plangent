@@ -12,7 +12,8 @@ use std::sync::{Arc, Mutex};
 use napi::bindgen_prelude::Buffer;
 use plangent_git::{
     AmendRequest, BranchAction, Changes, CherryPickRequest, CloneRequest, CommitId,
-    CommitMessageRequest, CommitPlan, CommitRequest, ConflictSide, Conflicts, CreateWorktree,
+    CommitMessageRequest, CommitMessageSettings, CommitPlan, CommitRequest, ConflictSide,
+    Conflicts, CreateWorktree,
     DiffQuery, DiscardRequest, ExcludeUpdate, FetchRequest, FileQuery, Git, GitContext, GitError,
     GitRef, HistoryQuery, MergeRequest, PushRequest, RebaseRequest, RefPair, RefQuery,
     RemoteRefsQuery, Remotes, RemoveWorktree, RepoPath, Repository, ResetRequest, Resolution,
@@ -789,6 +790,46 @@ impl GitModule {
             .git
             .changes(GitContext::new())
             .prepare_commit_message(request)
+        {
+            Ok(value) => NativeCallResult::json(&value),
+            Err(error) => NativeCallResult::error(error),
+        }
+    }
+
+    #[napi]
+    pub fn changes_validate_commit_message(
+        &self,
+        message: String,
+        settings: serde_json::Value,
+    ) -> NativeCallResult {
+        let settings: CommitMessageSettings = match decode(settings) {
+            Ok(settings) => settings,
+            Err(error) => return NativeCallResult::error(error),
+        };
+        match self
+            .git
+            .changes(GitContext::new())
+            .validate_commit_message(&message, &settings)
+        {
+            Ok(value) => NativeCallResult::json(&value),
+            Err(error) => NativeCallResult::error(error),
+        }
+    }
+
+    #[napi]
+    pub fn changes_clean_commit_message(
+        &self,
+        message: String,
+        settings: serde_json::Value,
+    ) -> NativeCallResult {
+        let settings: CommitMessageSettings = match decode(settings) {
+            Ok(settings) => settings,
+            Err(error) => return NativeCallResult::error(error),
+        };
+        match self
+            .git
+            .changes(GitContext::new())
+            .clean_commit_message(&message, &settings)
         {
             Ok(value) => NativeCallResult::json(&value),
             Err(error) => NativeCallResult::error(error),

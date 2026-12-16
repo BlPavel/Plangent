@@ -1,0 +1,565 @@
+//! JavaScript exports of the settings module.
+//!
+//! `NativeSettings` is a stateless handle to the settings facade of the shared
+//! [`crate::runtime::NativeRuntime`]. Synchronous calls decode JSON arguments,
+//! delegate to `plangent-settings` and return the public contract JSON in a
+//! [`NativeCallResult`]. Agent choices and proxy settings keep the camelCase
+//! shapes of the existing server API (`agentId`, `hasPassword`).
+//!
+//! `agentProxyConnection` and `saveAgentProxy` use the configured native vault
+//! unless an external vault passes synchronous callbacks; those callbacks run
+//! on the calling Node.js thread without waiting for the event loop.
+
+use napi::Env;
+use plangent_settings::models::{
+    AgentChoice, AgentChoiceInput, AgentProxySettings, AgentPurpose, ExplicitAgentOverride,
+    PartialGitSettings, ProxyConnection, SavedAgentProxy, SettingsError,
+};
+use plangent_settings::Settings;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::bridge::NativeCallResult;
+use crate::integrations::vault::{NativeExternalVaultCallbacks, SyncJsVault};
+use crate::runtime::current_runtime;
+
+/// The settings section of the addon.
+#[napi(js_name = "NativeSettings")]
+#[derive(Default)]
+pub struct SettingsModule;
+
+fn validation(message: impl Into<String>) -> SettingsError {
+    SettingsError::Validation {
+        message: message.into(),
+    }
+}
+
+fn decode_value(json: &str) -> Result<Value, SettingsError> {
+    serde_json::from_str(json).map_err(|error| validation(error.to_string()))
+}
+
+fn decode_partial(json: &str) -> Result<PartialGitSettings, SettingsError> {
+    if json.trim().is_empty() {
+        return Ok(PartialGitSettings::default());
+    }
+    serde_json::from_str(json).map_err(|error| validation(error.to_string()))
+}
+
+fn settings_failure() -> NativeCallResult {
+    NativeCallResult::failure("internal", "The settings database is not open", 500)
+}
+
+fn call<T: Serialize>(
+    work: impl FnOnce(&Settings) -> plangent_settings::SettingsResult<T>,
+) -> NativeCallResult {
+    match current_runtime() {
+        Some(runtime) => NativeCallResult::settings(work(runtime.settings().as_ref())),
+        None => settings_failure(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Wire DTOs keeping the existing camelCase public shapes
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AgentChoiceDto {
+    agent_id: String,
+    model: String,
+    effort: String,
+}
+
+impl From<AgentChoice> for AgentChoiceDto {
+    fn from(choice: AgentChoice) -> Self {
+        Self {
+            agent_id: choice.agent_id,
+            model: choice.model,
+            effort: choice.effort,
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AgentProxySettingsDto {
+    url: String,
+    username: String,
+    has_password: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ca: Option<String>,
+}
+
+impl From<AgentProxySettings> for AgentProxySettingsDto {
+    fn from(settings: AgentProxySettings) -> Self {
+        Self {
+            url: settings.url,
+            username: settings.username,
+            has_password: settings.has_password,
+            ca: settings.ca,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct ProxyConnectionDto {
+    url: String,
+    username: String,
+    password: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ca: Option<String>,
+}
+
+impl From<ProxyConnection> for ProxyConnectionDto {
+    fn from(connection: ProxyConnection) -> Self {
+        Self {
+            url: connection.url,
+            username: connection.username,
+            password: connection.password,
+            ca: connection.ca,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct SavedAgentProxyDto {
+    settings: AgentProxySettingsDto,
+    connection: Option<ProxyConnectionDto>,
+}
+
+impl From<SavedAgentProxy> for SavedAgentProxyDto {
+    fn from(saved: SavedAgentProxy) -> Self {
+        Self {
+            settings: saved.settings.into(),
+            connection: saved.connection.map(ProxyConnectionDto::from),
+        }
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct AgentChoiceInputDto {
+    #[serde(default)]
+    explicit: Option<String>,
+    #[serde(default)]
+    saved: Option<String>,
+    #[serde(default)]
+    purpose: Option<AgentPurpose>,
+}
+
+impl From<AgentChoiceInputDto> for AgentChoiceInput {
+    fn from(input: AgentChoiceInputDto) -> Self {
+        Self {
+            explicit: input.explicit,
+            saved: input.saved,
+            purpose: input.purpose,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct ExplicitOverrideDto {
+    #[serde(default, rename = "agentId", alias = "agent_id")]
+    agent_id: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    effort: Option<String>,
+}
+
+impl From<ExplicitOverrideDto> for ExplicitAgentOverride {
+    fn from(value: ExplicitOverrideDto) -> Self {
+        Self {
+            agent_id: value.agent_id,
+            model: value.model,
+            effort: value.effort,
+        }
+    }
+}
+
+fn decode_choices(json: &str) -> Result<AgentChoiceInput, SettingsError> {
+    if json.trim().is_empty() {
+        return Ok(AgentChoiceInput::default());
+    }
+    let parsed: AgentChoiceInputDto =
+        serde_json::from_str(json).map_err(|error| validation(error.to_string()))?;
+    Ok(parsed.into())
+}
+
+fn decode_explicit(json: Option<String>) -> Result<Option<ExplicitAgentOverride>, SettingsError> {
+    let Some(text) = json else {
+        return Ok(None);
+    };
+    if text.trim().is_empty() || text.trim() == "null" {
+        return Ok(None);
+    }
+    let parsed: ExplicitOverrideDto =
+        serde_json::from_str(&text).map_err(|error| validation(error.to_string()))?;
+    Ok(Some(parsed.into()))
+}
+
+#[napi]
+impl SettingsModule {
+    #[napi(constructor)]
+    pub fn new() -> Self {
+        Self
+    }
+
+    // General app settings --------------------------------------------------
+
+    #[napi]
+    pub fn read_setting(&self, key: String) -> NativeCallResult {
+        call(move |settings| settings.read_setting(&key))
+    }
+
+    #[napi]
+    pub fn write_setting(&self, key: String, value: String) -> NativeCallResult {
+        call(move |settings| settings.write_setting(&key, &value).map(|()| Value::Null))
+    }
+
+    // Hierarchical Git settings ---------------------------------------------
+
+    #[napi]
+    pub fn global_git_settings(&self) -> NativeCallResult {
+        call(|settings| settings.global_git_settings())
+    }
+
+    #[napi]
+    pub fn save_global_git_settings(&self, value_json: String) -> NativeCallResult {
+        let value = match decode_value(&value_json) {
+            Ok(value) => value,
+            Err(error) => return NativeCallResult::settings_error(error),
+        };
+        call(move |settings| settings.save_global_git_settings(&value))
+    }
+
+    #[napi]
+    pub fn effective_git_settings(&self, project_id: String) -> NativeCallResult {
+        call(move |settings| settings.effective_git_settings(&project_id))
+    }
+
+    #[napi]
+    pub fn validate_git_settings(&self, value_json: String) -> NativeCallResult {
+        let value = match decode_value(&value_json) {
+            Ok(value) => value,
+            Err(error) => return NativeCallResult::settings_error(error),
+        };
+        NativeCallResult::settings(Settings::validate_git_settings(&value))
+    }
+
+    #[napi]
+    pub fn resolve_git_settings(
+        &self,
+        group_json: String,
+        project_json: String,
+        global_json: String,
+    ) -> NativeCallResult {
+        let group = match decode_partial(&group_json) {
+            Ok(value) => value,
+            Err(error) => return NativeCallResult::settings_error(error),
+        };
+        let project = match decode_partial(&project_json) {
+            Ok(value) => value,
+            Err(error) => return NativeCallResult::settings_error(error),
+        };
+        let global = match decode_partial(&global_json) {
+            Ok(value) => value,
+            Err(error) => return NativeCallResult::settings_error(error),
+        };
+        NativeCallResult::settings_json(&Settings::resolve_git_settings(&group, &project, &global))
+    }
+
+    #[napi]
+    pub fn without_project_only(&self, settings_json: String) -> NativeCallResult {
+        let settings = match decode_partial(&settings_json) {
+            Ok(value) => value,
+            Err(error) => return NativeCallResult::settings_error(error),
+        };
+        NativeCallResult::settings_json(&Settings::without_project_only(&settings))
+    }
+
+    #[napi]
+    pub fn parse_port_setting(&self, entry: String) -> NativeCallResult {
+        NativeCallResult::settings(Settings::parse_port_setting(&entry))
+    }
+
+    // Agent selection by role ----------------------------------------------
+
+    #[napi]
+    pub fn resolve_agent_choice(
+        &self,
+        project_id: String,
+        choices_json: String,
+    ) -> NativeCallResult {
+        let choices = match decode_choices(&choices_json) {
+            Ok(choices) => choices,
+            Err(error) => return NativeCallResult::settings_error(error),
+        };
+        call(move |settings| {
+            settings
+                .resolve_agent_choice(&project_id, choices)
+                .map(AgentChoiceDto::from)
+        })
+    }
+
+    #[napi]
+    pub fn git_agent(&self, project_id: String) -> NativeCallResult {
+        call(move |settings| settings.git_agent(&project_id).map(AgentChoiceDto::from))
+    }
+
+    #[napi]
+    pub fn review_agent(
+        &self,
+        project_id: String,
+        explicit_json: Option<String>,
+    ) -> NativeCallResult {
+        let explicit = match decode_explicit(explicit_json) {
+            Ok(explicit) => explicit,
+            Err(error) => return NativeCallResult::settings_error(error),
+        };
+        call(move |settings| {
+            settings
+                .review_agent(&project_id, explicit)
+                .map(AgentChoiceDto::from)
+        })
+    }
+
+    #[napi]
+    pub fn conflict_agent(&self, project_id: String) -> NativeCallResult {
+        call(move |settings| {
+            settings
+                .conflict_agent(&project_id)
+                .map(AgentChoiceDto::from)
+        })
+    }
+
+    #[napi]
+    pub fn orchestrator_agent(
+        &self,
+        project_id: String,
+        explicit_json: Option<String>,
+    ) -> NativeCallResult {
+        let explicit = match decode_explicit(explicit_json) {
+            Ok(explicit) => explicit,
+            Err(error) => return NativeCallResult::settings_error(error),
+        };
+        call(move |settings| {
+            settings
+                .orchestrator_agent(&project_id, explicit)
+                .map(AgentChoiceDto::from)
+        })
+    }
+
+    // Agent proxy -----------------------------------------------------------
+
+    #[napi]
+    pub fn agent_proxy_settings(&self) -> NativeCallResult {
+        call(|settings| {
+            settings
+                .agent_proxy_settings()
+                .map(AgentProxySettingsDto::from)
+        })
+    }
+
+    #[napi]
+    pub fn agent_proxy_connection(
+        &self,
+        env: Env,
+        sync_callbacks: Option<NativeExternalVaultCallbacks>,
+    ) -> NativeCallResult {
+        let runtime = match current_runtime() {
+            Some(runtime) => runtime,
+            None => return settings_failure(),
+        };
+        let settings = runtime.settings();
+        match sync_callbacks {
+            Some(callbacks) => match SyncJsVault::new(callbacks, env) {
+                Ok(vault) => NativeCallResult::settings(
+                    settings
+                        .agent_proxy_connection_with(&vault)
+                        .map(ProxyConnectionDto::from),
+                ),
+                Err(message) => NativeCallResult::failure("validation", message, 400),
+            },
+            None if runtime.external_vault() => vault_required(),
+            None => NativeCallResult::settings(
+                settings
+                    .agent_proxy_connection()
+                    .map(ProxyConnectionDto::from),
+            ),
+        }
+    }
+
+    #[napi]
+    pub fn save_agent_proxy(
+        &self,
+        env: Env,
+        input_json: String,
+        sync_callbacks: Option<NativeExternalVaultCallbacks>,
+    ) -> NativeCallResult {
+        let input = match decode_value(&input_json) {
+            Ok(value) => value,
+            Err(error) => return NativeCallResult::settings_error(error),
+        };
+        let runtime = match current_runtime() {
+            Some(runtime) => runtime,
+            None => return settings_failure(),
+        };
+        let settings = runtime.settings();
+        let save = |vault: Option<&dyn plangent_platform::secrets::SecretVault>| match vault {
+            Some(vault) => settings.save_agent_proxy_with(&input, vault),
+            None => settings.save_agent_proxy(&input),
+        };
+        let result = match sync_callbacks {
+            Some(callbacks) => match SyncJsVault::new(callbacks, env) {
+                Ok(vault) => save(Some(&vault)),
+                Err(message) => return NativeCallResult::failure("validation", message, 400),
+            },
+            None if runtime.external_vault() => return vault_required(),
+            None => save(None),
+        };
+        NativeCallResult::settings(result.map(SavedAgentProxyDto::from))
+    }
+}
+
+fn vault_required() -> NativeCallResult {
+    NativeCallResult::failure(
+        "vault_unavailable",
+        "External secret vault callbacks are required",
+        503,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn agent_choice_uses_the_camel_case_public_shape() {
+        let value = serde_json::to_value(AgentChoiceDto::from(AgentChoice {
+            agent_id: "agent".into(),
+            model: "model".into(),
+            effort: "high".into(),
+        }))
+        .expect("serialize");
+        assert_eq!(
+            value,
+            json!({ "agentId": "agent", "model": "model", "effort": "high" })
+        );
+    }
+
+    #[test]
+    fn proxy_dtos_omit_missing_ca_and_expose_has_password() {
+        let settings = serde_json::to_value(AgentProxySettingsDto::from(AgentProxySettings {
+            url: "http://proxy.example:3128".into(),
+            username: "alice".into(),
+            has_password: true,
+            ca: None,
+        }))
+        .expect("serialize settings");
+        assert_eq!(
+            settings,
+            json!({
+                "url": "http://proxy.example:3128",
+                "username": "alice",
+                "hasPassword": true
+            })
+        );
+
+        let saved = serde_json::to_value(SavedAgentProxyDto::from(SavedAgentProxy {
+            settings: AgentProxySettings {
+                url: String::new(),
+                username: String::new(),
+                has_password: false,
+                ca: None,
+            },
+            connection: Some(ProxyConnection {
+                url: "https://proxy.example:443".into(),
+                username: "bob".into(),
+                password: "secret".into(),
+                ca: Some("certificate".into()),
+            }),
+        }))
+        .expect("serialize saved");
+        assert_eq!(
+            saved["settings"],
+            json!({ "url": "", "username": "", "hasPassword": false })
+        );
+        assert_eq!(
+            saved["connection"],
+            json!({
+                "url": "https://proxy.example:443",
+                "username": "bob",
+                "password": "secret",
+                "ca": "certificate"
+            })
+        );
+        assert!(saved["settings"].get("ca").is_none());
+        assert!(saved["connection"].get("ca").is_some());
+    }
+
+    #[test]
+    fn choice_inputs_and_explicit_overrides_decode_from_public_json() {
+        let choices =
+            decode_choices(r#"{"explicit":"explicit","saved":"saved","purpose":"review"}"#)
+                .expect("choices");
+        assert_eq!(choices.explicit.as_deref(), Some("explicit"));
+        assert_eq!(choices.saved.as_deref(), Some("saved"));
+        assert_eq!(choices.purpose, Some(AgentPurpose::Review));
+        assert_eq!(
+            decode_choices("").expect("defaults"),
+            AgentChoiceInput::default()
+        );
+        assert!(decode_choices(r#"{"purpose":"unknown"}"#).is_err());
+
+        let explicit = decode_explicit(Some(
+            r#"{"agentId":"agent","model":"m","effort":"low"}"#.into(),
+        ))
+        .expect("explicit")
+        .expect("override");
+        assert_eq!(explicit.agent_id.as_deref(), Some("agent"));
+        assert_eq!(explicit.model.as_deref(), Some("m"));
+        assert_eq!(explicit.effort.as_deref(), Some("low"));
+        let snake = decode_explicit(Some(r#"{"agent_id":"agent"}"#.into()))
+            .expect("snake explicit")
+            .expect("override");
+        assert_eq!(snake.agent_id.as_deref(), Some("agent"));
+        assert!(decode_explicit(None).expect("none").is_none());
+        assert!(decode_explicit(Some("null".into()))
+            .expect("null")
+            .is_none());
+        assert!(decode_explicit(Some("{bad".into())).is_err());
+    }
+
+    #[test]
+    fn static_git_helpers_do_not_require_an_open_runtime() {
+        let module = SettingsModule::new();
+        let parsed = module.validate_git_settings(r#"{"auto_review":true}"#.into());
+        assert!(
+            parsed.ok,
+            "validate failed: {:?}",
+            parsed.error.map(|e| e.message)
+        );
+        assert_eq!(parsed.json.as_deref(), Some(r#"{"auto_review":true}"#));
+
+        let resolved = module.resolve_git_settings(
+            r#"{"auto_review":true}"#.into(),
+            r#"{"auto_review":false}"#.into(),
+            "{}".into(),
+        );
+        assert!(resolved.ok);
+        let value: Value =
+            serde_json::from_str(resolved.json.as_deref().expect("json")).expect("json value");
+        assert_eq!(value["values"]["auto_review"], json!(false));
+        assert_eq!(value["sources"]["auto_review"], json!("project"));
+
+        let filtered =
+            module.without_project_only(r#"{"base_branch":"main","auto_review":true}"#.into());
+        assert_eq!(filtered.json.as_deref(), Some(r#"{"auto_review":true}"#));
+
+        let port = module.parse_port_setting("PORT=3000".into());
+        assert_eq!(port.json.as_deref(), Some(r#"{"name":"PORT","port":3000}"#));
+        let invalid = module.parse_port_setting("PORT=0".into());
+        assert!(!invalid.ok);
+        assert_eq!(invalid.error.expect("error").code, "validation");
+    }
+}

@@ -1,7 +1,12 @@
 import type { GitSettings } from '../../settings';
+import { gitAdapter } from '../../../infrastructure/git/adapter';
 
 import type { Coauthor, CommitMessageInput, CommitViolation } from '@contracts';
 export type { Coauthor, CommitMessageInput, CommitViolation } from '@contracts';
+
+function messagePolicy(settings: Pick<GitSettings, 'forbidden_patterns' | 'commit_pattern'>) {
+  return { forbiddenPatterns: settings.forbidden_patterns, commitPattern: settings.commit_pattern };
+}
 const trailer = /^\s*co-authored-by\s*:/i;
 function removeCoauthorTrailers(text: string): string {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
@@ -31,28 +36,14 @@ export function assembleCommitMessage(input: CommitMessageInput): string {
   return [title, body, [...new Set(authors)].join('\n')].filter(Boolean).join('\n\n');
 }
 export function validateCommitMessage(message: string, settings: Pick<GitSettings, 'forbidden_patterns' | 'commit_pattern'>): CommitViolation[] {
-  const violations: CommitViolation[] = [];
-  for (const pattern of settings.forbidden_patterns) {
-    const regex = new RegExp(pattern, 'gim');
-    for (const match of message.matchAll(regex)) {
-      violations.push({ kind: 'forbidden', severity: 'error', line: message.slice(0, match.index).split('\n').length, text: match[0], pattern });
-    }
-  }
-  if (settings.commit_pattern && !new RegExp(settings.commit_pattern).test(message))
-    violations.push({ kind: 'format', severity: 'warning', line: 1, text: message.split('\n')[0], pattern: settings.commit_pattern });
-  return violations;
+  return gitAdapter().changes.validateCommitMessage(message, messagePolicy(settings));
 }
 /** Strip complete matching lines and all embedded coauthor trailers before showing generated text. */
 export function cleanCommitMessage(message: string, settings: Pick<GitSettings, 'forbidden_patterns'>): string {
-  const text = removeCoauthorTrailers(message), removed = new Set<number>();
-  for (const pattern of settings.forbidden_patterns) {
-    for (const match of text.matchAll(new RegExp(pattern, 'gim'))) {
-      const start = text.slice(0, match.index).split('\n').length - 1;
-      const end = text.slice(0, match.index + match[0].length).split('\n').length - 1;
-      for (let line = start; line <= end; line++) removed.add(line);
-    }
-  }
-  return text.split('\n').filter((_, line) => !removed.has(line)).join('\n').trimEnd();
+  return gitAdapter().changes.cleanCommitMessage(
+    message,
+    { forbiddenPatterns: settings.forbidden_patterns, commitPattern: '' },
+  );
 }
 
 /** Check the text the user typed as well as explicit coauthors, before assembly strips trailers. */

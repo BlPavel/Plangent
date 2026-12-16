@@ -11,7 +11,7 @@ description = "Git operations module for Plangent"
 workspace = true
 
 [dependencies]
-boa_engine = { version = "0.22", default-features = false, features = ["annex-b"] }
+plangent-utils = { path = "../plangent-utils" }
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 tempfile = "3"
@@ -20,5 +20,6 @@ tokio = { version = "1", features = ["fs", "io-util", "macros", "process", "rt",
 tokio-util = { version = "0.7", features = ["rt"] }
 
 [dev-dependencies]
+boa_engine = { version = "0.22", default-features = false, features = ["annex-b"] }
 serde_json = "1"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "process", "rt", "rt-multi-thread", "sync", "time"] }

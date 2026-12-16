@@ -9,7 +9,7 @@ test('groups, sources and sharing: keys, explicit references, library targets an
   process.env.PLANGENT_DATA_DIR = path.join(temp, 'data');
   const { getDb } = await import('../../infrastructure/db/schema');
   const projects = await import('../../core-services').then(() => import('../../core/projects/index'));
-  const { mentionedReferences, writableRoots } = await import('../../core-services').then(() => import('../../core/projects/workspace'));
+  const { mentionedReferences, writableRoots } = await import('../../core-services').then(() => import('../../core/projects/index'));
   const library = await import('../../core-services').then(() => import('../../core/library'));
   const { resolvePlanTemplate, DEFAULT_PLAN_TEMPLATE } = await import('../../core-services').then(() => import('../../core/library/plan-template'));
   const { writeItemContent } = await import('../../core-services').then(() => import('../../core/library/library-manager'));

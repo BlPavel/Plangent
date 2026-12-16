@@ -15,7 +15,7 @@ use crate::commit_message;
 use crate::contract::{
     AmendRequest, BranchAction, BranchOutcome, BranchTarget, ChangeKind, CherryPickRequest,
     CommitId, CommitMessageInput, CommitMessageRequest, CommitMessageSettings, CommitOutcome,
-    CommitPlan, CommitPlanOutcome, CommitPlanStop, CommitPlanStopKind, CommitRequest,
+    CommitPlan, CommitPlanOutcome, CommitPlanStop, CommitPlanStopKind, CommitRequest, CommitViolation,
     CreatedCommit, DiffQuery, DiffRange, DiscardRequest, GitContext, GitError, GitResult,
     IntegrationOutcome, MergeRequest, PreparedCommitMessage, RebaseRequest, RefPair, RefQuery,
     RepositoryStatus, ResetMode, ResetOutcome, ResetRequest, RevertRequest, Revision,
@@ -313,6 +313,20 @@ pub(crate) fn prepare_commit_message(
     request: CommitMessageRequest,
 ) -> GitResult<PreparedCommitMessage> {
     commit_message::prepare_message(&request.input, &request.settings)
+}
+
+pub(crate) fn validate_commit_message(
+    message: &str,
+    settings: &CommitMessageSettings,
+) -> GitResult<Vec<CommitViolation>> {
+    commit_message::validate_message(message, settings)
+}
+
+pub(crate) fn clean_commit_message(
+    message: &str,
+    settings: &CommitMessageSettings,
+) -> GitResult<String> {
+    commit_message::clean_message(message, settings)
 }
 
 pub(crate) async fn commit(

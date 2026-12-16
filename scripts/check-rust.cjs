@@ -51,6 +51,8 @@ const DEPENDENCY_LEVELS = {
   'plangent-files': 1,
   'plangent-git': 1,
   'plangent-integrations': 1,
+  'plangent-projects': 1,
+  'plangent-settings': 1,
   'plangent-terminals': 1,
   'plangent-node': 2,
 };

@@ -22,6 +22,13 @@ test('clean generated text removes attribution, complete matching lines and trai
   assert.equal(validateCommitMessage('Fix\nCo-authored-by: Claude <a@b>', defaultGitSettings)[0].kind, 'forbidden');
 });
 
+test('message rules accept the same Rust pattern syntax and flags as settings', () => {
+  assert.equal(validateCommitMessage('FIX', { ...defaultGitSettings, commit_pattern: '(?i)^fix' }).length, 0);
+  assert.equal(validateCommitMessage('Other', { ...defaultGitSettings, commit_pattern: '(?i)^fix' })[0].kind, 'format');
+  assert.equal(validateCommitMessage('Fix\n\nSECRET note', { ...defaultGitSettings, forbidden_patterns: ['(?i)secret'] })[0].line, 3);
+  assert.equal(cleanCommitMessage('Fix\n\nSECRET note', { forbidden_patterns: ['(?i)secret'] }), 'Fix');
+});
+
 test('manual inspection highlights forbidden embedded trailers before assembly', () => {
   const input = { title: 'Fix', includeDescription: true, body: 'Details\nCo-Authored-By: Claude <robot@anthropic.com>' };
   const result = inspectCommitMessage(input, defaultGitSettings);
