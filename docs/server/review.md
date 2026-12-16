@@ -9,6 +9,8 @@ and persistence; consumers use each module's public API.
 - `review/plan/`: plan, architecture and QA rounds. Developers decide reviewer
   cards before dispatch to the matching author. Plan/material saves remap
   references, mark outdated findings and record applied cards. Preserve history.
+  Completed work keeps existing cards resolvable (accept or close), without
+  starting new rounds or sending cards for changes.
 - `review/branch/`: colleagues' merge requests, private worktrees, threads,
   questions and publication through the code host.
 

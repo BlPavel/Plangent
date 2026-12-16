@@ -217,6 +217,53 @@ test('review of a QA document: its own words, identifiers and quotes on cards, n
 });
 
 
+test('completed work keeps existing review cards resolvable without starting new work', async () => {
+  const calls = [];
+  const review = { id:'done-review', task_id:'t', target:'plan', round:1, plan_version:1, session_id:'session', skill_id:null, overview:'', coverage:[], status:'completed' };
+  const card = (id, status) => ({ id, steps:[], kind:'risk', text:'Card '+id, suggestion:'', status, decision:'', outdated:false,
+    applied_version: status === 'applied' ? 1 : null, closed:false,
+    messages: status === 'answered' ? [{ id:'answer', author:'planner', text:'answer: done', sent:true }] : [] });
+  const detail = { review, remarks:[card('answered','answered'), card('applied','applied'), card('open','open')] };
+  global.fetch = async (url, options) => {
+    const input = options?.body ? JSON.parse(options.body) : undefined;
+    calls.push({ url, input, method: options?.method });
+    let result;
+    if (url.endsWith('/decision')) {
+      const id = url.split('/').at(-2), item = detail.remarks.find(r => r.id === id);
+      if (input.status !== undefined) { item.status = input.status; item.decision = input.comment; item.closed = input.closed ?? (input.status === 'rejected'); }
+      else if (input.closed !== undefined) item.closed = input.closed;
+      result = detail;
+    } else if (url.endsWith('/done-review')) result = detail;
+    else if (url.includes('/skills')) result = [];
+    else if (url.endsWith('/plan-reviews')) result = [review];
+    else throw Error('Unexpected ' + url);
+    return new Response(JSON.stringify(result), { status:200, headers:{ 'Content-Type':'application/json' } });
+  };
+  const Panel = await component('client/src/features/tasks/components/plan-review/PlanReviewPanel.vue');
+  const app = createApp({ render: () => h(Panel, { projectId:'p', taskId:'t', defaultAgentId:'agent', locked:false, readonly:true }) });
+  app.mount('#app'); await flush(); await flush();
+  try {
+    assert.doesNotMatch(document.body.textContent, /Новый раунд/);
+    assert.equal([...document.querySelectorAll('button')].some(b => b.textContent.trim().startsWith('Отправить ')), false);
+    assert.match(document.body.textContent, /Работа завершена/);
+    let cards = document.querySelectorAll('article');
+    assert.equal(cards.length, 3);
+    const answered = [...cards].find(entry => /Card answered/.test(entry.textContent));
+    assert.ok(button('Принять', answered));
+    assert.ok(button('Закрыть', answered));
+    assert.equal([...answered.querySelectorAll('button')].some(b => ['Обсудить', 'Править текст'].includes(b.textContent.trim())), false);
+    await click('Закрыть', answered);
+    assert.equal(detail.remarks.find(item => item.id === 'answered').closed, true);
+    const open = [...document.querySelectorAll('article')].find(entry => /Card open/.test(entry.textContent));
+    await click('Принять', open);
+    await submit(open, '');
+    assert.equal(calls.filter(call => call.url.endsWith('/decision')).at(-1).input.status, 'accepted');
+    const applied = [...document.querySelectorAll('article')].find(entry => /Card applied/.test(entry.textContent));
+    await click('Закрыть', applied);
+    assert.equal(detail.remarks.find(item => item.id === 'applied').closed, true);
+  } finally { app.unmount(); }
+});
+
 test('completed preparation reviews show card activity only for a sent unanswered discussion', async () => {
   const { reactive } = require('vue');
   for (const target of ['architecture', 'qa', 'plan']) {

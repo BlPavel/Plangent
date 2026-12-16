@@ -80,10 +80,10 @@
       <div v-else class="material-content">
         <div class="material-header">
           <span class="material-meta">Версия {{ material.version }} · {{ material.author === 'agent' ? 'агент' : 'разработчик' }}</span>
-          <div v-if="!done" class="material-actions">
-            <AppButton variant="blue" size="sm" :disabled="!!lockedReason" @click="agentOpen = true">▸ Изменить с агентом</AppButton>
+          <div class="material-actions">
+            <AppButton v-if="!done" variant="blue" size="sm" :disabled="!!lockedReason" @click="agentOpen = true">▸ Изменить с агентом</AppButton>
             <AppButton variant="ghost" size="sm" :pressed="reviewOpen" :title="'Показать или скрыть ' + L.review.toLowerCase() + ' справа: агент проверит документ, замечания разбираете вы'" @click="reviewOpen = !reviewOpen">{{ L.review }}{{ attention ? ` (${attention})` : '' }}</AppButton>
-            <AppButton variant="subtle" size="sm" :disabled="!!lockedReason" @click="startEdit">Редактировать вручную</AppButton>
+            <AppButton v-if="!done" variant="subtle" size="sm" :disabled="!!lockedReason" @click="startEdit">Редактировать вручную</AppButton>
           </div>
         </div>
         <section ref="docBody" class="material-body"><MessageMarkdown class="material-doc" :text="material.content" /></section>

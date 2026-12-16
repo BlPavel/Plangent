@@ -43,10 +43,10 @@
         </div>
         <div v-else-if="!['sent', 'applied', 'accepted', 'rejected'].includes(remark.status)" class="actions">
           <AppButton size="sm" variant="primary" :disabled="busy" :title="`Согласен: ${L.recipientNom.toLowerCase()} исправит ${L.subject}. Можно добавить уточнение`" @click="mode = 'accepted'">Принять</AppButton>
-          <AppButton size="sm" variant="blue" :disabled="busy" :title="`Есть вопрос или сомнение: ревьюер ответит в карточке, ${L.subject} по ней не изменится`" @click="mode = 'discussing'">Обсудить</AppButton>
+          <AppButton v-if="discussable" size="sm" variant="blue" :disabled="busy" :title="`Есть вопрос или сомнение: ревьюер ответит в карточке, ${L.subject} по ней не изменится`" @click="mode = 'discussing'">Обсудить</AppButton>
           <AppButton v-if="remark.status === 'answered'" size="sm" variant="danger-ghost" :disabled="busy" title="Закрыть карточку без дальнейших правок" @click="$emit('close', true)">Закрыть</AppButton>
           <AppButton v-else size="sm" variant="danger-ghost" :disabled="busy" :title="`Не согласен: карточка не уйдёт ${L.recipient}`" @click="reject">Отклонить</AppButton>
-          <AppButton size="sm" variant="subtle" :disabled="busy" :title="`Переписать замечание самому: ${L.recipient} получит именно этот текст`" @click="startEdit">Править текст</AppButton>
+          <AppButton v-if="discussable" size="sm" variant="subtle" :disabled="busy" :title="`Переписать замечание самому: ${L.recipient} получит именно этот текст`" @click="startEdit">Править текст</AppButton>
         </div>
         <div v-else-if="remark.status === 'applied'" class="actions">
           <AppButton size="sm" variant="primary" :disabled="busy" title="Подтвердить правку и закрыть карточку" @click="$emit('close', true)">Закрыть</AppButton>
@@ -56,7 +56,7 @@
           <AppButton size="sm" variant="danger-ghost" :disabled="busy" title="Закрыть карточку" @click="$emit('close', true)">Закрыть</AppButton>
           <AppButton size="sm" variant="subtle" :disabled="busy" :title="remark.status === 'sent' ? 'Снять отправку и вернуть карточку в «Без решения»' : 'Снять решение и вернуть карточку в «Без решения»'" @click="$emit('decision', 'open', '')">Вернуть</AppButton>
         </div>
-        <form v-if="mode" @submit.prevent="submit">
+        <form v-if="mode && (mode === 'accepted' || discussable)" @submit.prevent="submit">
           <label>{{ mode === 'accepted' ? `Уточнение для ${L.recipientGen} (необязательно)` : 'Вопрос или возражение ревьюеру' }}
             <AppTextarea block v-model="draft"  rows="3" :disabled="busy" />
           </label>
@@ -79,7 +79,7 @@ import AppButton from '@shared/ui/AppButton.vue'
 import { MessageMarkdown } from '@shared/markdown'
 import type { Remark, ReviewTarget } from '../../plan-review/types'
 import { remarkKinds, reviewLabels } from '../../plan-review/labels'
-const props = withDefaults(defineProps<{ taskId: string; remark: Remark; target?: ReviewTarget; number: number; readonly: boolean; busy: boolean; selected: boolean; planner?: 'working' | 'waiting' | 'idle' | 'missing' | ''; reviewerWorking?: boolean }>(), { target: 'plan' })
+const props = withDefaults(defineProps<{ taskId: string; remark: Remark; target?: ReviewTarget; number: number; readonly: boolean; busy: boolean; selected: boolean; planner?: 'working' | 'waiting' | 'idle' | 'missing' | ''; reviewerWorking?: boolean; discussable?: boolean }>(), { target: 'plan', discussable: true })
 const L = computed(() => reviewLabels[props.target])
 const emit = defineEmits<{ highlight: [ids: string[]]; decision: [status: 'open' | 'accepted' | 'discussing' | 'rejected', comment: string]; close: [closed: boolean]; 'open-planner': []; edit: [text: string, suggestion: string] }>()
 // A closed or accepted card starts folded to its status line; applied and answered cards stay open until the developer closes them.

@@ -78,7 +78,7 @@
         <AppClosedItemNotice v-for="remark in activeRemarks" :key="remark.id" :notice="visibility.notice(remark.id, isClosed(remark))" @reveal="visibility.reveal(remark.id)">
         <RemarkCard :task-id="taskId"
           :ref="el => setCard(remark.id, el)"
-          :remark="remark" :target="target" :number="cardNumber(remark.id)" :readonly="readonly || locked" :busy="state.busy.value" :selected="focused === remark.id" :planner="plannerState(remark)" :reviewer-working="reviewerWorking"
+          :remark="remark" :target="target" :number="cardNumber(remark.id)" :readonly="locked" :discussable="!readonly" :busy="state.busy.value" :selected="focused === remark.id" :planner="plannerState(remark)" :reviewer-working="reviewerWorking"
           @highlight="$emit('highlight', $event)" @open-planner="remark.planner_session_id && $emit('openPlanner', remark.planner_session_id)" @edit="(text, suggestion) => state.run(() => api.edit(projectId, taskId, detail!.review.id, remark.id, text, suggestion))"
           @decision="(status, comment) => state.run(() => api.decision(projectId, taskId, detail!.review.id, remark.id, status, comment))"
           @close="closed => state.run(() => api.close(projectId, taskId, detail!.review.id, remark.id, closed))"
@@ -201,8 +201,9 @@ const summaryLine = computed(() => {
 })
 // One line telling what to do next, from the state of the cards.
 const nextStep = computed(() => {
-  if (!detail.value || !detail.value.remarks.length || props.readonly) return ''
+  if (!detail.value || !detail.value.remarks.length) return ''
   if (props.locked) return 'Очередь выполняется. Решения можно будет принимать, когда она закончится или будет остановлена.'
+  if (props.readonly) return openRemarks.value.length ? 'Работа завершена. Оставшиеся карточки можно принять или закрыть; отправка на доработку недоступна.' : ''
   if (countOf('answered')) return `${L.value.recipientNom} ответил. Прочитайте ответы и решите по карточкам: принять, закрыть или обсудить с ревьюером.`
   if (askCount.value) return 'Ваши сообщения ждут отправки. Нажмите «Отправить ревьюеру»: он ответит в карточках.'
   if (countOf('discussing')) return `Есть карточки в обсуждении с ревьюером. Когда он ответит, примите или отклоните их — тогда ${L.value.recipient} можно будет отправить принятые.`

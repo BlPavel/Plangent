@@ -105,10 +105,10 @@
               <div class="progress-fill" :style="{ width: progressPct + '%' }" />
             </div>
           </div>
-          <div v-if="!readonly" class="plan-header-actions">
-            <AppButton variant="blue" size="sm" @click="$emit('openPlanning')">▸ Изменить план с агентом</AppButton>
+          <div class="plan-header-actions">
+            <AppButton v-if="!readonly" variant="blue" size="sm" @click="$emit('openPlanning')">▸ Изменить план с агентом</AppButton>
             <AppButton variant="ghost" size="sm" :pressed="reviewOpen" title="Показать или скрыть ревью утверждённого плана справа: агент проверит план, замечания разбираете вы" @click="reviewOpen = !reviewOpen">Ревью плана{{ attention ? ` (${attention})` : '' }}</AppButton>
-            <AppButton variant="subtle" size="sm" @click="$emit('togglePlanEdit')">Редактировать вручную</AppButton>
+            <AppButton v-if="!readonly" variant="subtle" size="sm" @click="$emit('togglePlanEdit')">Редактировать вручную</AppButton>
           </div>
         </div>
         <div ref="stepScroll" class="steps plan-step-scroll">
