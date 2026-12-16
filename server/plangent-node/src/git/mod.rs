@@ -13,12 +13,11 @@ use napi::bindgen_prelude::Buffer;
 use plangent_git::{
     AmendRequest, BranchAction, Changes, CherryPickRequest, CloneRequest, CommitId,
     CommitMessageRequest, CommitMessageSettings, CommitPlan, CommitRequest, ConflictSide,
-    Conflicts, CreateWorktree,
-    DiffQuery, DiscardRequest, ExcludeUpdate, FetchRequest, FileQuery, Git, GitContext, GitError,
-    GitRef, HistoryQuery, MergeRequest, PushRequest, RebaseRequest, RefPair, RefQuery,
-    RemoteRefsQuery, Remotes, RemoveWorktree, RepoPath, Repository, ResetRequest, Resolution,
-    RevertRequest, RevisionFile, RollbackCommits, SearchQuery, SearchStream, SquashRequest,
-    StashAction, TagAction, WorktreeRemovalQuery, Worktrees,
+    Conflicts, CreateWorktree, DiffQuery, DiscardRequest, ExcludeUpdate, FetchRequest, FileQuery,
+    Git, GitContext, GitError, GitRef, HistoryQuery, MergeRequest, PushRequest, RebaseRequest,
+    RefPair, RefQuery, RemoteRefsQuery, Remotes, RemoveWorktree, RepoPath, Repository,
+    ResetRequest, Resolution, RevertRequest, RevisionFile, RollbackCommits, SearchQuery,
+    SearchStream, SquashRequest, StashAction, TagAction, WorktreeRemovalQuery, Worktrees,
 };
 
 use crate::bridge::{

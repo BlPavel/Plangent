@@ -41,7 +41,10 @@ A task review launched by hand (`launchIndependentReview`) takes a range: `task`
 the work's base commit), `worktree` (uncommitted changes against HEAD) or `branch` (merge-base with a ref, plus
 uncommitted), an agent/model/effort and free-text `context` (brief: `developer_context`). The agent is the explicit
 pick, else the review agent chosen when the work was created (`tasks.review_agent`; older errands keep it in their
-session's metadata; also used by the automatic review), else the project's review agent from the settings. The task brief always carries
+session's metadata; also used by the automatic review), else the project's review agent from the settings
+(`review_agent_*`). Reviewers are always read-only. The agent that executes remarks is configured separately
+(`fixer_agent_*` and its `fixer_agent_policy` permissions); when no fixer agent is set it falls back to the review
+agent, then the project/group default. Legacy `review_agent_policy` is read as `fixer_agent_policy`. The task brief always carries
 `developer_requests`: the developer's own messages to the errand/task/executor chats, the statement the reviewer
 checks against. The brief also carries the task's recorded plan deviations with their statuses, so the reviewer
 checks the code against a known departure instead of reporting it as unplanned. A range with no changes does not start.

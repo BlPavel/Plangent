@@ -93,6 +93,11 @@ impl Settings {
         services::git_settings::validate_git_settings(value)
     }
 
+    /// Reads stored `git_settings` tolerantly, migrating legacy field names.
+    pub fn parse_stored_git_settings(value: &Value) -> PartialGitSettings {
+        services::git_settings::stored_git_settings(value)
+    }
+
     /// Effective values and per-field sources of the four levels.
     pub fn resolve_git_settings(
         group: &PartialGitSettings,
@@ -149,6 +154,20 @@ impl Settings {
         explicit: Option<ExplicitAgentOverride>,
     ) -> SettingsResult<AgentChoice> {
         services::agent_selection::review_agent(
+            self.repo.as_ref(),
+            self.projects.as_ref(),
+            project_id,
+            explicit,
+        )
+    }
+
+    /// Agent that executes review remarks.
+    pub fn fixer_agent(
+        &self,
+        project_id: &str,
+        explicit: Option<ExplicitAgentOverride>,
+    ) -> SettingsResult<AgentChoice> {
+        services::agent_selection::fixer_agent(
             self.repo.as_ref(),
             self.projects.as_ref(),
             project_id,
@@ -273,6 +292,12 @@ mod tests {
         let parsed =
             Settings::validate_git_settings(&json!({ "auto_review": true })).expect("valid");
         assert_eq!(parsed.auto_review, Some(true));
+        let legacy = Settings::parse_stored_git_settings(&json!({
+            "review_agent_policy": "ask",
+            "auto_review": true,
+        }));
+        assert_eq!(legacy.fixer_agent_policy.as_deref(), Some("ask"));
+        assert_eq!(legacy.auto_review, Some(true));
         let resolved = Settings::resolve_git_settings(
             &PartialGitSettings::default(),
             &parsed,
@@ -346,6 +371,13 @@ mod tests {
             .expect("review agent falls back to the project default");
         assert_eq!(review.agent_id, "default-agent");
         assert_eq!(review.model, "explicit");
+        assert_eq!(
+            settings
+                .fixer_agent("project", None)
+                .expect("fixer agent falls back to the project default")
+                .agent_id,
+            "default-agent"
+        );
         assert_eq!(
             settings
                 .conflict_agent("project")

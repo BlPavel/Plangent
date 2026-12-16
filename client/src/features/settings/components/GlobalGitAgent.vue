@@ -2,6 +2,7 @@
   <section class="global-git">
     <template v-if="section === 'review'">
       <GitAgentFields kind="review" :model-value="own" :inherited="{}" fallback="Агент по умолчанию проекта" @update:model-value="change" />
+      <GitAgentFields kind="fixer" :model-value="own" :inherited="{}" fallback="Как агент для ревью" @update:model-value="change" />
     </template>
     <template v-else-if="section === 'orchestrator'">
       <GitAgentFields kind="orchestrator" :model-value="own" :inherited="{}" fallback="Агент по умолчанию проекта" @update:model-value="change" />
@@ -24,7 +25,7 @@ import SaveStatus, { type SaveState } from '@shared/ui/SaveStatus.vue'
 import { errorText } from '@shared/utils/errorText'
 import { GitAgentFields } from '@features/projects'
 
-/** The app-wide agents kept in the git settings: every project and group without its own choice uses them. `section` picks the git agents, the review agent or the queue orchestrator. Saves on change. */
+/** The app-wide agents kept in the git settings: every project and group without its own choice uses them. `section` picks the git agents, the review and fixer agents or the queue orchestrator. Saves on change. */
 defineProps<{ section: 'git' | 'review' | 'orchestrator' }>()
 const app = useAppStore()
 const own = ref<ProjectGitSettings>({}), state = ref<SaveState>('idle')

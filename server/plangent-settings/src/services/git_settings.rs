@@ -139,6 +139,7 @@ pub fn validate_git_settings(value: &Value) -> SettingsResult<PartialGitSettings
         Value::Object(object) => object,
         _ => return Err(validation("Invalid git settings")),
     };
+    let has_explicit_fixer_policy = object.contains_key("fixer_agent_policy");
     let mut settings = PartialGitSettings::default();
     for (key, item) in object {
         if LEGACY_GIT_SETTING_KEYS.contains(&key.as_str()) {
@@ -212,14 +213,31 @@ pub fn validate_git_settings(value: &Value) -> SettingsResult<PartialGitSettings
             "review_agent_effort" => {
                 settings.review_agent_effort = Some(string_field(key, item)?);
             }
+            "review_skill_id" => settings.review_skill_id = Some(string_field(key, item)?),
+            "fixer_agent_id" => settings.fixer_agent_id = Some(string_field(key, item)?),
+            "fixer_agent_model" => {
+                settings.fixer_agent_model = Some(string_field(key, item)?);
+            }
+            "fixer_agent_effort" => {
+                settings.fixer_agent_effort = Some(string_field(key, item)?);
+            }
+            "fixer_agent_policy" => {
+                let policy = string_field(key, item)?;
+                if !["", "ask", "allow-edits", "allow-all"].contains(&policy.as_str()) {
+                    return Err(validation("Invalid fixer agent policy"));
+                }
+                settings.fixer_agent_policy = Some(policy);
+            }
+            // Older settings kept the fixer permissions in the review agent role.
             "review_agent_policy" => {
                 let policy = string_field(key, item)?;
                 if !["", "ask", "allow-edits", "allow-all"].contains(&policy.as_str()) {
                     return Err(validation("Invalid review agent policy"));
                 }
-                settings.review_agent_policy = Some(policy);
+                if !has_explicit_fixer_policy {
+                    settings.fixer_agent_policy = Some(policy);
+                }
             }
-            "review_skill_id" => settings.review_skill_id = Some(string_field(key, item)?),
             "conflict_agent_id" => settings.conflict_agent_id = Some(string_field(key, item)?),
             "conflict_agent_model" => {
                 settings.conflict_agent_model = Some(string_field(key, item)?);
@@ -275,13 +293,17 @@ pub fn resolve_git_settings(
 
 /// Loads stored Git settings tolerantly: valid fields survive an incompatible
 /// or corrupt field, and incompatible patterns are dropped individually.
-fn stored_git_settings(value: &Value) -> PartialGitSettings {
+pub(crate) fn stored_git_settings(value: &Value) -> PartialGitSettings {
     let Some(object) = value.as_object() else {
         return PartialGitSettings::default();
     };
+    let has_explicit_fixer_policy = object.contains_key("fixer_agent_policy");
     let mut sanitized = serde_json::Map::new();
     for (key, item) in object {
         if LEGACY_GIT_SETTING_KEYS.contains(&key.as_str()) {
+            continue;
+        }
+        if key == "review_agent_policy" && has_explicit_fixer_policy {
             continue;
         }
         match key.as_str() {
@@ -323,8 +345,14 @@ fn stored_git_settings(value: &Value) -> PartialGitSettings {
             _ => {
                 let mut single = serde_json::Map::new();
                 single.insert(key.clone(), item.clone());
-                if validate_git_settings(&Value::Object(single)).is_ok() {
-                    sanitized.insert(key.clone(), item.clone());
+                let Ok(parsed) = validate_git_settings(&Value::Object(single)) else {
+                    continue;
+                };
+                let Ok(Value::Object(normalized)) = serde_json::to_value(parsed) else {
+                    continue;
+                };
+                for (normalized_key, normalized_item) in normalized {
+                    sanitized.insert(normalized_key, normalized_item);
                 }
             }
         }
@@ -433,7 +461,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(crate::models::GIT_SETTING_FIELDS.len(), 31);
+        assert_eq!(crate::models::GIT_SETTING_FIELDS.len(), 34);
     }
 
     #[test]
@@ -499,8 +527,11 @@ mod tests {
             "review_agent_id": "review",
             "review_agent_model": "model",
             "review_agent_effort": "low",
-            "review_agent_policy": "allow-edits",
             "review_skill_id": "skill",
+            "fixer_agent_id": "fixer",
+            "fixer_agent_model": "model",
+            "fixer_agent_effort": "high",
+            "fixer_agent_policy": "allow-edits",
             "conflict_agent_id": "conflict",
             "conflict_agent_model": "model",
             "conflict_agent_effort": "medium",
@@ -518,6 +549,42 @@ mod tests {
             value,
             "validated settings keep every value"
         );
+    }
+
+    #[test]
+    fn maps_the_legacy_review_policy_to_the_fixer_policy() {
+        let parsed = settings(json!({
+            "review_agent_id": "review",
+            "review_agent_policy": "ask",
+        }));
+        assert_eq!(parsed.review_agent_id.as_deref(), Some("review"));
+        assert_eq!(parsed.fixer_agent_policy.as_deref(), Some("ask"));
+        assert!(!parsed.is_set("review_agent_policy"));
+
+        let explicit = settings(json!({
+            "review_agent_policy": "ask",
+            "fixer_agent_policy": "allow-all",
+        }));
+        assert_eq!(explicit.fixer_agent_policy.as_deref(), Some("allow-all"));
+
+        let repo = memory_repository();
+        repo.write(
+            GIT_SETTINGS_KEY,
+            r#"{"review_agent_policy":"ask","auto_review":true}"#,
+        )
+        .expect("write raw");
+        let loaded = global_git_settings(repo.as_ref()).expect("loaded");
+        assert_eq!(loaded.fixer_agent_policy.as_deref(), Some("ask"));
+        assert_eq!(loaded.auto_review, Some(true));
+
+        repo.write(
+            GIT_SETTINGS_KEY,
+            r#"{"review_agent_policy":"ask","fixer_agent_policy":"allow-all","auto_review":true}"#,
+        )
+        .expect("write raw");
+        let loaded = global_git_settings(repo.as_ref()).expect("loaded");
+        assert_eq!(loaded.fixer_agent_policy.as_deref(), Some("allow-all"));
+        assert_eq!(loaded.auto_review, Some(true));
     }
 
     #[test]
@@ -553,6 +620,7 @@ mod tests {
             json!({ "auto_review": null }),
             json!({ "base_branch": 1 }),
             json!({ "finish_scenario": "sometimes" }),
+            json!({ "fixer_agent_policy": "everything" }),
             json!({ "review_agent_policy": "everything" }),
         ] {
             assert!(
@@ -657,7 +725,7 @@ mod tests {
         assert_eq!(resolved.sources["base_branch"], SettingSource::Global);
         assert_eq!(resolved.values.finish_scenario, "nothing");
         assert_eq!(resolved.sources["finish_scenario"], SettingSource::Default);
-        assert_eq!(resolved.sources.len(), 31);
+        assert_eq!(resolved.sources.len(), 34);
     }
 
     #[test]

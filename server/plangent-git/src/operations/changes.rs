@@ -15,10 +15,10 @@ use crate::commit_message;
 use crate::contract::{
     AmendRequest, BranchAction, BranchOutcome, BranchTarget, ChangeKind, CherryPickRequest,
     CommitId, CommitMessageInput, CommitMessageRequest, CommitMessageSettings, CommitOutcome,
-    CommitPlan, CommitPlanOutcome, CommitPlanStop, CommitPlanStopKind, CommitRequest, CommitViolation,
-    CreatedCommit, DiffQuery, DiffRange, DiscardRequest, GitContext, GitError, GitResult,
-    IntegrationOutcome, MergeRequest, PreparedCommitMessage, RebaseRequest, RefPair, RefQuery,
-    RepositoryStatus, ResetMode, ResetOutcome, ResetRequest, RevertRequest, Revision,
+    CommitPlan, CommitPlanOutcome, CommitPlanStop, CommitPlanStopKind, CommitRequest,
+    CommitViolation, CreatedCommit, DiffQuery, DiffRange, DiscardRequest, GitContext, GitError,
+    GitResult, IntegrationOutcome, MergeRequest, PreparedCommitMessage, RebaseRequest, RefPair,
+    RefQuery, RepositoryStatus, ResetMode, ResetOutcome, ResetRequest, RevertRequest, Revision,
     RollbackCommits, SquashRequest, StashAction, StashKind, StashOutcome, TagAction, TagOutcome,
     TreeSnapshot, ViolationKind,
 };

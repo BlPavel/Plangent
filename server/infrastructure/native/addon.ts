@@ -180,6 +180,7 @@ export interface NativeSettings {
   resolveAgentChoice(projectId: string, choicesJson: string): NativeCallResult;
   gitAgent(projectId: string): NativeCallResult;
   reviewAgent(projectId: string, explicitJson?: string | null): NativeCallResult;
+  fixerAgent(projectId: string, explicitJson?: string | null): NativeCallResult;
   conflictAgent(projectId: string): NativeCallResult;
   orchestratorAgent(projectId: string, explicitJson?: string | null): NativeCallResult;
 

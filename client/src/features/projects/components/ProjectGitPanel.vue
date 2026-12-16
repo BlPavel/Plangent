@@ -15,6 +15,10 @@
         kind="review" :model-value="gitSettings" :inherited="inherited" :source="inheritedSources.review_agent_id"
         :fallback="project.kind === 'group' ? 'Агент по умолчанию каждого проекта' : 'Агент по умолчанию'" @update:model-value="change"
       />
+      <GitAgentFields
+        kind="fixer" :model-value="gitSettings" :inherited="inherited" :source="inheritedSources.fixer_agent_id"
+        fallback="Как агент для ревью" @update:model-value="change"
+      />
       <GitSettingsFields
         :model-value="gitSettings" section="review" :inherited="inherited" :sources="inheritedSources" :group="project.kind === 'group'" @update:model-value="change"
       />
@@ -59,7 +63,7 @@ import { useProjectsStore } from '../stores/projects'
 import GitSettingsFields from './GitSettingsFields.vue'
 import GitAgentFields from './GitAgentFields.vue'
 
-/** One page of the project or group settings kept in the git settings: git agents, the review agent, workspace, branches or merge requests. Saves as you edit. */
+/** One page of the project or group settings kept in the git settings: git agents, the review and fixer agents, workspace, branches or merge requests. Saves as you edit. */
 const props = defineProps<{ projectId: string; section: 'review-skills' | 'branches' | 'mr' | 'agent' | 'review-agent' | 'orchestrator' | 'workspace-files' | 'workspace-setup' }>()
 const app = useAppStore(), projects = useProjectsStore()
 const project = computed(() => projects.byId(props.projectId))
@@ -85,7 +89,17 @@ async function loadReviewSkills() {
 watch(() => [props.projectId, props.section], () => { reviewSkills.value = []; void loadReviewSkills() }, { immediate: true })
 onBeforeUnmount(onServerEvent(event => { if (event.type === 'library_changed') void loadReviewSkills() }))
 
-watch(() => props.projectId, () => { gitSettings.value = { ...project.value?.git_settings } }, { immediate: true })
+type LegacyGitSettings = ProjectGitSettings & { review_agent_policy?: string }
+/** Older projects kept the fixer permissions in `review_agent_policy`; show them in the fixer field. */
+function normalizeSettings(raw: ProjectGitSettings | undefined): ProjectGitSettings {
+  const next = { ...raw } as LegacyGitSettings
+  if (next.review_agent_policy !== undefined) {
+    if (next.fixer_agent_policy === undefined) next.fixer_agent_policy = next.review_agent_policy
+    delete next.review_agent_policy
+  }
+  return next
+}
+watch(() => props.projectId, () => { gitSettings.value = normalizeSettings(project.value?.git_settings) }, { immediate: true })
 
 watch(() => [props.projectId, props.section], async () => {
   const p = project.value

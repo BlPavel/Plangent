@@ -323,6 +323,23 @@ impl SettingsModule {
     }
 
     #[napi]
+    pub fn fixer_agent(
+        &self,
+        project_id: String,
+        explicit_json: Option<String>,
+    ) -> NativeCallResult {
+        let explicit = match decode_explicit(explicit_json) {
+            Ok(explicit) => explicit,
+            Err(error) => return NativeCallResult::settings_error(error),
+        };
+        call(move |settings| {
+            settings
+                .fixer_agent(&project_id, explicit)
+                .map(AgentChoiceDto::from)
+        })
+    }
+
+    #[napi]
     pub fn conflict_agent(&self, project_id: String) -> NativeCallResult {
         call(move |settings| {
             settings
@@ -505,6 +522,12 @@ mod tests {
         assert_eq!(choices.explicit.as_deref(), Some("explicit"));
         assert_eq!(choices.saved.as_deref(), Some("saved"));
         assert_eq!(choices.purpose, Some(AgentPurpose::Review));
+        assert_eq!(
+            decode_choices(r#"{"purpose":"fixer"}"#)
+                .expect("fixer purpose")
+                .purpose,
+            Some(AgentPurpose::Fixer)
+        );
         assert_eq!(
             decode_choices("").expect("defaults"),
             AgentChoiceInput::default()

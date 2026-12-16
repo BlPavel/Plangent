@@ -14,7 +14,7 @@ pub use self::agent_proxy::{
     agent_proxy_connection, agent_proxy_settings, save_agent_proxy, AGENT_PROXY_KEY,
 };
 pub use self::agent_selection::{
-    conflict_agent, git_agent, orchestrator_agent, resolve_agent_choice, review_agent,
+    conflict_agent, fixer_agent, git_agent, orchestrator_agent, resolve_agent_choice, review_agent,
 };
 pub use self::app_settings::{
     read_setting, require_known_key, write_setting, AGENT_CLI_INSTALL_KEY, COMMAND_SLOTS_KEY,

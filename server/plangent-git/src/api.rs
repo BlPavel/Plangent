@@ -7,14 +7,13 @@ use crate::contract::{
     AmendRequest, BranchAction, BranchOutcome, CherryPickRequest, CloneRequest, Coauthor, CommitId,
     CommitInfo, CommitMessageRequest, CommitMessageSettings, CommitOutcome, CommitPlan,
     CommitPlanOutcome, CommitRequest, CommitViolation, ConflictState, CreateWorktree, Diff,
-    DiffQuery, DiscardRequest, ExcludeUpdate, FetchOutcome,
-    FetchRequest, FileQuery, GitContext, GitRef, GitResult, HistoryQuery, IndexStages,
-    IntegrationOutcome, MergeRequest, PreparedCommitMessage, PullRequest, PushOutcome, PushRequest,
-    RebaseRequest, RefInfo, RefPair, RefQuery, RemoteRefsQuery, RemoteUrl, RemoveWorktree,
-    RepoPath, RepositoryInfo, RepositoryStatus, ResetOutcome, ResetRequest, Resolution,
-    RevertRequest, RevisionFile, RollbackCommits, SearchQuery, SearchStream, SquashRequest,
-    StashAction, StashOutcome, TagAction, TagOutcome, TreeSnapshot, WorktreeInfo,
-    WorktreeRemovalCheck, WorktreeRemovalQuery,
+    DiffQuery, DiscardRequest, ExcludeUpdate, FetchOutcome, FetchRequest, FileQuery, GitContext,
+    GitRef, GitResult, HistoryQuery, IndexStages, IntegrationOutcome, MergeRequest,
+    PreparedCommitMessage, PullRequest, PushOutcome, PushRequest, RebaseRequest, RefInfo, RefPair,
+    RefQuery, RemoteRefsQuery, RemoteUrl, RemoveWorktree, RepoPath, RepositoryInfo,
+    RepositoryStatus, ResetOutcome, ResetRequest, Resolution, RevertRequest, RevisionFile,
+    RollbackCommits, SearchQuery, SearchStream, SquashRequest, StashAction, StashOutcome,
+    TagAction, TagOutcome, TreeSnapshot, WorktreeInfo, WorktreeRemovalCheck, WorktreeRemovalQuery,
 };
 use crate::operations::locks::LockManager;
 

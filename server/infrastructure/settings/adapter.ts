@@ -30,7 +30,7 @@ export interface AppSetting {
   updated_at: string | null;
 }
 
-export type AgentPurpose = 'git' | 'review' | 'conflict' | 'orchestrator';
+export type AgentPurpose = 'git' | 'review' | 'fixer' | 'conflict' | 'orchestrator';
 
 export interface AgentChoiceInput {
   explicit?: string | null;
@@ -200,6 +200,16 @@ export function reviewAgent(
 ): AgentChoice {
   return decode(
     settingsRuntime().reviewAgent(projectId, explicitPayload(explicit)),
+    { projectCodes: ['not_found'] },
+  );
+}
+
+export function fixerAgent(
+  projectId: string,
+  explicit?: ExplicitAgentOverride,
+): AgentChoice {
+  return decode(
+    settingsRuntime().fixerAgent(projectId, explicitPayload(explicit)),
     { projectCodes: ['not_found'] },
   );
 }

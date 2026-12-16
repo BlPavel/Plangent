@@ -27,8 +27,11 @@ macro_rules! git_setting_fields {
             review_agent_id,
             review_agent_model,
             review_agent_effort,
-            review_agent_policy,
             review_skill_id,
+            fixer_agent_id,
+            fixer_agent_model,
+            fixer_agent_effort,
+            fixer_agent_policy,
             conflict_agent_id,
             conflict_agent_model,
             conflict_agent_effort,
@@ -96,10 +99,16 @@ pub struct GitSettings {
     pub review_agent_model: String,
     /// Reasoning effort of the review agent.
     pub review_agent_effort: String,
-    /// Review agent policy (`ask`, `allow-edits`, `allow-all`).
-    pub review_agent_policy: String,
     /// Review skill selected for the project.
     pub review_skill_id: String,
+    /// Agent that executes review remarks.
+    pub fixer_agent_id: String,
+    /// Model of the fixer agent.
+    pub fixer_agent_model: String,
+    /// Reasoning effort of the fixer agent.
+    pub fixer_agent_effort: String,
+    /// Fixer agent policy (`ask`, `allow-edits`, `allow-all`).
+    pub fixer_agent_policy: String,
     /// Agent that resolves merge/rebase conflicts.
     pub conflict_agent_id: String,
     /// Model of the conflict agent.
@@ -150,8 +159,11 @@ impl Default for GitSettings {
             review_agent_id: String::new(),
             review_agent_model: String::new(),
             review_agent_effort: String::new(),
-            review_agent_policy: String::new(),
             review_skill_id: String::new(),
+            fixer_agent_id: String::new(),
+            fixer_agent_model: String::new(),
+            fixer_agent_effort: String::new(),
+            fixer_agent_policy: String::new(),
             conflict_agent_id: String::new(),
             conflict_agent_model: String::new(),
             conflict_agent_effort: String::new(),
@@ -227,9 +239,15 @@ pub struct PartialGitSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_agent_effort: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub review_agent_policy: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_skill_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixer_agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixer_agent_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixer_agent_effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixer_agent_policy: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conflict_agent_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

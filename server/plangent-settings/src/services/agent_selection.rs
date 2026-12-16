@@ -19,6 +19,11 @@ fn role_fields(settings: &GitSettings, purpose: AgentPurpose) -> (&str, &str, &s
             &settings.review_agent_model,
             &settings.review_agent_effort,
         ),
+        AgentPurpose::Fixer => (
+            &settings.fixer_agent_id,
+            &settings.fixer_agent_model,
+            &settings.fixer_agent_effort,
+        ),
         AgentPurpose::Conflict => (
             &settings.conflict_agent_id,
             &settings.conflict_agent_model,
@@ -52,16 +57,22 @@ pub fn resolve_agent_choice(
         Some(_) => Some(effective_git_settings(repo, projects, project_id)?.values),
         None => None,
     };
-    let purpose = input.purpose.map(|purpose| {
-        if purpose == AgentPurpose::Conflict
-            && settings
+    let purpose = input.purpose.map(|purpose| match purpose {
+        AgentPurpose::Conflict
+            if settings
                 .as_ref()
-                .is_some_and(|values| values.conflict_agent_id.is_empty())
+                .is_some_and(|values| values.conflict_agent_id.is_empty()) =>
         {
             AgentPurpose::Git
-        } else {
-            purpose
         }
+        AgentPurpose::Fixer
+            if settings
+                .as_ref()
+                .is_some_and(|values| values.fixer_agent_id.is_empty()) =>
+        {
+            AgentPurpose::Review
+        }
+        other => other,
     });
     let configured = match (&settings, purpose) {
         (Some(values), Some(purpose)) => role_fields(values, purpose).0.to_string(),
@@ -150,6 +161,32 @@ pub fn review_agent(
     )?;
     let choice = require_choice(choice, "Выберите агента для ревью в настройках проекта")?;
     // A model or reasoning picked for this review wins over the configured ones.
+    Ok(AgentChoice {
+        agent_id: choice.agent_id,
+        model: non_empty(explicit.model).unwrap_or(choice.model),
+        effort: non_empty(explicit.effort).unwrap_or(choice.effort),
+    })
+}
+
+/// Agent that executes review remarks.
+pub fn fixer_agent(
+    repo: &dyn SettingsRepository,
+    projects: &dyn ProjectSettingsLookup,
+    project_id: &str,
+    explicit: Option<ExplicitAgentOverride>,
+) -> SettingsResult<AgentChoice> {
+    let explicit = explicit.unwrap_or_default();
+    let choice = resolve_agent_choice(
+        repo,
+        projects,
+        project_id,
+        AgentChoiceInput {
+            explicit: explicit.agent_id,
+            purpose: Some(AgentPurpose::Fixer),
+            ..AgentChoiceInput::default()
+        },
+    )?;
+    let choice = require_choice(choice, "Выберите агента для правок в настройках проекта")?;
     Ok(AgentChoice {
         agent_id: choice.agent_id,
         model: non_empty(explicit.model).unwrap_or(choice.model),
@@ -501,6 +538,10 @@ mod tests {
                 "Выберите агента для ревью в настройках проекта",
             ),
             (
+                fixer_agent(repo.as_ref(), &projects, "project", None),
+                "Выберите агента для правок в настройках проекта",
+            ),
+            (
                 conflict_agent(repo.as_ref(), &projects, "project"),
                 "Выберите агента для конфликтов в настройках",
             ),
@@ -513,6 +554,64 @@ mod tests {
             assert_eq!(error.to_string(), message);
             assert!(matches!(error, SettingsError::AgentNotConfigured { .. }));
         }
+    }
+
+    #[test]
+    fn fixer_agent_uses_its_own_configuration_or_falls_back_to_review() {
+        let repo = memory_repository();
+        save_global_git_settings(
+            repo.as_ref(),
+            &json!({
+                "review_agent_id": "review-agent",
+                "review_agent_model": "review-model",
+                "review_agent_effort": "low",
+            }),
+        )
+        .expect("global");
+        let projects = projects_with_defaults();
+        let fallback = fixer_agent(repo.as_ref(), &projects, "project", None).expect("fixer");
+        assert_eq!(
+            fallback,
+            AgentChoice {
+                agent_id: "review-agent".into(),
+                model: "review-model".into(),
+                effort: "low".into(),
+            }
+        );
+
+        save_global_git_settings(
+            repo.as_ref(),
+            &json!({
+                "review_agent_id": "review-agent",
+                "review_agent_model": "review-model",
+                "fixer_agent_id": "fixer-agent",
+                "fixer_agent_model": "fixer-model",
+                "fixer_agent_effort": "high",
+            }),
+        )
+        .expect("global");
+        let own = fixer_agent(repo.as_ref(), &projects, "project", None).expect("fixer");
+        assert_eq!(
+            own,
+            AgentChoice {
+                agent_id: "fixer-agent".into(),
+                model: "fixer-model".into(),
+                effort: "high".into(),
+            }
+        );
+        let overridden = fixer_agent(
+            repo.as_ref(),
+            &projects,
+            "project",
+            Some(ExplicitAgentOverride {
+                agent_id: None,
+                model: Some("explicit-model".into()),
+                effort: Some(String::new()),
+            }),
+        )
+        .expect("fixer");
+        assert_eq!(overridden.model, "explicit-model");
+        assert_eq!(overridden.effort, "high");
     }
 
     #[test]
@@ -611,6 +710,8 @@ mod tests {
         for choice in [
             review_agent(repo.as_ref(), &projects, "project", Some(explicit.clone()))
                 .expect("review"),
+            fixer_agent(repo.as_ref(), &projects, "project", Some(explicit.clone()))
+                .expect("fixer"),
             orchestrator_agent(repo.as_ref(), &projects, "project", Some(explicit))
                 .expect("orchestrator"),
         ] {

@@ -242,3 +242,7 @@ Code fixer sessions with allow-edits or allow-all use an execution mode with wor
 Their review picker leaves mode selection to the server. Ignore a saved read-only, plan or
 discuss preference for these sessions: older clients inherited it from the option probe.
 Explicit read-only policies and other session roles keep their mode preferences.
+Review and fixer agents are configured separately: `review_agent_*` selects the read-only
+reviewer, while `fixer_agent_*` selects the code fixer and `fixer_agent_policy` sets its
+permissions. An unset fixer agent falls back to the review agent. Stored legacy
+`review_agent_policy` values are read as `fixer_agent_policy`.

@@ -10,6 +10,8 @@ pub enum AgentPurpose {
     Git,
     /// Code review with the developer.
     Review,
+    /// Code fixes that execute review remarks.
+    Fixer,
     /// Merge/rebase conflicts.
     Conflict,
     /// Stuck queue step supervision.
@@ -22,6 +24,7 @@ impl AgentPurpose {
         match self {
             Self::Git => "git",
             Self::Review => "review",
+            Self::Fixer => "fixer",
             Self::Conflict => "conflict",
             Self::Orchestrator => "orchestrator",
         }

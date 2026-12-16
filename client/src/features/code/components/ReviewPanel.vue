@@ -33,7 +33,7 @@
 
     <!-- No agent yet: the review's agent is the project's one from the settings, ready to take «Отправить»; «Изменить» only for this review. -->
     <div v-if="!agent.session && !agent.work && !agent.sending && !readOnly" class="rp-pick">
-      <ReviewAgentBar label="Агент для правок" :project-id="projectId" :fallback-agent-id="defaultAgentId" @change="pick = $event" />
+      <ReviewAgentBar label="Агент для правок" purpose="fixer" :project-id="projectId" :fallback-agent-id="defaultAgentId" @change="pick = $event" />
     </div>
 
     <div v-if="agent.session" class="rp-agent-usage">
@@ -52,14 +52,14 @@
       <section v-if="choosing" class="rp-setup" aria-label="Кому отправлять замечания">
         <AppSegmented v-if="!agent.ownFixer" v-model="choice" :options="[{ value: 'work', label: 'Агент работы' }, { value: 'new', label: 'Новый агент' }]" label="Кому отправлять замечания" />
         <p class="rp-muted rp-note">{{ agent.ownFixer ? 'Агент прочитает задачу, план и отчёты, когда получит замечания.' : choice === 'work' ? 'Тот же чат, что делал работу: знает весь контекст, но его контекст растёт.' : 'Новая сессия с чистым контекстом в папке этой работы. Можно выбрать ту же модель, что у исполнителя.' }}<template v-if="agent.ownFixer && agent.workChat"> Прежний чат останется в журнале.</template></p>
-        <ReviewAgentBar v-if="choice === 'new'" expanded :project-id="projectId" :fallback-agent-id="workAgentId" @change="pick = $event" />
+        <ReviewAgentBar v-if="choice === 'new'" expanded purpose="fixer" :project-id="projectId" :fallback-agent-id="workAgentId" @change="pick = $event" />
         <div class="rp-setup-foot">
           <AppButton variant="ghost" size="sm" :disabled="agent.sending" @click="choosing = false">Отмена</AppButton>
           <AppButton variant="blue" size="sm" :disabled="(choice === 'new' && !pick) || agent.busy || agent.sending" :title="agent.ownFixer ? 'Замечания уйдут новому агенту по «Отправить»' : 'Агент запустится по «Отправить»'" @click="applyChoice">{{ agent.ownFixer ? (agent.workChat ? 'Сменить' : 'Выбрать') : 'Готово' }}</AppButton>
         </div>
       </section>
       <section v-else-if="agent.setup" class="rp-setup" aria-label="Другой агент">
-        <ReviewAgentBar expanded :project-id="projectId" :fallback-agent-id="defaultAgentId" :disabled="agent.sending" @change="pick = $event" />
+        <ReviewAgentBar expanded purpose="fixer" :project-id="projectId" :fallback-agent-id="defaultAgentId" :disabled="agent.sending" @change="pick = $event" />
         <AppErrorNotice :message="agent.error" @dismiss="agent.error = ''" />
         <div class="rp-setup-foot">
           <AppButton variant="ghost" size="sm" :disabled="agent.sending" @click="agent.setup = null">Отмена</AppButton>

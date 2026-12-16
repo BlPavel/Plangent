@@ -40,9 +40,7 @@ use plangent_projects::repositories::{
     ProjectGitOperations, ProjectsRepository,
 };
 use plangent_projects::Projects;
-use plangent_settings::models::{
-    PartialGitSettings, ProjectSettingsRecord, SettingsError, SettingsResult,
-};
+use plangent_settings::models::{ProjectSettingsRecord, SettingsError, SettingsResult};
 use plangent_settings::repositories::ProjectSettingsLookup;
 use plangent_settings::Settings;
 use serde_json::Value;
@@ -260,10 +258,7 @@ impl ProjectSettingsLookup for ProjectSettingsLookupBridge {
         let Some(project) = project else {
             return Ok(None);
         };
-        let git_settings: PartialGitSettings = serde_json::from_value(project.git_settings)
-            .map_err(|error| SettingsError::Internal {
-                message: error.to_string(),
-            })?;
+        let git_settings = Settings::parse_stored_git_settings(&project.git_settings);
         Ok(Some(ProjectSettingsRecord {
             id: project.id,
             is_group: project.kind == ProjectKind::Group,
@@ -592,6 +587,9 @@ mod tests {
                     "group_id": group.id,
                     "git_settings": {
                         "review_agent_id": "project-review",
+                        "fixer_agent_id": "project-fixer",
+                        "fixer_agent_model": "fixer-model",
+                        "fixer_agent_policy": "ask",
                         "base_branch": "develop"
                     }
                 }),
@@ -639,6 +637,12 @@ mod tests {
         assert_eq!(orchestrator.agent_id, "global-orch");
         assert_eq!(orchestrator.model, "global-orch-model");
         assert_eq!(orchestrator.effort, "low");
+        let fixer = settings
+            .fixer_agent(&project.id, None)
+            .expect("fixer agent");
+        assert_eq!(fixer.agent_id, "project-fixer");
+        assert_eq!(fixer.model, "fixer-model");
+        assert_eq!(effective.values.fixer_agent_policy, "ask");
 
         let choice = settings
             .resolve_agent_choice(

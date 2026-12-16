@@ -33,15 +33,16 @@ import { POLICIES, POLICY_HEADING, type AgentSelect } from '../utils/agent-optio
 export interface ReviewAgentPick { agent_id: string; model: string; mode: string; config: Record<string, string>; effort: string; policy: string }
 
 /**
- * The agent of a review: the project's review agent from the settings, shown as one line (agent, model, reasoning, limits)
- * with «Изменить» for this review only. Only what the settings hold can be picked here.
+ * The agent of a review or of the fixes that follow it: the project's configured agent for the role,
+ * shown as one line (agent, model, reasoning, limits) with «Изменить» for this review only. Only what
+ * the settings hold can be picked here.
  */
-const props = defineProps<{ /** The agent picked earlier for this very work: shown first, the settings' one is the fallback. */ preferred?: { agent_id: string; model?: string; effort?: string } | null; projectId: string; fallbackAgentId?: string | null; disabled?: boolean; /** The review only reads (a merge request): no permissions to choose. */ readOnly?: boolean; /** The settings stay open as a form: no summary line and no «Изменить». */ expanded?: boolean; /** What the line calls the agent. */ label?: string }>()
+const props = defineProps<{ /** The agent picked earlier for this very work: shown first, the settings' one is the fallback. */ preferred?: { agent_id: string; model?: string; effort?: string } | null; projectId: string; fallbackAgentId?: string | null; disabled?: boolean; /** The review only reads (a merge request): no permissions to choose. */ readOnly?: boolean; /** The settings stay open as a form: no summary line and no «Изменить». */ expanded?: boolean; /** What the line calls the agent. */ label?: string; /** Which configured agent the bar shows: the reviewer or the fixer. */ purpose?: 'review' | 'fixer' }>()
 const emit = defineEmits<{ change: [pick: ReviewAgentPick] }>()
 const agents = useAgentsStore()
 if (!agents.agents.length) void agents.load()
-const { choice: configured, loaded } = useReviewAgentChoice(() => props.projectId)
-/** What the bar starts with: the work's own pick, else the project's review agent. */
+const { choice: configured, loaded } = useReviewAgentChoice(() => props.projectId, () => props.purpose ?? 'review')
+/** What the bar starts with: the work's own pick, else the project's agent for this role. */
 const base = computed(() => props.preferred?.agent_id
   ? { agentId: props.preferred.agent_id, model: props.preferred.model ?? '', effort: props.preferred.effort ?? '', policy: configured.value?.policy ?? '' }
   : configured.value)
@@ -55,7 +56,7 @@ const { resolvedSelects, state: optionsState, launch, pick, retry } = useAgentLa
 
 // Until the settings are known the agent is not chosen: a late answer must not replace a pick.
 watch([loaded, () => agents.agents.length], () => { if (loaded.value && !touched.value && !agentId.value) agentId.value = defaultAgent() }, { immediate: true })
-watch(() => props.projectId, () => { agentId.value = ''; touched.value = false; policyPick.value = null; editing.value = false })
+watch([() => props.projectId, () => props.purpose], () => { agentId.value = ''; touched.value = false; policyPick.value = null; editing.value = false })
 
 const agentList = computed(() => agents.agents.map(a => ({ value: a.id, label: a.name })))
 const modelSelect = computed(() => resolvedSelects.value.find(s => s.kind === 'model'))

@@ -9,6 +9,7 @@ export {
   saveGlobalGitSettings,
   gitAgent,
   reviewAgent,
+  fixerAgent,
   conflictAgent,
   orchestratorAgent,
 } from '../../infrastructure/settings/adapter';
