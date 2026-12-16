@@ -357,6 +357,8 @@ impl ActiveTasksCounter for StubActiveTasks {
 /// in-memory SQLite database and all cross-domain stubs.
 pub struct TestEnv {
     _temp: tempfile::TempDir,
+    /// Canonical temporary root; production services store canonical paths.
+    root: PathBuf,
     /// Temporary `DATA_DIR`.
     pub data_dir: PathBuf,
     /// Projects facade under test.
@@ -377,7 +379,10 @@ impl TestEnv {
     /// Builds a fresh environment.
     pub fn new() -> Self {
         let temp = tempfile::tempdir().expect("temp dir");
-        let data_dir = temp.path().join("data");
+        let root = plangent_utils::paths::to_host_path(
+            &fs::canonicalize(temp.path()).expect("canonical temp dir"),
+        );
+        let data_dir = root.join("data");
         fs::create_dir_all(&data_dir).expect("data dir");
         let db =
             plangent_platform::db::sqlite::SqliteDatabase::open_in_memory().expect("open database");
@@ -398,6 +403,7 @@ impl TestEnv {
         );
         Self {
             _temp: temp,
+            root,
             data_dir,
             projects,
             connections,
@@ -410,7 +416,7 @@ impl TestEnv {
 
     /// Creates (or reuses) a folder under the temp root and returns its path.
     pub fn folder(&self, name: &str) -> String {
-        let path = self._temp.path().join("folders").join(name);
+        let path = self.root.join("folders").join(name);
         fs::create_dir_all(&path).expect("create folder");
         path.to_string_lossy().into_owned()
     }
