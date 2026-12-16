@@ -146,6 +146,12 @@ async fn settle() {
     tokio::time::sleep(Duration::from_millis(150)).await;
 }
 
+/// Lets FSEvents assign IDs to setup writes before the watch starts, so they
+/// cannot be delivered as fresh events after the watcher begins.
+async fn flush_setup_writes() {
+    tokio::time::sleep(Duration::from_millis(500)).await;
+}
+
 #[tokio::test]
 async fn path_search_returns_top_level_ranking_and_limits() {
     let directory = TempDir::new().expect("root");
@@ -290,6 +296,7 @@ async fn watcher_debounces_series_of_writes_into_one_changed() {
     let directory = TempDir::new().expect("root");
     let root = directory.path();
     write(root, "file.txt", "initial");
+    flush_setup_writes().await;
 
     let log = Arc::new(EventLog::default());
     let files = Files::new(log.sink());
@@ -334,6 +341,7 @@ async fn watcher_invalidates_caches_immediately_before_debounced_changed() {
     let directory = TempDir::new().expect("root");
     let root = directory.path();
     write(root, "old.txt", "old");
+    flush_setup_writes().await;
 
     let log = Arc::new(EventLog::default());
     let files = Files::new(log.sink());
@@ -384,6 +392,7 @@ async fn watcher_ignores_service_task_files_and_noise_directories() {
     write(root, "src/main.ts", "initial");
     write(root, ".git/objects/ab/cd", "object");
     write(root, ".git/logs/HEAD", "log");
+    flush_setup_writes().await;
 
     let log = Arc::new(EventLog::default());
     let files = Files::new(log.sink());
@@ -427,6 +436,7 @@ async fn watcher_shares_root_and_stops_after_last_unwatch() {
     let directory = TempDir::new().expect("root");
     let root = directory.path();
     write(root, "shared.txt", "zero");
+    flush_setup_writes().await;
 
     let log = Arc::new(EventLog::default());
     let files = Files::new(log.sink());
@@ -484,6 +494,7 @@ async fn watcher_observes_linked_worktree_gitdir_metadata() {
         format!("gitdir: {}\r\n", metadata.display()),
     )
     .expect("write gitdir pointer");
+    flush_setup_writes().await;
 
     let log = Arc::new(EventLog::default());
     let files = Files::new(log.sink());
@@ -528,6 +539,7 @@ async fn watcher_observes_extra_paths() {
     let extra_path = extra.path();
     write(root, "src/main.ts", "x");
     write(extra_path, "HEAD", "ref: refs/heads/main\n");
+    flush_setup_writes().await;
 
     let log = Arc::new(EventLog::default());
     let files = Files::new(log.sink());
@@ -559,6 +571,7 @@ async fn watcher_shutdown_closes_all_active_watchers() {
     let directory = TempDir::new().expect("root");
     let root = directory.path();
     write(root, "file.txt", "zero");
+    flush_setup_writes().await;
 
     let log = Arc::new(EventLog::default());
     let files = Files::new(log.sink());
