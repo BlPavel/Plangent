@@ -23,11 +23,14 @@ CRLF, and non-BMP characters before a match.
 
 ## Result
 
-The crate uses `boa_engine` 0.22.0 (`annex-b`, default features disabled). The
-compatibility test in `../../commit_message_regex.rs` compared every case with
-the Node.js reference: 34 of 34 matched. Compilation errors, match texts,
-UTF-16 indices, violation line numbers and the result of line-by-line cleaning
-are identical. The summary is in `comparison.json`.
+The historical compatibility test in `../../commit_message_regex.rs` uses
+`boa_engine` 0.22.0 (`annex-b`, default features disabled) and compared every
+case with the Node.js reference: 34 of 34 matched. Compilation errors, match
+texts, UTF-16 indices, violation line numbers and the result of line-by-line
+cleaning are identical. The summary is in `comparison.json`.
+
+The production commit-message rules now use the shared Rust `regex` contract
+(`plangent_utils::regex::PatternFlags`), matching the Git settings validator.
 
 ## Regenerating
 

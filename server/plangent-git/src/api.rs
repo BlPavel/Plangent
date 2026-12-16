@@ -5,14 +5,15 @@ use std::sync::Arc;
 
 use crate::contract::{
     BranchAction, BranchOutcome, CloneRequest, Coauthor, CommitId, CommitInfo,
-    CommitMessageRequest, CommitOutcome, CommitPlan, CommitPlanOutcome, CommitRequest,
-    ConflictState, CreateWorktree, Diff, DiffQuery, DiscardRequest, ExcludeUpdate, FetchOutcome,
-    FetchRequest, FileQuery, GitContext, GitRef, GitResult, HistoryQuery, IndexStages,
-    IntegrationOutcome, MergeRequest, PreparedCommitMessage, PullRequest, PushOutcome, PushRequest,
-    RebaseRequest, RefInfo, RefPair, RefQuery, RemoteRefsQuery, RemoteUrl, RemoveWorktree,
-    RepoPath, RepositoryInfo, RepositoryStatus, Resolution, RevisionFile, RollbackCommits,
-    SearchQuery, SearchStream, StashAction, StashOutcome, TagAction, TagOutcome, TreeSnapshot,
-    WorktreeInfo, WorktreeRemovalCheck, WorktreeRemovalQuery,
+    CommitMessageRequest, CommitMessageSettings, CommitOutcome, CommitPlan, CommitPlanOutcome,
+    CommitRequest, CommitViolation, ConflictState, CreateWorktree, Diff, DiffQuery, DiscardRequest,
+    ExcludeUpdate, FetchOutcome, FetchRequest, FileQuery, GitContext, GitRef, GitResult,
+    HistoryQuery, IndexStages, IntegrationOutcome, MergeRequest, PreparedCommitMessage,
+    PullRequest, PushOutcome, PushRequest, RebaseRequest, RefInfo, RefPair, RefQuery,
+    RemoteRefsQuery, RemoteUrl, RemoveWorktree, RepoPath, RepositoryInfo, RepositoryStatus,
+    Resolution, RevisionFile, RollbackCommits, SearchQuery, SearchStream, StashAction,
+    StashOutcome, TagAction, TagOutcome, TreeSnapshot, WorktreeInfo, WorktreeRemovalCheck,
+    WorktreeRemovalQuery,
 };
 use crate::operations::locks::LockManager;
 
@@ -140,6 +141,21 @@ pub trait Changes {
         &self,
         request: CommitMessageRequest,
     ) -> GitResult<PreparedCommitMessage>;
+
+    /// Checks an arbitrary message against the forbidden and format patterns.
+    fn validate_commit_message(
+        &self,
+        message: &str,
+        settings: &CommitMessageSettings,
+    ) -> GitResult<Vec<CommitViolation>>;
+
+    /// Removes the lines touched by forbidden patterns from an arbitrary
+    /// message.
+    fn clean_commit_message(
+        &self,
+        message: &str,
+        settings: &CommitMessageSettings,
+    ) -> GitResult<String>;
 
     /// Creates a commit. Selected paths are staged and committed as a partial
     /// commit, leaving other staged changes untouched.
@@ -518,6 +534,22 @@ impl Changes for ChangesHandle {
         request: CommitMessageRequest,
     ) -> GitResult<PreparedCommitMessage> {
         crate::operations::changes::prepare_commit_message(request)
+    }
+
+    fn validate_commit_message(
+        &self,
+        message: &str,
+        settings: &CommitMessageSettings,
+    ) -> GitResult<Vec<CommitViolation>> {
+        crate::operations::changes::validate_commit_message(message, settings)
+    }
+
+    fn clean_commit_message(
+        &self,
+        message: &str,
+        settings: &CommitMessageSettings,
+    ) -> GitResult<String> {
+        crate::operations::changes::clean_commit_message(message, settings)
     }
 
     async fn commit(&self, repo: &RepoPath, request: CommitRequest) -> GitResult<CommitOutcome> {

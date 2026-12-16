@@ -1,189 +1,36 @@
 //! Commit-message assembly, rule checks and cleaning.
 //!
-//! The server validates commit messages with JavaScript regular expressions.
-//! They are evaluated by Boa, which reproduces the Node.js results for the
-//! corpus in `tests/fixtures/commit-regex` (compile errors, `matchAll` texts and
-//! UTF-16 indices, line numbers and line-by-line cleaning).
+//! User patterns are compiled with `plangent_utils::regex`, the same contract
+//! used when Git settings are saved: forbidden patterns use
+//! `PatternFlags::FORBIDDEN` and the format pattern uses
+//! `PatternFlags::COMMIT_PATTERN`.
 
 use std::collections::HashSet;
 
-use boa_engine::{js_string, Context, JsString, JsValue, Source};
+use plangent_utils::regex::{compile_user_pattern, PatternFlags};
 
 use crate::contract::{
     CommitMessageInput, CommitMessageSettings, CommitViolation, GitError, GitResult,
     PreparedCommitMessage, ViolationKind, ViolationSeverity,
 };
 
-/// Runs one pattern over one text. The pattern, flags and text reach the engine
-/// as JavaScript string values, never as source code.
-const SCRIPT: &str = r#"
-(function () {
-  var pattern = globalThis.__plangent_pattern;
-  var flags = globalThis.__plangent_flags;
-  var text = globalThis.__plangent_text;
-  var regex;
-  try {
-    regex = new RegExp(pattern, flags);
-  } catch (error) {
-    return { error: true };
-  }
-  if (flags.indexOf('g') !== -1) {
-    var matches = [];
-    for (var match of text.matchAll(regex)) {
-      matches.push({ text: match[0], index: match.index, length: match[0].length });
-    }
-    return { error: false, matches: matches };
-  }
-  return { error: false, test: regex.test(text) };
-})()
-"#;
-
-struct FoundMatch {
-    text: String,
-    /// Offset in UTF-16 code units, like `match.index` in JavaScript.
-    index: usize,
-    /// Length in UTF-16 code units, like `match[0].length` in JavaScript.
-    length: usize,
+fn invalid_pattern(pattern: &str) -> GitError {
+    GitError::invalid_input(format!("Invalid regular expression: {pattern}"))
 }
 
-enum Evaluation {
-    /// The pattern does not compile.
-    Failed,
-    /// Matches of a global pattern.
-    Matches(Vec<FoundMatch>),
-    /// Result of `test` for a non-global pattern.
-    Test(bool),
+fn forbidden_matches(pattern: &str, text: &str) -> GitResult<Vec<(usize, usize, String)>> {
+    let regex = compile_user_pattern(pattern, PatternFlags::FORBIDDEN)
+        .map_err(|_| invalid_pattern(pattern))?;
+    Ok(regex
+        .find_iter(text)
+        .map(|found| (found.start(), found.end(), found.as_str().to_string()))
+        .collect())
 }
 
-struct Engine {
-    context: Context,
-}
-
-impl Engine {
-    fn new() -> Self {
-        Self {
-            context: Context::default(),
-        }
-    }
-
-    fn evaluate(&mut self, pattern: &str, flags: &str, text: &str) -> GitResult<Evaluation> {
-        let value = |text: &str| JsValue::from(JsString::from(text));
-        let attribute = boa_engine::property::Attribute::all();
-        self.context
-            .register_global_property(js_string!("__plangent_pattern"), value(pattern), attribute)
-            .map_err(engine_error)?;
-        self.context
-            .register_global_property(js_string!("__plangent_flags"), value(flags), attribute)
-            .map_err(engine_error)?;
-        self.context
-            .register_global_property(js_string!("__plangent_text"), value(text), attribute)
-            .map_err(engine_error)?;
-
-        let result = self
-            .context
-            .eval(Source::from_bytes(SCRIPT))
-            .map_err(engine_error)?;
-        let object = result.as_object().ok_or_else(|| GitError::Io {
-            message: "Commit message engine returned no result".into(),
-        })?;
-        let failed = object
-            .get(js_string!("error"), &mut self.context)
-            .ok()
-            .and_then(|value| value.as_boolean())
-            .unwrap_or(false);
-        if failed {
-            return Ok(Evaluation::Failed);
-        }
-        let value = object
-            .get(js_string!("matches"), &mut self.context)
-            .map_err(engine_error)?;
-        if value.is_undefined() {
-            let tested = object
-                .get(js_string!("test"), &mut self.context)
-                .map_err(engine_error)?
-                .as_boolean()
-                .unwrap_or(false);
-            return Ok(Evaluation::Test(tested));
-        }
-        let array = value.as_object().ok_or_else(|| GitError::Io {
-            message: "Commit message engine returned invalid matches".into(),
-        })?;
-        let length = array
-            .get(js_string!("length"), &mut self.context)
-            .map_err(engine_error)?
-            .as_number()
-            .unwrap_or(0.0) as usize;
-        let mut matches = Vec::with_capacity(length);
-        for index in 0..length {
-            let item = array
-                .get(index as u32, &mut self.context)
-                .map_err(engine_error)?
-                .as_object()
-                .ok_or_else(|| GitError::Io {
-                    message: "Commit message engine returned an invalid match".into(),
-                })?;
-            let text = item
-                .get(js_string!("text"), &mut self.context)
-                .map_err(engine_error)?
-                .as_string()
-                .ok_or_else(|| GitError::Io {
-                    message: "Commit message engine returned a non-string match".into(),
-                })?
-                .to_std_string_escaped();
-            let index = item
-                .get(js_string!("index"), &mut self.context)
-                .map_err(engine_error)?
-                .as_number()
-                .ok_or_else(|| GitError::Io {
-                    message: "Commit message engine returned a non-numeric index".into(),
-                })? as usize;
-            let length = item
-                .get(js_string!("length"), &mut self.context)
-                .map_err(engine_error)?
-                .as_number()
-                .ok_or_else(|| GitError::Io {
-                    message: "Commit message engine returned a non-numeric length".into(),
-                })? as usize;
-            matches.push(FoundMatch {
-                text,
-                index,
-                length,
-            });
-        }
-        Ok(Evaluation::Matches(matches))
-    }
-
-    /// All matches of a forbidden pattern: `gim` flags and `matchAll`.
-    fn forbidden_matches(&mut self, pattern: &str, text: &str) -> GitResult<Vec<FoundMatch>> {
-        match self.evaluate(pattern, "gim", text)? {
-            Evaluation::Matches(matches) => Ok(matches),
-            Evaluation::Failed => Err(GitError::invalid_input(format!(
-                "Invalid regular expression: {pattern}"
-            ))),
-            Evaluation::Test(_) => Err(GitError::Io {
-                message: "Commit message engine returned no matches for a global pattern".into(),
-            }),
-        }
-    }
-
-    /// The format check: `new RegExp(pattern).test(message)` without flags.
-    fn format_matches(&mut self, pattern: &str, text: &str) -> GitResult<bool> {
-        match self.evaluate(pattern, "", text)? {
-            Evaluation::Test(tested) => Ok(tested),
-            Evaluation::Failed => Err(GitError::invalid_input(format!(
-                "Invalid regular expression: {pattern}"
-            ))),
-            Evaluation::Matches(_) => Err(GitError::Io {
-                message: "Commit message engine returned matches for a non-global pattern".into(),
-            }),
-        }
-    }
-}
-
-fn engine_error(error: impl std::fmt::Display) -> GitError {
-    GitError::Io {
-        message: format!("Commit message engine failed: {error}"),
-    }
+fn format_matches(pattern: &str, text: &str) -> GitResult<bool> {
+    let regex = compile_user_pattern(pattern, PatternFlags::COMMIT_PATTERN)
+        .map_err(|_| invalid_pattern(pattern))?;
+    Ok(regex.is_match(text))
 }
 
 /// Assembles the message and evaluates the project rules.
@@ -197,12 +44,11 @@ pub(crate) fn prepare_message(
     let include_coauthors = input.include_coauthors.unwrap_or(false);
     let message = assemble(input, include_description, include_coauthors)?;
     let raw = raw_text(input, include_description);
-    let mut engine = Engine::new();
-    let raw_violations = validate(&raw, settings, &mut engine)?;
+    let raw_violations = validate(&raw, settings)?;
 
     let mut without_format = settings.clone();
     without_format.commit_pattern.clear();
-    let added_violations: Vec<CommitViolation> = validate(&message, &without_format, &mut engine)?
+    let added_violations: Vec<CommitViolation> = validate(&message, &without_format)?
         .into_iter()
         .filter(|item| {
             !raw_violations
@@ -211,12 +57,12 @@ pub(crate) fn prepare_message(
         })
         .collect();
 
-    let cleaned = clean(&raw, &settings.forbidden_patterns, &mut engine)?;
+    let cleaned = clean(&raw, &settings.forbidden_patterns)?;
     let mut cleaned_coauthors = Vec::new();
     if include_coauthors {
         for author in &input.coauthors {
             let trailer = format!("Co-authored-by: {} <{}>", author.name, author.email);
-            if validate(&trailer, &without_format, &mut engine)?.is_empty() {
+            if validate(&trailer, &without_format)?.is_empty() {
                 cleaned_coauthors.push(author.clone());
             }
         }
@@ -230,6 +76,19 @@ pub(crate) fn prepare_message(
         cleaned,
         cleaned_coauthors,
     })
+}
+
+/// Checks an arbitrary message against the forbidden and format patterns.
+pub(crate) fn validate_message(
+    message: &str,
+    settings: &CommitMessageSettings,
+) -> GitResult<Vec<CommitViolation>> {
+    validate(message, settings)
+}
+
+/// Removes the lines touched by forbidden patterns from an arbitrary message.
+pub(crate) fn clean_message(message: &str, settings: &CommitMessageSettings) -> GitResult<String> {
+    clean(message, &settings.forbidden_patterns)
 }
 
 /// The message text `git commit` would receive.
@@ -301,27 +160,20 @@ fn raw_text(input: &CommitMessageInput, include_description: bool) -> String {
         .join("\n\n")
 }
 
-fn validate(
-    message: &str,
-    settings: &CommitMessageSettings,
-    engine: &mut Engine,
-) -> GitResult<Vec<CommitViolation>> {
-    let units: Vec<u16> = message.encode_utf16().collect();
+fn validate(message: &str, settings: &CommitMessageSettings) -> GitResult<Vec<CommitViolation>> {
     let mut violations = Vec::new();
     for pattern in &settings.forbidden_patterns {
-        for found in engine.forbidden_matches(pattern, message)? {
+        for (start, _, text) in forbidden_matches(pattern, message)? {
             violations.push(CommitViolation {
                 kind: ViolationKind::Forbidden,
                 severity: ViolationSeverity::Error,
-                line: line_at(&units, found.index) as u32,
-                text: found.text,
+                line: line_at(message, start) as u32,
+                text,
                 pattern: pattern.clone(),
             });
         }
     }
-    if !settings.commit_pattern.is_empty()
-        && !engine.format_matches(&settings.commit_pattern, message)?
-    {
+    if !settings.commit_pattern.is_empty() && !format_matches(&settings.commit_pattern, message)? {
         violations.push(CommitViolation {
             kind: ViolationKind::Format,
             severity: ViolationSeverity::Warning,
@@ -334,15 +186,14 @@ fn validate(
 }
 
 /// Removes every line touched by a forbidden match, then trailing whitespace.
-fn clean(message: &str, forbidden_patterns: &[String], engine: &mut Engine) -> GitResult<String> {
+fn clean(message: &str, forbidden_patterns: &[String]) -> GitResult<String> {
     let text = remove_coauthor_trailers(message);
-    let units: Vec<u16> = text.encode_utf16().collect();
     let mut removed: HashSet<usize> = HashSet::new();
     for pattern in forbidden_patterns {
-        for found in engine.forbidden_matches(pattern, &text)? {
-            let start = line_index(&units, found.index);
-            let end = line_index(&units, found.index + found.length);
-            for line in start..=end {
+        for (start, end, _) in forbidden_matches(pattern, &text)? {
+            let first = line_index(&text, start);
+            let last = line_index(&text, end);
+            for line in first..=last {
                 removed.insert(line);
             }
         }
@@ -357,15 +208,18 @@ fn clean(message: &str, forbidden_patterns: &[String], engine: &mut Engine) -> G
     Ok(js_trim_end(&cleaned))
 }
 
-/// 1-based line of a UTF-16 offset.
-fn line_at(units: &[u16], index: usize) -> usize {
-    let end = index.min(units.len());
-    1 + units[..end].iter().filter(|unit| **unit == 0x000A).count()
+/// 1-based line of a UTF-8 byte offset.
+fn line_at(text: &str, byte_index: usize) -> usize {
+    let end = byte_index.min(text.len());
+    1 + text.as_bytes()[..end]
+        .iter()
+        .filter(|byte| **byte == b'\n')
+        .count()
 }
 
-/// 0-based line of a UTF-16 offset.
-fn line_index(units: &[u16], index: usize) -> usize {
-    line_at(units, index) - 1
+/// 0-based line of a UTF-8 byte offset.
+fn line_index(text: &str, byte_index: usize) -> usize {
+    line_at(text, byte_index) - 1
 }
 
 fn valid_email(email: &str) -> bool {
@@ -560,6 +414,38 @@ mod tests {
         assert_eq!(result.message, "A\n\nmiddle\nB\nnext");
         assert!(result.violations.iter().any(|item| item.line == 1));
         assert_eq!(result.cleaned, "next");
+    }
+
+    #[test]
+    fn uses_rust_pattern_syntax_and_the_saved_flag_presets() {
+        let mut policy = settings();
+        policy.commit_pattern = "(?i)^fix".into();
+        policy.forbidden_patterns = vec!["(?i)secret".into()];
+        let message = "FIX\n\nSECRET note";
+        let violations = validate_message(message, &policy).expect("inline Rust flags compile");
+        assert!(violations
+            .iter()
+            .any(|item| item.kind == ViolationKind::Forbidden && item.text == "SECRET"));
+        assert!(!violations
+            .iter()
+            .any(|item| item.kind == ViolationKind::Format));
+        assert_eq!(clean_message(message, &policy).expect("cleaned"), "FIX");
+
+        let mut multiline = settings();
+        multiline.commit_pattern = "^TASK-\\d+:".into();
+        multiline.forbidden_patterns = vec!["^Co-Authored-By:".into()];
+        let violations = validate_message("Fix\nTASK-1: body", &multiline).unwrap();
+        assert!(violations
+            .iter()
+            .any(|item| item.kind == ViolationKind::Format));
+        let violations =
+            validate_message("TASK-1: Fix\nCo-Authored-By: robot", &multiline).unwrap();
+        assert!(violations
+            .iter()
+            .any(|item| item.kind == ViolationKind::Forbidden && item.line == 2));
+        assert!(!violations
+            .iter()
+            .any(|item| item.kind == ViolationKind::Format));
     }
 
     #[test]

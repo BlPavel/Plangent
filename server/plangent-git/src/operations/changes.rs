@@ -14,11 +14,12 @@ use tokio::fs;
 use crate::commit_message;
 use crate::contract::{
     BranchAction, BranchOutcome, BranchTarget, ChangeKind, CommitId, CommitMessageRequest,
-    CommitOutcome, CommitPlan, CommitPlanOutcome, CommitPlanStop, CommitPlanStopKind,
-    CommitRequest, CreatedCommit, DiffQuery, DiffRange, DiscardRequest, GitContext, GitError,
-    GitResult, IntegrationOutcome, MergeRequest, PreparedCommitMessage, RebaseRequest, RefPair,
-    RefQuery, RepositoryStatus, Revision, RollbackCommits, StashAction, StashKind, StashOutcome,
-    TagAction, TagOutcome, TreeSnapshot, ViolationKind,
+    CommitMessageSettings, CommitOutcome, CommitPlan, CommitPlanOutcome, CommitPlanStop,
+    CommitPlanStopKind, CommitRequest, CommitViolation, CreatedCommit, DiffQuery, DiffRange,
+    DiscardRequest, GitContext, GitError, GitResult, IntegrationOutcome, MergeRequest,
+    PreparedCommitMessage, RebaseRequest, RefPair, RefQuery, RepositoryStatus, Revision,
+    RollbackCommits, StashAction, StashKind, StashOutcome, TagAction, TagOutcome, TreeSnapshot,
+    ViolationKind,
 };
 use crate::operations::locks::LockManager;
 use crate::operations::process::{run_git, run_git_read};
@@ -311,6 +312,20 @@ pub(crate) fn prepare_commit_message(
     request: CommitMessageRequest,
 ) -> GitResult<PreparedCommitMessage> {
     commit_message::prepare_message(&request.input, &request.settings)
+}
+
+pub(crate) fn validate_commit_message(
+    message: &str,
+    settings: &CommitMessageSettings,
+) -> GitResult<Vec<CommitViolation>> {
+    commit_message::validate_message(message, settings)
+}
+
+pub(crate) fn clean_commit_message(
+    message: &str,
+    settings: &CommitMessageSettings,
+) -> GitResult<String> {
+    commit_message::clean_message(message, settings)
 }
 
 pub(crate) async fn commit(

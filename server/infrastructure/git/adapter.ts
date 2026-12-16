@@ -81,6 +81,8 @@ interface NativeGit {
   changesUnstage(operation: string, repository: string, paths: string[]): Promise<NativeCallResult>;
   changesDiscard(operation: string, repository: string, request: unknown): Promise<NativeCallResult>;
   changesPrepareCommitMessage(request: unknown): NativeCallResult;
+  changesValidateCommitMessage(message: string, settings: unknown): NativeCallResult;
+  changesCleanCommitMessage(message: string, settings: unknown): NativeCallResult;
   changesCommit(operation: string, repository: string, request: unknown): Promise<NativeCallResult>;
   changesBranch(operation: string, repository: string, action: unknown): Promise<NativeCallResult>;
   changesStash(operation: string, repository: string, action: unknown): Promise<NativeCallResult>;
@@ -743,6 +745,14 @@ export interface ChangesOperations {
   unstage(repository: string, paths: string[], options?: GitOperationOptions): Promise<void>;
   discard(repository: string, request: DiscardRequest, options?: GitOperationOptions): Promise<void>;
   prepareCommitMessage(request: CommitMessageRequest): PreparedCommitMessage;
+  validateCommitMessage(
+    message: string,
+    settings: Pick<CommitMessageSettings, 'forbiddenPatterns' | 'commitPattern'>,
+  ): CommitViolation[];
+  cleanCommitMessage(
+    message: string,
+    settings: Pick<CommitMessageSettings, 'forbiddenPatterns' | 'commitPattern'>,
+  ): string;
   commit(repository: string, request: CommitRequest, options?: GitOperationOptions): Promise<CommitOutcome>;
   branch(repository: string, action: BranchAction, options?: GitOperationOptions): Promise<BranchOutcome>;
   stash(repository: string, action: StashAction, options?: GitOperationOptions): Promise<StashOutcome>;
@@ -913,6 +923,10 @@ function createAdapter(): GitAdapter {
       unstage: (repository, paths, options = {}) => withOperation(options, operation => git().changesUnstage(operation, repository, paths)),
       discard: (repository, request, options = {}) => withOperation(options, operation => git().changesDiscard(operation, repository, request)),
       prepareCommitMessage: request => decode<PreparedCommitMessage>(git().changesPrepareCommitMessage(request)),
+      validateCommitMessage: (message, settings) =>
+        decode<CommitViolation[]>(git().changesValidateCommitMessage(message, { ...settings, includeDescription: false })),
+      cleanCommitMessage: (message, settings) =>
+        decode<string>(git().changesCleanCommitMessage(message, { ...settings, includeDescription: false })),
       commit: (repository, request, options = {}) => withOperation(options, operation => git().changesCommit(operation, repository, request)),
       branch: (repository, action, options = {}) => withOperation(options, operation => git().changesBranch(operation, repository, action)),
       stash: (repository, action, options = {}) => withOperation(options, operation => git().changesStash(operation, repository, action)),
