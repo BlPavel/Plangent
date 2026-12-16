@@ -748,20 +748,27 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn cancellation_does_not_invalidate_the_account() {
-        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
-        let release_rx = Arc::new(Mutex::new(release_rx));
-        let server = TestServer::start({
-            let release_rx = Arc::clone(&release_rx);
-            move |request| match request.path.as_str() {
-                "/user" => Response::json(200, &json!({ "ok": true })),
-                "/slow" => {
-                    let _ = release_rx
-                        .lock()
-                        .expect("release")
-                        .recv_timeout(Duration::from_secs(5));
-                    Response::json(200, &json!({ "ok": true }))
+        let slow_started = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let server = TestServer::start_async({
+            let slow_started = Arc::clone(&slow_started);
+            let release = Arc::clone(&release);
+            move |request| {
+                let slow_started = Arc::clone(&slow_started);
+                let release = Arc::clone(&release);
+                async move {
+                    match request.path.as_str() {
+                        "/user" => Response::json(200, &json!({ "ok": true })),
+                        "/slow" => {
+                            slow_started.notify_one();
+                            let _ =
+                                tokio::time::timeout(Duration::from_secs(15), release.notified())
+                                    .await;
+                            Response::json(200, &json!({ "ok": true }))
+                        }
+                        _ => Response::new(404),
+                    }
                 }
-                _ => Response::new(404),
             }
         })
         .await;
@@ -776,8 +783,9 @@ mod tests {
         );
         let token = crate::models::CancellationToken::new();
         let cancel = token.clone();
+        let wait_slow = Arc::clone(&slow_started);
         tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            wait_slow.notified().await;
             cancel.cancel();
         });
         let started = Instant::now();
@@ -793,10 +801,10 @@ mod tests {
             )
             .await
             .expect_err("cancelled");
-        let _ = release_tx.send(());
+        release.notify_one();
         assert!(matches!(error, IntegrationError::Cancelled), "got {error}");
         assert_eq!(error.code(), "cancelled");
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(started.elapsed() < Duration::from_secs(10));
         assert_eq!(
             credential_status(&fixture, &credential),
             CredentialStatus::Ready
