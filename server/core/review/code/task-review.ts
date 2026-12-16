@@ -23,7 +23,7 @@ import type { WorkPOSTTasksTaskIdReviewBody } from '@contracts';
 import { reviews } from './reviews';
 import { resolveMrReviewInstruction, resolveReviewSkill } from '../../library';
 import { getOrchestrator } from '../../execution';
-import { isActive, saveQueue, getQueue } from '../../execution';
+import { isActive, saveQueue, getQueue, listTaskDeviations } from '../../execution';
 import { DomainError } from '../../../models/domain-error';
 import { getReadyMaterials } from '../../preparation';
 
@@ -31,6 +31,7 @@ export const TASK_REVIEW_PROTOCOL = [
   'You are a task reviewer. Read files and run read-only commands only. Never edit files or change Git state.',
   'Call get_task_review_brief first. Follow the review instruction and the selected review skill, if any. Review implementation against the task, analysis, plan and executor reports, including failed/skipped work.',
   'The captured diff spans the task baseline to the worktree at launch, including committed, staged, unstaged and untracked changes. Other work may share the branch: report only problems related to this task.',
+  'deviations lists plan departures already recorded by executors and the orchestrator, with status: open (recorded, not yet reviewed), acknowledged (accepted by the developer) or superseded (a later completion made it obsolete). Treat them as known context: do not report a recorded departure as an unplanned change. Check whether the code matches the recorded reason and flag only a contradiction or a departure this list does not cover.',
   'The brief holds developer_requests: what the developer wrote to the executor agent in chat before and during the work. It is part of the task statement: check the implementation against it. developer_context, when present, is free text from the developer for this review: follow it.',
   'Read existing branch review items and threads. Do not duplicate them, including dismissed or already addressed findings, without new evidence.',
   'Use add_task_remark for actionable findings: scope line/file/general, kind fix/question, text, file and optional line_start/line_end. Lines refer to the current worktree, never old-side lines. Invalid lines become file remarks.',
@@ -130,6 +131,7 @@ export async function taskReviewBrief(session: AgentSession) {
       ? 'Git or the task base commit is unavailable, so there is no diff. Review files using the executor reports and plan; do not claim to have reviewed the full diff.' : null,
     executor_reports: listSessions(project.id).filter(s => s.task_id === task.id && ['executor', 'errand'].includes(s.role))
       .map(s => ({ id: s.id, steps: s.step_ids, status: s.status, summary: s.reason })),
+    deviations: listTaskDeviations(task.id),
     queue: [...(orch?.queue ?? getQueue(task.id, project.id)).stages, ...((orch?.queue ?? getQueue(task.id, project.id)).history ?? []).flatMap(r => r.stages)],
     rounds: current.rounds,
     existing_review: { review: current.review, items: current.items, messages: current.messages } };

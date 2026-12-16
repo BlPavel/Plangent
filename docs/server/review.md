@@ -41,7 +41,8 @@ uncommitted), an agent/model/effort and free-text `context` (brief: `developer_c
 pick, else the review agent chosen when the work was created (`tasks.review_agent`; older errands keep it in their
 session's metadata; also used by the automatic review), else the project's review agent from the settings. The task brief always carries
 `developer_requests`: the developer's own messages to the errand/task/executor chats, the statement the reviewer
-checks against. A range with no changes does not start.
+checks against. The brief also carries the task's recorded plan deviations with their statuses, so the reviewer
+checks the code against a known departure instead of reporting it as unplanned. A range with no changes does not start.
 An errand is completed explicitly through `complete_step`; ordinary replies, discussions, clarification
 questions and progress reports leave it in progress, with the chat as its primary action and no ready-for-check notification.
 The errand's stage moves to verification only after explicit completion; a ready chat alone does not open it.
