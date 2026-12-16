@@ -50,7 +50,7 @@ export function listSessions(projectId?: string): AgentSession[] {
     : getDb().prepare(`${sessionsWithActivity} ORDER BY s.created_at DESC, s.rowid DESC`).all()).map(parse);
 }
 export function listTaskSessions(projectId: string, taskId: string): AgentSession[] {
-  return getDb().prepare('SELECT * FROM agent_sessions WHERE task_id=? AND project_id=? ORDER BY created_at DESC, rowid DESC')
+  return getDb().prepare(`${sessionsWithActivity} WHERE s.task_id=? AND s.project_id=? ORDER BY s.created_at DESC, s.rowid DESC`)
     .all(taskId, projectId).map(parse);
 }
 export function createSession(data: Pick<AgentSession, 'project_id' | 'agent_id' | 'role' | 'policy'> & Partial<AgentSession>): AgentSession {

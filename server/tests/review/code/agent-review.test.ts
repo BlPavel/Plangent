@@ -69,7 +69,7 @@ test('Code agent reviews pin the selected range, keep history and obey lifecycle
     const session = await thinking(created.id);
     assert.equal(session.policy, 'read-only'); assert.equal(session.task_id, null);
     assert.throws(() => agents.updateSession(session.id, { policy: 'allow-all' }), /read-only/);
-    assert.deepEqual(allowed(session), ['get_task_review_brief', 'add_task_remark', 'submit_task_review', 'request_help', 'report_progress', 'get_review', 'reply_review_item']);
+    assert.deepEqual(allowed(session), ['get_task_review_brief', 'add_task_remark', 'submit_task_review', 'request_help', 'report_progress', 'get_review', 'reply_review_item', 'get_task_context']);
     const result = await callTool(session.id, 'get_task_review_brief', {});
     const brief = JSON.parse(result.content[0].text);
     assert.equal(brief.range.base, baseline); assert.equal(brief.range.ref, 'refs/remotes/origin/main');
