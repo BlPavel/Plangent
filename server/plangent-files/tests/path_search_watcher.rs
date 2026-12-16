@@ -378,6 +378,51 @@ async fn watcher_invalidates_caches_immediately_before_debounced_changed() {
 }
 
 #[tokio::test]
+async fn watcher_ignores_service_task_files_and_noise_directories() {
+    let directory = TempDir::new().expect("root");
+    let root = directory.path();
+    write(root, "src/main.ts", "initial");
+    write(root, ".git/objects/ab/cd", "object");
+    write(root, ".git/logs/HEAD", "log");
+
+    let log = Arc::new(EventLog::default());
+    let files = Files::new(log.sink());
+    let watcher = files.watcher();
+    let registration = watcher
+        .watch(root, watch_options(120, false, Vec::new()))
+        .expect("watch");
+    settle().await;
+    let baseline = log.total();
+
+    for (relative, content) in [
+        (".plangent/T-1/architecture.md", "architecture"),
+        (".plangent/T-1/plan.md", "plan"),
+        ("node_modules/pkg/index.js", "dependency"),
+        ("dist/app.js", "build"),
+        ("target/debug/app", "binary"),
+        (".git/objects/cd/ef", "object"),
+        (".git/logs/refs/heads/main", "log"),
+    ] {
+        write(root, relative, content);
+    }
+    tokio::time::sleep(Duration::from_millis(450)).await;
+    assert_eq!(
+        log.total(),
+        baseline,
+        "service task files and noise must not invalidate or notify"
+    );
+
+    write(root, "src/main.ts", "changed");
+    assert!(
+        log.wait_changed_after(0, WAIT_TIMEOUT),
+        "a visible workspace change must still notify"
+    );
+    assert!(log.invalidated() > 0);
+
+    watcher.unwatch(&registration.id);
+}
+
+#[tokio::test]
 async fn watcher_shares_root_and_stops_after_last_unwatch() {
     let directory = TempDir::new().expect("root");
     let root = directory.path();

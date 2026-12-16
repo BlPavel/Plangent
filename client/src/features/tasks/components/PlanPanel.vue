@@ -16,7 +16,7 @@
 
         <SplitPane storage-key="plangent.planningShare">
           <template #start>
-            <section class="plan-pane">
+            <section ref="planningPane" class="plan-pane">
               <MessageMarkdown v-if="planText" class="plan-doc" :text="planText" />
               <div v-else class="plan-waiting">
                 {{ planningLive ? 'Ожидаем план от агента…' : 'План появится здесь, когда агент его составит' }}
@@ -88,7 +88,7 @@
             </section>
           </template>
           <template #end>
-            <section class="plan-pane">
+            <section ref="editPane" class="plan-pane">
               <MessageMarkdown v-if="editedText" class="plan-doc" :text="editedText" />
               <p v-else class="plan-waiting">Предпросмотр появится, когда вы начнёте писать.</p>
             </section>
@@ -111,7 +111,7 @@
             <AppButton variant="subtle" size="sm" @click="$emit('togglePlanEdit')">Редактировать вручную</AppButton>
           </div>
         </div>
-        <div class="steps plan-step-scroll">
+        <div ref="stepScroll" class="steps plan-step-scroll">
           <div v-for="s in plan!.steps" :key="s.id ?? s.index" class="step" :data-step-id="s.id" :class="{ done: s.done, highlighted: !!s.id && highlighted.includes(s.id) }">
             <span class="step-check readonly" :class="{ done: s.done }">{{ s.done ? '✓' : '' }}</span>
             <span class="step-id" v-if="s.id">{{ s.id }}</span>
@@ -129,6 +129,7 @@
 import AppBadge from '@shared/ui/AppBadge.vue'
 import StaleDraftNote from '@shared/ui/StaleDraftNote.vue'
 import { computed, nextTick, ref } from 'vue'
+import { useScrollTransfer } from '../composables/useScrollTransfer'
 import PlanReviewPanel from './plan-review/PlanReviewPanel.vue'
 import AnalysisLinks from './AnalysisLinks.vue'
 import TaskChats from './TaskChats.vue'
@@ -186,6 +187,9 @@ function focusStepCard(id: string) { if (props.planningOpen) return; reviewOpen.
 function openPlannerChat(id: string) { emit('openPlanning'); emit('selectPlanningChat', id) }
 const highlighted = ref<string[]>([])
 const planMain = ref<HTMLElement>()
+const planningPane = ref<HTMLElement>()
+const editPane = ref<HTMLElement>()
+const stepScroll = ref<HTMLElement>()
 // «В чат» while the plan is shown alone: open the planning chat (its new message field when no conversation exists).
 useComposerReveal(planMain, () => props, () => { if (!props.readonly && !props.planningOpen) emit('openPlanning') })
 const reviewPanel = ref<InstanceType<typeof PlanReviewPanel>>()
@@ -202,6 +206,14 @@ const readable = (content: string) => content
   .trim()
 // A saved plan with no text is the same as no plan.
 const planBlank = computed(() => !props.plan?.content.trim())
+// The scrollable plan view swaps its container between the step list, the agent view and the preview.
+const paneMode = computed(() => {
+  if (!props.readonly && props.planningOpen) return 'planning'
+  if (planBlank.value && (!props.editingPlan || props.readonly)) return 'empty'
+  if (props.editingPlan && !props.readonly) return 'edit'
+  return 'view'
+})
+useScrollTransfer(() => paneMode.value, mode => mode === 'planning' ? planningPane.value : mode === 'edit' ? editPane.value : mode === 'view' ? stepScroll.value : null)
 const planText = computed(() => readable(props.plan?.content ?? ''))
 const editedText = computed(() => readable(props.planContent))
 

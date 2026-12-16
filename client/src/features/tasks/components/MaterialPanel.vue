@@ -21,7 +21,7 @@
         </header>
         <SplitPane :storage-key="'plangent.material.' + type + '.agentShare'">
           <template #start>
-            <section class="material-pane">
+            <section ref="agentPane" class="material-pane">
               <MessageMarkdown v-if="material" class="material-doc" :text="material.content" />
               <div v-else class="material-waiting">{{ live ? 'Ожидаем документ от агента…' : 'Документ появится здесь, когда агент его составит' }}</div>
             </section>
@@ -60,7 +60,7 @@
             <AppTextarea v-model="draft" mono block class="material-editor" :disabled="saving" :aria-label="'Текст документа: ' + L.title" :placeholder="L.editorPlaceholder" spellcheck="false" />
           </template>
           <template #end>
-            <section class="material-pane"><MessageMarkdown v-if="draft.trim()" class="material-doc" :text="draft" /><p v-else class="muted">Предпросмотр появится, когда вы начнёте писать.<span v-if="type === 'architecture'"> Схемы — блоки <code>```mermaid</code>.</span></p></section>
+            <section ref="editPane" class="material-pane"><MessageMarkdown v-if="draft.trim()" class="material-doc" :text="draft" /><p v-else class="muted">Предпросмотр появится, когда вы начнёте писать.<span v-if="type === 'architecture'"> Схемы — блоки <code>```mermaid</code>.</span></p></section>
           </template>
         </SplitPane>
       </template>
@@ -86,7 +86,7 @@
             <AppButton variant="subtle" size="sm" :disabled="!!lockedReason" @click="startEdit">Редактировать вручную</AppButton>
           </div>
         </div>
-        <section class="material-body"><MessageMarkdown class="material-doc" :text="material.content" /></section>
+        <section ref="docBody" class="material-body"><MessageMarkdown class="material-doc" :text="material.content" /></section>
       </div>
     </div>
     <DiagramGuide v-if="type === 'architecture'" v-model="guideOpen" :can-insert="editing && !done" @insert="insertDiagram" />
@@ -98,6 +98,7 @@ import AppTextarea from '@shared/ui/AppTextarea.vue'
 import { useDraft } from '@core/composables/useDraft'
 import StaleDraftNote from '@shared/ui/StaleDraftNote.vue'
 import { computed, nextTick, ref, watch } from 'vue'
+import { useScrollTransfer } from '../composables/useScrollTransfer'
 import PlanReviewPanel from './plan-review/PlanReviewPanel.vue'
 import TaskChats from './TaskChats.vue'
 import StageEmpty from './StageEmpty.vue'
@@ -159,6 +160,17 @@ const L = computed(() => texts[props.type])
 const agentOpen = ref(false)
 const documentDraft = useDraft(() => materialDraftKey(props.taskId, props.type), () => ({ active: false, text: '', version: 0, stash: '' }))
 const editing = computed({ get: () => documentDraft.value.active, set: value => { documentDraft.value.active = value } })
+// The document swaps its scroll container between the saved view, the agent view and the editor preview.
+const agentPane = ref<HTMLElement>()
+const editPane = ref<HTMLElement>()
+const docBody = ref<HTMLElement>()
+const paneMode = computed(() => {
+  if (agentOpen.value && !props.done) return 'agent'
+  if (editing.value && !props.done) return 'edit'
+  if (!props.material) return 'empty'
+  return 'view'
+})
+useScrollTransfer(() => paneMode.value, mode => mode === 'agent' ? agentPane.value : mode === 'edit' ? editPane.value : mode === 'view' ? docBody.value : null)
 const draft = computed({ get: () => documentDraft.value.text, set: value => { documentDraft.value.text = value } })
 const baseVersion = computed({ get: () => documentDraft.value.version, set: value => { documentDraft.value.version = value } })
 const stash = computed({ get: () => documentDraft.value.stash, set: value => { documentDraft.value.stash = value } })

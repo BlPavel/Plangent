@@ -175,6 +175,7 @@ test('watcher debounces, shares root, handles HEAD and releases last subscriptio
   const root = await fixture(t);
   assert.ok(!relevantChange('node_modules/a.js'));
   assert.ok(!relevantChange('.git/objects/ab/cd'));
+  assert.ok(!relevantChange('.plangent/T-1/architecture.md'));
   assert.ok(relevantChange('.git/HEAD'));
   assert.ok(relevantChange('.git/refs/heads/main'));
   let count = 0, secondCount = 0;
@@ -195,6 +196,24 @@ test('watcher debounces, shares root, handles HEAD and releases last subscriptio
   await fs.writeFile(changedFile, original);
   await new Promise(resolve => setTimeout(resolve, 700));
   assert.equal(secondCount, 2);
+});
+
+test('watcher ignores hidden task documents and noise directories during agent work', async t => {
+  const root = await fixture(t);
+  let events = 0;
+  const stop = subscribeCode(root, 'p', () => events++);
+  t.after(stop);
+  await fs.mkdir(path.join(root, '.plangent', 'T-1'), { recursive: true });
+  await fs.mkdir(path.join(root, 'node_modules', 'pkg'), { recursive: true });
+  await fs.mkdir(path.join(root, 'dist'), { recursive: true });
+  await fs.writeFile(path.join(root, '.plangent', 'T-1', 'architecture.md'), '# Architecture');
+  await fs.writeFile(path.join(root, 'node_modules', 'pkg', 'index.js'), 'noise');
+  await fs.writeFile(path.join(root, 'dist', 'app.js'), 'noise');
+  await new Promise(resolve => setTimeout(resolve, 750));
+  assert.equal(events, 0, 'service documents and noise must not refresh the code screen');
+  await fs.writeFile(path.join(root, 'src', 'test.ts'), 'changed\n');
+  await new Promise(resolve => setTimeout(resolve, 750));
+  assert.equal(events, 1, 'a visible workspace change still refreshes the screen');
 });
 
 test('watched roots reuse Git snapshots until a file event; unwatched roots read Git every time', async t => {

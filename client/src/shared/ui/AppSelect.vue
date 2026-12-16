@@ -1,6 +1,6 @@
 <template>
   <span ref="root" class="select" :class="{ block }">
-    <AppButton :variant="variant === 'subtle' ? 'subtle' : 'ghost'" :size="small ? 'sm' : size" :disabled="disabled" :block="block" :pressed="open" aria-haspopup="listbox" :aria-expanded="open" :id="id" :aria-label="label || undefined" @click="open = !open" @keydown.down.prevent="open = true" @keydown.up.prevent="open = true">
+    <AppButton class="select-btn" :variant="variant === 'subtle' ? 'subtle' : 'ghost'" :size="small ? 'sm' : size" :disabled="disabled" :block="block" :pressed="open" :title="titleText" aria-haspopup="listbox" :aria-expanded="open" :id="id" :aria-label="label || undefined" @click="open = !open" @keydown.down.prevent="open = true" @keydown.up.prevent="open = true">
       <span class="value"><span v-if="prefix" class="prefix">{{ prefix }}</span>{{ selected?.label ?? placeholder }}</span><IconChevron class="chevron" />
     </AppButton>
     <AppPopover focus-on-open v-model="open" :anchor="root" :placement="placement" :min-width="popupMinWidth" :max-width="popupMaxWidth" role="listbox">
@@ -49,15 +49,17 @@ const emit = defineEmits<{
 }>();
 const root = ref<HTMLElement>(), open = ref(false);
 const selected = computed(() => props.options.find(option => option.value === props.modelValue));
+const titleText = computed(() => [props.prefix, selected.value?.label ?? props.placeholder].filter(Boolean).join(' '));
 function pick(value: string) { open.value = false; emit('update:modelValue', value); root.value?.querySelector('button')?.focus(); }
 watch(() => props.disabled, value => { if (value)
     open.value = false; });
 </script>
 <style scoped>
 @import './styles/options.css';
-.select { display: inline-flex; min-width: 0; }
+.select { display: inline-flex; min-width: 0; max-width: 100%; }
 .select.block { display: flex; width: 100%; }
-.value { line-height: var(--lh-normal); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.select-btn { min-width: 0; max-width: 100%; }
+.value { min-width: 0; line-height: var(--lh-normal); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prefix { margin-right: var(--sp-1); }
 .chevron { width: 14px; height: 14px; flex-shrink: 0; margin-left: auto; }
 .option:not(.selected) .option-check { visibility: hidden; }

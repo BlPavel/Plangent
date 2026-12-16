@@ -67,8 +67,9 @@ import { IconSidebar } from '@shared/ui/icons'
 import { settingsEndpoints } from '@features/settings'
 
 import { useChatStore, useComposerTargetsStore, type MentionDrag } from '@features/agent-chat'
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, provide, nextTick, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
+import { MarkdownLinkHandlerKey, type MarkdownLinkHandler } from '@shared/markdown'
 import { useAppStore } from '@core/stores/app'
 import { ProjectFormModal, ProjectTree, useProjectsStore } from '@features/projects'
 import { useAgentsStore } from '@features/agents'
@@ -76,7 +77,7 @@ import type { Project, ProjectKind } from '@contracts'
 import { platform } from '@core/platform'
 import { startQueueNotifications, useBlockedQueuesStore, useWorkStore } from '@features/tasks'
 import { TerminalDock } from '@features/terminal'
-import { CodeSidePanel, CodeSideToggle, startCodeNotifications, requestCodeOpen, codeTarget, type OpenInCode, useCodeAttentionStore, useSidePanelStore } from '@features/code'
+import { CodeSidePanel, CodeSideToggle, startCodeNotifications, requestCodeOpen, codeTarget, resolveCodeLink, useCodeAttentionStore, useCodeLinkStore, useSidePanelStore, type OpenInCode } from '@features/code'
 import { UpdateStatus } from '@features/updates'
 import ToastHost from './ToastHost.vue'
 import ConfirmHost from './ConfirmHost.vue'
@@ -149,16 +150,17 @@ const codeShown = computed(() => codeOpen.value && codeAvailable.value)
 
 // What the panel remembers about a work's folder or a project goes away with them.
 const sidePanel = useSidePanelStore()
+const codeLinks = useCodeLinkStore()
 let knownWorkspaces = new Set<string>()
 watch(() => work.entries, entries => {
   const now = new Set(entries.flatMap(e => (e.workspace ? [e.workspace.id] : [])))
-  for (const id of knownWorkspaces) if (!now.has(id)) sidePanel.forgetWorkspace(id)
+  for (const id of knownWorkspaces) if (!now.has(id)) { sidePanel.forgetWorkspace(id); codeLinks.forgetWorkspace(id) }
   knownWorkspaces = now
 }, { immediate: true })
 let knownProjects = new Set<string>()
 watch(() => projectsStore.projects, list => {
   const now = new Set(list.map(p => p.id))
-  for (const id of knownProjects) if (!now.has(id)) sidePanel.forgetProject(id)
+  for (const id of knownProjects) if (!now.has(id)) { sidePanel.forgetProject(id); codeLinks.forgetProject(id) }
   knownProjects = now
 }, { immediate: true })
 // «В чат»: the mention goes to the field typed in last, or the screen shows one.
@@ -180,6 +182,44 @@ function placeLabel(_projectId: string, workspaceId: string | null) {
   const entry = work.entries.find(e => e.workspace?.id === workspaceId)
   return entry ? workName(entry.task) : 'папка работы'
 }
+// Markdown file links open in the code side panel (or the main code screen when it already owns the place).
+function codeRoot(place: WorkPlace) {
+  if (place.workspaceId) return work.entries.find(entry => entry.workspace?.id === place.workspaceId)?.workspace?.path
+  return projectsStore.byId(place.projectId)?.repo_path
+}
+const openMarkdownLink: MarkdownLinkHandler = (href, basePath) => {
+  const place = terminalPlace.value
+  const target = resolveCodeLink(href, place ? codeRoot(place) : undefined, basePath)
+  if (target.kind === 'external') return false
+  if (target.kind === 'outside') {
+    appStore.toast(`Файл вне папки проекта: ${target.path}`, 'error')
+    return true
+  }
+  if (!place || place.blocked) {
+    appStore.toast(place?.blocked ?? 'Код недоступен на этом экране', 'info')
+    return true
+  }
+  if (codeAvailable.value) {
+    codeOpen.value = true
+    codeLinks.request(place.projectId, place.workspaceId, target)
+    return true
+  }
+  if (appStore.currentProject?.kind !== 'project' || isSettingsRoute.value) {
+    appStore.toast('Код недоступен на этом экране', 'info')
+    return true
+  }
+  // The main code screen owns the place: hand it the request and only switch tabs when no mounted screen took it.
+  codeLinks.request(place.projectId, place.workspaceId, target)
+  void nextTick(() => {
+    if (!codeLinks.peek(place.projectId, place.workspaceId)) return
+    if (route.path === '/') { void router.push(codeTarget(place.projectId)); return }
+    if (route.path.startsWith('/task/')) return
+    codeLinks.take(place.projectId, place.workspaceId)
+    appStore.toast('Код недоступен на этом экране', 'info')
+  })
+  return true
+}
+provide(MarkdownLinkHandlerKey, openMarkdownLink)
 
 const NEW_OPTIONS: { kind: ProjectKind; icon: string; label: string; hint: string }[] = [
   { kind: 'project', icon: '📁', label: 'Проект', hint: 'Репозиторий, в котором работают агенты' },

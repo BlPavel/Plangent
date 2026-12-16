@@ -5,6 +5,7 @@ import { onServerEvent } from '@core/api/events'
 import { subscribeCodeProject } from '../events'
 import { codeApi, codeReviewsApi } from '../api'
 import { countUnresolved, screenState } from '../utils/screen-state'
+import { readTreeCache, writeTreeLevel } from '../utils/tree-cache'
 import type { CodeFile, TreeEntry, RepositoryInfo, GitChange, LineStat, CurrentReview, ReviewDetail, ReviewHistory, ReviewDraft, DraftPatch, DiffOptions, SearchOptions, SearchEvent, BaseChanges } from '../types'
 
 export type CompareBase = 'head' | 'agent' | 'review' | 'remote'
@@ -54,12 +55,18 @@ export const useCodeStore = (instance = 'main') => defineStore(instance === 'mai
   const searching = ref(false)
   const searchError = ref<string | null>(null)
   const requests = new Map<string, AbortController>()
+  const treeLoads = new Map<string, Promise<void>>()
   let generation = 0
   let lifecycle = 0
   let historyLoaded = false
   let stopEvents: (() => void) | undefined
   let stopWatch: (() => void) | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
+  let runningRefresh: Promise<void> | null = null
+  let pendingRefresh: Promise<void> | null = null
+  let pendingForeground = false
+  let initialSubscribe = false
+  let reconnected = false
 
   const head = computed(() => repository.value?.head ?? null)
   const branch = computed(() => repository.value?.branch ?? null)
@@ -115,9 +122,18 @@ export const useCodeStore = (instance = 'main') => defineStore(instance === 'mai
       if (!controller.signal.aborted) throw cause
     } finally { if (requests.get(key) === controller) requests.delete(key) }
   }
-  const loadTree = (path = '') => read('tree:' + path, (p, signal) => codeApi.tree(p, path, includeIgnored.value, signal, workspaceId.value), value => {
-    if (JSON.stringify(trees.value[path]) !== JSON.stringify(value)) trees.value = { ...trees.value, [path]: value }
-  })
+  function loadTree(path = ''): Promise<void> {
+    const pending = treeLoads.get(path)
+    if (pending) return pending
+    const task = read('tree:' + path, (p, signal) => codeApi.tree(p, path, includeIgnored.value, signal, workspaceId.value), value => {
+      if (JSON.stringify(trees.value[path]) !== JSON.stringify(value)) trees.value = { ...trees.value, [path]: value }
+      if (projectId.value) writeTreeLevel(projectId.value, workspaceId.value, includeIgnored.value, path, value)
+    })
+    treeLoads.set(path, task)
+    const clear = () => { if (treeLoads.get(path) === task) treeLoads.delete(path) }
+    void task.then(clear, clear)
+    return task
+  }
   /** The selected file is gone from disk (deleted by the developer or the agent): not an error. */
   let fileMissing = false
   const loadFile = (path: string) => read('file', async (p, signal) => {
@@ -161,10 +177,11 @@ export const useCodeStore = (instance = 'main') => defineStore(instance === 'mai
     historyLoaded = true
     return read('history', (p, signal) => codeReviewsApi.history(p, signal, workspaceId.value), value => { assign(history, value) })
   }
-  async function refresh() {
+  async function performRefresh(foreground: boolean) {
     if (!projectId.value) return
     const revision = ++generation
-    loading.value = true; error.value = null
+    if (foreground) loading.value = true
+    error.value = null
     const paths = new Set(['', ...Object.keys(trees.value)])
     const jobs = [
       read('repository', (p, s) => codeApi.repository(p, s, workspaceId.value), value => { assign(repository, value) }),
@@ -195,16 +212,44 @@ export const useCodeStore = (instance = 'main') => defineStore(instance === 'mai
     const gone = selectedPath.value
     if (gone !== null && fileMissing && !shownChanges.value.some(change => change.path === gone)) { selectedPath.value = null; fileMissing = false }
     continuedHead.value = liveReview.value ? continued.get(liveReview.value.id) ?? null : null
-    loading.value = false
+    if (foreground) loading.value = false
     const failed = results.find(result => result.status === 'rejected')
     if (failed?.status === 'rejected') error.value = failed.reason instanceof Error ? failed.reason.message : String(failed.reason)
+  }
+  function queueRefresh(foreground: boolean): Promise<void> {
+    const active = runningRefresh
+    if (foreground) { loading.value = true; pendingForeground = true }
+    if (!pendingRefresh) {
+      const token = lifecycle
+      pendingRefresh = (active ?? Promise.resolve()).catch(() => {}).then(() => {
+        if (lifecycle !== token) return
+        const nextForeground = pendingForeground
+        pendingRefresh = null; pendingForeground = false
+        return runRefresh(nextForeground)
+      })
+    }
+    return pendingRefresh
+  }
+  function runRefresh(foreground: boolean): Promise<void> {
+    if (!projectId.value) return Promise.resolve()
+    if (runningRefresh) return queueRefresh(foreground)
+    const run = performRefresh(foreground).finally(() => { if (runningRefresh === run) runningRefresh = null })
+    runningRefresh = run
+    return run
+  }
+  function refresh(): Promise<void> { return runRefresh(true) }
+  function scheduleRefresh() {
+    clearTimeout(timer)
+    timer = setTimeout(() => { timer = undefined; void runRefresh(false) }, 100)
   }
   function stop() {
     generation++; lifecycle++; historyLoaded = false; clearTimeout(timer)
     stopWatch?.(); stopWatch = undefined
     stopEvents?.(); stopEvents = undefined
     for (const controller of requests.values()) controller.abort()
-    requests.clear()
+    requests.clear(); treeLoads.clear()
+    runningRefresh = null; pendingRefresh = null; pendingForeground = false
+    initialSubscribe = false; reconnected = false
     projectId.value = null; workspaceId.value = undefined; loading.value = false; searching.value = false
     repository.value = null; changes.value = []; stats.value = {}; trees.value = {}; files.value = []
     selectedPath.value = null; file.value = null; current.value = null
@@ -214,8 +259,11 @@ export const useCodeStore = (instance = 'main') => defineStore(instance === 'mai
   }
   async function start(p: string, workspace?: string) {
     stop(); projectId.value = p; workspaceId.value = workspace
+    initialSubscribe = true; reconnected = false
+    trees.value = readTreeCache(p, workspace, includeIgnored.value)
     stopEvents = onServerEvent<{ type: string; projectId?: string; workspaceId?: string; error?: string; session?: { project_id: string; role: string } }>(event => {
-      if (event.type === 'events:disconnected') watchError.value = 'Connection lost; reconnecting'
+      if (event.type === 'events:disconnected') { watchError.value = 'Connection lost; reconnecting'; reconnected = true; return }
+      if (event.type === 'events:connected') return
       // Session lifecycle events carry the project inside session, rather than at the top level.
       const reviewSessionChanged = event.type === 'agent_session' && ['code-fixer', 'task-reviewer'].includes(event.session?.role ?? '')
       const eventProject = reviewSessionChanged ? event.session?.project_id : event.projectId
@@ -223,16 +271,21 @@ export const useCodeStore = (instance = 'main') => defineStore(instance === 'mai
       // Another folder of the same project (a work's own folder or the main one) changed: not ours.
       if (event.type === 'code:changed' && (event.workspaceId ?? undefined) !== workspaceId.value) return
       if (event.type === 'code:error') { watchError.value = event.error ?? 'Cannot watch project'; return }
-      if (event.type === 'code:subscribed') watchError.value = null
-      if (reviewSessionChanged || ['code:subscribed', 'code:changed', 'code_review_updated', 'code_review_needs_decision'].includes(event.type)) {
-        clearTimeout(timer); timer = setTimeout(() => void refresh(), 100)
+      if (event.type === 'code:subscribed') {
+        watchError.value = null
+        const isInitial = initialSubscribe && !reconnected
+        initialSubscribe = false; reconnected = false
+        if (isInitial) return
+        scheduleRefresh(); return
       }
+      if (reviewSessionChanged || ['code:changed', 'code_review_updated', 'code_review_needs_decision'].includes(event.type)) scheduleRefresh()
     })
     stopWatch = subscribeCodeProject(p, workspace)
     await refresh()
   }
   async function setIncludeIgnored(value: boolean) {
     includeIgnored.value = value
+    if (projectId.value) trees.value = readTreeCache(projectId.value, workspaceId.value, value)
     await refresh()
   }
   function cancelSearch() {

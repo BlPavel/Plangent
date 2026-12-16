@@ -2,6 +2,7 @@
   <div class="settings">
     <AppSelect
       v-if="agents?.length"
+      :class="selectClass(agentLabel)"
       :model-value="agent ?? ''"
       :options="agents"
       heading="Агент, который отвечает в этом чате. После смены он получит историю разговора"
@@ -13,6 +14,7 @@
       @update:model-value="$emit('agent', $event)"
     />
     <AppSelect
+      :class="selectClass(policyLabel)"
       :model-value="policy"
       :options="POLICIES"
       :heading="POLICY_HEADING"
@@ -26,6 +28,7 @@
     <AppSelect
       v-for="select in split.selects"
       :key="select.configId"
+      :class="selectClass(selectText(select))"
       :model-value="select.current"
       :options="select.options"
       :heading="select.heading"
@@ -39,6 +42,7 @@
     />
     <AppSwitch
       v-if="split.plan"
+      class="settings-plan"
       :model-value="split.plan.active"
       :disabled="locked && split.plan.select.kind === 'mode'"
       :title="split.plan.active ? 'Сначала план — включено. Агент изучает код и предлагает план, ничего не меняя.' : 'Сначала план: агент изучит код и предложит план, ничего не меняя'"
@@ -63,6 +67,16 @@ const emit = defineEmits<{ policy: [value: string]; change: [select: AgentSelect
 // Mode to return to when plan is switched off (Claude keeps "plan" among its modes).
 const lastMode = ref('')
 const split = computed(() => splitPlan(props.selects, lastMode.value))
+const policyLabel = computed(() => POLICIES.find(option => option.value === props.policy)?.label ?? props.policy)
+const agentLabel = computed(() => props.agents?.find(option => option.value === props.agent)?.label ?? props.agent ?? '')
+function selectText(select: AgentSelect) {
+  const label = select.options.find(option => option.value === select.current)?.label ?? select.current
+  return [select.prefix, label].filter(Boolean).join(' ')
+}
+/** Long values give up their width first, so short mode labels stay readable on one line. */
+function selectClass(label: string) {
+  return ['settings-select', { 'settings-select-long': label.length > 16 }]
+}
 
 function pick(select: AgentSelect, value: string) {
   if (select.kind === 'mode') lastMode.value = value
@@ -76,5 +90,8 @@ function togglePlan() {
 </script>
 
 <style scoped>
-.settings { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 2px 0; }
+.settings { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; min-width: 0; padding: 6px 2px 0; }
+.settings-select { flex: 0 .35 auto; min-width: 0; }
+.settings-select-long { flex-shrink: 1; }
+.settings-plan { flex-shrink: 0; }
 </style>

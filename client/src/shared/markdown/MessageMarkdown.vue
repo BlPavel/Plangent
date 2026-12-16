@@ -1,26 +1,35 @@
 <template>
-  <div ref="host" class="md" :class="{ 'md-typing': live || catching }" v-html="html" @click="openDocument" />
+  <div ref="host" class="md" :class="{ 'md-typing': live || catching }" v-html="html" @click="handleClick" />
 </template>
 
 <script setup lang="ts">
 import { computed, inject, ref } from 'vue'
 import { DocumentLinksKey } from './documentLinks'
+import { MarkdownLinkHandlerKey } from './markdownLinks'
 import { useSmoothText } from './useSmoothText'
 import { useMermaid } from './useMermaid'
 import { renderMarkdown } from './markdown'
 
 /** Markdown message body; text that grows after mount is typed out smoothly. */
-const props = defineProps<{ text: string; live?: boolean }>()
+const props = defineProps<{ text: string; live?: boolean; /** Path of the document being rendered, so relative links resolve from its folder. */ basePath?: string }>()
 const { shown, catching } = useSmoothText(() => props.text)
 const links = inject(DocumentLinksKey, undefined)
+const openLink = inject(MarkdownLinkHandlerKey, undefined)
 const html = computed(() => renderMarkdown(shown.value, links))
 // Diagrams are drawn once the text stops growing: a half-typed diagram is a syntax error.
 const host = ref<HTMLElement>()
 useMermaid(host, () => html.value, () => !props.live && !catching.value)
-function openDocument(event: MouseEvent) {
-  const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-document-target]')
-  const target = button?.dataset.documentTarget
-  if (target && links?.exists(target)) links.open(target)
+function handleClick(event: MouseEvent) {
+  const target = event.target as HTMLElement
+  const button = target.closest<HTMLButtonElement>('button[data-document-target]')
+  if (button) {
+    const documentTarget = button.dataset.documentTarget
+    if (documentTarget && links?.exists(documentTarget)) links.open(documentTarget)
+    return
+  }
+  const anchor = target.closest<HTMLAnchorElement>('a[href]')
+  if (!anchor || !openLink) return
+  if (openLink(anchor.getAttribute('href') ?? '', props.basePath)) event.preventDefault()
 }
 </script>
 

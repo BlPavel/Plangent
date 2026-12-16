@@ -4,15 +4,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::contract::{
-    BranchAction, BranchOutcome, CloneRequest, Coauthor, CommitId, CommitInfo,
-    CommitMessageRequest, CommitOutcome, CommitPlan, CommitPlanOutcome, CommitRequest,
+    AmendRequest, BranchAction, BranchOutcome, CherryPickRequest, CloneRequest, Coauthor, CommitId,
+    CommitInfo, CommitMessageRequest, CommitOutcome, CommitPlan, CommitPlanOutcome, CommitRequest,
     ConflictState, CreateWorktree, Diff, DiffQuery, DiscardRequest, ExcludeUpdate, FetchOutcome,
     FetchRequest, FileQuery, GitContext, GitRef, GitResult, HistoryQuery, IndexStages,
     IntegrationOutcome, MergeRequest, PreparedCommitMessage, PullRequest, PushOutcome, PushRequest,
     RebaseRequest, RefInfo, RefPair, RefQuery, RemoteRefsQuery, RemoteUrl, RemoveWorktree,
-    RepoPath, RepositoryInfo, RepositoryStatus, Resolution, RevisionFile, RollbackCommits,
-    SearchQuery, SearchStream, StashAction, StashOutcome, TagAction, TagOutcome, TreeSnapshot,
-    WorktreeInfo, WorktreeRemovalCheck, WorktreeRemovalQuery,
+    RepoPath, RepositoryInfo, RepositoryStatus, ResetOutcome, ResetRequest, Resolution,
+    RevertRequest, RevisionFile, RollbackCommits, SearchQuery, SearchStream, SquashRequest,
+    StashAction, StashOutcome, TagAction, TagOutcome, TreeSnapshot, WorktreeInfo,
+    WorktreeRemovalCheck, WorktreeRemovalQuery,
 };
 use crate::operations::locks::LockManager;
 
@@ -145,7 +146,32 @@ pub trait Changes {
     /// commit, leaving other staged changes untouched.
     async fn commit(&self, repo: &RepoPath, request: CommitRequest) -> GitResult<CommitOutcome>;
 
-    /// Creates, switches to or deletes a branch.
+    /// Rewrites the last commit with staged changes and/or a new message.
+    async fn amend(&self, repo: &RepoPath, request: AmendRequest) -> GitResult<CommitOutcome>;
+
+    /// Combines the last `count` commits into one commit with the given
+    /// message, keeping working files and the index as they are.
+    async fn squash(&self, repo: &RepoPath, request: SquashRequest) -> GitResult<CommitOutcome>;
+
+    /// Applies one commit on top of the current branch; a conflict is returned
+    /// as a stopped operation.
+    async fn cherry_pick(
+        &self,
+        repo: &RepoPath,
+        request: CherryPickRequest,
+    ) -> GitResult<IntegrationOutcome>;
+
+    /// Reverts one commit; a conflict is returned as a stopped operation.
+    async fn revert(
+        &self,
+        repo: &RepoPath,
+        request: RevertRequest,
+    ) -> GitResult<IntegrationOutcome>;
+
+    /// Moves HEAD, the index and optionally the working tree to a commit.
+    async fn reset(&self, repo: &RepoPath, request: ResetRequest) -> GitResult<ResetOutcome>;
+
+    /// Creates, switches to, deletes or renames a branch.
     async fn branch(&self, repo: &RepoPath, action: BranchAction) -> GitResult<BranchOutcome>;
 
     /// Pushes, pops, applies or drops a stash entry.
@@ -522,6 +548,44 @@ impl Changes for ChangesHandle {
 
     async fn commit(&self, repo: &RepoPath, request: CommitRequest) -> GitResult<CommitOutcome> {
         crate::operations::changes::commit(repo.as_path(), request, &self.context, self.locks())
+            .await
+    }
+
+    async fn amend(&self, repo: &RepoPath, request: AmendRequest) -> GitResult<CommitOutcome> {
+        crate::operations::changes::amend(repo.as_path(), request, &self.context, self.locks())
+            .await
+    }
+
+    async fn squash(&self, repo: &RepoPath, request: SquashRequest) -> GitResult<CommitOutcome> {
+        crate::operations::changes::squash(repo.as_path(), request, &self.context, self.locks())
+            .await
+    }
+
+    async fn cherry_pick(
+        &self,
+        repo: &RepoPath,
+        request: CherryPickRequest,
+    ) -> GitResult<IntegrationOutcome> {
+        crate::operations::changes::cherry_pick(
+            repo.as_path(),
+            request,
+            &self.context,
+            self.locks(),
+        )
+        .await
+    }
+
+    async fn revert(
+        &self,
+        repo: &RepoPath,
+        request: RevertRequest,
+    ) -> GitResult<IntegrationOutcome> {
+        crate::operations::changes::revert(repo.as_path(), request, &self.context, self.locks())
+            .await
+    }
+
+    async fn reset(&self, repo: &RepoPath, request: ResetRequest) -> GitResult<ResetOutcome> {
+        crate::operations::changes::reset(repo.as_path(), request, &self.context, self.locks())
             .await
     }
 

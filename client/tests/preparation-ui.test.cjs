@@ -39,6 +39,7 @@ const compiled = (async () => {
       export { default as StepPicker } from './client/src/features/tasks/components/StepPicker.vue'
       export { TaskQueueKey } from './client/src/features/tasks/composables/useTaskQueue'
       export { default as MaterialPanel } from './client/src/features/tasks/components/MaterialPanel.vue'
+      export { default as PlanPanel } from './client/src/features/tasks/components/PlanPanel.vue'
       export { default as AnalysisLinks } from './client/src/features/tasks/components/AnalysisLinks.vue'
       export { default as MessageMarkdown } from './client/src/shared/markdown/MessageMarkdown.vue'
       export * from './client/src/features/tasks/utils/work-state'
@@ -485,6 +486,54 @@ test('MaterialPanel opens and highlights a referenced criterion in the saved doc
     view.props.openedIdentifier = 'Q3'; await flush(); await flush()
     const highlighted = document.querySelector('.material-hl')
     assert.equal(highlighted?.textContent, 'Q3'); assert.equal(highlighted.scrolled, true)
+  } finally { view.unmount() }
+})
+
+test('MaterialPanel keeps the scroll position when switching between the document and the agent', async () => {
+  const { MaterialPanel } = await compiled
+  const content = Array.from({ length: 20 }, (_, i) => `**Q${i + 1}** Criterion ${i + 1}`).join('\n\n')
+  const view = mount(MaterialPanel, { ...materialProps(), type: 'qa', material: material(content) })
+  try {
+    const body = document.querySelector('.material-body')
+    body.scrollTop = 260
+    await click('▸ Изменить с агентом')
+    const pane = document.querySelector('.material-pane')
+    assert.equal(pane.scrollTop, 260)
+    pane.scrollTop = 85
+    await click('Закрыть')
+    assert.equal(document.querySelector('.material-body').scrollTop, 85)
+  } finally { view.unmount() }
+})
+
+test('PlanPanel keeps the scroll position when switching between the plan, the agent and the editor preview', async () => {
+  const { PlanPanel } = await compiled
+  const content = '---\nplangent: 1\nkey: KEY\n---\n\n# Plan\n\n- [ ] (p1) First step\n- [ ] (p2) Second step\n- [ ] (p3) Third step'
+  const plan = {
+    id: 'plan', task_id: 'task', version: 1, author: 'developer', session_id: null, created_at: '', updated_at: '', content,
+    steps: [
+      { id: 'p1', index: 0, text: 'First step', done: false },
+      { id: 'p2', index: 1, text: 'Second step', done: false },
+      { id: 'p3', index: 2, text: 'Third step', done: false },
+    ],
+  }
+  const view = mount(PlanPanel, {
+    readonly: false, plan, projectId: 'project', workspaceId: null, taskId: 'task', queueFrozen: false, defaultAgentId: 'test-agent',
+    staleDraft: false, planningOpen: false, planningLive: false, planningChats: [], selectedPlanningChat: null, initials: {},
+    planningLaunching: false, planningError: '', editingPlan: false, savingPlan: false, planContent: content, doneCount: 0, progressPct: 0,
+  })
+  try {
+    document.querySelector('.plan-step-scroll').scrollTop = 240
+    view.props.planningOpen = true; await flush()
+    assert.equal(document.querySelector('.plan-pane').scrollTop, 240)
+    document.querySelector('.plan-pane').scrollTop = 90
+    view.props.planningOpen = false; await flush()
+    assert.equal(document.querySelector('.plan-step-scroll').scrollTop, 90)
+    document.querySelector('.plan-step-scroll').scrollTop = 150
+    view.props.editingPlan = true; await flush()
+    assert.equal(document.querySelector('.plan-pane').scrollTop, 150)
+    document.querySelector('.plan-pane').scrollTop = 45
+    view.props.editingPlan = false; await flush()
+    assert.equal(document.querySelector('.plan-step-scroll').scrollTop, 45)
   } finally { view.unmount() }
 })
 

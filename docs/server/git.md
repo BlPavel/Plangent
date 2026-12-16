@@ -82,10 +82,21 @@ Finishing (`finish/`) treats a failed step as a state the developer can leave, n
   tracked hook scripts stay as the branch has them.
 
 Agents never run writing Git commands in a shell. Plangent checks roles,
-project scope and workflow state. The chat's Git button approves all supported
-`git_action` operations for that turn, including discard, merge, rebase, stash
-drop and tag deletion. If the button is off, each operation asks for approval.
-Private MR reviews and source projects cannot use the tool.
+project scope and workflow state. `git_action` covers commit, amend and squash;
+stage, unstage and discard; branch create, rename and delete; switch, fetch,
+pull (fast-forward or rebase) and push (normal or force-with-lease); stash,
+merge, rebase, cherry-pick, revert and reset (soft, mixed or hard); continuing
+or aborting a stopped merge/rebase/cherry-pick/revert; and tag create, delete
+and push. The chat's Git button approves all supported `git_action` operations
+for that turn, including discard, merge, rebase, stash drop and tag deletion.
+If the button is off, each operation asks for approval. Private MR reviews and
+source projects cannot use the tool. The native module resolves caller-supplied
+revisions to exact commits, serializes the writes, refuses them while another
+merge, rebase, cherry-pick or revert is unfinished, and applies the project
+commit-message policy to commits, amends and squashes. Squashing combines the
+recent commits into one tree while keeping working files and the index intact;
+amending, cherry-picking, reverting and resetting follow Git's normal
+index/worktree rules.
 
 `core/work/branch.ts` changes a task's existing workspace branch through
 `POST /api/projects/:projectId/tasks/:taskId/switch-branch`. The queue and agents

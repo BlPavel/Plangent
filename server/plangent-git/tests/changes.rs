@@ -6,10 +6,11 @@ use std::process::Command;
 use std::time::Duration;
 
 use plangent_git::contract::{
-    BranchAction, BranchOutcome, CommitId, CommitMessageInput, CommitMessageRequest,
-    CommitMessageSettings, CommitOutcome, CommitPlan, CommitPlanStopKind, CommitRequest,
-    DiscardRequest, FetchRequest, GitContext, GitError, MergeRequest, PlannedCommit, RebaseRequest,
-    RepoPath, RollbackCommits, StashAction, StashKind, TagAction, TreeSnapshot,
+    AmendRequest, BranchAction, BranchOutcome, CherryPickRequest, CommitId, CommitMessageInput,
+    CommitMessageRequest, CommitMessageSettings, CommitOutcome, CommitPlan, CommitPlanStopKind,
+    CommitRequest, DiscardRequest, FetchRequest, GitContext, GitError, MergeRequest, PlannedCommit,
+    RebaseRequest, RepoPath, ResetMode, ResetRequest, RevertRequest, RollbackCommits,
+    SquashRequest, StashAction, StashKind, TagAction, TreeSnapshot,
 };
 use plangent_git::{Changes, Git, Remotes, Repository as RepositoryApi};
 
@@ -1335,4 +1336,469 @@ async fn cancelled_plan_reports_a_commit_created_before_the_post_commit_hook_was
         .await
         .expect("rollback the reported commit");
     assert_eq!(repository.head(), base);
+}
+
+#[tokio::test]
+async fn amend_rewrites_the_last_commit_with_staged_or_selected_paths_and_policy() {
+    let repository = Repository::init();
+    let git = Git::default();
+    let changes = git.changes(context());
+    let repo = repository.repo();
+
+    repository.write("file.txt", "amended\n");
+    repository.write("extra.txt", "extra\n");
+    git_at(&repository.root, &["add", "file.txt", "extra.txt"]);
+    let amended = changes
+        .amend(
+            &repo,
+            AmendRequest {
+                input: Some(input("amended title", Some("amended body"), true)),
+                settings: settings(vec!["badword"], ""),
+                paths: Vec::new(),
+                allow_forbidden: false,
+            },
+        )
+        .await
+        .expect("amend message and staged changes");
+    assert_eq!(amended.commit.as_str(), repository.head());
+    assert_eq!(
+        repository.git(&["rev-list", "--count", "HEAD"]),
+        "1",
+        "amend replaces the last commit"
+    );
+    assert_eq!(
+        repository.git(&["log", "-1", "--format=%B"]),
+        "amended title\n\namended body"
+    );
+    assert_eq!(
+        repository.git(&["show", "--name-only", "--format=", "HEAD"]),
+        "extra.txt\nfile.txt"
+    );
+    assert_eq!(repository.read("file.txt"), "amended\n");
+    assert_eq!(repository.read("extra.txt"), "extra\n");
+
+    // Without a message the existing message stays; staged changes are amended in.
+    repository.write("file.txt", "second\n");
+    git_at(&repository.root, &["add", "file.txt"]);
+    changes
+        .amend(
+            &repo,
+            AmendRequest {
+                input: None,
+                settings: settings(vec![], ""),
+                paths: Vec::new(),
+                allow_forbidden: false,
+            },
+        )
+        .await
+        .expect("amend staged change without a new message");
+    assert_eq!(
+        repository.git(&["log", "-1", "--format=%B"]),
+        "amended title\n\namended body"
+    );
+    assert_eq!(repository.read("file.txt"), "second\n");
+
+    // An explicit path list amends only those paths and leaves other staged
+    // changes where they are.
+    repository.write("file.txt", "third\n");
+    repository.write("other.txt", "other\n");
+    git_at(&repository.root, &["add", "file.txt", "other.txt"]);
+    changes
+        .amend(
+            &repo,
+            AmendRequest {
+                input: Some(input("selected amend", None, false)),
+                settings: settings(vec![], ""),
+                paths: vec![PathBuf::from("file.txt")],
+                allow_forbidden: false,
+            },
+        )
+        .await
+        .expect("amend only the selected path");
+    assert_eq!(
+        repository.git(&["log", "-1", "--format=%s"]),
+        "selected amend"
+    );
+    assert_eq!(
+        repository.git(&["show", "--name-only", "--format=", "HEAD"]),
+        "extra.txt\nfile.txt"
+    );
+    assert_eq!(
+        repository.git(&["diff", "--cached", "--name-only"]),
+        "other.txt"
+    );
+
+    // A forbidden message is refused before the index changes.
+    let before = repository.head();
+    repository.write("file.txt", "not committed\n");
+    let error = changes
+        .amend(
+            &repo,
+            AmendRequest {
+                input: Some(input("badword title", None, false)),
+                settings: settings(vec!["badword"], ""),
+                paths: vec![PathBuf::from("file.txt")],
+                allow_forbidden: false,
+            },
+        )
+        .await
+        .expect_err("forbidden amend message");
+    assert!(
+        matches!(error, GitError::ForbiddenMessage { .. }),
+        "{error:?}"
+    );
+    assert_eq!(repository.head(), before);
+    assert_eq!(repository.read("file.txt"), "not committed\n");
+}
+
+#[tokio::test]
+async fn squash_combines_recent_commits_and_preserves_uncommitted_state() {
+    let repository = Repository::init();
+    repository.write("a.txt", "a\n");
+    repository.git(&["add", "-A"]);
+    repository.git(&["commit", "-q", "-m", "first work"]);
+    let first = repository.head();
+    repository.write("b.txt", "b\n");
+    repository.git(&["add", "-A"]);
+    repository.git(&["commit", "-q", "-m", "second work"]);
+    repository.write("c.txt", "c\n");
+    repository.git(&["add", "-A"]);
+    repository.git(&["commit", "-q", "-m", "third work"]);
+    let tree = repository.git(&["rev-parse", "HEAD^{tree}"]);
+
+    // Uncommitted changes must survive the squash unchanged.
+    repository.write("file.txt", "dirty worktree\n");
+    repository.write("staged.txt", "staged file\n");
+    repository.git(&["add", "staged.txt"]);
+
+    let git = Git::default();
+    let changes = git.changes(context());
+    let repo = repository.repo();
+    let squashed = changes
+        .squash(
+            &repo,
+            SquashRequest {
+                count: 2,
+                input: input("combined work", Some("combined body"), true),
+                settings: settings(vec!["badword"], ""),
+                allow_forbidden: false,
+            },
+        )
+        .await
+        .expect("squash the last two commits");
+    assert_eq!(repository.head(), squashed.commit.as_str());
+    assert_eq!(
+        repository.git(&["rev-list", "--count", "HEAD"]),
+        "3",
+        "initial, first work and the squashed commit remain"
+    );
+    assert_eq!(
+        repository.git(&["rev-parse", "HEAD^"]),
+        first,
+        "the squashed commit sits directly on the commit before the range"
+    );
+    assert_eq!(
+        repository.git(&["log", "-1", "--format=%B"]),
+        "combined work\n\ncombined body"
+    );
+    assert_eq!(
+        repository.git(&["rev-parse", "HEAD^{tree}"]),
+        tree,
+        "the squashed tree is the old HEAD tree"
+    );
+    assert_eq!(repository.read("a.txt"), "a\n");
+    assert_eq!(repository.read("b.txt"), "b\n");
+    assert_eq!(repository.read("c.txt"), "c\n");
+    assert_eq!(repository.read("file.txt"), "dirty worktree\n");
+    assert_eq!(
+        repository.git(&["status", "--porcelain"]),
+        "M file.txt\nA  staged.txt"
+    );
+
+    // A message rejected by policy changes nothing, and one commit cannot be squashed.
+    let before = repository.head();
+    let error = changes
+        .squash(
+            &repo,
+            SquashRequest {
+                count: 2,
+                input: input("badword squash", None, false),
+                settings: settings(vec!["badword"], ""),
+                allow_forbidden: false,
+            },
+        )
+        .await
+        .expect_err("forbidden squash message");
+    assert!(
+        matches!(error, GitError::ForbiddenMessage { .. }),
+        "{error:?}"
+    );
+    assert_eq!(repository.head(), before);
+    let error = changes
+        .squash(
+            &repo,
+            SquashRequest {
+                count: 1,
+                input: input("no squash", None, false),
+                settings: settings(vec![], ""),
+                allow_forbidden: false,
+            },
+        )
+        .await
+        .expect_err("one commit cannot be squashed");
+    assert!(matches!(error, GitError::InvalidInput { .. }), "{error:?}");
+    let error = changes
+        .squash(
+            &repo,
+            SquashRequest {
+                count: 100,
+                input: input("too many", None, false),
+                settings: settings(vec![], ""),
+                allow_forbidden: false,
+            },
+        )
+        .await
+        .expect_err("more commits than the history");
+    assert!(matches!(error, GitError::InvalidInput { .. }), "{error:?}");
+    assert_eq!(repository.head(), before);
+}
+
+#[tokio::test]
+async fn squash_can_combine_the_whole_history_into_a_root_commit() {
+    let repository = Repository::init();
+    repository.write("second.txt", "second\n");
+    repository.git(&["add", "-A"]);
+    repository.git(&["commit", "-q", "-m", "second"]);
+    let tree = repository.git(&["rev-parse", "HEAD^{tree}"]);
+    let git = Git::default();
+    let changes = git.changes(context());
+    let repo = repository.repo();
+    let squashed = changes
+        .squash(
+            &repo,
+            SquashRequest {
+                count: 2,
+                input: input("root squash", None, false),
+                settings: settings(vec![], ""),
+                allow_forbidden: false,
+            },
+        )
+        .await
+        .expect("squash the whole history");
+    assert_eq!(repository.head(), squashed.commit.as_str());
+    assert_eq!(repository.git(&["rev-list", "--count", "HEAD"]), "1");
+    assert!(repository.git_fails(&["rev-parse", "--verify", "HEAD^"]));
+    assert_eq!(repository.git(&["rev-parse", "HEAD^{tree}"]), tree);
+    assert_eq!(repository.read("file.txt"), "initial\n");
+    assert_eq!(repository.read("second.txt"), "second\n");
+}
+
+#[tokio::test]
+async fn cherry_pick_revert_and_reset_apply_resolved_revisions() {
+    let repository = Repository::init();
+    repository.git(&["switch", "-q", "-c", "side"]);
+    repository.write("side.txt", "side\n");
+    repository.git(&["add", "-A"]);
+    repository.git(&["commit", "-q", "-m", "side change"]);
+    let side = repository.head();
+    repository.git(&["switch", "-q", "main"]);
+    repository.write("main.txt", "main\n");
+    repository.git(&["add", "-A"]);
+    repository.git(&["commit", "-q", "-m", "main change"]);
+    let main = repository.head();
+
+    let git = Git::default();
+    let changes = git.changes(context());
+    let repo = repository.repo();
+
+    let picked = changes
+        .cherry_pick(&repo, CherryPickRequest::new(&side))
+        .await
+        .expect("cherry-pick the side commit");
+    assert!(!picked.conflict, "{:?}", picked.output);
+    assert_eq!(repository.read("side.txt"), "side\n");
+    assert_eq!(repository.git(&["log", "-1", "--format=%s"]), "side change");
+    let picked_head = repository.head();
+
+    let reverted = changes
+        .revert(&repo, RevertRequest::new(picked_head.as_str()))
+        .await
+        .expect("revert the picked commit");
+    assert!(!reverted.conflict, "{:?}", reverted.output);
+    assert!(!repository.path("side.txt").exists());
+    assert_eq!(repository.read("main.txt"), "main\n");
+    assert!(repository
+        .git(&["log", "-1", "--format=%s"])
+        .starts_with("Revert"));
+    let reverted_head = repository.head();
+    assert_eq!(
+        repository.git(&["rev-parse", "HEAD^{tree}"]),
+        repository.git(&["rev-parse", &format!("{main}^{{tree}}")])
+    );
+
+    // A follow-up commit gives the reset modes something to move.
+    repository.write("extra.txt", "extra\n");
+    repository.git(&["add", "-A"]);
+    repository.git(&["commit", "-q", "-m", "extra work"]);
+    let extra_head = repository.head();
+
+    // Reset accepts a resolved revision expression and each mode moves the
+    // index and working tree as documented.
+    let soft = changes
+        .reset(&repo, ResetRequest::new("HEAD~1", ResetMode::Soft))
+        .await
+        .expect("soft reset");
+    assert_eq!(soft.head.as_str(), reverted_head);
+    assert_eq!(repository.head(), reverted_head);
+    assert_eq!(repository.read("extra.txt"), "extra\n");
+    assert_eq!(
+        repository.git(&["status", "--porcelain"]),
+        "A  extra.txt",
+        "soft reset stages the difference and keeps the working file"
+    );
+
+    let hard = changes
+        .reset(
+            &repo,
+            ResetRequest::new(extra_head.as_str(), ResetMode::Hard),
+        )
+        .await
+        .expect("hard reset");
+    assert_eq!(hard.head.as_str(), extra_head);
+    assert_eq!(repository.git(&["status", "--porcelain"]), "");
+    assert_eq!(repository.read("extra.txt"), "extra\n");
+
+    let mixed = changes
+        .reset(
+            &repo,
+            ResetRequest::new(reverted_head.as_str(), ResetMode::Mixed),
+        )
+        .await
+        .expect("mixed reset");
+    assert_eq!(mixed.head.as_str(), reverted_head);
+    assert_eq!(
+        repository.git(&["status", "--porcelain"]),
+        "?? extra.txt",
+        "mixed reset keeps the working file as an untracked addition"
+    );
+
+    let error = changes
+        .cherry_pick(&repo, CherryPickRequest::new("--output=outside"))
+        .await
+        .expect_err("option-like revision");
+    assert!(matches!(error, GitError::InvalidInput { .. }), "{error:?}");
+    let error = changes
+        .revert(&repo, RevertRequest::new("missing-ref"))
+        .await
+        .expect_err("unknown revision");
+    assert!(matches!(error, GitError::InvalidInput { .. }), "{error:?}");
+}
+
+#[tokio::test]
+async fn cherry_pick_and_revert_return_a_stopped_conflict() {
+    let repository = Repository::init();
+    repository.git(&["switch", "-q", "-c", "side"]);
+    repository.write("file.txt", "side\n");
+    repository.git(&["commit", "-q", "-am", "side"]);
+    let side = repository.head();
+    repository.git(&["switch", "-q", "main"]);
+    repository.write("file.txt", "main\n");
+    repository.git(&["commit", "-q", "-am", "main"]);
+
+    let git = Git::default();
+    let changes = git.changes(context());
+    let repo = repository.repo();
+    let picked = changes
+        .cherry_pick(&repo, CherryPickRequest::new(&side))
+        .await
+        .expect("conflicting cherry-pick is an outcome");
+    assert!(picked.conflict, "{:?}", picked.output);
+    assert!(repository.path(".git/CHERRY_PICK_HEAD").exists());
+    git_at(&repository.root, &["cherry-pick", "--abort"]);
+
+    repository.write("file.txt", "main again\n");
+    repository.git(&["commit", "-q", "-am", "main again"]);
+    let conflict_commit = repository.head();
+    repository.git(&["switch", "-q", "side"]);
+    repository.write("file.txt", "side again\n");
+    repository.git(&["commit", "-q", "-am", "side again"]);
+    repository.git(&["switch", "-q", "main"]);
+    // Reverting the side commit onto the diverged main conflicts on file.txt.
+    let reverted = changes
+        .revert(&repo, RevertRequest::new(side.as_str()))
+        .await
+        .expect("conflicting revert is an outcome");
+    assert!(reverted.conflict, "{:?}", reverted.output);
+    assert!(repository.path(".git/REVERT_HEAD").exists());
+    git_at(&repository.root, &["revert", "--abort"]);
+    assert_eq!(repository.head(), conflict_commit);
+}
+
+#[tokio::test]
+async fn branch_rename_moves_refs_and_refuses_busy_or_existing_targets() {
+    let repository = Repository::init();
+    repository.git(&["branch", "topic", "main"]);
+    let head = repository.head();
+    let git = Git::default();
+    let changes = git.changes(context());
+    let repo = repository.repo();
+
+    let renamed = changes
+        .branch(&repo, BranchAction::rename("topic", "renamed"))
+        .await
+        .expect("rename another branch");
+    assert!(matches!(
+        renamed,
+        BranchOutcome::Renamed { ref from, ref to } if from == "topic" && to == "renamed"
+    ));
+    assert!(repository.git_fails(&["rev-parse", "--verify", "refs/heads/topic"]));
+    assert_eq!(repository.git(&["rev-parse", "refs/heads/renamed"]), head);
+
+    changes
+        .branch(&repo, BranchAction::rename("main", "trunk"))
+        .await
+        .expect("rename the checked out branch");
+    assert_eq!(
+        repository.git(&["symbolic-ref", "--short", "HEAD"]),
+        "trunk"
+    );
+    assert_eq!(repository.head(), head);
+
+    let error = changes
+        .branch(&repo, BranchAction::rename("renamed", "trunk"))
+        .await
+        .expect_err("target branch already exists");
+    assert!(matches!(error, GitError::InvalidInput { .. }), "{error:?}");
+    let error = changes
+        .branch(&repo, BranchAction::rename("missing", "other"))
+        .await
+        .expect_err("missing source branch");
+    assert!(matches!(error, GitError::InvalidInput { .. }), "{error:?}");
+    let error = changes
+        .branch(&repo, BranchAction::rename("renamed", "bad name"))
+        .await
+        .expect_err("invalid target branch name");
+    assert!(matches!(error, GitError::InvalidInput { .. }), "{error:?}");
+
+    let linked = repository.sibling("linked-rename");
+    git_at(
+        &repository.root,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            linked.to_str().expect("linked path"),
+            "-b",
+            "busy",
+        ],
+    );
+    let error = changes
+        .branch(&repo, BranchAction::rename("busy", "moved"))
+        .await
+        .expect_err("branch checked out in another worktree");
+    assert!(matches!(error, GitError::BranchInUse { .. }), "{error:?}");
+    assert_eq!(
+        repository.git(&["symbolic-ref", "--short", "HEAD"]),
+        "trunk"
+    );
 }

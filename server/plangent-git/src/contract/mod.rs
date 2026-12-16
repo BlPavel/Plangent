@@ -971,6 +971,97 @@ impl DiscardRequest {
     }
 }
 
+/// How [`crate::api::Changes::reset`] moves the index and working tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ResetMode {
+    Soft,
+    Mixed,
+    Hard,
+}
+
+/// A reset request. `reference` is resolved to one commit before Git runs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResetRequest {
+    pub reference: String,
+    pub mode: ResetMode,
+}
+
+impl ResetRequest {
+    pub fn new(reference: impl Into<String>, mode: ResetMode) -> Self {
+        Self {
+            reference: reference.into(),
+            mode,
+        }
+    }
+}
+
+/// Result of [`crate::api::Changes::reset`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResetOutcome {
+    pub head: CommitId,
+    /// Redacted Git output, including progress lines.
+    pub output: String,
+}
+
+/// Message and optional paths of an amend.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AmendRequest {
+    /// New message; `None` keeps the current message.
+    pub input: Option<CommitMessageInput>,
+    pub settings: CommitMessageSettings,
+    /// Repository-relative paths to amend into the last commit; empty amends
+    /// the staged changes only.
+    pub paths: Vec<PathBuf>,
+    /// Amend even though a forbidden pattern matched.
+    pub allow_forbidden: bool,
+}
+
+/// Squash the last `count` commits into one with this message.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SquashRequest {
+    /// Number of commits from HEAD to combine, at least two.
+    pub count: u32,
+    pub input: CommitMessageInput,
+    pub settings: CommitMessageSettings,
+    /// Squash even though a forbidden pattern matched.
+    pub allow_forbidden: bool,
+}
+
+/// A cherry-pick request. `reference` resolves to one commit before Git runs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CherryPickRequest {
+    pub reference: String,
+}
+
+impl CherryPickRequest {
+    pub fn new(reference: impl Into<String>) -> Self {
+        Self {
+            reference: reference.into(),
+        }
+    }
+}
+
+/// A revert request. `reference` resolves to one commit before Git runs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RevertRequest {
+    pub reference: String,
+}
+
+impl RevertRequest {
+    pub fn new(reference: impl Into<String>) -> Self {
+        Self {
+            reference: reference.into(),
+        }
+    }
+}
+
 /// Where a branch switch takes its target.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1004,6 +1095,8 @@ pub enum BranchAction {
         #[serde(default)]
         force: bool,
     },
+    /// Rename a local branch. A branch open in another worktree is refused.
+    Rename { from: String, to: String },
 }
 
 impl BranchAction {
@@ -1052,6 +1145,13 @@ impl BranchAction {
             force: true,
         }
     }
+
+    pub fn rename(from: impl Into<String>, to: impl Into<String>) -> Self {
+        Self::Rename {
+            from: from.into(),
+            to: to.into(),
+        }
+    }
 }
 
 /// Result of [`crate::api::Changes::branch`].
@@ -1061,6 +1161,7 @@ pub enum BranchOutcome {
     Created { branch: String, commit: CommitId },
     Switched { branch: String, commit: CommitId },
     Deleted { branch: String },
+    Renamed { from: String, to: String },
 }
 
 /// Kind of a stash action.

@@ -13,15 +13,17 @@ use tokio::fs;
 
 use crate::commit_message;
 use crate::contract::{
-    BranchAction, BranchOutcome, BranchTarget, ChangeKind, CommitId, CommitMessageRequest,
-    CommitOutcome, CommitPlan, CommitPlanOutcome, CommitPlanStop, CommitPlanStopKind,
-    CommitRequest, CreatedCommit, DiffQuery, DiffRange, DiscardRequest, GitContext, GitError,
-    GitResult, IntegrationOutcome, MergeRequest, PreparedCommitMessage, RebaseRequest, RefPair,
-    RefQuery, RepositoryStatus, Revision, RollbackCommits, StashAction, StashKind, StashOutcome,
-    TagAction, TagOutcome, TreeSnapshot, ViolationKind,
+    AmendRequest, BranchAction, BranchOutcome, BranchTarget, ChangeKind, CherryPickRequest,
+    CommitId, CommitMessageInput, CommitMessageRequest, CommitMessageSettings, CommitOutcome,
+    CommitPlan, CommitPlanOutcome, CommitPlanStop, CommitPlanStopKind, CommitRequest,
+    CreatedCommit, DiffQuery, DiffRange, DiscardRequest, GitContext, GitError, GitResult,
+    IntegrationOutcome, MergeRequest, PreparedCommitMessage, RebaseRequest, RefPair, RefQuery,
+    RepositoryStatus, ResetMode, ResetOutcome, ResetRequest, RevertRequest, Revision,
+    RollbackCommits, SquashRequest, StashAction, StashKind, StashOutcome, TagAction, TagOutcome,
+    TreeSnapshot, ViolationKind,
 };
 use crate::operations::locks::LockManager;
-use crate::operations::process::{run_git, run_git_read};
+use crate::operations::process::{run_git, run_git_read, run_git_with_env};
 use crate::operations::remotes;
 use crate::operations::repository::{self, normalize_relative_path, repository_error};
 
@@ -329,20 +331,18 @@ pub(crate) async fn commit(
     commit_locked(root, &request, &paths, context).await
 }
 
-/// Creates one commit. The caller holds the lock and has already checked that
-/// no other Git operation is in progress and validated `paths`.
-async fn commit_locked(
-    root: &Path,
-    request: &CommitRequest,
-    paths: &[String],
-    context: &GitContext,
-) -> GitResult<CommitOutcome> {
-    // Validate before staging so a refused message changes nothing.
-    let prepared = commit_message::prepare_message(&request.input, &request.settings)?;
+/// Applies the project message policy and returns the commit message Git must
+/// write. Validation happens before any index or ref change.
+fn prepare_commit_policy(
+    input: &CommitMessageInput,
+    settings: &CommitMessageSettings,
+    allow_forbidden: bool,
+) -> GitResult<String> {
+    let prepared = commit_message::prepare_message(input, settings)?;
     if prepared.message.encode_utf16().count() > 1024 * 1024 {
         return Err(GitError::invalid_input("Commit message too large"));
     }
-    if !request.allow_forbidden {
+    if !allow_forbidden {
         let forbidden: Vec<_> = prepared
             .violations
             .iter()
@@ -355,6 +355,20 @@ async fn commit_locked(
             });
         }
     }
+    Ok(prepared.message)
+}
+
+/// Creates one commit. The caller holds the lock and has already checked that
+/// no other Git operation is in progress and validated `paths`.
+async fn commit_locked(
+    root: &Path,
+    request: &CommitRequest,
+    paths: &[String],
+    context: &GitContext,
+) -> GitResult<CommitOutcome> {
+    // Validate before staging so a refused message changes nothing.
+    let prepared =
+        prepare_commit_policy(&request.input, &request.settings, request.allow_forbidden)?;
     if !paths.is_empty() {
         stage_locked(root, paths, context).await?;
     }
@@ -374,12 +388,315 @@ async fn commit_locked(
             args.push(format!(":(literal){path}"));
         }
     }
-    let message = format!("{}\n", prepared.message);
+    let message = format!("{prepared}\n");
     let output = run_git(root, &args, Some(message.as_bytes()), context)
         .await
         .map_err(repository_error)?;
     Ok(CommitOutcome {
         commit: require_head(root, context).await?,
+        output: output.output,
+    })
+}
+
+/// Rewrites the last commit with optionally selected paths and message.
+pub(crate) async fn amend(
+    root: &Path,
+    request: AmendRequest,
+    context: &GitContext,
+    locks: &Arc<LockManager>,
+) -> GitResult<CommitOutcome> {
+    let paths = if request.paths.is_empty() {
+        Vec::new()
+    } else {
+        validate_paths(&request.paths)?
+    };
+    let _guard = locks.acquire_checkout(root, context).await?;
+    assert_no_operation(root, context).await?;
+    require_head(root, context).await?;
+    let message = match &request.input {
+        Some(input) => Some(format!(
+            "{}\n",
+            prepare_commit_policy(input, &request.settings, request.allow_forbidden)?
+        )),
+        None => None,
+    };
+    if !paths.is_empty() {
+        stage_locked(root, &paths, context).await?;
+    }
+    let mut args: Vec<String> = vec![
+        "commit".into(),
+        "--amend".into(),
+        "--cleanup=verbatim".into(),
+    ];
+    if message.is_some() {
+        args.push("--file=-".into());
+    } else {
+        args.push("--no-edit".into());
+    }
+    if !paths.is_empty() {
+        args.push("--only".into());
+        args.push("--".into());
+        for path in &paths {
+            args.push(format!(":(literal){path}"));
+        }
+    }
+    let output = run_git(root, &args, message.as_deref().map(str::as_bytes), context)
+        .await
+        .map_err(repository_error)?;
+    Ok(CommitOutcome {
+        commit: require_head(root, context).await?,
+        output: output.output,
+    })
+}
+
+/// Resolves a safe revision expression to one commit id. Git receives the
+/// resolved id, so a reference syntax can never turn into an option or range.
+async fn resolve_commit(root: &Path, reference: &str, context: &GitContext) -> GitResult<CommitId> {
+    if reference.is_empty()
+        || reference.starts_with('-')
+        || reference.contains('\0')
+        || reference.contains("..")
+        || reference.chars().any(|character| {
+            character.is_whitespace() || matches!(character, ':' | '?' | '*' | '[' | '\\')
+        })
+    {
+        return Err(GitError::invalid_input(format!(
+            "Invalid revision: {reference}"
+        )));
+    }
+    let spec = format!("{reference}^{{commit}}");
+    let output = match run_git_read(
+        root,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "--end-of-options",
+            spec.as_str(),
+        ],
+        None,
+        context,
+    )
+    .await
+    {
+        Ok(output) => output,
+        Err(GitError::Failed { .. }) => {
+            return Err(GitError::invalid_input(format!(
+                "Revision not found: {reference}"
+            )))
+        }
+        Err(error) => return Err(error),
+    };
+    CommitId::new(trim(&output.stdout))
+        .map_err(|_| GitError::invalid_input(format!("Revision not found: {reference}")))
+}
+
+async fn author_environment(
+    root: &Path,
+    commit: &CommitId,
+    context: &GitContext,
+) -> GitResult<Vec<(String, String)>> {
+    let output = run_git_read(
+        root,
+        &["show", "-s", "--format=%an%x00%ae%x00%aI", commit.as_str()],
+        None,
+        context,
+    )
+    .await
+    .map_err(repository_error)?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut fields = text.trim_end_matches(['\r', '\n']).split('\0');
+    let mut environment = Vec::new();
+    for (name, value) in [
+        ("GIT_AUTHOR_NAME", fields.next()),
+        ("GIT_AUTHOR_EMAIL", fields.next()),
+        ("GIT_AUTHOR_DATE", fields.next()),
+    ] {
+        if let Some(value) = value.filter(|value| !value.is_empty()) {
+            environment.push((name.to_owned(), value.to_owned()));
+        }
+    }
+    Ok(environment)
+}
+
+/// Combines the last `count` commits into one commit with the current HEAD
+/// tree. Working files and the index stay untouched, so uncommitted changes
+/// keep their state after the squash.
+pub(crate) async fn squash(
+    root: &Path,
+    request: SquashRequest,
+    context: &GitContext,
+    locks: &Arc<LockManager>,
+) -> GitResult<CommitOutcome> {
+    if request.count < 2 {
+        return Err(GitError::invalid_input("Squash needs at least two commits"));
+    }
+    let _guard = locks.acquire_checkout(root, context).await?;
+    assert_no_operation(root, context).await?;
+    let head = require_head(root, context).await?;
+    let message =
+        prepare_commit_policy(&request.input, &request.settings, request.allow_forbidden)?;
+    let depth_output = run_git_read(
+        root,
+        &["rev-list", "--first-parent", "--count", "HEAD"],
+        None,
+        context,
+    )
+    .await
+    .map_err(repository_error)?;
+    let depth: u64 = trim(&depth_output.stdout)
+        .parse()
+        .map_err(|_| GitError::Io {
+            message: "Git returned an invalid history depth".into(),
+        })?;
+    let count = u64::from(request.count);
+    if count > depth {
+        return Err(GitError::invalid_input("Not enough commits to squash"));
+    }
+    let base = if count == depth {
+        None
+    } else {
+        let spec = format!("HEAD~{count}");
+        let output = run_git_read(
+            root,
+            &["rev-parse", "--verify", "--quiet", spec.as_str()],
+            None,
+            context,
+        )
+        .await
+        .map_err(|_| GitError::invalid_input("Cannot resolve the squash base"))?;
+        Some(
+            CommitId::new(trim(&output.stdout))
+                .map_err(|_| GitError::invalid_input("Cannot resolve the squash base"))?,
+        )
+    };
+    let tree_spec = format!("{}^{{tree}}", head.as_str());
+    let tree_output = run_git_read(root, &["rev-parse", tree_spec.as_str()], None, context)
+        .await
+        .map_err(repository_error)?;
+    let tree = trim(&tree_output.stdout);
+    if tree.is_empty() {
+        return Err(GitError::Io {
+            message: "Git did not report the HEAD tree".into(),
+        });
+    }
+    let oldest_spec = format!("HEAD~{}", request.count - 1);
+    let oldest = match run_git_read(
+        root,
+        &["rev-parse", "--verify", "--quiet", oldest_spec.as_str()],
+        None,
+        context,
+    )
+    .await
+    {
+        Ok(output) => CommitId::new(trim(&output.stdout))
+            .map_err(|_| GitError::invalid_input("Cannot resolve the oldest squashed commit"))?,
+        Err(_) => {
+            return Err(GitError::invalid_input(
+                "Cannot resolve the oldest squashed commit",
+            ))
+        }
+    };
+    let environment = author_environment(root, &oldest, context).await?;
+    let env_refs: Vec<(&str, &str)> = environment
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let mut args: Vec<String> = vec!["commit-tree".into(), tree];
+    if let Some(base) = &base {
+        args.push("-p".into());
+        args.push(base.as_str().to_owned());
+    }
+    args.push("-F".into());
+    args.push("-".into());
+    let body = format!("{message}\n");
+    let created = run_git_with_env(root, &args, Some(body.as_bytes()), context, &env_refs)
+        .await
+        .map_err(repository_error)?;
+    let commit = CommitId::new(trim(&created.stdout)).map_err(|_| GitError::Io {
+        message: "Git returned an invalid commit".into(),
+    })?;
+    run_git(root, &["reset", "--soft", commit.as_str()], None, context)
+        .await
+        .map_err(repository_error)?;
+    Ok(CommitOutcome {
+        commit: commit.clone(),
+        output: format!(
+            "squashed {} commits into {}: {}\n",
+            request.count,
+            commit,
+            message.lines().next().unwrap_or_default()
+        ),
+    })
+}
+
+async fn integrate_commit(
+    root: &Path,
+    command: &str,
+    commit: &CommitId,
+    context: &GitContext,
+) -> GitResult<IntegrationOutcome> {
+    let args = if command == "revert" {
+        vec!["revert", "--no-edit", commit.as_str()]
+    } else {
+        vec!["cherry-pick", "--no-edit", commit.as_str()]
+    };
+    match run_git_with_env(root, &args, None, context, &[("GIT_EDITOR", "true")]).await {
+        Ok(output) => Ok(IntegrationOutcome {
+            output: output.output,
+            conflict: false,
+        }),
+        Err(GitError::Conflict { output }) => Ok(IntegrationOutcome {
+            output,
+            conflict: true,
+        }),
+        Err(error) => Err(error),
+    }
+}
+
+pub(crate) async fn cherry_pick(
+    root: &Path,
+    request: CherryPickRequest,
+    context: &GitContext,
+    locks: &Arc<LockManager>,
+) -> GitResult<IntegrationOutcome> {
+    let _guard = locks.acquire_checkout(root, context).await?;
+    assert_no_operation(root, context).await?;
+    let commit = resolve_commit(root, &request.reference, context).await?;
+    integrate_commit(root, "cherry-pick", &commit, context).await
+}
+
+pub(crate) async fn revert(
+    root: &Path,
+    request: RevertRequest,
+    context: &GitContext,
+    locks: &Arc<LockManager>,
+) -> GitResult<IntegrationOutcome> {
+    let _guard = locks.acquire_checkout(root, context).await?;
+    assert_no_operation(root, context).await?;
+    let commit = resolve_commit(root, &request.reference, context).await?;
+    integrate_commit(root, "revert", &commit, context).await
+}
+
+pub(crate) async fn reset(
+    root: &Path,
+    request: ResetRequest,
+    context: &GitContext,
+    locks: &Arc<LockManager>,
+) -> GitResult<ResetOutcome> {
+    let _guard = locks.acquire_checkout(root, context).await?;
+    assert_no_operation(root, context).await?;
+    let commit = resolve_commit(root, &request.reference, context).await?;
+    let flag = match request.mode {
+        ResetMode::Soft => "--soft",
+        ResetMode::Mixed => "--mixed",
+        ResetMode::Hard => "--hard",
+    };
+    let output = run_git(root, &["reset", flag, commit.as_str()], None, context)
+        .await
+        .map_err(repository_error)?;
+    Ok(ResetOutcome {
+        head: require_head(root, context).await?,
         output: output.output,
     })
 }
@@ -697,6 +1014,33 @@ pub(crate) async fn branch(
                 .await
                 .map_err(repository_error)?;
             Ok(BranchOutcome::Deleted { branch: name })
+        }
+        BranchAction::Rename { from, to } => {
+            assert_no_operation(root, context).await?;
+            validate_branch_name(root, &from, context).await?;
+            validate_branch_name(root, &to, context).await?;
+            if !local_branch_exists(&from, root, context).await? {
+                return Err(GitError::invalid_input("Branch not found"));
+            }
+            if local_branch_exists(&to, root, context).await? {
+                return Err(GitError::invalid_input("Branch already exists"));
+            }
+            if let Some(path) = branch_occupant(root, &from, context).await? {
+                let current = repository::discover(root, context)
+                    .await?
+                    .ok_or(GitError::NotRepository)?
+                    .root;
+                if !same_path(&path, &current).await {
+                    return Err(GitError::BranchInUse {
+                        branch: from,
+                        path: path.display().to_string(),
+                    });
+                }
+            }
+            run_git(root, &["branch", "-m", &from, &to], None, context)
+                .await
+                .map_err(repository_error)?;
+            Ok(BranchOutcome::Renamed { from, to })
         }
     }
 }

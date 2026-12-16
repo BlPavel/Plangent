@@ -25,7 +25,8 @@ Core modules:
 - `shared/`: domain-independent helpers.
 - `files/`: safe paths, reads, trees, search and watchers. `repository-state.ts` shares
   `git status` snapshots of the Code screen's reads for roots under a recursive watcher
-  (any file event drops them); checks before Git writes call `infrastructure/git` directly.
+  (relevant workspace changes drop them; noise directories, `.plangent` service files and
+  write-only Git metadata do not); checks before Git writes call `infrastructure/git` directly.
 - `integrations/`: a thin facade over the Rust integrations domain; keeps the
   public functions for accounts, connections and authorization lifecycle.
 - `settings/`: application/git settings, agent choices and level resolution.

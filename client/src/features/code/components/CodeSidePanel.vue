@@ -69,9 +69,11 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import AppButton from '@shared/ui/AppButton.vue'
 import AppTabs from '@shared/ui/AppTabs.vue'
 import { FileTree, type LineSelection } from '@shared/code-viewer'
+import { useAppStore } from '@core/stores/app'
 import { useCodeStore, type CompareBase } from '../stores/code'
 import { useGitStore } from '../stores/git'
 import { provideCodeStores } from '../stores/context'
+import { useCodeLinkStore } from '../stores/links'
 import { sidePlaceKey, useSidePanelStore, type SideListTab } from '../stores/side-panel'
 import BaseSwitcher from './BaseSwitcher.vue'
 import ChangesList from './ChangesList.vue'
@@ -92,6 +94,8 @@ const git = useGitStore('side')
 provideCodeStores(code, git)
 const dragMention = useMentionDrag(code)
 const panels = useSidePanelStore()
+const links = useCodeLinkStore()
+const app = useAppStore()
 const state = computed(() => panels.place(props.place.projectId, props.place.workspaceId))
 const active = computed(() => state.value.files.find(file => file.path === state.value.active) ?? null)
 const mode = computed({
@@ -138,52 +142,76 @@ watch(() => state.value.active, () => { selection.value = null })
 
 // --- the place: the stores follow it, the open files come back from the panel's memory ---
 /** False while the stores restart: they empty the selection, which must not close the remembered tab. */
-let ready = false
+const ready = ref(false)
 let turn = 0
+let gitStarted = false
+/** The side panel only needs branches for a remote comparison; other git reads stay on the main screen. */
+async function ensureGit() {
+  if (gitStarted || props.place.blocked) return
+  gitStarted = true
+  try { await git.start(props.place.projectId, props.place.workspaceId ?? undefined) }
+  catch { gitStarted = false }
+}
+watch(() => code.base, base => { if (base === 'remote') void ensureGit() })
 async function begin() {
   const mine = ++turn
-  ready = false
+  ready.value = false
+  gitStarted = false
   code.stop(); git.stop()
   if (props.place.blocked) return
   const { projectId, workspaceId } = props.place
   const remembered = state.value
-  void git.start(projectId, workspaceId ?? undefined)
   await code.start(projectId, workspaceId ?? undefined)
   if (mine !== turn) return
   if (remembered.base !== 'head') await code.setBase(remembered.base, remembered.baseRound)
   if (mine !== turn) return
+  if (remembered.base === 'remote' || code.base === 'remote') void ensureGit()
   if (remembered.active) await activate(remembered.active, mine)
-  if (mine === turn) ready = true
+  if (mine === turn) ready.value = true
 }
 watch(() => [props.place.projectId, props.place.workspaceId, !!props.place.blocked], () => { void begin() }, { immediate: true })
-onBeforeUnmount(() => { turn++; ready = false; code.stop(); git.stop() })
+onBeforeUnmount(() => { turn++; ready.value = false; gitStarted = false; code.stop(); git.stop() })
 
 // The comparison belongs to the place too.
 watch(() => [code.base, baseArg.value] as const, ([base, round]) => {
-  if (!ready) return
+  if (!ready.value) return
   state.value.base = base; state.value.baseRound = round
 })
 // A file which disappeared from the disk closes its tab on the next refresh.
 watch(() => code.selectedPath, path => {
-  if (ready && path === null && state.value.active) void closeFile(state.value.active)
+  if (ready.value && path === null && state.value.active) void closeFile(state.value.active)
 })
 
 /** Switches to the file's tab; a file which is gone (not even in the changes) closes it. */
 async function activate(path: string, mine = turn) {
   state.value.active = path
   await code.selectFile(path)
-  if (mine !== turn || code.selectedPath !== path) return
-  if (!code.file && !code.shownChanges.some(change => change.path === path)) await closeFile(path)
+  if (mine !== turn || code.selectedPath !== path) return false
+  if (!code.file && !code.shownChanges.some(change => change.path === path)) { await closeFile(path); return false }
+  return true
 }
-async function open(path: string, as: 'diff' | 'file', line?: number) {
+async function open(path: string, as: 'diff' | 'file', line?: number): Promise<boolean> {
   panels.open(state.value, path, as)
-  if (code.selectedPath !== path) await activate(path)
+  if (code.selectedPath !== path && !(await activate(path))) return false
   if (line) {
     // The viewer mounts one tick after the file arrives.
     await nextTick(); await nextTick()
     await viewer.value?.scrollToLine(line)
   }
+  return true
 }
+
+// A file link from Markdown waits for the panel's stores to finish starting, then opens its tab.
+const linkRequest = computed(() => links.peek(props.place.projectId, props.place.workspaceId))
+async function consumeLink() {
+  if (!ready.value || props.place.blocked) return
+  const pending = linkRequest.value
+  if (!pending) return
+  const request = links.take(props.place.projectId, props.place.workspaceId, pending.id)
+  if (!request) return
+  if (!(await open(request.path, request.mode, request.line ?? undefined))) app.toast(`Файл не найден: ${request.path}`, 'error')
+}
+watch([ready, linkRequest], () => { if (ready.value && linkRequest.value) void consumeLink() }, { immediate: true, flush: 'sync' })
 async function closeFile(path: string) {
   const wasActive = state.value.active === path
   panels.close(state.value, path)

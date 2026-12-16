@@ -82,6 +82,11 @@ interface NativeGit {
   changesDiscard(operation: string, repository: string, request: unknown): Promise<NativeCallResult>;
   changesPrepareCommitMessage(request: unknown): NativeCallResult;
   changesCommit(operation: string, repository: string, request: unknown): Promise<NativeCallResult>;
+  changesAmend(operation: string, repository: string, request: unknown): Promise<NativeCallResult>;
+  changesSquash(operation: string, repository: string, request: unknown): Promise<NativeCallResult>;
+  changesCherryPick(operation: string, repository: string, request: unknown): Promise<NativeCallResult>;
+  changesRevert(operation: string, repository: string, request: unknown): Promise<NativeCallResult>;
+  changesReset(operation: string, repository: string, request: unknown): Promise<NativeCallResult>;
   changesBranch(operation: string, repository: string, action: unknown): Promise<NativeCallResult>;
   changesStash(operation: string, repository: string, action: unknown): Promise<NativeCallResult>;
   changesTag(operation: string, repository: string, action: unknown): Promise<NativeCallResult>;
@@ -438,6 +443,40 @@ export interface DiscardRequest {
   paths: string[];
 }
 
+export interface AmendRequest {
+  input: CommitMessageInput | null;
+  settings: CommitMessageSettings;
+  paths: string[];
+  allowForbidden: boolean;
+}
+
+export interface SquashRequest {
+  count: number;
+  input: CommitMessageInput;
+  settings: CommitMessageSettings;
+  allowForbidden: boolean;
+}
+
+export interface CherryPickRequest {
+  reference: string;
+}
+
+export interface RevertRequest {
+  reference: string;
+}
+
+export type ResetMode = 'soft' | 'mixed' | 'hard';
+
+export interface ResetRequest {
+  reference: string;
+  mode: ResetMode;
+}
+
+export interface ResetOutcome {
+  head: string;
+  output: string;
+}
+
 export type BranchTarget =
   | { local: { name: string } }
   | { remote: { reference: string } };
@@ -445,12 +484,14 @@ export type BranchTarget =
 export type BranchAction =
   | { create: { name: string; base: string } }
   | { switch: { target: BranchTarget; require_clean: boolean } }
-  | { delete: { name: string; force?: boolean } };
+  | { delete: { name: string; force?: boolean } }
+  | { rename: { from: string; to: string } };
 
 export type BranchOutcome =
   | { created: { branch: string; commit: string } }
   | { switched: { branch: string; commit: string } }
-  | { deleted: { branch: string } };
+  | { deleted: { branch: string } }
+  | { renamed: { from: string; to: string } };
 
 export type StashKind = 'push' | 'pop' | 'apply' | 'drop';
 
@@ -744,6 +785,11 @@ export interface ChangesOperations {
   discard(repository: string, request: DiscardRequest, options?: GitOperationOptions): Promise<void>;
   prepareCommitMessage(request: CommitMessageRequest): PreparedCommitMessage;
   commit(repository: string, request: CommitRequest, options?: GitOperationOptions): Promise<CommitOutcome>;
+  amend(repository: string, request: AmendRequest, options?: GitOperationOptions): Promise<CommitOutcome>;
+  squash(repository: string, request: SquashRequest, options?: GitOperationOptions): Promise<CommitOutcome>;
+  cherryPick(repository: string, request: CherryPickRequest, options?: GitOperationOptions): Promise<IntegrationOutcome>;
+  revert(repository: string, request: RevertRequest, options?: GitOperationOptions): Promise<IntegrationOutcome>;
+  reset(repository: string, request: ResetRequest, options?: GitOperationOptions): Promise<ResetOutcome>;
   branch(repository: string, action: BranchAction, options?: GitOperationOptions): Promise<BranchOutcome>;
   stash(repository: string, action: StashAction, options?: GitOperationOptions): Promise<StashOutcome>;
   tag(repository: string, action: TagAction, options?: GitOperationOptions): Promise<TagOutcome>;
@@ -914,6 +960,11 @@ function createAdapter(): GitAdapter {
       discard: (repository, request, options = {}) => withOperation(options, operation => git().changesDiscard(operation, repository, request)),
       prepareCommitMessage: request => decode<PreparedCommitMessage>(git().changesPrepareCommitMessage(request)),
       commit: (repository, request, options = {}) => withOperation(options, operation => git().changesCommit(operation, repository, request)),
+      amend: (repository, request, options = {}) => withOperation(options, operation => git().changesAmend(operation, repository, request)),
+      squash: (repository, request, options = {}) => withOperation(options, operation => git().changesSquash(operation, repository, request)),
+      cherryPick: (repository, request, options = {}) => withOperation(options, operation => git().changesCherryPick(operation, repository, request)),
+      revert: (repository, request, options = {}) => withOperation(options, operation => git().changesRevert(operation, repository, request)),
+      reset: (repository, request, options = {}) => withOperation(options, operation => git().changesReset(operation, repository, request)),
       branch: (repository, action, options = {}) => withOperation(options, operation => git().changesBranch(operation, repository, action)),
       stash: (repository, action, options = {}) => withOperation(options, operation => git().changesStash(operation, repository, action)),
       tag: (repository, action, options = {}) => withOperation(options, operation => git().changesTag(operation, repository, action)),

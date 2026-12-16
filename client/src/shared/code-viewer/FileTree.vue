@@ -5,8 +5,8 @@
       </AppCheckbox>
     </div>
     <div ref="list" class="tree-list" role="tree" tabindex="0" @keydown="onKey" @scroll.passive="onScroll">
-      <div v-if="!trees['']" class="tree-note">Загрузка…</div>
-      <AppEmptyState v-else-if="!rows.length" small description="Файлов нет" />
+      <div v-if="!trees[''] && loadingVisible" class="tree-note">Загрузка…</div>
+      <AppEmptyState v-else-if="trees[''] && !rows.length" small description="Файлов нет" />
       <div v-else class="tree-body" :style="{ height: rows.length * ROW + 'px' }">
         <div class="tree-window" :style="{ transform: `translateY(${first * ROW}px)` }">
           <template v-for="row in visibleRows" :key="row.key">
@@ -69,18 +69,33 @@ type Row = EntryRow | { kind: 'loading'; key: string; depth: number }
 // Only the rows in view are rendered: an expanded folder may hold thousands of entries.
 const ROW = 24
 const OVERSCAN = 10
+/** Fast responses replace the pending level without flashing a loading label. */
+const LOADING_DELAY_MS = 150
 
 const expanded = reactive(new Set<string>())
 const focused = ref<string | null>(null)
 const list = ref<HTMLElement>()
 const scrollTop = ref(0)
 const height = ref(600)
+const loadingVisible = ref(false)
+
+const hasPending = computed(() => {
+  if (!props.trees['']) return true
+  for (const path of expanded) if (!props.trees[path]) return true
+  return false
+})
+let loadingTimer: ReturnType<typeof setTimeout> | undefined
+watch(hasPending, pending => {
+  clearTimeout(loadingTimer)
+  if (!pending) { loadingVisible.value = false; return }
+  loadingTimer = setTimeout(() => { loadingVisible.value = true }, LOADING_DELAY_MS)
+}, { immediate: true })
 
 const rows = computed<Row[]>(() => {
   const result: Row[] = []
   const walk = (path: string, depth: number) => {
     const level = props.trees[path]
-    if (!level) { if (path !== '') result.push({ kind: 'loading', key: 'loading:' + path, depth }); return }
+    if (!level) { if (path !== '' && loadingVisible.value) result.push({ kind: 'loading', key: 'loading:' + path, depth }); return }
     for (const entry of level) {
       result.push({ kind: 'entry', key: entry.path, depth, entry })
       if (entry.directory && expanded.has(entry.path)) walk(entry.path, depth + 1)
@@ -189,7 +204,10 @@ onMounted(() => {
   if (!props.trees['']) emit('load', '')
   if (props.selected) reveal(props.selected)
 })
-onBeforeUnmount(() => observer?.disconnect())
+onBeforeUnmount(() => {
+  clearTimeout(loadingTimer)
+  observer?.disconnect()
+})
 defineExpose({ reveal, collapseAll: () => expanded.clear() })
 </script>
 

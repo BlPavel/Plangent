@@ -136,21 +136,50 @@ fn write_guard(lock: &RwLock<()>) -> RwLockWriteGuard<'_, ()> {
     lock.write().unwrap_or_else(|error| error.into_inner())
 }
 
-/// Pure check whether a relative path is a relevant change.
-///
-/// Noise directories are ignored everywhere; inside `.git` only Git metadata
-/// entries are relevant.
-pub(crate) fn is_relevant_change(relative_path: &str) -> bool {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PathRelevance {
+    /// Whether the Code screen must re-read the working tree.
+    changed: bool,
+    /// Whether cached snapshots of the root must be dropped.
+    invalidate: bool,
+}
+
+/// Workspace paths that never affect the Code screen: noise directories and the
+/// root-level `.plangent` service folder with task documents.
+fn workspace_relevance(relative_path: &str) -> PathRelevance {
     let normalized = relative_path.replace('\\', "/");
     let parts: Vec<&str> = normalized.split('/').collect();
-    if parts.iter().any(|part| NOISE_DIRECTORIES.contains(part)) {
-        return false;
+    if parts.iter().any(|part| NOISE_DIRECTORIES.contains(part))
+        || parts.first().is_some_and(|part| *part == ".plangent")
+    {
+        return PathRelevance {
+            changed: false,
+            invalidate: false,
+        };
     }
     let Some(git_index) = parts.iter().position(|part| *part == ".git") else {
-        return true;
+        return PathRelevance {
+            changed: true,
+            invalidate: true,
+        };
     };
     let rest = parts[git_index + 1..].join("/");
-    has_git_metadata_prefix(&rest)
+    let changed = has_git_metadata_prefix(&rest);
+    // Git config and the local exclude file affect `git status` even though
+    // they do not change a visible file; objects and logs are write-only noise.
+    let invalidate = changed || rest.is_empty() || rest == "config" || rest == "info/exclude";
+    PathRelevance {
+        changed,
+        invalidate,
+    }
+}
+
+/// Pure check whether a relative path is a relevant change.
+///
+/// Noise directories and the `.plangent` service folder are ignored; inside
+/// `.git` only Git metadata entries are relevant.
+pub(crate) fn is_relevant_change(relative_path: &str) -> bool {
+    workspace_relevance(relative_path).changed
 }
 
 fn is_relevant_git_metadata(relative_path: &str) -> bool {
@@ -450,31 +479,47 @@ impl RootRuntime {
         if self.stopped.load(Ordering::Acquire) {
             return;
         }
-        self.path_search.invalidate_root(&self.root);
-        let root = self.root.as_path().to_path_buf();
-        (self.sink)(WatchEvent::Invalidated { root });
-        let relevant = match result {
-            Err(_) => true,
+        let (relevant, invalidate) = match result {
+            Err(_) => (true, true),
             Ok(event) => {
-                event.paths.is_empty()
-                    || event
-                        .paths
-                        .iter()
-                        .any(|path| self.is_relevant_path(target, path))
+                if event.paths.is_empty() {
+                    (true, true)
+                } else {
+                    let mut relevant = false;
+                    let mut invalidate = false;
+                    for path in &event.paths {
+                        let (changed, invalidated) = self.path_relevance(target, path);
+                        relevant |= changed;
+                        invalidate |= invalidated;
+                    }
+                    (relevant, invalidate)
+                }
             }
         };
+        if invalidate {
+            self.path_search.invalidate_root(&self.root);
+            let root = self.root.as_path().to_path_buf();
+            (self.sink)(WatchEvent::Invalidated { root });
+        }
         if relevant {
             self.schedule_changed();
         }
     }
 
-    fn is_relevant_path(&self, target: &WatchTarget, path: &Path) -> bool {
+    fn path_relevance(&self, target: &WatchTarget, path: &Path) -> (bool, bool) {
         let path = to_host_path(path);
         match target {
-            WatchTarget::Workspace => relative_posix(self.root.as_path(), &path)
-                .is_none_or(|relative| is_relevant_change(&relative)),
-            WatchTarget::MetadataDirectory(directory) => relative_posix(directory, &path)
-                .is_none_or(|relative| is_relevant_git_metadata(&relative)),
+            WatchTarget::Workspace => {
+                relative_posix(self.root.as_path(), &path).map_or((true, true), |relative| {
+                    let relevance = workspace_relevance(&relative);
+                    (relevance.changed, relevance.invalidate)
+                })
+            }
+            WatchTarget::MetadataDirectory(directory) => (
+                relative_posix(directory, &path)
+                    .is_none_or(|relative| is_relevant_git_metadata(&relative)),
+                true,
+            ),
         }
     }
 
@@ -557,8 +602,12 @@ mod tests {
         assert!(!is_relevant_change(".git/config"));
         assert!(!is_relevant_change(".git/logs/HEAD"));
         assert!(!is_relevant_change(".git/refsx"));
+        assert!(!is_relevant_change(".plangent"));
+        assert!(!is_relevant_change(".plangent/T-1/architecture.md"));
+        assert!(!is_relevant_change(".plangent\\T-1\\plan.md"));
 
         assert!(is_relevant_change("src/main.ts"));
+        assert!(is_relevant_change("src/.plangent/keep.ts"));
         assert!(is_relevant_change(".gitignore"));
         assert!(is_relevant_change(".git/HEAD"));
         assert!(is_relevant_change(".git\\HEAD"));

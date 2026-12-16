@@ -11,11 +11,12 @@ use std::sync::{Arc, Mutex};
 
 use napi::bindgen_prelude::Buffer;
 use plangent_git::{
-    BranchAction, Changes, CloneRequest, CommitId, CommitMessageRequest, CommitPlan, CommitRequest,
-    ConflictSide, Conflicts, CreateWorktree, DiffQuery, DiscardRequest, ExcludeUpdate,
-    FetchRequest, FileQuery, Git, GitContext, GitError, GitRef, HistoryQuery, MergeRequest,
-    PushRequest, RebaseRequest, RefPair, RefQuery, RemoteRefsQuery, Remotes, RemoveWorktree,
-    RepoPath, Repository, Resolution, RevisionFile, RollbackCommits, SearchQuery, SearchStream,
+    AmendRequest, BranchAction, Changes, CherryPickRequest, CloneRequest, CommitId,
+    CommitMessageRequest, CommitPlan, CommitRequest, ConflictSide, Conflicts, CreateWorktree,
+    DiffQuery, DiscardRequest, ExcludeUpdate, FetchRequest, FileQuery, Git, GitContext, GitError,
+    GitRef, HistoryQuery, MergeRequest, PushRequest, RebaseRequest, RefPair, RefQuery,
+    RemoteRefsQuery, Remotes, RemoveWorktree, RepoPath, Repository, ResetRequest, Resolution,
+    RevertRequest, RevisionFile, RollbackCommits, SearchQuery, SearchStream, SquashRequest,
     StashAction, TagAction, WorktreeRemovalQuery, Worktrees,
 };
 
@@ -813,6 +814,136 @@ impl GitModule {
             .git
             .changes(context)
             .commit(&as_repo(repository), request)
+            .await
+        {
+            Ok(value) => NativeCallResult::json(&value),
+            Err(error) => NativeCallResult::error(error),
+        }
+    }
+
+    #[napi]
+    pub async fn changes_amend(
+        &self,
+        operation: String,
+        repository: String,
+        request: serde_json::Value,
+    ) -> NativeCallResult {
+        let context = match self.context(&operation) {
+            Ok(context) => context,
+            Err(result) => return result,
+        };
+        let request: AmendRequest = match decode(request) {
+            Ok(request) => request,
+            Err(error) => return NativeCallResult::error(error),
+        };
+        match self
+            .git
+            .changes(context)
+            .amend(&as_repo(repository), request)
+            .await
+        {
+            Ok(value) => NativeCallResult::json(&value),
+            Err(error) => NativeCallResult::error(error),
+        }
+    }
+
+    #[napi]
+    pub async fn changes_squash(
+        &self,
+        operation: String,
+        repository: String,
+        request: serde_json::Value,
+    ) -> NativeCallResult {
+        let context = match self.context(&operation) {
+            Ok(context) => context,
+            Err(result) => return result,
+        };
+        let request: SquashRequest = match decode(request) {
+            Ok(request) => request,
+            Err(error) => return NativeCallResult::error(error),
+        };
+        match self
+            .git
+            .changes(context)
+            .squash(&as_repo(repository), request)
+            .await
+        {
+            Ok(value) => NativeCallResult::json(&value),
+            Err(error) => NativeCallResult::error(error),
+        }
+    }
+
+    #[napi]
+    pub async fn changes_cherry_pick(
+        &self,
+        operation: String,
+        repository: String,
+        request: serde_json::Value,
+    ) -> NativeCallResult {
+        let context = match self.context(&operation) {
+            Ok(context) => context,
+            Err(result) => return result,
+        };
+        let request: CherryPickRequest = match decode(request) {
+            Ok(request) => request,
+            Err(error) => return NativeCallResult::error(error),
+        };
+        match self
+            .git
+            .changes(context)
+            .cherry_pick(&as_repo(repository), request)
+            .await
+        {
+            Ok(value) => NativeCallResult::json(&value),
+            Err(error) => NativeCallResult::error(error),
+        }
+    }
+
+    #[napi]
+    pub async fn changes_revert(
+        &self,
+        operation: String,
+        repository: String,
+        request: serde_json::Value,
+    ) -> NativeCallResult {
+        let context = match self.context(&operation) {
+            Ok(context) => context,
+            Err(result) => return result,
+        };
+        let request: RevertRequest = match decode(request) {
+            Ok(request) => request,
+            Err(error) => return NativeCallResult::error(error),
+        };
+        match self
+            .git
+            .changes(context)
+            .revert(&as_repo(repository), request)
+            .await
+        {
+            Ok(value) => NativeCallResult::json(&value),
+            Err(error) => NativeCallResult::error(error),
+        }
+    }
+
+    #[napi]
+    pub async fn changes_reset(
+        &self,
+        operation: String,
+        repository: String,
+        request: serde_json::Value,
+    ) -> NativeCallResult {
+        let context = match self.context(&operation) {
+            Ok(context) => context,
+            Err(result) => return result,
+        };
+        let request: ResetRequest = match decode(request) {
+            Ok(request) => request,
+            Err(error) => return NativeCallResult::error(error),
+        };
+        match self
+            .git
+            .changes(context)
+            .reset(&as_repo(repository), request)
             .await
         {
             Ok(value) => NativeCallResult::json(&value),

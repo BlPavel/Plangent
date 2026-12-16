@@ -9,6 +9,7 @@ use icu_collator::{CollatorBorrowed, CollatorPreferences};
 use icu_locale_core::Locale;
 use ignore::{IncrementalIgnore, WalkBuilder};
 use plangent_utils::paths::{resolve_code_path, RootPath};
+
 use tokio_util::sync::CancellationToken;
 
 use crate::contract::{
@@ -303,18 +304,18 @@ fn list_directory(root: &Path, query: &DirectoryQuery) -> FilesResult<Vec<Direct
         if is_dot_git(&name) {
             continue;
         }
-        let path = join_posix(&directory.relative, &name);
-        // Do not expose symlinks outside the root or broken links.
-        if resolve_code_path(root, &path, false).is_err() {
-            continue;
-        }
         let Ok(file_type) = entry.file_type() else {
             continue;
         };
+        // Symlinks and junctions are never exposed, including links inside the root.
+        if file_type.is_symlink() {
+            continue;
+        }
         let is_directory = file_type.is_dir();
         if !is_directory && !file_type.is_file() {
             continue;
         }
+        let path = join_posix(&directory.relative, &name);
         let ignored = matcher.matched(Path::new(&path), is_directory).is_ignore();
         if ignored && !query.include_ignored {
             continue;

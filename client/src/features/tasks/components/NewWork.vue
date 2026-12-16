@@ -127,7 +127,7 @@ async function submit() {
 .nw-bar > .nw-settings { padding: 0; }
 .nw-send { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); margin-left: auto; }
 .nw-review { padding-top: var(--sp-1); }
-.nw-note { font-size: var(--fs-sm); color: var(--text-faint); padding: 0 6px; white-space: nowrap; }
+.nw-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-sm); color: var(--text-faint); padding: 0 6px; white-space: nowrap; }
 .nw-owner { width: 200px; }
 @media (max-width: 760px) {
   .nw-hint { display: none; }

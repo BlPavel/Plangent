@@ -136,7 +136,7 @@ async function start(content: ContentBlock[]) {
 .new-chat-options { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-2); margin-top: var(--sp-3); }
 .new-chat-options .select.block { width: 220px; }
 .new-chat-dock { width: 100%; max-width: 820px; margin: 0 auto; padding: 0 var(--sp-5) var(--sp-4); }
-.options-note { font-size: var(--fs-sm); color: var(--text-faint); padding: 0 6px; white-space: nowrap; }
+.options-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-sm); color: var(--text-faint); padding: 0 6px; white-space: nowrap; }
 .new-chat.compact { flex: none; height: auto; }
 .compact .new-chat-dock { max-width: none; padding: 8px 12px 10px; }
 .new-chat-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }

@@ -54,6 +54,11 @@ Code and Git stores accept an instance name (`main` by default). Within code,
 owners call `provideCodeStores`; reusable `BaseSwitcher`, `SearchPanel` and
 `FileViewer` obtain the owner's stores from `stores/context`, falling back to
 the main instance. Each instance owns its subscriptions, requests and lifecycle.
+Loaded directory levels are cached per place and shared between the main and side
+code stores; tree requests are deduplicated in flight, watcher refreshes coalesce
+without restarting an active refresh, and background refreshes do not show the
+loading state. The file tree shows its loading label only after a short delay, and
+the side panel starts its Git store lazily only when a remote comparison needs it.
 
 The main code screen and side panel reuse `CodeFileTabs` and the tab operations
 in `stores/side-panel`. The store keeps their open files separately (`mainPlaces`

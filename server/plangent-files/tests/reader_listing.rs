@@ -425,6 +425,27 @@ async fn lists_directory_levels_sorting_and_ignored_visibility() {
 }
 
 #[tokio::test]
+async fn lists_directory_skips_links_inside_the_root() {
+    let directory = TempDir::new().expect("temp directory");
+    let root = directory.path();
+    write(root, "folder/file.txt", "content");
+    link_directory(&root.join("folder"), &root.join("alias"));
+
+    let entries = files()
+        .listing()
+        .list_directory(
+            root,
+            DirectoryQuery {
+                directory: String::new(),
+                include_ignored: true,
+            },
+        )
+        .await
+        .expect("list root");
+    assert_eq!(paths(&entries), vec!["folder"]);
+}
+
+#[tokio::test]
 async fn lists_directory_and_files_skip_external_links() {
     let directory = TempDir::new().expect("temp directory");
     let root = directory.path();

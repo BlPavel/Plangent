@@ -609,6 +609,84 @@ test('file tree renders only the rows in view and shares icons through one sprit
   } finally { tree.close() }
 })
 
+test('file tree delays its loading label and skips it when entries arrive quickly', async () => {
+  const load = require('./client-test-loader.cjs').loader
+  const modules = load({}, { ResizeObserver: class { observe() {} disconnect() {} } })
+  const Tree = modules('client/src/shared/code-viewer/FileTree.vue').default
+  const state = reactive({ trees: {} })
+  const loads = []
+  const root = document.createElement('div')
+  document.body.appendChild(root)
+  const app = createApp({ render: () => h(Tree, { trees: state.trees, onLoad: path => loads.push(path) }) })
+  app.mount(root)
+  try {
+    await nextTick()
+    assert.deepEqual(loads, [''])
+    assert.ok(!root.textContent.includes('Загрузка'), 'no loading flash before the delay')
+    state.trees = { '': [{ name: 'src', path: 'src', directory: true, changes: 0 }] }
+    await nextTick()
+    await new Promise(resolve => setTimeout(resolve, 190))
+    await nextTick()
+    assert.ok(!root.textContent.includes('Загрузка'), 'a fast response never shows the loading label')
+
+    root.querySelector('[role=treeitem]').click()
+    await nextTick()
+    assert.deepEqual(loads, ['', 'src'])
+    assert.ok(!root.textContent.includes('Загрузка'), 'expanding a folder does not flash the loading label')
+    await new Promise(resolve => setTimeout(resolve, 190))
+    await nextTick()
+    assert.match(root.textContent, /Загрузка/, 'a slow folder shows the loading label')
+    state.trees = { ...state.trees, src: [{ name: 'a.ts', path: 'src/a.ts', directory: false, changes: 0 }] }
+    await nextTick()
+    assert.ok(!root.textContent.includes('Загрузка'))
+    assert.match(root.textContent, /a\.ts/)
+  } finally {
+    app.unmount()
+    root.remove()
+  }
+})
+
+test('side panel starts the git store lazily for remote comparison', async () => {
+  const calls = []
+  const state = reactive({ projectId: 'p', workspaceId: null, files: [], active: null, list: 'changes', base: 'head', baseRound: null })
+  const code = reactive({
+    projectId: 'p', workspaceId: undefined, trees: {}, selectedPath: null, includeIgnored: false, repository: null,
+    shownChanges: [], shownStats: {}, base: 'head', remoteRef: '', baseRound: null, effectiveBase: 'head', changes: [], file: null, error: null,
+    loadTree: async () => {}, setIncludeIgnored: async () => {}, stop: () => {}, start: async () => { calls.push('code.start') },
+    selectFile: async () => {}, setBase: async () => {},
+  })
+  const git = reactive({ branches: [], stop: () => calls.push('git.stop'), start: async () => { calls.push('git.start') } })
+  const panels = { place: () => state, open() {}, close() {}, closeAll() {}, closeOthers() {} }
+  const stub = { render: () => null }
+  const load = require('./client-test-loader.cjs').loader({
+    '@features/agent-chat': { mentionText: () => '' },
+    '../composables/useMentionDrag': { useMentionDrag: () => () => {} },
+    '@shared/ui/AppButton.vue': { default: stub }, '@shared/ui/AppTabs.vue': { default: stub },
+    '@shared/code-viewer': { FileTree: stub },
+    '@core/stores/app': { useAppStore: () => ({ toast() {} }) },
+    '../stores/links': { useCodeLinkStore: () => ({ peek: () => null, take: () => null }) },
+    '../stores/code': { useCodeStore: () => code }, '../stores/git': { useGitStore: () => git },
+    '../stores/context': { provideCodeStores: () => {} },
+    '../stores/side-panel': { sidePlaceKey: (projectId, workspaceId) => projectId + ':' + (workspaceId ?? ''), useSidePanelStore: () => panels },
+    './BaseSwitcher.vue': { default: stub }, './ChangesList.vue': { default: stub }, './CodeFileTabs.vue': { default: stub },
+    './FileViewer.vue': { default: stub }, './SearchPanel.vue': { default: stub },
+  }, { ResizeObserver: class { observe() {} disconnect() {} }, localStorage: { getItem: () => null, setItem() {} } })
+  const comp = load('client/src/features/code/components/CodeSidePanel.vue').default
+  const screen = mount(comp, { place: { projectId: 'p', workspaceId: null, label: 'p' } })
+  try {
+    await new Promise(resolve => setTimeout(resolve, 20))
+    await nextTick()
+    assert.ok(calls.includes('code.start'))
+    assert.ok(!calls.includes('git.start'), 'opening the side panel does not start the full git store')
+    code.base = 'remote'
+    await nextTick()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    assert.ok(calls.includes('git.start'), 'remote comparison loads git branches lazily')
+  } finally {
+    screen.close()
+  }
+})
+
 test('finish store keeps close-work notification errors for the active run only', async () => {
   const { createPinia, setActivePinia } = require('pinia')
   const load = require('./client-test-loader.cjs').loader

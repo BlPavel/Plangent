@@ -192,6 +192,7 @@ import ChangesList from '../components/ChangesList.vue'
 import FileViewer from '../components/FileViewer.vue'
 import CodeFileTabs from '../components/CodeFileTabs.vue'
 import { sidePlaceKey, useSidePanelStore } from '../stores/side-panel'
+import { useCodeLinkStore } from '../stores/links'
 import HistoryMenu from '../components/HistoryMenu.vue'
 import ItemComposer from '../components/ItemComposer.vue'
 import ItemView from '../components/ItemView.vue'
@@ -246,6 +247,7 @@ const store = useCodeStore()
 provideCodeStores(store, git)
 const dragMention = useMentionDrag(store)
 const app = useAppStore()
+const links = useCodeLinkStore()
 const viewer = ref<InstanceType<typeof FileViewer>>()
 const tree = ref<InstanceType<typeof FileTree>>()
 const search = ref<InstanceType<typeof SearchPanel>>()
@@ -264,7 +266,7 @@ const mode = computed({
   set: (value: 'diff' | 'file') => { if (activeFile.value) activeFile.value.mode = value },
 })
 const fileStatuses = computed(() => Object.fromEntries(store.shownChanges.map(change => [change.path, change.status])))
-let ready = false
+const ready = ref(false)
 let opening = 0
 const quickOpen = ref(false)
 const loaded = ref(false)
@@ -457,24 +459,26 @@ async function selectLeft(tab: LeftTab) {
 }
 
 /** Opens a file; `line` scrolls to it once the content is on screen. */
-async function open(path: string, as: 'diff' | 'file', line?: number, side: CodeSide = 'new') {
+async function open(path: string, as: 'diff' | 'file', line?: number, side: CodeSide = 'new'): Promise<boolean> {
   const mine = opening
   fileTabs.open(fileState.value, path, as)
-  await activate(path)
-  if (mine !== opening || store.selectedPath !== path) return
+  if (!(await activate(path))) return false
+  if (mine !== opening || store.selectedPath !== path) return false
   if (line) {
     // The viewer mounts one tick after the file arrives.
     await nextTick(); await nextTick()
     await viewer.value?.scrollToLine(line, side)
   }
+  return true
 }
 /** Selecting a tab preserves its own file/diff mode. Missing files leave their neighbour active. */
 async function activate(path: string) {
   const mine = opening
   fileState.value.active = path
   if (store.selectedPath !== path) await store.selectFile(path)
-  if (mine !== opening || store.selectedPath !== path || fileState.value.active !== path) return
-  if (!store.file && !store.shownChanges.some(change => change.path === path)) await closeFile(path)
+  if (mine !== opening || store.selectedPath !== path || fileState.value.active !== path) return false
+  if (!store.file && !store.shownChanges.some(change => change.path === path)) { await closeFile(path); return false }
+  return true
 }
 async function closeFile(path: string) {
   const wasActive = fileState.value.active === path
@@ -493,7 +497,7 @@ async function closeOtherFiles(path: string) {
 }
 // Refresh closes a file that disappeared; restarting the store must preserve remembered tabs.
 watch(() => store.selectedPath, path => {
-  if (ready && path === null && fileState.value.active) void closeFile(fileState.value.active)
+  if (ready.value && path === null && fileState.value.active) void closeFile(fileState.value.active)
 })
 const openChange = (change: GitChange) => open(change.path, 'diff')
 
@@ -606,7 +610,7 @@ function onKey(event: KeyboardEvent) {
 
 async function begin(projectId: string) {
   const mine = ++opening
-  ready = false
+  ready.value = false
   loaded.value = false
   await store.start(projectId, props.workspaceId ?? undefined)
   if (mine !== opening) return
@@ -618,7 +622,7 @@ async function begin(projectId: string) {
   if (asked) {
     if (asked.base !== 'head') await store.setBase(asked.base, asked.round)
     if (mine !== opening) return
-    if (asked.path) { await open(asked.path, asked.mode, asked.line ?? undefined); if (mine === opening) ready = true; return }
+    if (asked.path) { await open(asked.path, asked.mode, asked.line ?? undefined); if (mine === opening) ready.value = true; return }
   }
   const remembered = fileState.value.active
   if (remembered) await activate(remembered)
@@ -627,13 +631,25 @@ async function begin(projectId: string) {
     if (first) await open(first.path, 'diff')
   }
   if (mine === opening) {
-    ready = true
+    ready.value = true
   }
 }
 
 onMounted(() => { window.addEventListener('keydown', onKey) })
-onBeforeUnmount(() => { opening++; ready = false; window.removeEventListener('keydown', onKey); store.stop(); git.stop(); conflicts.stop(); if (props.work) agent.work = null })
+onBeforeUnmount(() => { opening++; ready.value = false; window.removeEventListener('keydown', onKey); store.stop(); git.stop(); conflicts.stop(); if (props.work) agent.work = null })
 watch(() => [props.projectId, props.workspaceId] as const, ([id]) => { void begin(id) }, { immediate: true })
+
+// A file link from Markdown opens here when this screen already owns the place (side code is unavailable).
+const linkRequest = computed(() => links.peek(props.projectId, props.workspaceId ?? null))
+async function consumeLink() {
+  if (!ready.value) return
+  const pending = linkRequest.value
+  if (!pending) return
+  const request = links.take(props.projectId, props.workspaceId ?? null, pending.id)
+  if (!request) return
+  if (!(await open(request.path, request.mode, request.line ?? undefined))) app.toast(`Файл не найден: ${request.path}`, 'error')
+}
+watch([ready, linkRequest], () => { if (ready.value && linkRequest.value) void consumeLink() }, { immediate: true, flush: 'sync' })
 </script>
 
 <style scoped>

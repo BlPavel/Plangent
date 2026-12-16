@@ -43,7 +43,7 @@
     <div v-else-if="file.kind === 'binary'" class="cv-note">Бинарный файл ({{ formatSize(file.size) }})</div>
     <div v-else-if="file.kind === 'too-large'" class="cv-note">Файл слишком большой ({{ formatSize(file.size) }}), просмотр отключён</div>
     <div v-else-if="isMarkdown && effectiveMode === 'file' && markdownMode === 'preview'" class="cv-preview">
-      <MessageMarkdown :key="file.path" :text="file.content ?? ''" />
+      <MessageMarkdown :key="file.path" :text="file.content ?? ''" :base-path="file.path" />
     </div>
     <div v-else-if="effectiveMode === 'diff' && !rows.length" class="cv-note">Изменений нет</div>
     <div v-else ref="scroller" class="cv-scroll" :style="fitContent ? { height: totalHeight + scrollbarHeight + FIT_CONTENT_PADDING * 2 + 4 + 'px', paddingBlock: FIT_CONTENT_PADDING + 'px' } : undefined" @scroll.passive="onScroll">

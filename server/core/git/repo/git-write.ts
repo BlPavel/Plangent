@@ -50,3 +50,44 @@ export async function commit(root: string, input: CommitMessageInput, getSetting
   }, { signal: options.signal, timeoutMs: options.timeoutMs, onOutput: options.onOutput });
   return outcome.output;
 }
+
+/** Rewrites the last commit with an optional new message and optional selected paths. */
+export async function amend(root: string, input: CommitMessageInput | null, getSettings: () => GitSettings, options: GitOperationOptions = {}, overrideForbidden = false, paths?: string[]) {
+  await check(root, options, true);
+  await assertNoGitOperation(root);
+  const settings = getSettings();
+  const nativeSettings = messageSettings(settings);
+  let nativeInput: ReturnType<typeof messageInput> | null = null;
+  if (input) {
+    nativeInput = messageInput(input);
+    const prepared = gitAdapter().changes.prepareCommitMessage({ input: nativeInput, settings: nativeSettings });
+    if (prepared.message.length > 1024 * 1024) throw new DomainError('Commit message too large');
+    const forbidden = prepared.violations.some(item => item.kind === 'forbidden');
+    if (forbidden && !overrideForbidden)
+      throw new GitOperationError('Forbidden text in commit message. Explicit override is required.', '', 'forbidden_message');
+  }
+  const selected = paths === undefined ? [] : repositoryPaths(root, paths);
+  const outcome = await gitAdapter().changes.amend(root, {
+    input: nativeInput, settings: nativeSettings, paths: selected, allowForbidden: overrideForbidden,
+  }, { signal: options.signal, timeoutMs: options.timeoutMs, onOutput: options.onOutput });
+  return outcome.output;
+}
+
+/** Combines the last `count` commits into one and keeps uncommitted changes untouched. */
+export async function squashCommits(root: string, count: number, input: CommitMessageInput, getSettings: () => GitSettings, options: GitOperationOptions = {}, overrideForbidden = false) {
+  await check(root, options, true);
+  await assertNoGitOperation(root);
+  if (!Number.isInteger(count) || count < 2) throw new DomainError('Squash needs at least two commits');
+  const settings = getSettings();
+  const nativeInput = messageInput(input);
+  const nativeSettings = messageSettings(settings);
+  const prepared = gitAdapter().changes.prepareCommitMessage({ input: nativeInput, settings: nativeSettings });
+  if (prepared.message.length > 1024 * 1024) throw new DomainError('Commit message too large');
+  const forbidden = prepared.violations.some(item => item.kind === 'forbidden');
+  if (forbidden && !overrideForbidden)
+    throw new GitOperationError('Forbidden text in commit message. Explicit override is required.', '', 'forbidden_message');
+  const outcome = await gitAdapter().changes.squash(root, {
+    count, input: nativeInput, settings: nativeSettings, allowForbidden: overrideForbidden,
+  }, { signal: options.signal, timeoutMs: options.timeoutMs, onOutput: options.onOutput });
+  return outcome.output;
+}

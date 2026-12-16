@@ -154,7 +154,7 @@ function mainTabsHarness(h) {
   const api = scope.run(() => moduleAt(file, {}, {
     fileTabs, fileState, props, store: h.store, loaded: ref(false), takeCodeOpen: () => null,
     viewer: ref({ scrollToLine: async (...args) => scrolls.push(args) }),
-  }, "import { nextTick, watch } from 'vue'; let opening = 0; let ready = false;\n" + navigation + begin +
+  }, "import { nextTick, ref, watch } from 'vue'; let opening = 0; const ready = ref(false);\n" + navigation + begin +
     '\nexports.api = { open, activate, closeFile, closeAllFiles, begin };').api)
   return { ...api, fileTabs, fileState, props, scrolls, stop: () => { scope.stop(); h.store.stop() } }
 }
@@ -316,6 +316,68 @@ test('watcher updates data automatically; stop unsubscribes and clears state', a
   assert.deepEqual(h.stops, ['p'])
   assert.equal(h.handlers.size, 0)
   assert.equal(h.store.projectId, null)
+})
+
+test('initial code:subscribed acknowledgement does not repeat the initial refresh', async () => {
+  const h = harness()
+  await h.store.start('p')
+  const before = h.calls()
+  h.emit({ type: 'code:subscribed', projectId: 'p' })
+  await new Promise(resolve => setTimeout(resolve, 150))
+  assert.equal(h.calls(), before, 'the initial refresh already covers the first subscription')
+  h.emit({ type: 'code:subscribed', projectId: 'p' })
+  await new Promise(resolve => setTimeout(resolve, 150))
+  assert.ok(h.calls() > before, 'later subscription changes refresh in the background')
+  h.store.stop()
+})
+
+test('watcher refreshes coalesce behind an active refresh without loading flicker', async () => {
+  const h = harness()
+  await h.store.start('p')
+  let release, reads = 0
+  h.codeApi.repository = async () => {
+    reads++
+    if (reads === 1) return new Promise(resolve => { release = resolve })
+    return { head: 'head', branch: 'main' }
+  }
+  h.emit({ type: 'code:changed', projectId: 'p' })
+  await new Promise(resolve => setTimeout(resolve, 140))
+  assert.equal(reads, 1)
+  assert.equal(h.store.loading, false, 'a background refresh does not show the loading state')
+  h.emit({ type: 'code:changed', projectId: 'p' })
+  await new Promise(resolve => setTimeout(resolve, 140))
+  h.emit({ type: 'code:changed', projectId: 'p' })
+  await new Promise(resolve => setTimeout(resolve, 140))
+  assert.equal(reads, 1, 'events during a refresh queue one follow-up instead of aborting it')
+  release({ head: 'head', branch: 'main' })
+  await new Promise(resolve => setTimeout(resolve, 250))
+  assert.equal(reads, 2, 'one coalesced follow-up refresh runs after the active one')
+  assert.equal(h.store.loading, false)
+  h.store.stop()
+})
+
+test('tree requests are deduplicated in flight and cached across panel instances', async () => {
+  const h = harness()
+  let release, treeReads = 0
+  const entries = [{ name: 'src', path: 'src', directory: true, changes: 0 }]
+  h.codeApi.tree = async (_p, path) => {
+    treeReads++
+    if (path === '' && treeReads === 1) return new Promise(resolve => { release = () => resolve(entries) })
+    return path === '' ? entries : []
+  }
+  const started = h.store.start('p')
+  const duplicate = h.store.loadTree('')
+  assert.equal(treeReads, 1, 'the pending root request is reused instead of restarted')
+  release()
+  await Promise.all([started, duplicate])
+  assert.equal(treeReads, 1)
+  assert.deepEqual(plain(h.store.trees['']), entries)
+  h.store.stop()
+  const side = h.useCodeStore('side')
+  const sideStart = side.start('p')
+  assert.deepEqual(plain(side.trees['']), entries, 'a reopened panel shows the cached tree immediately')
+  await sideStart
+  side.stop()
 })
 
 test('late file response cannot overwrite a newer selection', async () => {

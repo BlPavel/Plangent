@@ -568,6 +568,14 @@ export async function deleteBranch(root: string, name: string, options: GitOpera
   return '';
 }
 
+export async function renameBranch(root: string, from: string, to: string, options: GitOperationOptions = {}): Promise<string> {
+  await check(root, options, true);
+  await assertNoGitOperation(root);
+  if (typeof from !== 'string' || !from || typeof to !== 'string' || !to) throw new DomainError('Invalid branch name');
+  await adapter().changes.branch(root, { rename: { from, to } }, callOptions(options));
+  return '';
+}
+
 export async function stashChanges(root: string, action: 'push' | 'pop' | 'apply' | 'drop', reference: string | undefined, options: GitOperationOptions = {}): Promise<string> {
   await check(root, options, true);
   await assertNoGitOperation(root);
@@ -605,6 +613,48 @@ export async function integrateBranch(root: string, action: 'merge' | 'rebase', 
     ? await adapter().changes.merge(root, { reference: branch }, callOptions(options))
     : await adapter().changes.rebase(root, { reference: branch }, callOptions(options));
   return outcome.output;
+}
+
+/** Applies one commit on top of the current branch; a conflict is left for the conflict workflow. */
+export async function cherryPick(root: string, reference: string, options: GitOperationOptions = {}): Promise<string> {
+  await check(root, options, true);
+  await assertNoGitOperation(root);
+  if (typeof reference !== 'string' || !reference.trim()) throw new DomainError('Invalid commit');
+  const outcome = await adapter().changes.cherryPick(root, { reference: reference.trim() }, callOptions(options));
+  return outcome.output;
+}
+
+/** Creates a commit that undoes one commit; a conflict is left for the conflict workflow. */
+export async function revertCommit(root: string, reference: string, options: GitOperationOptions = {}): Promise<string> {
+  await check(root, options, true);
+  await assertNoGitOperation(root);
+  if (typeof reference !== 'string' || !reference.trim()) throw new DomainError('Invalid commit');
+  const outcome = await adapter().changes.revert(root, { reference: reference.trim() }, callOptions(options));
+  return outcome.output;
+}
+
+/** Moves HEAD, the index and optionally the working tree to a resolved commit. */
+export async function resetTo(root: string, reference: string, mode: 'soft' | 'mixed' | 'hard', options: GitOperationOptions = {}): Promise<string> {
+  await check(root, options, true);
+  await assertNoGitOperation(root);
+  if (typeof reference !== 'string' || !reference.trim()) throw new DomainError('Invalid commit');
+  if (!['soft', 'mixed', 'hard'].includes(mode)) throw new DomainError('Invalid reset mode');
+  const outcome = await adapter().changes.reset(root, { reference: reference.trim(), mode }, callOptions(options));
+  return outcome.output;
+}
+
+/** Continues the stopped merge, rebase, cherry-pick or revert after its conflicts are resolved. */
+export async function continueGitOperation(root: string, options: GitOperationOptions = {}): Promise<string> {
+  await check(root, options, true);
+  const outcome = await adapter().conflicts.continueOperation(root, callOptions(options));
+  return outcome.output;
+}
+
+/** Aborts the stopped merge, rebase, cherry-pick or revert and restores the checkout. */
+export async function abortGitOperation(root: string, options: GitOperationOptions = {}): Promise<string> {
+  await check(root, options, true);
+  await adapter().conflicts.abortOperation(root, callOptions(options));
+  return '';
 }
 
 /**
@@ -659,4 +709,4 @@ export async function pruneWorktrees(root: string, options: GitOperationOptions 
 }
 
 export type { DiffOptions, GitBranch, GitChange, GitOperationState, LineStat, RepositoryInfo } from '@contracts';
-export type { CommitPlan, CommitPlanOutcome, CommitPlanStop, PlannedCommit, RollbackCommits, RefInfo, WorktreeInfo } from './adapter';
+export type { AmendRequest, CommitPlan, CommitPlanOutcome, CommitPlanStop, PlannedCommit, ResetMode, RollbackCommits, RefInfo, SquashRequest, WorktreeInfo } from './adapter';
