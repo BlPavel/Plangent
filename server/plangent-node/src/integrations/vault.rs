@@ -37,9 +37,9 @@ pub struct NativeExternalVaultCallbacks {
     /// Whether the vault can encrypt and decrypt right now.
     pub is_available: Function<'static, (), bool>,
     /// Encrypts a UTF-8 secret into a `plangent-v1` blob.
-    pub encrypt: Function<'static, (String,), Buffer>,
+    pub encrypt: Function<'static, String, Buffer>,
     /// Decrypts a `plangent-v1` blob into a UTF-8 secret.
-    pub decrypt: Function<'static, (Buffer,), String>,
+    pub decrypt: Function<'static, Buffer, String>,
 }
 
 /// Vault configuration accepted by `configureVault`.
@@ -220,8 +220,8 @@ pub struct SyncJsVault {
     kind: VaultKind,
     env: usize,
     is_available: FunctionRef<(), bool>,
-    encrypt: FunctionRef<(String,), Buffer>,
-    decrypt: FunctionRef<(Buffer,), String>,
+    encrypt: FunctionRef<String, Buffer>,
+    decrypt: FunctionRef<Buffer, String>,
 }
 
 impl SyncJsVault {
@@ -272,7 +272,7 @@ impl SecretVault for SyncJsVault {
             .borrow_back(&env)
             .map_err(|_| SecretVaultError)?;
         let buffer = function
-            .call((plain.to_owned(),))
+            .call(plain.to_owned())
             .map_err(|_| SecretVaultError)?;
         Ok(buffer.as_ref().to_vec())
     }
@@ -284,7 +284,7 @@ impl SecretVault for SyncJsVault {
             .borrow_back(&env)
             .map_err(|_| SecretVaultError)?;
         function
-            .call((Buffer::from(blob.to_vec()),))
+            .call(Buffer::from(blob.to_vec()))
             .map_err(|_| SecretVaultError)
     }
 }

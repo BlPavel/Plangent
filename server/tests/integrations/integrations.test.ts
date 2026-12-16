@@ -201,8 +201,12 @@ test('integration domain, configured authentication and HTTP API',async () => {
     let vaultAvailable = true;
     const storage = {
       isEncryptionAvailable: () => vaultAvailable,
-      encryptString: (value: string) => Buffer.from('safe:' + value),
+      encryptString: (value: string) => {
+        assert.equal(typeof value, 'string');
+        return Buffer.from('safe:' + value);
+      },
       decryptString: (blob: Buffer) => {
+        assert.ok(Buffer.isBuffer(blob));
         const value = blob.toString();
         if (!value.startsWith('safe:')) throw new Error('Foreign ciphertext');
         return value.slice(5);

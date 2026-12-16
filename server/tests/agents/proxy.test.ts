@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import express from 'express';
 import { getDb, closeDb } from '../../infrastructure/db/schema';
-import { configureSecretVault, InMemoryVault } from '../../infrastructure/secrets';
+import { configureSecretVault, InMemoryVault, SafeStorageVault, SecretVaultError } from '../../infrastructure/secrets';
+import { agentProxyConnection } from '../../infrastructure/settings/adapter';
 import { settingsRouter } from '../../api/http/routes/settings';
 import { agentProxySettings, saveAgentProxy, shutdownAgentProxy } from '../../core/settings';
 import { resolvedAgentEnv } from '../../core/agents/sessions/env';
@@ -57,6 +58,39 @@ test('proxy settings encrypt credentials, keep API responses private, validate o
   assert.equal(getAgent(agent.id)!.use_proxy, true);
   saveAgentProxy({ url: '' });
   await assert.rejects(resolvedAgentEnv({ use_proxy: true, env: {} }), /прокси/i);
+});
+
+test('proxy passwords round-trip through the external desktop vault and survive reopening', async t => {
+  const encryption = new InMemoryVault();
+  let available = true;
+  configureSecretVault(new SafeStorageVault({
+    isEncryptionAvailable: () => available,
+    encryptString: value => {
+      assert.equal(typeof value, 'string');
+      return encryption.encrypt(value);
+    },
+    decryptString: value => {
+      assert.ok(Buffer.isBuffer(value));
+      return encryption.decrypt(value);
+    },
+  }));
+  t.after(async () => {
+    await shutdownAgentProxy();
+    closeDb();
+    configureSecretVault(new InMemoryVault());
+  });
+  const input = { url: 'http://proxy.example:8080', username: 'employee', password: 'desktop-password' };
+  assert.equal(saveAgentProxy(input).hasPassword, true);
+  assert.equal(agentProxyConnection().password, input.password);
+  assert.match((await resolvedAgentEnv({ use_proxy: true, env: {} })).HTTPS_PROXY!, /^http:\/\/plangent:/);
+  closeDb();
+  assert.equal(agentProxyConnection().password, input.password);
+  available = false;
+  assert.throws(() => saveAgentProxy({ ...input, password: 'replacement' }), SecretVaultError);
+  available = true;
+  assert.equal(agentProxyConnection().password, input.password, 'failed saves preserve the existing password');
+  assert.equal(saveAgentProxy({ ...input, password: 'replacement' }).hasPassword, true);
+  assert.equal(agentProxyConnection().password, 'replacement');
 });
 
 test('missing proxy records a session error and route changes hold off new launches until saved', async t => {
