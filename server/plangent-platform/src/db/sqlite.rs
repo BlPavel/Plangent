@@ -141,11 +141,29 @@ impl<'a> SqliteTransaction<'a> {
     }
 
     fn begin(conn: &'a Connection, depth: usize) -> DbResult<Self> {
-        conn.execute_batch(&format!("SAVEPOINT sp_{depth};"))?;
+        if depth == 0 {
+            // Acquire the write lock up front so SQLite honours `busy_timeout`
+            // instead of returning an immediate SQLITE_BUSY on deferred lock upgrade.
+            conn.execute_batch("BEGIN IMMEDIATE;")?;
+        } else {
+            conn.execute_batch(&format!("SAVEPOINT sp_{depth};"))?;
+        }
         Ok(Self { conn, depth })
     }
 
     fn finish<T>(self, result: DbResult<T>) -> DbResult<T> {
+        if self.depth == 0 {
+            let result = result.and_then(|value| {
+                self.conn.execute_batch("COMMIT;")?;
+                Ok(value)
+            });
+            if result.is_err() {
+                // Best effort: keep the original failure even if the rollback
+                // itself fails on a broken connection.
+                let _ = self.conn.execute_batch("ROLLBACK;");
+            }
+            return result;
+        }
         let savepoint = format!("sp_{}", self.depth);
         let result = result.and_then(|value| {
             self.conn
@@ -179,6 +197,10 @@ fn open_error(target: &str, error: rusqlite::Error) -> DbError {
 }
 
 fn configure(conn: &Connection, target: &str, wal: bool) -> DbResult<()> {
+    // Apply busy_timeout first so concurrent `open()` calls wait instead of
+    // failing immediately while setting WAL mode.
+    conn.pragma_update(None, "busy_timeout", BUSY_TIMEOUT_MS)
+        .map_err(|error| open_error(target, error))?;
     if wal {
         let mode: String = conn
             .pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get(0))
@@ -191,8 +213,6 @@ fn configure(conn: &Connection, target: &str, wal: bool) -> DbResult<()> {
         }
     }
     conn.pragma_update(None, "foreign_keys", "ON")
-        .map_err(|error| open_error(target, error))?;
-    conn.pragma_update(None, "busy_timeout", BUSY_TIMEOUT_MS)
         .map_err(|error| open_error(target, error))?;
     Ok(())
 }
