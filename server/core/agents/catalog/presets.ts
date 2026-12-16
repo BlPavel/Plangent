@@ -36,6 +36,7 @@ export const agentPresets: Record<string, AgentPreset> = {
     acp_args: ['acp', '--process-per-session'],
     command: 'agy',
     update_command: 'agy update',
+    env: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' },
     layout_profile: {
       skills: { dir: '.agents/skills', global: '~/.gemini/config/skills', file: 'plangent-<slug>/SKILL.md' },
       commands: { dir: '.agents/skills', global: '~/.gemini/config/skills', file: 'plangent-<slug>/SKILL.md', asSkill: true },

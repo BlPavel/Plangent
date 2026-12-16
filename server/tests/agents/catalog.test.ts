@@ -78,6 +78,7 @@ test('Antigravity preset configures agy update and parses multi-group usage limi
   assert.equal(preset.acp_command, 'agy');
   assert.equal(preset.update_command, 'agy update');
   assert.equal(managedNpmSpec(preset.update_command), null);
+  assert.deepEqual(preset.env, { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' });
 
   const windows = parseAntigravityUsage({
     status: 'SUCCESS',
