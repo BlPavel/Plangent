@@ -35,10 +35,11 @@
 
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import type { AgentProxyCheck } from '@contracts'
+import type { AgentProxyCheck, AgentProxySettings } from '@contracts'
 import { AppButton, AppInput, FormField } from '@shared/ui'
 import { settingsEndpoints } from '../api'
 
+const emit = defineEmits<{ saved: [value: AgentProxySettings] }>()
 const url = ref(''), username = ref(''), password = ref(''), hasPassword = ref(false)
 const ca = ref('')
 const loading = ref(true), saving = ref(false), checking = ref(false), dirty = ref(false), saved = ref(false)
@@ -65,6 +66,7 @@ async function save() {
     url.value = value.url; username.value = value.username; hasPassword.value = value.hasPassword
     ca.value = value.ca ?? ''
     password.value = ''; replacePassword = false; dirty.value = false; saved.value = true
+    emit('saved', value)
   } catch (e) { error.value = String(e) }
   finally { saving.value = false }
 }

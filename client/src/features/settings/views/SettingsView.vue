@@ -17,6 +17,13 @@
         <span class="install-policy-title" title="Недостающий CLI скачивается в данные Plangent. Авторизация выполняется вручную.">Установка CLI агентов</span>
         <AppSelect :model-value="installMode" :options="INSTALL_MODES" size="sm" :popup-max-width="230" @update:model-value="setInstallMode" />
       </div>
+      <div class="install-policy">
+        <span class="install-policy-title" title="Общий прокси для агентов с включённым «Использовать прокси». HTTP, HTTPS и SOCKS5.">Прокси для агентов</span>
+        <div class="proxy-status">
+          <AppBadge :tone="proxySettings?.url ? 'info' : 'neutral'">{{ proxySettings?.url || 'Не настроен' }}</AppBadge>
+          <AppButton variant="ghost" size="sm" @click="showProxyModal = true">Настроить…</AppButton>
+        </div>
+      </div>
       <div class="agent-list">
         <AppEmptyState v-if="!agentsStore.agents.length" >
           Нет агентов. Добавьте первого.
@@ -84,8 +91,6 @@
         </AppItemCard>
       </div>
     </div>
-
-    <div v-if="tab === 'proxy'" class="tab-body"><AgentProxySettings /></div>
 
     <!-- Skills (global) -->
     <div v-if="tab === 'skills'" class="tab-body">
@@ -217,6 +222,13 @@
         </div>
       </fieldset>
     </AppModal>
+    <!-- Agent proxy modal -->
+    <AppModal v-model="showProxyModal" size="large" title="Прокси для агентов">
+      <AgentProxySettings @saved="proxySaved" />
+      <template #actions>
+        <AppButton variant="ghost" @click="showProxyModal = false">Закрыть</AppButton>
+      </template>
+    </AppModal>
   </div>
 </template>
 
@@ -225,6 +237,7 @@ import { LIBRARY_SECTIONS } from '../../../../../common/library-registry'
 import AppEmptyState from '@shared/ui/AppEmptyState.vue'
 import { agentsEndpoints, ensureAgentCli, agentAuthHint, getAgentInstallMode, saveAgentInstallMode, type AgentInstallMode, DEFAULT_AGENT_INSTALL_MODE } from '@features/agents'
 import AgentProxySettings from '../components/AgentProxySettings.vue'
+import { settingsEndpoints } from '../api'
 import { AppBadge, AppSwitch } from '@shared/ui'
 
 import { ref, computed, onMounted, provide, watch } from 'vue'
@@ -232,7 +245,7 @@ import { useRoute } from 'vue-router'
 import { useAppStore } from '@core/stores/app'
 import { useAgentsStore } from '@features/agents'
 import { useChatStore, modelAndEffort } from '@features/agent-chat'
-import type { Agent, AgentCliStatus, AgentPreset, LayoutProfile } from '@contracts'
+import type { Agent, AgentCliStatus, AgentPreset, LayoutProfile, AgentProxySettings as AgentProxyData } from '@contracts'
 import AppModal from '@shared/ui/AppModal.vue'
 import FormField from '@shared/ui/FormField.vue'
 import AppSelect from '@shared/ui/AppSelect.vue'
@@ -272,12 +285,12 @@ provide(libraryAgentKey, { open: text => {
 // Every text editor below sits under the page header, so they skip their own title.
 provide(pageTitledKey, true)
 
-const tab = ref<Tab>(route.query.tab === 'connections' ? 'connections' : route.query.tab === 'proxy' ? 'proxy' : 'agents')
+const tab = ref<Tab>(route.query.tab === 'connections' ? 'connections' : 'agents')
+const showProxyModal = ref(route.query.tab === 'proxy')
 watch(tab, () => { agentRequest.value = null })
 const page = computed(() => navTreePage(SETTINGS_NAV, tab.value))
 // What the page is for, under its title — the same place a project's settings say it.
 const description = computed(() => ({
-  proxy: 'Общий прокси для выбранных агентов. HTTP, HTTPS и SOCKS5.',
   agents: 'Агенты подключаются по ACP (Agent Client Protocol). Plangent сам отвечает на их запросы разрешений, поэтому режимы «без подтверждений» агента не нужны.',
   'git-agents': 'Действуют во всех проектах и группах, где агенты не выбраны в их настройках → «Git» → «Агенты».',
   'review-agent': 'Действует во всех проектах и группах, где агент не выбран в их настройках → «Ревью» → «Агенты».',
@@ -291,7 +304,10 @@ const description = computed(() => ({
   commands: 'Агенты запускают команды через Plangent. Здесь ограничивается, сколько тяжёлых команд (тесты, сборка, линтеры) выполняется одновременно на этом компьютере.',
   'plan-review': 'Общие проверки плана действуют во всех проектах всегда. Свои требования проекта или группы пишутся скиллами в их настройках → «Ревью» → «План».',
 } as Partial<Record<Tab, string>>)[tab.value])
-watch(() => route.query.tab, t => { if (t === 'connections' || t === 'proxy') tab.value = t })
+watch(() => route.query.tab, t => {
+  if (t === 'connections') tab.value = 'connections'
+  else if (t === 'proxy') { tab.value = 'agents'; showProxyModal.value = true }
+})
 
 // ── Agents ────────────────────────────────────────────────────────────────────
 
@@ -307,6 +323,12 @@ const INSTALL_MODES = [
 ]
 const showAgentModal = ref(false)
 const editAgent = ref<Agent | null>(null)
+const proxySettings = ref<AgentProxyData | null>(null)
+async function loadProxySettings() {
+  try { proxySettings.value = await settingsEndpoints.getAgentProxy({ params: {} }) }
+  catch { /* the proxy form shows load errors; the status stays empty */ }
+}
+function proxySaved(value: AgentProxyData) { proxySettings.value = value }
 const proxySaving = ref(new Set<string>())
 async function toggleProxy(agent: Agent, enabled: boolean) {
   proxySaving.value.add(agent.id)
@@ -531,6 +553,7 @@ async function loadPresets() {
 onMounted(() => {
   void agentsStore.load()
   void loadPresets()
+  void loadProxySettings()
   void getAgentInstallMode(true).then(mode => { installMode.value = mode })
 })
 </script>
@@ -563,6 +586,7 @@ onMounted(() => {
 .agent-list { display: flex; flex-direction: column; gap: var(--sp-3); }
 .install-policy { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding: 7px 12px; margin-bottom: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg2); }
 .install-policy-title { font-size: var(--fs-sm); font-weight: 600; color: var(--text-muted); white-space: nowrap; }
+.proxy-status { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
 .agent-details { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
 .agent-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-3); border-top: 1px solid var(--border); padding-top: var(--sp-3); }
 .agent-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--sp-2); margin-left: auto; }
