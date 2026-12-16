@@ -1,0 +1,16 @@
+//! Data types, defaults and errors of the settings domain.
+
+mod agent_choice;
+mod agent_proxy;
+mod app_setting;
+mod error;
+mod git_settings;
+
+pub use self::agent_choice::{AgentChoice, AgentChoiceInput, AgentPurpose, ExplicitAgentOverride};
+pub use self::agent_proxy::{AgentProxySettings, ProxyConnection, SavedAgentProxy};
+pub use self::app_setting::AppSetting;
+pub use self::error::{SettingsError, SettingsResult};
+pub use self::git_settings::{
+    GitSettings, PartialGitSettings, ProjectSettingsRecord, ResolvedGitSettings, SettingSource,
+    WorkspacePort, GIT_SETTING_FIELDS,
+};

@@ -1,362 +1,90 @@
-import * as queries from '../../infrastructure/db/repositories/projects/index';
-import fs from 'fs';
-import { gitAdapter, type GitOperationOptions, type RemoteUrl } from '../../infrastructure/git/adapter';
-import { validateGitSettings, type GitSettings } from '../settings';
-import path from 'path';
-import { v4 as uuidv4 } from 'uuid';
-import { DATA_DIR } from '../../infrastructure/paths';
-import { checkedFile } from './sources/sync';
+import type { Project, ProjectKind } from '../../models';
+import * as adapter from '../../infrastructure/projects/adapter';
+import type {
+  CreateProjectOptions,
+  ProjectGitInspection,
+  ProjectInput,
+  ProjectWithActiveTasks,
+} from '../../infrastructure/projects/adapter';
+import type { NativeDocsHooks } from '../../infrastructure/native/addon';
+import { isDocsSyncRunning } from './sources';
 import { validateConfig } from '../../infrastructure/docs-sources/config';
-import { sourceFolder, isDocsSyncRunning } from './sources';
-import { listConnections, requireConnection } from '../integrations';
-import { DocsSelection, SourceType } from '../../models/integrations';
-import { slugify } from '../shared';
-import { Project, ProjectConfig, ProjectKind } from '../../models';
 
-function parse(row: Record<string, unknown>): Project {
-  const project: Project = {
-    ...(row as Omit<Project, 'config' | 'hide_from_git'>),
-    config: JSON.parse(row.config as string || '{}'),
-    git_settings: JSON.parse(row.git_settings as string || '{}'),
-    hide_from_git: Boolean(row.hide_from_git),
-    docs_config: JSON.parse(row.docs_config as string || '{}'),
-    docs_selection: JSON.parse(row.docs_selection as string || '[]'),
-    sync_stats: JSON.parse(row.sync_stats as string || '{}'),
+export { ProjectError, ExistingCloneError } from '../../models/project-error';
+export type {
+  CreateProjectOptions,
+  ProjectGitInspection,
+  ProjectInput,
+  ProjectWithActiveTasks,
+} from '../../infrastructure/projects/adapter';
+
+function docsHooks(): NativeDocsHooks {
+  return {
+    isSyncRunning: projectId => isDocsSyncRunning(projectId),
+    validateConfig: configJson => JSON.stringify(validateConfig(JSON.parse(configJson))),
   };
-  // Legacy visibility settings no longer apply: references are supplied only by explicit mention.
-  if (project.kind === 'source') delete (project.config as Record<string, unknown>).available_everywhere;
-  return project;
 }
 
 export function listProjects(kind?: ProjectKind): Project[] {
-  const rows = kind
-    ? queries.rowsSelectProjects(kind)
-    : queries.rowsSelectProjects2();
-  return (rows as Record<string, unknown>[]).map(parse);
+  return adapter.listProjects(kind);
 }
 
 export function getProject(id: string): Project | null {
-  const row = queries.rowSelectProjects(id) as Record<string, unknown> | undefined;
-  return row ? parse(row) : null;
+  return adapter.getProject(id);
 }
 
 export function getProjectByKey(key: string): Project | null {
-  const row = queries.rowSelectProjects2(key) as Record<string, unknown> | undefined;
-  return row ? parse(row) : null;
+  return adapter.getProjectByKey(key);
 }
 
 export function groupMembers(groupId: string): Project[] {
-  return (queries.groupMembersSelectProjects(groupId) as Record<string, unknown>[]).map(parse);
-}
-
-/** A user-facing validation problem; routes answer it with 400. */
-export class ProjectError extends Error {}
-
-const KEY = /^[a-z0-9][a-z0-9._-]*$/;
-
-function uniqueKey(base: string, exceptId?: string): string {
-  let key = base;
-  for (let n = 2; getProjectByKey(key) && getProjectByKey(key)!.id !== exceptId; n++) key = `${base}-${n}`;
-  return key;
-}
-
-function checkKey(key: string, exceptId?: string): void {
-  if (!KEY.test(key)) throw new ProjectError('Ключ: латиница в нижнем регистре, цифры, «-», «.» и «_»');
-  const taken = getProjectByKey(key);
-  if (taken && taken.id !== exceptId) throw new ProjectError(`Ключ «${key}» уже занят: ${taken.name}`);
-}
-
-/** A folder can be a project or a source, not both: a project is already referenced as @its-key. */
-function checkPath(kind: ProjectKind, repoPath: string, exceptId?: string): void {
-  if (kind === 'group') return;
-  const canonical = (folder: string) => { const resolved = fs.existsSync(folder) ? fs.realpathSync(folder) : path.resolve(folder); return process.platform === 'win32' ? resolved.toLowerCase() : resolved; };
-  const resolved = canonical(repoPath);
-  const twin = listProjects().find(p => p.id !== exceptId && p.kind !== 'group' && canonical(p.repo_path) === resolved);
-  if (twin) throw new ProjectError(twin.kind === 'source'
-    ? `Эта папка уже добавлена как справочник @${twin.key}`
-    : `Эта папка уже добавлена как проект «${twin.name}» — ссылайтесь на неё как @${twin.key}`);
-}
-
-function checkGroup(groupId: string | null | undefined, kind: ProjectKind): void {
-  if (!groupId) return;
-  if (kind !== 'project') throw new ProjectError('В группу можно добавить только проект');
-  if (getProject(groupId)?.kind !== 'group') throw new ProjectError('Группа не найдена');
-}
-
-export const groupFolder = (id: string) => path.join(DATA_DIR, 'groups', id);
-
-/** A remote address without credentials; local paths stay as they are. */
-function publicUrl(raw: string): string {
-  if (!raw) return '';
-  try { return gitAdapter().remotes.parseUrl(raw).public; } catch { return raw; }
-}
-
-/** Supported SSH, SCP and HTTP(S) addresses; local paths and aliases are not. */
-function parseRemote(raw: string): RemoteUrl | null {
-  try { return gitAdapter().remotes.parseUrl(raw); } catch { return null; }
-}
-
-/** The actual `origin` of a member folder (not a stored copy), without credentials, for the group README. */
-async function syncOrigin(root: string): Promise<string> {
-  try {
-    const origin = await gitAdapter().remotes.origin(root);
-    return origin ? publicUrl(origin) : '';
-  } catch {
-    // A README is not a place to report Git problems, and a folder outside Git has no origin.
-    return '';
-  }
-}
-
-/**
- * The group's working folder: its projects live anywhere on disk, so the agent starts here and the README
- * tells it where they are (they are also passed as additional directories when the agent supports it).
- * Origins are read from Git by `syncGroupReadme`; the structural write itself stays synchronous.
- */
-function writeGroupReadme(groupId: string, origins: Map<string, string> = new Map()): void {
-  const group = getProject(groupId);
-  if (group?.kind !== 'group') return;
-  fs.mkdirSync(group.repo_path, { recursive: true });
-  const members = groupMembers(groupId);
-  const lines = [
-    `# ${group.name}`, '',
-    ...(group.description ? [group.description, ''] : []),
-    'Это рабочая папка группы проектов Plangent. Сами проекты лежат в других местах:', '',
-    ...members.map(p => {
-      const origin = origins.get(p.id);
-      return `- **${p.name}** (\`@${p.key}\`): \`${p.repo_path}\`${origin ? `, origin: \`${origin}\`` : ''}${p.description ? ` — ${p.description}` : ''}`;
-    }),
-    ...(members.length ? [] : ['- (в группе пока нет проектов)']), '',
-    'Изменения вносите в папках проектов выше. Читайте только то, что нужно для задачи.', '',
-  ];
-  fs.writeFileSync(path.join(group.repo_path, 'README.md'), lines.join('\n'), 'utf-8');
-}
-
-/** Reads member origins through the Git adapter and writes the complete group README. */
-export async function syncGroupReadme(groupId: string): Promise<void> {
-  const group = getProject(groupId);
-  if (group?.kind !== 'group') return;
-  const members = groupMembers(groupId);
-  const origins = new Map(await Promise.all(members.map(async p =>
-    [p.id, await syncOrigin(p.repo_path)] as const)));
-  writeGroupReadme(groupId, origins);
-}
-
-export interface ProjectInput {
-  kind?: ProjectKind;
-  name: string;
-  key?: string | null;
-  repo_path?: string;
-  group_id?: string | null;
-  icon?: string;
-  description?: string;
-  default_agent_id?: string | null;
-  config?: ProjectConfig;
-  hide_from_git?: boolean;
-  clone_url?: string;
-  host_project_path?: string;
-  git_settings?: Partial<GitSettings>;
-  source_type?: SourceType;
-  connection_id?: string | null;
-  docs_config?: Record<string, unknown>;
-  docs_selection?: DocsSelection[];
-}
-
-function validateSourceVisibility(kind: ProjectKind, data: Partial<ProjectInput>): void {
-  if (kind === 'source' && ('targets' in data || (data.config && 'available_everywhere' in data.config)))
-    throw new ProjectError('Справочники подключаются только вручную через @упоминание');
-}
-
-
-function docsSettings(data: Partial<ProjectInput>, current?: Project) {
-  const type = data.source_type ?? current?.source_type ?? 'folder';
-  if (!['folder', 'docs'].includes(type)) throw new ProjectError('Invalid source type');
-  if (current && type !== current.source_type) throw new ProjectError('Source type cannot be changed');
-  if (type !== 'docs') {
-    const connection = data.connection_id === undefined ? current?.connection_id ?? null : data.connection_id;
-    if (connection) requireConnection(connection);
-    return { type, connection, config: {}, selection: [] };
-  }
-  if ((current?.kind ?? data.kind) !== 'source') throw new ProjectError('Docs type is only for reference sources');
-  const connection = data.connection_id ?? current?.connection_id;
-  if (!connection) throw new ProjectError('Choose a connection');
-  requireConnection(connection);
-  const config = validateConfig(data.docs_config ?? current?.docs_config);
-  const selection = data.docs_selection ?? current?.docs_selection ?? [];
-  if (!Array.isArray(selection) || selection.length > 10000 || selection.some(s =>
-    !s || typeof s.id !== 'string' || !s.id || s.id.length > 512 || typeof s.include_descendants !== 'boolean' ||
-    (s.excluded_ids !== undefined && (!Array.isArray(s.excluded_ids) || s.excluded_ids.some(id => typeof id !== 'string' || !id || id.length > 512)))
-  )) throw new ProjectError('Invalid document selection');
-  return { type, connection, config, selection };
-}
-function saveDocsSettings(id: string, settings: ReturnType<typeof docsSettings>): void {
-  queries.saveDocsSettingsUpdateProjects(settings.type, settings.connection, JSON.stringify(settings.config), JSON.stringify(settings.selection), id);
+  return adapter.groupMembers(groupId);
 }
 
 export function createProject(data: ProjectInput): Project {
-  validateSourceVisibility(data.kind ?? 'project', data);
-  const kind = data.kind ?? 'project';
-  if (!['project', 'group', 'source'].includes(kind)) throw new ProjectError('Invalid project kind');
-  const settings = docsSettings(data);
-  const git = gitData(data);
-  const id = uuidv4();
-  if (!data.name?.trim()) throw new ProjectError('Укажите название');
-  if (kind !== 'group' && settings.type !== 'docs' && !data.repo_path) throw new ProjectError('Укажите папку');
-  const repoPath = kind === 'group' ? groupFolder(id) : settings.type === 'docs' ? sourceFolder(id) : data.repo_path!;
-  if (settings.type === 'docs') checkedFile(repoPath, 'INDEX.md');
-  checkPath(kind, repoPath);
-  checkGroup(data.group_id, kind);
-  let key: string | null = null;
-  if (kind !== 'group') {
-    key = data.key?.trim() || uniqueKey(slugify(data.name));
-    checkKey(key);
-  }
-  queries.createProjectInsertProjects(id, kind, data.name.trim(), key, repoPath, data.group_id ?? null, data.icon ?? '', data.description ?? '', data.default_agent_id ?? null, JSON.stringify(data.config ?? {}), data.hide_from_git === false ? 0 : 1);
-  saveDocsSettings(id, settings);
-  saveGitData(id, git);
-  if (settings.type === 'docs') fs.mkdirSync(repoPath, { recursive: true });
-  if (kind === 'group') writeGroupReadme(id);
-  if (data.group_id) writeGroupReadme(data.group_id);
-  return getProject(id)!;
+  return adapter.createProject(data, docsHooks());
 }
 
 export function updateProject(id: string, data: Partial<ProjectInput>): Project | null {
-  const current = getProject(id);
-  if (!current) return null;
-  validateSourceVisibility(current.kind, data);
-  if (isDocsSyncRunning(id)) throw new ProjectError('Cancel sync before changing the source');
-  const settings = docsSettings(data, current);
-  const git = gitData({ ...current, ...data });
-  const u = { ...current, ...data, config: data.config ?? current.config };
-  if (settings.type === 'docs') u.repo_path = sourceFolder(id);
-  if (!u.name?.trim()) throw new ProjectError('Укажите название');
-  if (current.kind === 'group') u.repo_path = current.repo_path;
-  else {
-    u.key = (u.key ?? '').trim();
-    checkKey(u.key, id);
-    if (u.repo_path !== current.repo_path) checkPath(current.kind, u.repo_path, id);
-  }
-  if (u.group_id === id) throw new ProjectError('Группа не может входить в саму себя');
-  checkGroup(u.group_id, current.kind);
-  queries.updateProjectUpdateProjects(u.name.trim(), current.kind === 'group' ? null : u.key, u.repo_path, u.group_id ?? null, u.icon ?? '', u.description ?? '', u.default_agent_id ?? null, JSON.stringify(u.config), u.hide_from_git ? 1 : 0, id);
-  saveDocsSettings(id, settings);
-  saveGitData(id, git);
-  for (const group of new Set([current.group_id, u.group_id, current.kind === 'group' ? id : null])) if (group) writeGroupReadme(group);
-  return getProject(id);
+  return adapter.updateProject(id, data, docsHooks());
 }
 
-/** Deleting a group keeps its projects (they leave the group); its own tasks and chats go with it. */
 export function deleteProject(id: string): boolean {
-  const current = getProject(id);
-  if (!current) return false;
-  if (isDocsSyncRunning(id)) throw new ProjectError('Cancel sync before deleting the source');
-  if (current.source_type === 'docs') {
-    const root = sourceFolder(id);
-    if (path.resolve(current.repo_path) !== path.resolve(root) || (fs.existsSync(root) && fs.lstatSync(root).isSymbolicLink())) throw new ProjectError('Unsafe managed source directory');
-    for (let dir = path.dirname(root); ; dir = path.dirname(dir)) {
-      if (fs.existsSync(dir) && fs.lstatSync(dir).isSymbolicLink()) throw new ProjectError('Unsafe managed source directory');
-      if (path.dirname(dir) === dir) break;
-    }
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-  const deleted = queries.deletedDeleteProjects(id).changes > 0;
-  // Only ever the service folder Plangent created itself.
-  if (current.kind === 'group' && path.resolve(current.repo_path) === path.resolve(groupFolder(id))) {
-    fs.rmSync(current.repo_path, { recursive: true, force: true });
-  }
-  if (current.group_id) writeGroupReadme(current.group_id);
-  return deleted;
+  return adapter.deleteProject(id, docsHooks());
 }
 
-function gitData(data: Pick<ProjectInput, 'clone_url' | 'host_project_path' | 'git_settings'>) {
-  try {
-    for (const value of [data.clone_url, data.host_project_path]) if (value !== undefined && (typeof value !== 'string' || value.length > 4096)) throw new Error('Invalid git data');
-    return { url: publicUrl(data.clone_url ?? ''), hostPath: data.host_project_path ?? '', settings: validateGitSettings(data.git_settings ?? {}) };
-  } catch (error) { throw new ProjectError((error as Error).message); }
-}
-function saveGitData(id: string, data: ReturnType<typeof gitData>) {
-  queries.saveGitDataUpdateProjects(data.url, data.hostPath, JSON.stringify(data.settings), id);
-}
-export interface CreateProjectOptions extends GitOperationOptions { reuseExisting?: boolean }
-export class ExistingCloneError extends ProjectError { code = 'reuse_existing'; }
-/** Called by HTTP creation, leaving synchronous creation compatible with internal migrations/tests. */
-export async function createProjectFromFolder(data: ProjectInput, clone = false, options: CreateProjectOptions = {}): Promise<Project> {
-  if ((data.kind ?? 'project') !== 'project') {
-    if (clone) throw new ProjectError('Only projects can be cloned');
-    const created = createProject(data);
-    if (created.kind === 'group') await syncGroupReadme(created.id);
-    return created;
-  }
-  if (!data.repo_path || !path.isAbsolute(data.repo_path)) throw new ProjectError('Choose an absolute folder path');
-  if (!data.name?.trim()) throw new ProjectError('Enter a project name');
-  checkGroup(data.group_id, 'project');
-  if (data.key?.trim()) checkKey(data.key.trim());
-  docsSettings(data); gitData(data);
-  let destination = path.resolve(data.repo_path), owned = false;
-  let ownedIdentity: fs.Stats | undefined;
-  checkPath('project', destination);
-  if (clone) {
-    if (!data.clone_url || /[\r\n\0]/.test(data.clone_url) || data.clone_url.startsWith('-')) throw new ProjectError('Invalid clone URL');
-    const parsed = parseRemote(data.clone_url);
-    if (!parsed && !path.isAbsolute(data.clone_url) && !/^file:\/\//i.test(data.clone_url)) throw new ProjectError('Use an SSH or HTTPS Git URL');
-    if (parsed && /^(https?):\/\//i.test(data.clone_url)) {
-      const url = new URL(data.clone_url);
-      if (url.password || url.username) throw new ProjectError('Store credentials in Git credential manager, not in the clone URL');
-    }
-    // Resolve the parent first, then reserve only the exact leaf. No recursive deletion of user folders.
-    const parent = await fs.promises.realpath(path.dirname(destination));
-    destination = path.join(parent, path.basename(destination));
-    checkPath('project', destination);
-    const exists = await fs.promises.lstat(destination).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error; });
-    if (exists) {
-      if (!await gitAdapter().repository.discover(destination)) throw new ProjectError('Destination already exists. Choose another folder.');
-      const origin = await gitAdapter().remotes.origin(destination);
-      if (!origin || !gitAdapter().remotes.sameUrl(origin, data.clone_url)) throw new ProjectError('Destination contains a different repository');
-      if (!options.reuseExisting) throw new ExistingCloneError('This repository already exists. Use the existing folder?');
-    } else {
-      await fs.promises.mkdir(destination); owned = true; ownedIdentity = await fs.promises.lstat(destination);
-    }
-  } else {
-    const stat = await fs.promises.stat(destination).catch(() => null);
-    if (!stat?.isDirectory()) throw new ProjectError('Folder not found');
-    destination = await fs.promises.realpath(destination);
-    checkPath('project', destination);
-  }
-  try {
-    if (owned) await gitAdapter().remotes.clone({ source: data.clone_url!, destination }, options);
-    options.signal?.throwIfAborted();
-    const metadata = await inspectProjectGit(destination);
-    const project = createProject({ ...data, repo_path: destination, clone_url: metadata.clone_url || data.clone_url || '',
-      host_project_path: data.host_project_path || metadata.host_project_path,
-      connection_id: data.connection_id === undefined ? metadata.connection_id : data.connection_id });
-    if (project.group_id) await syncGroupReadme(project.group_id);
-    return project;
-  } catch (error) {
-    if (owned) {
-      const stat = await fs.promises.lstat(destination).catch(() => null);
-      if (stat?.isDirectory() && stat.ino === ownedIdentity?.ino && stat.dev === ownedIdentity?.dev && !stat.isSymbolicLink() && path.dirname(destination) === await fs.promises.realpath(path.dirname(destination)))
-        await fs.promises.rm(destination, { recursive: true, force: true });
-    }
-    throw error;
-  }
+export function groupFolder(id: string): string {
+  return adapter.groupFolder(id);
 }
 
-export async function inspectProjectGit(root: string) {
-  if (typeof root !== 'string' || !path.isAbsolute(root)) throw new ProjectError('Choose an absolute folder path');
-  const repository = fs.existsSync(root) && Boolean(await gitAdapter().repository.discover(root));
-  const raw = repository ? await gitAdapter().remotes.origin(root) : null;
-  const remote = raw ? parseRemote(raw) : null;
-  const matches = remote ? listConnections().filter(connection => {
-    try { return new URL(connection.base_url).hostname.toLowerCase() === remote.host; } catch { return false; }
-  }) : [];
-  return { repository, clone_url: raw ? publicUrl(raw) : '', host_project_path: remote?.projectPath ?? '',
-    connection_id: matches.length === 1 ? matches[0].id : null };
+export async function syncGroupReadme(groupId: string): Promise<void> {
+  return adapter.syncGroupReadme(groupId);
 }
 
-export function listProjectsWithActiveTasks() {
-  const active = new Map((queries.activeSelectTasks() as { project_id: string; n: number }[]).map(r => [r.project_id, r.n]));
-  return listProjects().map(p => ({ ...p, active_tasks: active.get(p.id) ?? 0 }));
+export function writableRoots(project: Project): string[] {
+  return adapter.writableRoots(project);
 }
 
-export { readOnlyRoots } from './workspace';
-export { mentionedReferences } from './workspace';
-export { writableRoots } from './workspace';
+export function readOnlyRoots(): string[] {
+  return adapter.readOnlyRoots();
+}
+
+export function mentionedReferences(project: Project, text: string): string {
+  return adapter.mentionedReferences(project, text);
+}
+
+export async function inspectProjectGit(root: string): Promise<ProjectGitInspection> {
+  return adapter.inspectProjectGit(root);
+}
+
+export async function createProjectFromFolder(
+  data: ProjectInput,
+  clone = false,
+  options: CreateProjectOptions = {},
+): Promise<Project> {
+  return adapter.createProjectFromFolder(data, clone, options, docsHooks());
+}
+
+export function listProjectsWithActiveTasks(): ProjectWithActiveTasks[] {
+  return adapter.listProjectsWithActiveTasks();
+}

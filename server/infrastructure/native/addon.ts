@@ -2,8 +2,10 @@
  * Loading of the shared native addon `plangent-node.node`.
  *
  * The addon exports one constructor per Rust module section (`Git`,
- * `Terminals`, `Integrations`, `Files`). Every adapter loads it through this module, so
- * the file is looked up and cached once per process. Requests are typed objects
+ * `Terminals`, `Integrations`, `Files`) plus the shared `NativeRuntime` and
+ * the domain handles `NativeSettings` and `NativeProjects`. Every adapter
+ * loads it through this module, so the file is looked up and cached once per
+ * process. Requests are typed objects
  * encoded as JSON; failures cross the boundary as `NativeError` values of
  * `NativeCallResult`.
  *
@@ -150,13 +152,88 @@ export type NativeVaultConfig =
   | { kind: 'in-memory'; key?: Buffer }
   | { kind: 'external'; callbacks: NativeExternalVaultCallbacks };
 
-/** Integrations section of the addon: the Rust `Integrations` class. */
-export interface NativeIntegrations {
-  /** Opens the already migrated `plangent.db`. */
-  open(dbPath: string): NativeCallResult;
+/** Shared database/vault lifecycle of the Rust database domains. */
+export interface NativeRuntime {
+  /** Opens the already migrated `db_path` and stores the managed `data_dir`. */
+  open(dbPath: string, dataDir: string): NativeCallResult;
   /** Releases the SQLite file handle; idempotent. */
   close(): void;
+  /** Applies the active secret vault configuration and rebuilds the domains. */
   configureVault(config: NativeVaultConfig): NativeCallResult;
+}
+
+export type NativeRuntimeConstructor = new () => NativeRuntime;
+
+/** Settings section of the addon: the Rust `NativeSettings` class. */
+export interface NativeSettings {
+  readSetting(key: string): NativeCallResult;
+  writeSetting(key: string, value: string): NativeCallResult;
+
+  globalGitSettings(): NativeCallResult;
+  saveGlobalGitSettings(valueJson: string): NativeCallResult;
+  effectiveGitSettings(projectId: string): NativeCallResult;
+  validateGitSettings(valueJson: string): NativeCallResult;
+  resolveGitSettings(groupJson: string, projectJson: string, globalJson: string): NativeCallResult;
+  withoutProjectOnly(settingsJson: string): NativeCallResult;
+  parsePortSetting(entry: string): NativeCallResult;
+
+  resolveAgentChoice(projectId: string, choicesJson: string): NativeCallResult;
+  gitAgent(projectId: string): NativeCallResult;
+  reviewAgent(projectId: string, explicitJson?: string | null): NativeCallResult;
+  conflictAgent(projectId: string): NativeCallResult;
+  orchestratorAgent(projectId: string, explicitJson?: string | null): NativeCallResult;
+
+  agentProxySettings(): NativeCallResult;
+  agentProxyConnection(syncCallbacks?: NativeExternalVaultCallbacks): NativeCallResult;
+  saveAgentProxy(
+    inputJson: string,
+    syncCallbacks?: NativeExternalVaultCallbacks,
+  ): NativeCallResult;
+}
+
+export type NativeSettingsConstructor = new () => NativeSettings;
+
+/** Synchronous hooks of the Node-owned docs-sources engine. */
+export interface NativeDocsHooks {
+  isSyncRunning(projectId: string): boolean;
+  /** Returns the validated config JSON or throws an error. */
+  validateConfig(configJson: string): string;
+}
+
+/** Projects section of the addon: the Rust `NativeProjects` class. */
+export interface NativeProjects {
+  listProjects(kind?: string | null): NativeCallResult;
+  getProject(id: string): NativeCallResult;
+  getProjectByKey(key: string): NativeCallResult;
+  groupMembers(groupId: string): NativeCallResult;
+  listProjectsWithActiveTasks(): NativeCallResult;
+
+  createProject(inputJson: string, docsHooks: NativeDocsHooks): NativeCallResult;
+  updateProject(id: string, inputJson: string, docsHooks: NativeDocsHooks): NativeCallResult;
+  deleteProject(id: string, docsHooks: NativeDocsHooks): NativeCallResult;
+
+  groupFolder(id: string): NativeCallResult;
+  syncGroupReadme(groupId: string): Promise<NativeCallResult>;
+  writableRoots(projectJson: string): NativeCallResult;
+  readOnlyRoots(): NativeCallResult;
+  mentionedReferences(projectJson: string, text: string): NativeCallResult;
+
+  inspectProjectGit(root: string): Promise<NativeCallResult>;
+  beginOperation(onOutput?: ((chunk: string) => void) | null): string;
+  cancelOperation(operationId: string): void;
+  finishOperation(operationId: string): void;
+  createProjectFromFolder(
+    operationId: string,
+    inputJson: string,
+    optionsJson: string,
+    docsHooks: NativeDocsHooks,
+  ): Promise<NativeCallResult>;
+}
+
+export type NativeProjectsConstructor = new () => NativeProjects;
+
+/** Integrations section of the addon: the Rust `Integrations` class. */
+export interface NativeIntegrations {
   /** Availability and kind; an external vault passes its sync callbacks. */
   storageStatus(syncCallbacks?: NativeExternalVaultCallbacks): NativeCallResult;
 
@@ -215,6 +292,9 @@ export interface NativeAddonBinding<GitConstructor extends new () => unknown = n
   Terminals: NativeTerminalsConstructor;
   Integrations: NativeIntegrationsConstructor;
   Files: NativeFilesConstructor;
+  NativeRuntime: NativeRuntimeConstructor;
+  NativeSettings: NativeSettingsConstructor;
+  NativeProjects: NativeProjectsConstructor;
 }
 
 // ---------------------------------------------------------------------------

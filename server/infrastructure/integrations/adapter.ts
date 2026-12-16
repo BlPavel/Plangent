@@ -1,15 +1,16 @@
 /**
  * Connection of the native integrations addon to the Node server.
  *
- * The addon exports one `Integrations` class per process. It owns the native
- * SQLite connection, the configured secret vault and the assembled
- * `plangent-integrations` facade, so the Node side keeps only thin facades and
- * the existing public contracts:
+ * The addon exports one `Integrations` class per process. Its SQLite
+ * connection, configured secret vault and `plangent-integrations` facade live
+ * in the shared `NativeRuntime` of `../native/runtime`, opened lazily after
+ * `getDb()` ran the Node-owned migrations and closed before `better-sqlite3`.
+ * The Node side keeps only thin facades and the existing public contracts:
  *
- * - the native database is opened lazily after `getDb()` has created the file
- *   and run the Node-owned migrations (`D2`);
- * - `onDbClose` releases the native file handle before `better-sqlite3`, so
- *   the data directory can be removed on Windows (`D3`);
+ * - the shared native runtime is opened lazily after `getDb()` has created the
+ *   file and run the Node-owned migrations (`D2`);
+ * - `onDbClose` releases the shared native file handle before `better-sqlite3`,
+ *   so the data directory can be removed on Windows (`D3`);
  * - the active `SecretVault` is mirrored into the addon: `dev-file` and
  *   `in-memory` run natively with a shared key, `SafeStorageVault` runs through
  *   synchronous or threadsafe JS callbacks (`D4`);
@@ -31,21 +32,16 @@ import type {
 } from '../../models/integrations';
 import type { AuthConfig, ResponseRule } from '../../models/http-client';
 import { IntegrationError } from '../../models/integration-error';
-import { DB_PATH, getDb, onDbClose } from '../db/schema';
 import { loadNativeAddon } from '../native/addon';
 import type {
   NativeCallResult,
   NativeError,
-  NativeExternalVaultCallbacks,
   NativeIntegrations,
-  NativeVaultConfig,
 } from '../native/addon';
+import { ensureNativeRuntime, nativeVaultSyncCallbacks } from '../native/runtime';
 import {
-  DevFileVault,
-  InMemoryVault,
   getSecretVault,
   SecretVaultError,
-  type SecretVault,
 } from '../secrets';
 
 // ---------------------------------------------------------------------------
@@ -89,75 +85,19 @@ export class IntegrationHttpError extends IntegrationError {
 // Native instance and database lifecycle
 
 let instance: NativeIntegrations | undefined;
-let opened = false;
-let configuredVault: SecretVault | undefined;
 
 function native(): NativeIntegrations {
   instance ??= new (loadNativeAddon().Integrations)();
   return instance;
 }
 
-// Release the native descriptor first: `closeDb()` then closes `better-sqlite3`
-// and the tests remove the data directory in the same process on Windows.
-onDbClose(() => {
-  opened = false;
-  if (!instance) return;
-  try {
-    instance.close();
-  } catch {
-    // The JS database is closed anyway; an idle addon owns no other resource.
-  }
-});
-
-function syncVault(target: NativeIntegrations): void {
-  let vault: SecretVault;
-  try {
-    vault = getSecretVault();
-  } catch {
-    // Reads work without a configured vault; secret-writing calls check it
-    // explicitly and report `SecretVaultError`.
-    return;
-  }
-  if (vault === configuredVault) return;
-  decode(target.configureVault(vaultConfig(vault)));
-  configuredVault = vault;
-}
-
-function vaultConfig(vault: SecretVault): NativeVaultConfig {
-  if (vault instanceof DevFileVault) return { kind: 'dev-file', dataDir: vault.dataDir };
-  if (vault instanceof InMemoryVault) return { kind: 'in-memory', key: vault.secretKey };
-  return { kind: 'external', callbacks: externalCallbacks(vault) };
-}
-
-function externalCallbacks(vault: SecretVault): NativeExternalVaultCallbacks {
-  return {
-    kind: vault.kind,
-    isAvailable: () => vault.isAvailable(),
-    encrypt: plain => vault.encrypt(plain),
-    decrypt: blob => vault.decrypt(blob),
-  };
-}
-
-/** Synchronous callbacks for an external vault or `undefined` for native ones. */
-function syncCallbacks(vault: SecretVault): NativeExternalVaultCallbacks | undefined {
-  return vault instanceof DevFileVault || vault instanceof InMemoryVault
-    ? undefined
-    : externalCallbacks(vault);
-}
-
 /**
- * Ensures the Node-owned migrations ran, opens the native database and mirrors
+ * Ensures the shared native runtime opened the migrated database and mirrors
  * the active vault. Reopening after `closeDb()` is lazy.
  */
 function ensureReady(): NativeIntegrations {
-  getDb();
-  const target = native();
-  if (!opened) {
-    decode(target.open(DB_PATH));
-    opened = true;
-  }
-  syncVault(target);
-  return target;
+  ensureNativeRuntime();
+  return native();
 }
 
 // ---------------------------------------------------------------------------
@@ -256,7 +196,7 @@ export function setPassword(id: string, password: unknown): IntegrationCredentia
   const vault = getSecretVault();
   const target = ensureReady();
   const text = typeof password === 'string' ? password : '';
-  return decode(target.setPassword(id, text, syncCallbacks(vault)));
+  return decode(target.setPassword(id, text, nativeVaultSyncCallbacks(vault)));
 }
 
 export function deleteCredential(id: string): void {
@@ -373,7 +313,7 @@ function decodeHttpReply(result: NativeCallResult): HttpReply {
 export function storageStatus(): SecretStorage {
   const vault = getSecretVault();
   const target = ensureReady();
-  return decode(target.storageStatus(syncCallbacks(vault)));
+  return decode(target.storageStatus(nativeVaultSyncCallbacks(vault)));
 }
 
 // ---------------------------------------------------------------------------

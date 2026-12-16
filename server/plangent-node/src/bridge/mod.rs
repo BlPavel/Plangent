@@ -12,6 +12,8 @@ use napi::{Result, Status};
 use plangent_files::{ContentSearchEvent, FilesError, FilesResult, ReadBytesOutcome};
 use plangent_git::{GitContext, GitError, IndexStages};
 use plangent_integrations::{IntegrationError, IntegrationsResult};
+use plangent_projects::{ProjectError, ProjectsResult};
+use plangent_settings::{SettingsError, SettingsResult};
 use plangent_terminals::{TerminalError, TerminalResult};
 use plangent_utils::paths::{PathError, PathResult};
 
@@ -173,6 +175,69 @@ impl From<IntegrationError> for NativeError {
             code: code.to_owned(),
             message: error.to_string(),
             output: None,
+            status,
+            details,
+        }
+    }
+}
+
+/// A settings failure that crossed the Node boundary.
+///
+/// The wire code and HTTP status are the stable ones of `SettingsError`:
+/// `validation` / `agent_not_configured` → 400, `not_found` → 404,
+/// `vault_unavailable` → 503 and `internal` → 500.
+impl From<SettingsError> for NativeError {
+    fn from(error: SettingsError) -> Self {
+        let code = error.code();
+        let status = u32::from(error.status());
+        let message = error.to_string();
+        Self {
+            code: code.to_owned(),
+            message,
+            output: None,
+            status,
+            details: None,
+        }
+    }
+}
+
+/// A projects failure that crossed the Node boundary.
+///
+/// The original integration code keeps an `integration_` prefix so the
+/// adapter can restore `IntegrationError` with the unfixed code from
+/// `details`; Git failures keep their code and `output`.
+impl From<ProjectError> for NativeError {
+    fn from(error: ProjectError) -> Self {
+        if let ProjectError::Integration {
+            code,
+            message,
+            status,
+        } = &error
+        {
+            return Self {
+                code: format!("integration_{code}"),
+                message: message.clone(),
+                output: None,
+                status: u32::from(*status),
+                details: detail(serde_json::json!({
+                    "kind": "integration",
+                    "code": code,
+                    "status": status,
+                })),
+            };
+        }
+        let code = error.code();
+        let status = u32::from(error.status());
+        let output = error.output().map(str::to_owned);
+        let message = error.to_string();
+        let details = match &error {
+            ProjectError::Git { .. } => detail(serde_json::json!({ "kind": "git" })),
+            _ => None,
+        };
+        Self {
+            code: code.to_owned(),
+            message,
+            output,
             status,
             details,
         }
@@ -346,6 +411,74 @@ impl NativeCallResult {
     }
 
     pub fn integration_error(error: IntegrationError) -> Self {
+        Self {
+            ok: false,
+            error: Some(error.into()),
+            json: None,
+            bytes: None,
+        }
+    }
+
+    /// Encodes a settings result as a successful JSON payload or a typed error.
+    pub fn settings<T: serde::Serialize>(result: SettingsResult<T>) -> Self {
+        match result {
+            Ok(value) => Self::settings_json(&value),
+            Err(error) => Self::settings_error(error),
+        }
+    }
+
+    /// Encodes an infallible settings value as a successful JSON payload.
+    pub fn settings_json<T: serde::Serialize>(value: &T) -> Self {
+        match serde_json::to_string(value) {
+            Ok(json) => Self {
+                ok: true,
+                error: None,
+                json: Some(json),
+                bytes: None,
+            },
+            Err(error) => Self::failure(
+                "internal",
+                format!("Could not serialize the settings result: {error}"),
+                500,
+            ),
+        }
+    }
+
+    pub fn settings_error(error: SettingsError) -> Self {
+        Self {
+            ok: false,
+            error: Some(error.into()),
+            json: None,
+            bytes: None,
+        }
+    }
+
+    /// Encodes a projects result as a successful JSON payload or a typed error.
+    pub fn projects<T: serde::Serialize>(result: ProjectsResult<T>) -> Self {
+        match result {
+            Ok(value) => Self::projects_json(&value),
+            Err(error) => Self::projects_error(error),
+        }
+    }
+
+    /// Encodes an infallible projects value as a successful JSON payload.
+    pub fn projects_json<T: serde::Serialize>(value: &T) -> Self {
+        match serde_json::to_string(value) {
+            Ok(json) => Self {
+                ok: true,
+                error: None,
+                json: Some(json),
+                bytes: None,
+            },
+            Err(error) => Self::failure(
+                "internal",
+                format!("Could not serialize the projects result: {error}"),
+                500,
+            ),
+        }
+    }
+
+    pub fn projects_error(error: ProjectError) -> Self {
         Self {
             ok: false,
             error: Some(error.into()),
@@ -1071,5 +1204,150 @@ mod tests {
         assert!(end.done);
         assert!(end.event.is_none());
         assert!(end.error.is_none());
+    }
+
+    #[test]
+    fn maps_every_settings_error_to_its_code_and_status() {
+        let cases = [
+            (
+                SettingsError::Validation {
+                    message: "bad".into(),
+                },
+                "validation",
+                400,
+            ),
+            (
+                SettingsError::NotFound {
+                    message: "gone".into(),
+                },
+                "not_found",
+                404,
+            ),
+            (
+                SettingsError::AgentNotConfigured {
+                    message: "none".into(),
+                },
+                "agent_not_configured",
+                400,
+            ),
+            (
+                SettingsError::VaultUnavailable {
+                    message: "vault".into(),
+                },
+                "vault_unavailable",
+                503,
+            ),
+            (
+                SettingsError::Internal {
+                    message: "boom".into(),
+                },
+                "internal",
+                500,
+            ),
+        ];
+        for (error, code, status) in cases {
+            let message = error.to_string();
+            let mapped: NativeError = error.into();
+            assert_eq!(mapped.code, code);
+            assert_eq!(mapped.status, status);
+            assert_eq!(mapped.message, message);
+            assert_eq!(mapped.output, None);
+            assert_eq!(mapped.details, None);
+        }
+    }
+
+    #[test]
+    fn maps_project_errors_preserving_git_output_and_integration_origin() {
+        let validation: NativeError = ProjectError::Validation {
+            message: "bad".into(),
+        }
+        .into();
+        assert_eq!(validation.code, "validation");
+        assert_eq!(validation.status, 400);
+        assert_eq!(validation.output, None);
+
+        let existing: NativeError = ProjectError::ExistingClone {
+            message: "exists".into(),
+        }
+        .into();
+        assert_eq!(existing.code, "reuse_existing");
+        assert_eq!(existing.status, 409);
+
+        let cancelled: NativeError = ProjectError::Cancelled.into();
+        assert_eq!(cancelled.code, "cancelled");
+        assert_eq!(cancelled.status, 499);
+
+        let git: NativeError = ProjectError::Git {
+            code: "git_failed".into(),
+            message: "clone failed".into(),
+            output: Some("fatal: bad".into()),
+            status: 409,
+        }
+        .into();
+        assert_eq!(git.code, "git_failed");
+        assert_eq!(git.status, 409);
+        assert_eq!(git.message, "clone failed");
+        assert_eq!(git.output.as_deref(), Some("fatal: bad"));
+
+        let unavailable: NativeError = ProjectError::Git {
+            code: "git_unavailable".into(),
+            message: "Git is unavailable".into(),
+            output: None,
+            status: 500,
+        }
+        .into();
+        assert_eq!(unavailable.status, 500);
+        let details: serde_json::Value =
+            serde_json::from_str(unavailable.details.as_deref().expect("details"))
+                .expect("valid details JSON");
+        assert_eq!(details["kind"], serde_json::json!("git"));
+
+        let integration: NativeError = ProjectError::Integration {
+            code: "not_found".into(),
+            message: "Connection not found".into(),
+            status: 404,
+        }
+        .into();
+        assert_eq!(integration.code, "integration_not_found");
+        assert_eq!(integration.status, 404);
+        assert_eq!(integration.message, "Connection not found");
+        let details: serde_json::Value =
+            serde_json::from_str(integration.details.as_deref().expect("details"))
+                .expect("valid details JSON");
+        assert_eq!(details["kind"], serde_json::json!("integration"));
+        assert_eq!(details["code"], serde_json::json!("not_found"));
+        assert_eq!(details["status"], serde_json::json!(404));
+
+        let internal: NativeError = ProjectError::internal("boom").into();
+        assert_eq!(internal.code, "internal");
+        assert_eq!(internal.status, 500);
+    }
+
+    #[test]
+    fn encodes_settings_and_projects_results_as_json_or_typed_errors() {
+        let ok = NativeCallResult::settings(Ok(serde_json::json!({ "value": "x" })));
+        assert!(ok.ok);
+        assert_eq!(ok.json.as_deref(), Some("{\"value\":\"x\"}"));
+        assert!(ok.error.is_none());
+
+        let settings_error = NativeCallResult::settings_error(SettingsError::NotFound {
+            message: "Unknown setting".into(),
+        });
+        assert!(!settings_error.ok);
+        let error = settings_error.error.expect("settings error");
+        assert_eq!(error.code, "not_found");
+        assert_eq!(error.status, 404);
+
+        let projects_ok = NativeCallResult::projects(Ok(serde_json::json!({ "id": "p" })));
+        assert!(projects_ok.ok);
+        assert_eq!(projects_ok.json.as_deref(), Some("{\"id\":\"p\"}"));
+
+        let projects_error = NativeCallResult::projects_error(ProjectError::Validation {
+            message: "bad".into(),
+        });
+        assert!(!projects_error.ok);
+        let error = projects_error.error.expect("projects error");
+        assert_eq!(error.code, "validation");
+        assert_eq!(error.status, 400);
     }
 }

@@ -6,6 +6,8 @@ members = [
     "plangent-integrations",
     "plangent-node",
     "plangent-platform",
+    "plangent-projects",
+    "plangent-settings",
     "plangent-terminals",
     "plangent-utils",
 ]

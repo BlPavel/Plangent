@@ -15,12 +15,15 @@ name = "plangent_node"
 crate-type = ["cdylib"]
 
 [dependencies]
+async-trait = "0.1"
 napi = { version = "3", default-features = false, features = ["napi8", "async", "serde-json", "dyn-symbols"] }
 napi-derive = "3"
 plangent-files = { path = "../plangent-files" }
 plangent-git = { path = "../plangent-git" }
 plangent-integrations = { path = "../plangent-integrations" }
 plangent-platform = { path = "../plangent-platform" }
+plangent-projects = { path = "../plangent-projects" }
+plangent-settings = { path = "../plangent-settings" }
 plangent-terminals = { path = "../plangent-terminals" }
 plangent-utils = { path = "../plangent-utils" }
 serde = { version = "1", features = ["derive"] }

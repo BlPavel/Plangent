@@ -3,7 +3,6 @@ import * as shared from './core/shared';
 import * as files from './core/files';
 import * as integrations from './core/integrations';
 import * as settings from './core/settings';
-import * as projects from './core/projects';
 import * as library from './core/library';
 import * as agents from './core/agents';
 import * as tasks from './core/tasks';
@@ -26,8 +25,6 @@ library.configureLibraryDependencies({ agents, preparation, workspaces });
 preparation.configurePreparationDependencies({ execution });
 
 review.configureReviewDependencies({ work });
-
-settings.configureSettingsDependencies({ projects });
 
 tasks.configureTasksDependencies({ workspaces, preparation, execution });
 

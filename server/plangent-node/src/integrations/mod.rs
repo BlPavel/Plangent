@@ -1,14 +1,11 @@
 //! JavaScript exports of the integrations module.
 //!
-//! One `Integrations` class serves every consumer of the process. It owns the
-//! native SQLite connection, the configured secret vault and the assembled
-//! `plangent-integrations` facade. Synchronous CRUD calls return JSON in a
+//! One `Integrations` class serves every consumer of the process. The
+//! SQLite connection, the configured secret vault and the assembled
+//! `plangent-integrations` facade live in the shared
+//! [`crate::runtime::NativeRuntime`]. Synchronous CRUD calls return JSON in a
 //! [`NativeCallResult`]; HTTP calls are asynchronous and cancellable through
 //! the operation registry below.
-//!
-//! The `projects` usage check lives here, at the composition level: the
-//! integrations domain does not know about the projects table of another
-//! domain (see `ConnectionUsageChecker`).
 
 pub mod vault;
 
@@ -17,51 +14,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use napi::Env;
-use plangent_integrations::repositories::ConnectionUsageChecker;
 use plangent_integrations::{
     AuthStrategy, CancellationToken, HttpReply, IntegrationConnection, IntegrationError,
     Integrations, IntegrationsResult, RequestOptions, ResponseRule,
 };
-use plangent_platform::db::sqlite::SqliteDatabase;
-use plangent_platform::secrets::{InMemoryVault, SecretVault};
 use serde_json::Value;
 
 use crate::bridge::NativeCallResult;
-use crate::integrations::vault::{
-    build_vault, NativeExternalVaultCallbacks, NativeVaultConfig, SyncJsVault,
-};
-
-/// Checks `projects.connection_id` through the shared native SQLite
-/// connection.
-///
-/// The query is read-only and runs in `plangent-node`, the only level allowed
-/// to know both domains. A later `plangent-projects` crate replaces this
-/// implementation without touching `plangent-integrations`.
-pub struct ProjectsUsageChecker {
-    db: SqliteDatabase,
-}
-
-impl ProjectsUsageChecker {
-    /// Wraps the shared database connection.
-    pub fn new(db: SqliteDatabase) -> Self {
-        Self { db }
-    }
-}
-
-impl ConnectionUsageChecker for ProjectsUsageChecker {
-    fn is_connection_in_use(&self, connection_id: &str) -> IntegrationsResult<bool> {
-        self.db
-            .with_connection(|connection| {
-                let mut statement = connection
-                    .prepare("SELECT 1 FROM projects WHERE connection_id = ?1 LIMIT 1")?;
-                let mut rows = statement.query([connection_id])?;
-                Ok(rows.next()?.is_some())
-            })
-            .map_err(|error| IntegrationError::Internal {
-                message: error.to_string(),
-            })
-    }
-}
+use crate::integrations::vault::{NativeExternalVaultCallbacks, SyncJsVault};
+use crate::runtime::current_runtime;
 
 /// Cancellation tokens of the in-flight HTTP operations.
 ///
@@ -103,49 +64,10 @@ impl CancellationRegistry {
     }
 }
 
-/// State shared by the methods of the section.
-struct State {
-    db: Option<SqliteDatabase>,
-    vault: Arc<dyn SecretVault>,
-    external: bool,
-    facade: Option<Arc<Integrations>>,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            db: None,
-            // Placeholder until `configureVault` runs; the adapter always
-            // configures the active vault before the first operation.
-            vault: Arc::new(InMemoryVault::new()),
-            external: false,
-            facade: None,
-        }
-    }
-}
-
-impl State {
-    fn rebuild(&mut self) -> IntegrationsResult<()> {
-        self.facade = match &self.db {
-            Some(db) => {
-                let usage_checker = Arc::new(ProjectsUsageChecker::new(db.clone()));
-                Some(Arc::new(Integrations::with_sqlite(
-                    db.clone(),
-                    self.vault.clone(),
-                    usage_checker,
-                )?))
-            }
-            None => None,
-        };
-        Ok(())
-    }
-}
-
 /// The integrations section of the addon.
 #[napi(js_name = "Integrations")]
 #[derive(Default)]
 pub struct IntegrationsModule {
-    state: Mutex<State>,
     operations: CancellationRegistry,
 }
 
@@ -154,48 +76,6 @@ impl IntegrationsModule {
     #[napi(constructor)]
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// Opens the already migrated `plangent.db` and assembles the domain.
-    #[napi]
-    pub fn open(&self, db_path: String) -> NativeCallResult {
-        let db = match SqliteDatabase::open(&db_path) {
-            Ok(db) => db,
-            Err(error) => return NativeCallResult::failure("internal", error.to_string(), 500),
-        };
-        let mut state = self.lock();
-        state.db = Some(db);
-        match state.rebuild() {
-            Ok(()) => NativeCallResult::integration_json(&Value::Null),
-            Err(error) => NativeCallResult::integration_error(error),
-        }
-    }
-
-    /// Releases the SQLite file handle so the database directory can be
-    /// removed on Windows.
-    #[napi]
-    pub fn close(&self) {
-        let mut state = self.lock();
-        state.facade = None;
-        if let Some(db) = state.db.take() {
-            db.close();
-        }
-    }
-
-    /// Applies the active secret vault configuration and rebuilds the facade.
-    #[napi]
-    pub fn configure_vault(&self, config: NativeVaultConfig) -> NativeCallResult {
-        let (vault, external) = match build_vault(config) {
-            Ok(vault) => vault,
-            Err(message) => return NativeCallResult::failure("validation", message, 400),
-        };
-        let mut state = self.lock();
-        state.vault = vault;
-        state.external = external;
-        match state.rebuild() {
-            Ok(()) => NativeCallResult::integration_json(&Value::Null),
-            Err(error) => NativeCallResult::integration_error(error),
-        }
     }
 
     /// Availability and kind of the active vault.
@@ -484,19 +364,17 @@ impl IntegrationsModule {
 }
 
 impl IntegrationsModule {
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
     #[allow(clippy::result_large_err)]
     fn facade(&self) -> Result<Arc<Integrations>, NativeCallResult> {
-        self.lock().facade.clone().ok_or_else(|| {
-            NativeCallResult::failure("internal", "The integrations database is not open", 500)
-        })
+        current_runtime()
+            .map(|runtime| runtime.integrations())
+            .ok_or_else(|| {
+                NativeCallResult::failure("internal", "The integrations database is not open", 500)
+            })
     }
 
     fn is_external(&self) -> bool {
-        self.lock().external
+        current_runtime().is_some_and(|runtime| runtime.external_vault())
     }
 
     /// Runs a synchronous facade call and encodes its JSON result.
@@ -559,41 +437,6 @@ fn invalid_json(error: serde_json::Error) -> IntegrationError {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn projects_db(connection_ids: &[&str]) -> SqliteDatabase {
-        let db = SqliteDatabase::open_in_memory().expect("database");
-        db.with_connection(|connection| {
-            connection.execute_batch(
-                "CREATE TABLE projects (id TEXT PRIMARY KEY, connection_id TEXT);",
-            )?;
-            for (index, connection_id) in connection_ids.iter().enumerate() {
-                connection.execute(
-                    "INSERT INTO projects (id, connection_id) VALUES (?1, ?2)",
-                    [format!("project-{index}"), (*connection_id).to_owned()],
-                )?;
-            }
-            Ok(())
-        })
-        .expect("projects table");
-        db
-    }
-
-    #[test]
-    fn projects_usage_checker_reports_used_and_free_connections() {
-        let checker = ProjectsUsageChecker::new(projects_db(&["connection-1"]));
-        assert!(checker.is_connection_in_use("connection-1").expect("check"));
-        assert!(!checker.is_connection_in_use("connection-2").expect("check"));
-    }
-
-    #[test]
-    fn projects_usage_checker_maps_a_missing_table_to_internal() {
-        let db = SqliteDatabase::open_in_memory().expect("database");
-        let checker = ProjectsUsageChecker::new(db);
-        let error = checker
-            .is_connection_in_use("connection-1")
-            .expect_err("missing projects table");
-        assert!(matches!(error, IntegrationError::Internal { .. }));
-    }
 
     #[test]
     fn cancellation_registry_tracks_independent_tokens() {
