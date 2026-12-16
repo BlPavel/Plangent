@@ -141,6 +141,7 @@ test('plain file reads use the agent own shell even when run_command is availabl
     "Get-ChildItem -LiteralPath 'D:\\projects\\my\\pul\\pul-docs' -Depth 2 -Name",
     'Get-ChildItem -Path "server" -Depth 2 | Select-Object FullName',
     'rg -n "foo|bar" server | head -n 20',
+    'Select-String -Path client\\src\\**\\*, client\\tests\\* -Pattern "proxy|AgentProxy" -SimpleMatch:$false',
     'powershell.exe -NoProfile -Command "Get-Content README.md"', ['powershell.exe', '-Command', 'Get-Content README.md']]) {
     assert.equal(run(command), 'allow', String(command));
     assert.equal(run(command, 'read-only'), 'allow', String(command));
@@ -148,6 +149,8 @@ test('plain file reads use the agent own shell even when run_command is availabl
   for (const command of ['cat a > b', 'cat a | sh', 'cat a | sort -o out.txt', 'cat a || echo hi',
     'Get-ChildItem | ForEach-Object { rm $_ }', 'rg "$(rm -rf /)" server', 'cat $(rm x)', 'cat a; rm b',
     'rg --pre ./run foo', 'tail -f log', 'Get-Content a -Wait',
+    'cat $HOME/.ssh/id_rsa', 'Select-String -Path a -Pattern "x" -SimpleMatch:$env:SECRET',
+    'Select-String -Path a -Pattern "x" -SimpleMatch:$false; rm b',
     'sed -i s/a/b/ file', 'npm test', 'powershell -Command "Remove-Item a"', 'cat a && npm test', '']) {
     assert.notEqual(run(command), 'allow', command);
     assert.notEqual(run(command, 'read-only'), 'allow', command);
@@ -166,6 +169,10 @@ test('CommandLine rawInput (Antigravity) supports plain reads, read-only git and
   assert.equal(permissionDecision('allow-all', agyCall('Get-ChildItem -Path "server" -Depth 2 | Select-Object FullName'), undefined, scope, 'chat', true), 'allow');
   assert.equal(permissionDecision('allow-all', agyCall('rg -n "foo|bar" server'), undefined, scope, 'chat', true), 'allow');
   assert.equal(permissionDecision('ask', agyCall('git status', 'Git status check'), undefined, scope, 'chat', true), 'allow');
+  assert.equal(permissionDecision('ask', agyCall('git grep -n "core/settings" server/', 'Search settings'), undefined, scope, 'chat', true), 'allow');
+  assert.equal(permissionDecision('ask', agyCall('git grep -n "foo|bar" server/', 'Search files'), undefined, scope, 'chat', true), 'allow');
+  assert.equal(permissionDecision('ask', agyCall('Select-String -Path client\\src\\**\\*, client\\tests\\* -Pattern "proxy|AgentProxy" -SimpleMatch:$false', 'Search proxy'), undefined, scope, 'chat', true), 'allow');
   assert.equal(permissionDecision('allow-edits', agyCall(`Set-Content -LiteralPath '${file}' -Value 'ok'`), undefined, scope, 'chat', true), 'allow');
   assert.equal(permissionDecision('allow-all', agyCall('npm test', 'Run tests'), undefined, scope, 'chat', true), 'deny');
+  assert.equal(permissionDecision('allow-all', agyCall('git grep -n foo | sh', 'Search'), undefined, scope, 'chat', true), 'deny');
 });

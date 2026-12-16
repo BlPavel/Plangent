@@ -122,6 +122,16 @@ function parsePlainReadStages(text: string): string[][] | null {
       tokens = [];
       continue;
     }
+    if (ch === '$') {
+      // PowerShell passes switch values like `-SimpleMatch:$false`; accept only those literals,
+      // never variable expansion.
+      const literal = /^\$(?:true|false)(?=$|[\s|])/i.exec(text.slice(i))?.[0];
+      if (!literal || !/^-[A-Za-z][\w-]*:$/.test(current)) return null;
+      current += literal;
+      hasToken = true;
+      i += literal.length - 1;
+      continue;
+    }
     if (!/^[\w.,:@=+*?[\]\\/-]$/.test(ch)) return null;
     current += ch;
     hasToken = true;
@@ -153,6 +163,12 @@ export function isPlainReadCommand(command: unknown): boolean {
   if (first.slice(1).some(t => /^--pre(?:-glob)?(?:=|$)|^--follow$|^-f$|^-wait$/i.test(t))) return false;
   return rest.every(stage => readPipeFilters.test(stage[0])
     && !stage.slice(1).some(t => /^--pre(?:-glob)?(?:=|$)|^--follow$|^-f$|^-wait$|^-o$|^--output(?:=|$)/i.test(t)));
+}
+
+/** One literal Git command, with quoted arguments allowed and no shell operators or pipelines. */
+function isPlainGitCommand(command: string): boolean {
+  const stages = parsePlainReadStages(command);
+  return !!stages && stages.length === 1 && /^git(?:\.exe)?$/i.test(stages[0][0]);
 }
 
 /** Files a tool call would touch, as the agent reported them (locations and diffs). */
@@ -226,7 +242,7 @@ export function permissionDecision(policy: PermissionPolicy, request: RequestPer
   const hasOnlySafeShellKeys = !!raw && typeof raw === 'object' && !Array.isArray(raw)
     && Object.keys(raw).every(key => BENIGN_SHELL_META_KEYS.has(key));
   if (gitDecision === 'allow' && tool.kind === 'execute' && hasOnlySafeShellKeys && typeof rawCommand === 'string'
-      && /^git(?:[ \t]+[A-Za-z0-9_./:@=+\-]+)*[ \t]*$/.test(rawCommand)) return 'allow';
+      && isPlainGitCommand(rawCommand)) return 'allow';
   if (tool.kind === 'execute' && isPlainReadCommand(rawCommand)) return 'allow';
   if (tool.kind === 'execute' && typeof rawCommand === 'string') {
     const shellCommand = rawCommand;
