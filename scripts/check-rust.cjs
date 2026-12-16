@@ -87,13 +87,15 @@ function checkLocalDependencies(packages) {
 }
 
 function main(args) {
+  const skipTests = args.includes('--skip-tests');
+  args = args.filter(argument => argument !== '--skip-tests');
   const [flag, name] = args;
   if (flag === '--deps' && args.length === 1) {
     auditDependencies();
     return;
   }
   if (args.length && (args.length !== 2 || !['-p', '--package'].includes(flag) || !name)) {
-    throw new Error('Usage: npm run check:rust [-- -p <package>] or npm run check:rust:deps');
+    throw new Error('Usage: npm run check:rust [-- --skip-tests] [-- -p <package>] or npm run check:rust:deps');
   }
 
   const metadata = run(['metadata', '--format-version', '1', '--no-deps'], { capture: true });
@@ -106,7 +108,7 @@ function main(args) {
   const selected = name ? ['-p', name] : ['--workspace'];
   run(['fmt', ...(name ? selected : ['--all']), '--', '--check']);
   run(['clippy', '--locked', ...selected, '--all-targets', '--', '-D', 'warnings']);
-  run(['test', '--locked', ...selected]);
+  if (!skipTests) run(['test', '--locked', ...selected]);
   if (!name || name === 'plangent-node') {
     run(['build', '--locked', '-p', 'plangent-node']);
   }

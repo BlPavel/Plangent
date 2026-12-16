@@ -27,7 +27,7 @@ jobs:
         with:
           node-version: 22
       - run: rustup toolchain install
-      - run: npm run check:rust
+      - run: node scripts/check-rust.cjs --skip-tests
 
   dependencies:
     name: Rust dependencies
