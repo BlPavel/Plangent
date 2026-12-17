@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import express from 'express';
 import { settingsRouter } from '../../api/http/routes/settings';
-import { autoSlotLimit } from '../../infrastructure/terminal/command-slots';
+import { automaticCommandSlotLimit } from '../../core/settings';
 
 test('command slots settings can be loaded, updated and reset to automatic', async () => {
   const app = express();
@@ -30,7 +30,7 @@ test('command slots settings can be loaded, updated and reset to automatic', asy
     const setting = await response.json();
     assert.ok(setting && typeof setting === 'object' && 'value' in setting && 'autoLimit' in setting);
     assert.equal(setting.value, value);
-    assert.equal(setting.autoLimit, autoSlotLimit());
+    assert.equal(setting.autoLimit, automaticCommandSlotLimit());
   }
 
   try {

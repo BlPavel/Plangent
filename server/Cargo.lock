@@ -2008,6 +2008,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
+name = "plangent-commands"
+version = "0.1.0"
+dependencies = [
+ "globset",
+ "plangent-utils",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "plangent-files"
 version = "0.1.0"
 dependencies = [
@@ -2065,6 +2080,7 @@ dependencies = [
  "napi",
  "napi-build",
  "napi-derive",
+ "plangent-commands",
  "plangent-files",
  "plangent-git",
  "plangent-integrations",
@@ -2117,6 +2133,7 @@ name = "plangent-settings"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "globset",
  "percent-encoding",
  "plangent-platform",
  "plangent-utils",
@@ -2126,6 +2143,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "url",
+ "uuid",
  "x509-parser",
 ]
 

@@ -22,10 +22,13 @@
 //! sections.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
+use plangent_commands::{CommandsError, CommandsResult, ProcessTreeTerminator};
 use plangent_git::{CloneRequest, Git, GitContext, GitError, Remotes, RepoPath, Repository};
 use plangent_integrations::repositories::ConnectionUsageChecker;
 use plangent_integrations::{IntegrationError, Integrations, IntegrationsResult};
@@ -43,6 +46,7 @@ use plangent_projects::Projects;
 use plangent_settings::models::{ProjectSettingsRecord, SettingsError, SettingsResult};
 use plangent_settings::repositories::ProjectSettingsLookup;
 use plangent_settings::Settings;
+use plangent_terminals::{ProcessTree, SystemProcessTree};
 use serde_json::Value;
 
 use crate::bridge::{NativeCallResult, NativeError};
@@ -266,6 +270,36 @@ impl ProjectSettingsLookup for ProjectSettingsLookupBridge {
             git_settings,
             default_agent_id: project.default_agent_id,
         }))
+    }
+}
+
+/// Process-tree termination backed by `plangent-terminals`.
+pub(crate) struct ProcessTreeTerminatorBridge {
+    process_tree: SystemProcessTree,
+}
+
+impl ProcessTreeTerminatorBridge {
+    pub(crate) fn new() -> Self {
+        Self {
+            process_tree: SystemProcessTree::new(),
+        }
+    }
+}
+
+impl ProcessTreeTerminator for ProcessTreeTerminatorBridge {
+    fn kill_process_tree(
+        &self,
+        pid: u32,
+    ) -> Pin<Box<dyn Future<Output = CommandsResult<()>> + Send + '_>> {
+        let process_tree = self.process_tree;
+        Box::pin(async move {
+            process_tree
+                .kill_process_tree(pid)
+                .await
+                .map_err(|error| CommandsError::Io {
+                    message: error.to_string(),
+                })
+        })
     }
 }
 

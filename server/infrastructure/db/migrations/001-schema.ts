@@ -3,6 +3,7 @@ import { addBranchReviewAuthors } from './018-branch-review-authors';
 import { addCodeReviewWorkspace } from './019-code-review-workspace';
 import { addTaskDeviations } from './020-task-deviations';
 import { addPlanReviewClosed } from './021-plan-review-closed';
+import { addRestrictionRules } from './022-restriction-rules';
 import { addBranchQuestionRemark } from './012-branch-question-remark';
 import { addWorkspacePortSlot } from './013-workspace-port-slot';
 import { addTaskReviewAgent } from './014-task-review-agent';
@@ -272,5 +273,6 @@ export function migrate(db: Database.Database): void {
   addAgentDeletion(db);
   addTaskDeviations(db);
   addPlanReviewClosed(db);
+  addRestrictionRules(db);
 }
 

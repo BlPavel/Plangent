@@ -1,31 +1,54 @@
 //! SQLite storage of the settings domain.
 //!
 //! All SQL and every use of `plangent_platform::db::sqlite` live in this
-//! file. The DDL fixture mirrors the `app_settings` table of the Node schema
-//! migration `001-schema.ts`, so standalone `cargo test` runs on `:memory:`
+//! file. The DDL fixture mirrors the `app_settings` and `restriction_rules`
+//! tables of the Node schema migrations (`001-schema.ts` and
+//! `022-restriction-rules.ts`), so standalone `cargo test` runs on `:memory:`
 //! databases see the production shape. In the running server Node owns
 //! migrations; [`init_sqlite_schema`] is only a test fixture
 //! (`CREATE TABLE IF NOT EXISTS` keeps it a no-op on an already migrated
 //! database).
 
 use plangent_platform::db::sqlite::SqliteDatabase;
-use rusqlite::{params, OptionalExtension};
+use plangent_platform::db::DbError;
+use rusqlite::{params, OptionalExtension, Row};
 
-use crate::models::{AppSetting, SettingsResult};
+use crate::models::{
+    AppSetting, RestrictionAction, RestrictionMatchMode, RestrictionRuleKind,
+    RestrictionRuleRecord, RestrictionScope, SettingsError, SettingsResult,
+};
 
-use super::SettingsRepository;
+use super::{RestrictionRulesRepository, SettingsRepository};
 
-/// Minimal DDL of the `app_settings` table, mirroring `001-schema.ts`.
+/// Minimal DDL of the `app_settings` and `restriction_rules` tables,
+/// mirroring `001-schema.ts` and `022-restriction-rules.ts`.
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS app_settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL,
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS restriction_rules (
+  id TEXT PRIMARY KEY,
+  scope TEXT NOT NULL CHECK(scope IN ('global','group','project')),
+  target_id TEXT,
+  excluded TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(excluded)),
+  detached_from TEXT,
+  kind TEXT NOT NULL CHECK(kind IN ('command','read_file','write_file')),
+  pattern TEXT NOT NULL,
+  match_mode TEXT NOT NULL CHECK(match_mode IN ('glob','substring','regex')),
+  action TEXT NOT NULL DEFAULT 'ask' CHECK(action IN ('ask','deny')),
+  enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS restriction_rules_scope_target ON restriction_rules(scope, target_id);
 ";
 
-/// Applies the minimal DDL of `app_settings` for standalone tests. Idempotent;
-/// never migrates existing data.
+/// Applies the minimal DDL of the settings tables for standalone tests.
+/// Idempotent; never migrates existing data.
 pub fn init_sqlite_schema(db: &SqliteDatabase) -> SettingsResult<()> {
     db.with_connection(|conn| {
         conn.execute_batch(SCHEMA)?;
@@ -34,7 +57,8 @@ pub fn init_sqlite_schema(db: &SqliteDatabase) -> SettingsResult<()> {
     Ok(())
 }
 
-/// SQLite implementation of the `app_settings` storage contract.
+/// SQLite implementation of the `app_settings` and `restriction_rules`
+/// storage contracts.
 #[derive(Debug, Clone)]
 pub struct SqliteSettingsRepository {
     db: SqliteDatabase,
@@ -80,6 +104,243 @@ impl SettingsRepository for SqliteSettingsRepository {
     }
 }
 
+/// Column list shared by the `restriction_rules` queries.
+const RULE_COLUMNS: &str = "id, scope, target_id, excluded, detached_from, kind, pattern, \
+                             match_mode, action, enabled, title, description, created_at, updated_at";
+
+fn encode_excluded(excluded: &[String]) -> SettingsResult<String> {
+    serde_json::to_string(excluded).map_err(|error| SettingsError::Internal {
+        message: error.to_string(),
+    })
+}
+
+fn insert_rule_row(
+    conn: &rusqlite::Connection,
+    record: &RestrictionRuleRecord,
+    excluded: &str,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO restriction_rules (id, scope, target_id, excluded, detached_from, kind, \
+         pattern, match_mode, action, enabled, title, description, created_at, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, \
+                 COALESCE(NULLIF(?13, ''), datetime('now')), \
+                 COALESCE(NULLIF(?14, ''), datetime('now')))",
+        params![
+            record.id,
+            record.scope.as_str(),
+            record.target_id,
+            excluded,
+            record.detached_from,
+            record.kind.as_str(),
+            record.pattern,
+            record.match_mode.as_str(),
+            record.action.as_str(),
+            i64::from(record.enabled),
+            record.title,
+            record.description,
+            record.created_at,
+            record.updated_at,
+        ],
+    )?;
+    Ok(())
+}
+
+fn update_rule_row(
+    conn: &rusqlite::Connection,
+    record: &RestrictionRuleRecord,
+    excluded: &str,
+) -> rusqlite::Result<usize> {
+    conn.execute(
+        "UPDATE restriction_rules SET scope = ?2, target_id = ?3, excluded = ?4, \
+         detached_from = ?5, kind = ?6, pattern = ?7, match_mode = ?8, action = ?9, \
+         enabled = ?10, title = ?11, description = ?12, \
+         updated_at = COALESCE(NULLIF(?13, ''), datetime('now')) WHERE id = ?1",
+        params![
+            record.id,
+            record.scope.as_str(),
+            record.target_id,
+            excluded,
+            record.detached_from,
+            record.kind.as_str(),
+            record.pattern,
+            record.match_mode.as_str(),
+            record.action.as_str(),
+            i64::from(record.enabled),
+            record.title,
+            record.description,
+            record.updated_at,
+        ],
+    )
+}
+
+struct RawRestrictionRule {
+    id: String,
+    scope: String,
+    target_id: Option<String>,
+    excluded: String,
+    detached_from: Option<String>,
+    kind: String,
+    pattern: String,
+    match_mode: String,
+    action: String,
+    enabled: i64,
+    title: String,
+    description: String,
+    created_at: String,
+    updated_at: String,
+}
+
+impl RawRestrictionRule {
+    fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get("id")?,
+            scope: row.get("scope")?,
+            target_id: row.get("target_id")?,
+            excluded: row.get("excluded")?,
+            detached_from: row.get("detached_from")?,
+            kind: row.get("kind")?,
+            pattern: row.get("pattern")?,
+            match_mode: row.get("match_mode")?,
+            action: row.get("action")?,
+            enabled: row.get("enabled")?,
+            title: row.get("title")?,
+            description: row.get("description")?,
+            created_at: row.get("created_at")?,
+            updated_at: row.get("updated_at")?,
+        })
+    }
+
+    fn into_record(self) -> SettingsResult<RestrictionRuleRecord> {
+        let scope = RestrictionScope::parse(&self.scope)
+            .ok_or_else(|| invalid_stored("scope", &self.scope))?;
+        let kind = RestrictionRuleKind::parse(&self.kind)
+            .ok_or_else(|| invalid_stored("kind", &self.kind))?;
+        let match_mode = RestrictionMatchMode::parse(&self.match_mode)
+            .ok_or_else(|| invalid_stored("match_mode", &self.match_mode))?;
+        let action = RestrictionAction::parse(&self.action)
+            .ok_or_else(|| invalid_stored("action", &self.action))?;
+        let excluded: Vec<String> =
+            serde_json::from_str(&self.excluded).map_err(|error| SettingsError::Internal {
+                message: format!("Invalid excluded value in restriction_rules: {error}"),
+            })?;
+        if self.enabled != 0 && self.enabled != 1 {
+            return Err(SettingsError::Internal {
+                message: format!(
+                    "Invalid enabled value in restriction_rules: {}",
+                    self.enabled
+                ),
+            });
+        }
+        Ok(RestrictionRuleRecord {
+            id: self.id,
+            scope,
+            target_id: self.target_id,
+            excluded,
+            detached_from: self.detached_from,
+            kind,
+            pattern: self.pattern,
+            match_mode,
+            action,
+            enabled: self.enabled == 1,
+            title: self.title,
+            description: self.description,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+        })
+    }
+}
+
+fn invalid_stored(field: &str, value: &str) -> SettingsError {
+    SettingsError::Internal {
+        message: format!("Invalid {field} value in restriction_rules: {value}"),
+    }
+}
+
+impl RestrictionRulesRepository for SqliteSettingsRepository {
+    fn list_all(&self) -> SettingsResult<Vec<RestrictionRuleRecord>> {
+        let rows = self.db.with_connection(|conn| {
+            let mut statement = conn.prepare(&format!(
+                "SELECT {RULE_COLUMNS} FROM restriction_rules ORDER BY created_at, id"
+            ))?;
+            let mapped = statement.query_map([], RawRestrictionRule::from_row)?;
+            let mut rows = Vec::new();
+            for row in mapped {
+                rows.push(row?);
+            }
+            Ok(rows)
+        })?;
+        rows.into_iter()
+            .map(RawRestrictionRule::into_record)
+            .collect()
+    }
+
+    fn get(&self, id: &str) -> SettingsResult<Option<RestrictionRuleRecord>> {
+        let raw = self.db.with_connection(|conn| {
+            let row = conn
+                .query_row(
+                    &format!("SELECT {RULE_COLUMNS} FROM restriction_rules WHERE id = ?1"),
+                    params![id],
+                    RawRestrictionRule::from_row,
+                )
+                .optional()?;
+            Ok(row)
+        })?;
+        raw.map(RawRestrictionRule::into_record).transpose()
+    }
+
+    fn insert(&self, record: &RestrictionRuleRecord) -> SettingsResult<()> {
+        let excluded = encode_excluded(&record.excluded)?;
+        self.db.with_connection(|conn| {
+            insert_rule_row(conn, record, &excluded)?;
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    fn update(&self, record: &RestrictionRuleRecord) -> SettingsResult<()> {
+        let excluded = encode_excluded(&record.excluded)?;
+        let changed = self
+            .db
+            .with_connection(|conn| Ok(update_rule_row(conn, record, &excluded)?))?;
+        if changed == 0 {
+            return Err(SettingsError::NotFound {
+                message: "Restriction rule not found".to_string(),
+            });
+        }
+        Ok(())
+    }
+
+    fn delete(&self, id: &str) -> SettingsResult<bool> {
+        let changed = self.db.with_connection(|conn| {
+            Ok(conn.execute("DELETE FROM restriction_rules WHERE id = ?1", params![id])?)
+        })?;
+        Ok(changed > 0)
+    }
+
+    fn detach_rule(
+        &self,
+        parent: &RestrictionRuleRecord,
+        child: &RestrictionRuleRecord,
+    ) -> SettingsResult<()> {
+        let parent_excluded = encode_excluded(&parent.excluded)?;
+        let child_excluded = encode_excluded(&child.excluded)?;
+        self.db
+            .in_transaction(|tx| {
+                let conn = tx.conn();
+                insert_rule_row(conn, child, &child_excluded)?;
+                let changed = update_rule_row(conn, parent, &parent_excluded)?;
+                if changed == 0 {
+                    return Err(DbError::Query {
+                        message: "Restriction rule not found".to_string(),
+                    });
+                }
+                Ok(())
+            })
+            .map_err(SettingsError::from)?;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -89,6 +350,29 @@ mod tests {
         let db = SqliteDatabase::open_in_memory().expect("open database");
         init_sqlite_schema(&db).expect("schema");
         SqliteSettingsRepository::new(db)
+    }
+
+    fn rule(id: &str, scope: RestrictionScope) -> RestrictionRuleRecord {
+        RestrictionRuleRecord {
+            id: id.to_string(),
+            scope,
+            target_id: match scope {
+                RestrictionScope::Global => None,
+                RestrictionScope::Group => Some("group".to_string()),
+                RestrictionScope::Project => Some("project".to_string()),
+            },
+            excluded: vec![],
+            detached_from: None,
+            kind: RestrictionRuleKind::Command,
+            pattern: "rm -rf".to_string(),
+            match_mode: RestrictionMatchMode::Substring,
+            action: RestrictionAction::Ask,
+            enabled: true,
+            title: "Remove files".to_string(),
+            description: "Desc".to_string(),
+            created_at: String::new(),
+            updated_at: String::new(),
+        }
     }
 
     #[test]
@@ -150,6 +434,9 @@ mod tests {
             repo.read("improvement-notes").unwrap().unwrap().value,
             "note"
         );
+        repo.insert(&rule("global", RestrictionScope::Global))
+            .expect("insert rule after repeated schema init");
+        assert_eq!(repo.list_all().unwrap().len(), 1);
     }
 
     #[test]
@@ -163,5 +450,112 @@ mod tests {
         assert!(error.to_string().contains("closed"));
         let error = repo.write("improvement-notes", "note").expect_err("closed");
         assert!(matches!(error, SettingsError::Internal { .. }));
+        let error = repo.list_all().expect_err("closed");
+        assert!(matches!(error, SettingsError::Internal { .. }));
+    }
+
+    #[test]
+    fn restriction_rules_round_trip_and_preserve_json_excluded() {
+        let repo = repository();
+        let mut record = rule("rule", RestrictionScope::Group);
+        record.excluded = vec!["project".to_string(), "other".to_string()];
+        record.detached_from = Some("parent".to_string());
+        record.enabled = false;
+        repo.insert(&record).expect("insert");
+        let stored = repo.get("rule").expect("get").expect("stored rule");
+        assert_eq!(stored.id, record.id);
+        assert_eq!(stored.scope, record.scope);
+        assert_eq!(stored.target_id, record.target_id);
+        assert_eq!(stored.excluded, record.excluded);
+        assert_eq!(stored.detached_from, record.detached_from);
+        assert_eq!(stored.kind, record.kind);
+        assert_eq!(stored.pattern, record.pattern);
+        assert_eq!(stored.match_mode, record.match_mode);
+        assert_eq!(stored.action, record.action);
+        assert!(!stored.enabled);
+        assert_eq!(stored.title, record.title);
+        assert_eq!(stored.description, record.description);
+        assert!(!stored.created_at.is_empty());
+        assert!(!stored.updated_at.is_empty());
+        assert_eq!(repo.list_all().unwrap(), vec![stored]);
+    }
+
+    #[test]
+    fn restriction_rules_update_and_delete_report_missing_rows() {
+        let repo = repository();
+        repo.insert(&rule("rule", RestrictionScope::Global))
+            .expect("insert");
+        let mut stored = repo.get("rule").unwrap().unwrap();
+        stored.title = "Updated".to_string();
+        stored.action = RestrictionAction::Deny;
+        stored.enabled = false;
+        stored.excluded = vec!["project".to_string()];
+        stored.updated_at.clear();
+        repo.update(&stored).expect("update");
+        let updated = repo.get("rule").unwrap().unwrap();
+        assert_eq!(updated.title, "Updated");
+        assert_eq!(updated.action, RestrictionAction::Deny);
+        assert!(!updated.enabled);
+        assert_eq!(updated.excluded, vec!["project".to_string()]);
+        assert!(!updated.created_at.is_empty());
+        assert!(!updated.updated_at.is_empty());
+
+        let mut missing = rule("missing", RestrictionScope::Global);
+        missing.created_at = "2026-01-01 00:00:00".to_string();
+        missing.updated_at = "2026-01-01 00:00:00".to_string();
+        let error = repo.update(&missing).expect_err("missing update");
+        assert!(matches!(error, SettingsError::NotFound { .. }));
+        assert!(!repo.delete("missing").expect("delete missing"));
+        assert!(repo.delete("rule").expect("delete"));
+        assert_eq!(repo.get("rule").unwrap(), None);
+    }
+
+    #[test]
+    fn restriction_rules_insert_preserves_explicit_timestamps() {
+        let repo = repository();
+        let mut record = rule("rule", RestrictionScope::Global);
+        record.created_at = "2026-01-01 00:00:00".to_string();
+        record.updated_at = "2026-01-02 00:00:00".to_string();
+        repo.insert(&record).expect("insert");
+        let stored = repo.get("rule").unwrap().unwrap();
+        assert_eq!(stored.created_at, "2026-01-01 00:00:00");
+        assert_eq!(stored.updated_at, "2026-01-02 00:00:00");
+    }
+
+    #[test]
+    fn detach_rule_is_atomic_and_rolls_back_when_parent_update_fails() {
+        let repo = repository();
+        let parent = rule("parent", RestrictionScope::Global);
+        repo.insert(&parent).expect("insert parent");
+        let mut missing_parent = parent.clone();
+        missing_parent.id = "missing".to_string();
+        let mut child = rule("child", RestrictionScope::Project);
+        child.detached_from = Some("missing".to_string());
+        let error = repo
+            .detach_rule(&missing_parent, &child)
+            .expect_err("missing parent must fail");
+        assert!(matches!(error, SettingsError::Internal { .. }));
+        assert_eq!(
+            repo.get("child").unwrap(),
+            None,
+            "the child insert is rolled back with the failed parent update"
+        );
+        assert_eq!(
+            repo.get("parent").unwrap().unwrap().excluded,
+            Vec::<String>::new()
+        );
+
+        let mut updated_parent = parent.clone();
+        updated_parent.excluded = vec!["project".to_string()];
+        updated_parent.updated_at.clear();
+        child.detached_from = Some("parent".to_string());
+        repo.detach_rule(&updated_parent, &child)
+            .expect("successful detach");
+        let stored_parent = repo.get("parent").unwrap().unwrap();
+        assert_eq!(stored_parent.excluded, vec!["project".to_string()]);
+        let stored_child = repo.get("child").unwrap().unwrap();
+        assert_eq!(stored_child.detached_from.as_deref(), Some("parent"));
+        assert_eq!(stored_child.scope, RestrictionScope::Project);
+        assert!(!stored_child.created_at.is_empty());
     }
 }
