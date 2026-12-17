@@ -74,6 +74,7 @@
     "get_interview_guide",
     "get_analysis",
     "save_section",
+    "delete_section",
     "ask_interview_questions"
   ],
   "material-author": [

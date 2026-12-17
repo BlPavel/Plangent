@@ -26,7 +26,7 @@
       <p v-else-if="workspace && workspace.status !== 'ready'" class="exec-no-plan">{{ workspace.status === 'failed' ? 'Рабочее место недоступно: ' + workspace.error : 'Готовлю рабочее место…' }}</p>
       <CodeTab
         v-else-if="isOrdinary" :key="task.id + (workspace?.id ?? '')" :project-id="task.project_id" :workspace-id="workspace?.id ?? null"
-        :task="{ id: task.id, key: task.key, kind: task.kind }" :default-agent-id="executorAgentId" :finish-blocked="workClosed ? 'Работа закрыта' : ''" work :agent-review="agentReview" @close-work="closeWork"
+        :task="{ id: task.id, key: task.key, kind: task.kind }" :default-agent-id="defaultAgentId" :finish-blocked="workClosed ? 'Работа закрыта' : ''" work :agent-review="agentReview" @close-work="closeWork"
       />
       <WorkCheck v-else :key="task.id" :task="task" :default-agent-id="defaultAgentId" @close="closeWork" />
     </div>
@@ -253,8 +253,6 @@ const canChooseBranch = computed(() => isOrdinary.value && !task.value?.base_com
 const legacyBranch = computed(() => !workspace.value && task.value?.kind !== 'errand' && !canChooseBranch.value)
 /** Started without its own folder: the work changes the project's main folder. */
 const inMainFolder = computed(() => isOrdinary.value && !workspace.value && !!task.value?.base_commit && !task.value?.closed_at)
-/** Remarks of Проверка go by default to the agent who did the work. */
-const executorAgentId = computed(() => chatStore.sessions.find(s => s.task_id === tid.value && ['errand', 'task-chat', 'executor'].includes(s.role))?.agent_id ?? defaultAgentId.value)
 const reviewStarting = ref(false)
 /** The review agent chosen when the work was created (older errands keep it in their chat); the form falls back to the project's one. */
 const reviewPreferred = computed(() => task.value?.review_agent

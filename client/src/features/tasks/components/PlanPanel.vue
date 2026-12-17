@@ -89,7 +89,7 @@
           </template>
           <template #end>
             <section ref="editPane" class="plan-pane">
-              <MessageMarkdown v-if="editedText" class="plan-doc" :text="editedText" />
+              <MessageMarkdown v-if="editedText" class="plan-doc" :text="editedText" :smooth="false" />
               <p v-else class="plan-waiting">Предпросмотр появится, когда вы начнёте писать.</p>
             </section>
           </template>

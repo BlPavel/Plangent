@@ -5,7 +5,7 @@
       <p class="guide-hint">{{ current.hint }}</p>
       <div class="guide-grid">
         <AppTextarea v-model="code" mono block class="guide-code" aria-label="Код схемы" spellcheck="false" />
-        <MessageMarkdown class="guide-result" :text="fenced" />
+        <MessageMarkdown class="guide-result" :text="fenced" :smooth="false" />
       </div>
       <footer class="guide-actions">
         <span class="guide-note">Код можно менять: результат справа обновится.</span>

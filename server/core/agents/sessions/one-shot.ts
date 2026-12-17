@@ -2,10 +2,13 @@ import { createSession, history, updateSession } from './sessions';
 import { closeSession } from './acp-host';
 import { runAgentWork, waitForAgentTurn } from '../work';
 export interface OneShotAgent { agentId: string; model?: string; effort?: string }
+export interface OneShotOptions { title?: string; workspaceId?: string }
 /** A bounded read-only turn, with listeners installed before the adapter starts. */
-export async function oneShot(projectId: string, agent: OneShotAgent, prompt: string, title = 'Сообщение коммита'): Promise<string> {
+export async function oneShot(projectId: string, agent: OneShotAgent, prompt: string, options: string | OneShotOptions = {}): Promise<string> {
+  const title = typeof options === 'string' ? options : options.title ?? 'Сообщение коммита';
+  const workspaceId = typeof options === 'string' ? undefined : options.workspaceId;
   const session = createSession({ project_id: projectId, agent_id: agent.agentId, model: agent.model ?? '', role: 'committer', policy: 'read-only', title,
-    ...(agent.effort ? { metadata: { reasoningEffort: agent.effort } } : {}) });
+    metadata: { ...(agent.effort ? { reasoningEffort: agent.effort } : {}), ...(workspaceId ? { workspace_id: workspaceId } : {}) } });
   const turn = waitForAgentTurn(session.id);
   try {
     await Promise.all([runAgentWork(session.id, [{ type: 'text', text: prompt }]), turn.result]);

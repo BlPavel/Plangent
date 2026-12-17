@@ -167,6 +167,22 @@ test('execution roots, errands, task chats and independent review rounds', async
       assert.notEqual(replaced.id, chat.id); assert.equal(replaced.role, 'task-chat');
       assert.equal((await taskChat(queueTask.id)).id, replaced.id);
       assert.equal((await taskChat(errand.task.id, undefined, { replace: true })).id, errand.session.id, 'an errand changes its agent in place');
+      const fixer = createAgent({ name: 'Fixer fixture', command: process.execPath, acp_command: process.execPath,
+        acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs')] });
+      const previous = projects.getProject(project.id)?.git_settings ?? {};
+      projects.updateProject(project.id, { git_settings: {
+        ...previous, fixer_agent_id: fixer.id, fixer_agent_model: 'fixer-model', fixer_agent_effort: 'high' } });
+      try {
+        sessions.updateSession(replaced.id, { status: 'ready' });
+        const configured = await taskChat(queueTask.id, undefined, { replace: true });
+        assert.equal(configured.agent_id, fixer.id, 'the first follow-up agent comes from the fixer settings');
+        assert.equal(configured.model, 'fixer-model');
+        assert.equal(configured.metadata.reasoningEffort, 'high');
+        assert.equal((await taskChat(queueTask.id)).id, configured.id);
+        sessions.updateSession(configured.id, { status: 'ready' });
+        const explicit = await taskChat(queueTask.id, agent.id, { replace: true });
+        assert.equal(explicit.agent_id, agent.id, 'an explicit pick overrides the fixer settings');
+      } finally { projects.updateProject(project.id, { git_settings: previous }); }
     });
     await t.test('manual reviews retain rounds including rejected, fixed and empty results', async () => {
       const task = errand.task, workspace = workspaces.activeWorkspace(task.id)!;

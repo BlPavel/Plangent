@@ -126,6 +126,15 @@ test('work roots: task numbering, HTTP, subscriptions, review, baseline and para
         assert.ok(!messages.some(m => m.type === 'code:changed' && m.workspaceId === workspaces[1].id));
       } finally { socket.close(); await once(socket, 'close'); }
     });
+    await t.test('commit message generation runs in the selected workspace and forwards its branch scope', async () => {
+      const { generateMessage } = await import('../../core-services').then(() => import('../../core/git/commits/generate-message'));
+      git(workspaces[0].path, 'add', 'code.txt');
+      const seen: unknown[] = [];
+      const request = async (_project: string, _agent: unknown, _prompt: string, options?: unknown) => { seen.push(options); return 'Commit'; };
+      await generateMessage(project.id, { taskId: first.id, workspace: workspaces[0].id, includeDescription: false }, request as never);
+      await generateMessage(project.id, { taskId: first.id, includeDescription: false }, request as never);
+      assert.deepEqual(seen, [{ workspaceId: workspaces[0].id }, { workspaceId: workspaces[0].id }]);
+    });
     await t.test('executor, preflight and task review use the work root and the absolute main plan', async () => {
       const { createAgent } = await import('../../core-services').then(() => import('../../core/agents/catalog'));
       const host = await import('../../core-services').then(() => import('../../core/agents/sessions/acp-host'));

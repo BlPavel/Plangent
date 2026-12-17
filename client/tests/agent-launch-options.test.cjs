@@ -84,7 +84,7 @@ test('distinct GLM role mappings stay separate model choices and preserve their 
   }
 })
 
-function fixture(t, source) {
+function fixture(t, source, storage) {
   const chat = reactive({ agentOptions: { first: source, second: source }, fetchAgentOptions() {} })
   const agents = { agents: [{ id: 'first', model: 'chosen-model', reasoning_effort: 'high' }] }
   const load = loader({
@@ -93,7 +93,7 @@ function fixture(t, source) {
   })
   const agentId = ref('first'), scope = effectScope()
   t.after(() => scope.stop())
-  const options = scope.run(() => load('client/src/features/agent-chat/composables/useAgentLaunchOptions.ts').useAgentLaunchOptions(agentId))
+  const options = scope.run(() => load('client/src/features/agent-chat/composables/useAgentLaunchOptions.ts').useAgentLaunchOptions(agentId, undefined, storage))
   return { ...options, agentId }
 }
 
@@ -166,4 +166,23 @@ test('an agent without reported modes leaves mode selection to the server', t =>
   const options = fixture(t, {})
   assert.equal(options.resolvedSelects.value.length, 0)
   assert.equal(options.launch().mode, '')
+})
+
+test('explicit launch picks survive remount for the same owner key and reset for another key', async t => {
+  const saved = new Map(), key = ref('new-chat:p')
+  const storage = {
+    key: () => key.value,
+    load: (k, id) => saved.get(k + ':' + id) ?? {},
+    save: (k, id, choices) => saved.set(k + ':' + id, { ...choices }),
+  }
+  const first = fixture(t, codex(false), storage)
+  first.pick(first.resolvedSelects.value.find(s => s.kind === 'mode'), 'read-only')
+  assert.equal(first.launch().mode, 'read-only')
+  const remounted = fixture(t, codex(false), storage)
+  assert.equal(remounted.resolvedSelects.value.find(s => s.kind === 'mode').current, 'read-only')
+  assert.equal(remounted.launch().mode, 'read-only')
+  key.value = 'new-chat:q'
+  await nextTick()
+  assert.equal(remounted.launch().mode, '')
+  assert.equal(remounted.resolvedSelects.value.find(s => s.kind === 'mode').current, '')
 })

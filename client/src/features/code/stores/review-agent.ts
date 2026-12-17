@@ -31,8 +31,8 @@ export const useReviewAgentStore = defineStore('code-review-agent', () => {
   let awaitTimer: ReturnType<typeof setTimeout> | undefined
   const error = ref('')
   /**
-   * Проверка of a work: by default the work's own chat (its executor, with all the context) takes the
-   * remarks; «Другой агент» sets up a separate fixer in the work's folder.
+   * Проверка of a work: an errand's own chat (its executor, with all the context) takes the remarks by
+   * default; a task's fixer comes from the settings (or the agent picked for this work).
    */
   const work = ref<{ projectId: string; taskId: string; workspaceId?: string; kind?: 'task' | 'errand' } | null>(null)
   /** A task has its own follow-up agent, created or replaced when remarks are sent. */

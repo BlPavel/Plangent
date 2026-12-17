@@ -1,7 +1,7 @@
-import { createAgentSession, listSessions, closeSession } from '../agents';
+import { createAgentSession, listSessions, closeSession, getAgent } from '../agents';
 import { getTask } from '../tasks';
 import { getProject } from '../projects';
-import { selectAgent } from '../agents';
+import { fixerAgent } from '../settings';
 import { assertTaskWorkspaceReady, activeWorkspace } from '../workspaces';
 import { withWorkStart } from './start';
 import { DomainError } from '../../models/domain-error';
@@ -17,8 +17,9 @@ export interface TaskChatOptions {
   reasoningEffort?: string;
 }
 /**
- * The follow-up agent of a task. The newest one takes every round; none yet — it is created from the agent of the
- * task's latest executor (or the project's agent). A task's agent is changed with `replace`: the old chat stays as a journal.
+ * The follow-up agent of a task. The newest one takes every round; none yet — it is created from the project's fixer
+ * agent settings (falling back to the review agent, then the project/group default). A task's agent is changed with
+ * `replace`: the old chat stays as a journal.
  */
 export async function taskChat(taskId: string, agentId?: string, options: TaskChatOptions = {}) {
   return withWorkStart(taskId, async () => {
@@ -34,10 +35,11 @@ export async function taskChat(taskId: string, agentId?: string, options: TaskCh
     }
     if (existing && !options.replace) return existing;
     if (existing && ['starting', 'thinking', 'waiting'].includes(existing.status)) throw new DomainError('Агент ещё работает: дождитесь конца хода', 409);
-    const agent = selectAgent(project.id, { explicit: agentId, saved: sessions.find(s => s.role === 'executor')?.agent_id });
-    if (!agent) throw new DomainError('Выберите агента');
+    const chosen = fixerAgent(project.id, { agentId: agentId || undefined, model: options.model, effort: options.reasoningEffort });
+    const agent = getAgent(chosen.agentId);
+    if (!agent) throw new DomainError('Агент не найден');
     if (existing) await closeSession(existing.id);
-    const model = options.model || agent.model, effort = options.reasoningEffort || agent.reasoning_effort;
+    const model = chosen.model || agent.model, effort = chosen.effort || agent.reasoning_effort;
     return createAgentSession({ project_id: project.id, task_id: taskId, agent_id: agent.id, model,
       role: 'task-chat', policy: 'allow-all', title: task.key + ' · Агент исправлений',
       metadata: { workspace_id: activeWorkspace(taskId)?.id, reasoningEffort: effort, briefing: TASK_CHAT_BRIEFING } });

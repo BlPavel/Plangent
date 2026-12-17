@@ -74,7 +74,7 @@ import AppBadge from '@shared/ui/AppBadge.vue'
 import { AppItemCard } from '@shared/ui'
 import AppTextarea from '@shared/ui/AppTextarea.vue'
 import { useDraft } from '@core/composables/useDraft'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import AppButton from '@shared/ui/AppButton.vue'
 import { MessageMarkdown } from '@shared/markdown'
 import type { Remark, ReviewTarget } from '../../plan-review/types'
@@ -84,6 +84,7 @@ const L = computed(() => reviewLabels[props.target])
 const emit = defineEmits<{ highlight: [ids: string[]]; decision: [status: 'open' | 'accepted' | 'discussing' | 'rejected', comment: string]; close: [closed: boolean]; 'open-planner': []; edit: [text: string, suggestion: string] }>()
 // A closed or accepted card starts folded to its status line; applied and answered cards stay open until the developer closes them.
 const open = ref(!props.remark.closed && props.remark.status !== 'accepted')
+watch(() => props.remark.closed, closed => { if (closed) open.value = false })
 function show() { open.value = !open.value; emit('highlight', props.remark.steps.filter(s => !s.deleted).map(s => s.id)) }
 const mode = useDraft<'accepted' | 'discussing' | null>(() => `task:${props.taskId}:plan-remark:${props.remark.id}:mode`, () => null), draft = useDraft(() => `task:${props.taskId}:plan-remark:${props.remark.id}:draft`, () => '')
 const editing = useDraft(() => `task:${props.taskId}:plan-remark:${props.remark.id}:editing`, () => false), editText = useDraft(() => `task:${props.taskId}:plan-remark:${props.remark.id}:editText`, () => ''), editSuggestion = useDraft(() => `task:${props.taskId}:plan-remark:${props.remark.id}:editSuggestion`, () => '')

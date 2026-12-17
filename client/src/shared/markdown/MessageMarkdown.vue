@@ -10,9 +10,9 @@ import { useSmoothText } from './useSmoothText'
 import { useMermaid } from './useMermaid'
 import { renderMarkdown } from './markdown'
 
-/** Markdown message body; text that grows after mount is typed out smoothly. */
-const props = defineProps<{ text: string; live?: boolean; /** Path of the document being rendered, so relative links resolve from its folder. */ basePath?: string }>()
-const { shown, catching } = useSmoothText(() => props.text)
+/** Markdown message body; text that grows after mount is typed out smoothly unless `smooth` is false. */
+const props = defineProps<{ text: string; live?: boolean; /** Manual editors show typed changes immediately instead of animating them. */ smooth?: boolean; /** Path of the document being rendered, so relative links resolve from its folder. */ basePath?: string }>()
+const { shown, catching } = useSmoothText(() => props.text, () => props.smooth !== false)
 const links = inject(DocumentLinksKey, undefined)
 const openLink = inject(MarkdownLinkHandlerKey, undefined)
 const html = computed(() => renderMarkdown(shown.value, links))
@@ -77,10 +77,13 @@ function handleClick(event: MouseEvent) {
 /* Mermaid: a diagram replaces its source; a broken one keeps the source with the message.
    Labels are measured outside .md, so its word breaking must not reach them or long names get clipped. */
 .md :deep(.mermaid-block) { margin: 0 0 12px; overflow-wrap: normal; }
-.md :deep(.mermaid-block[data-mermaid='done']) { display: flex; justify-content: center; overflow-x: auto; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg2); }
+.md :deep(.mermaid-block[data-mermaid='done']),
+.md :deep(.mermaid-block[data-mermaid='stale']) { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); overflow-x: auto; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg2); }
 .md :deep(.mermaid-block svg) { max-width: 100%; height: auto; }
 .md :deep(.mermaid-block pre) { margin: 0; }
 .md :deep(.mermaid-error) { margin: 6px 0 0; font-size: var(--fs-md); color: var(--danger); }
+.md :deep(.mermaid-block[data-mermaid='done'] .mermaid-error),
+.md :deep(.mermaid-block[data-mermaid='stale'] .mermaid-error) { margin: 0; align-self: stretch; }
 
 /* Blinking caret after the last block while the answer is being typed */
 .md-typing :deep(> *:last-child::after) {

@@ -4,14 +4,14 @@
       <h2 class="new-chat-title">{{ title }}</h2>
       <p class="new-chat-text">{{ text }}</p>
       <div class="new-chat-options">
-        <AppSelect v-model="agentId" :options="agentList" placeholder="Агент" block />
+        <AppSelect :model-value="agentId" :options="agentList" placeholder="Агент" block @update:model-value="setAgent" />
       </div>
     </div>
     <div class="new-chat-dock">
       <template v-if="compact">
         <div class="new-chat-row">
           <span class="new-chat-label">{{ title }}</span>
-          <AppSelect v-model="agentId" :options="agentList" placeholder="Агент" size="sm" block />
+          <AppSelect :model-value="agentId" :options="agentList" placeholder="Агент" size="sm" block @update:model-value="setAgent" />
           <slot name="actions" />
         </div>
         <p v-if="text" class="new-chat-hint">{{ text }}</p>
@@ -47,6 +47,7 @@ import ChatComposer, { type ContentBlock } from './ChatComposer.vue'
 import UsageMeter from './UsageMeter.vue'
 import AgentSettingsBar from './AgentSettingsBar.vue'
 import { useAgentLaunchOptions } from '../composables/useAgentLaunchOptions'
+import { useNewChatSelectionStore } from '../stores/new-chat'
 import { mergeCommands } from '../utils/commands'
 
 /** What a new agent session starts with — the body of POST /agent-sessions (and of a planning run). */
@@ -90,10 +91,37 @@ const props = defineProps<({ compact: true; draftKey?: string } | { compact?: fa
   interview?: boolean
 }>()
 const emit = defineEmits<{ start: [request: NewChatRequest, gitForTurn: boolean] }>()
-const gitForTurn = ref(false)
 const agents = useAgentsStore()
-const agentId = ref(''), policy = ref(props.defaultPolicy || 'ask'), localError = ref('')
-const { resolvedSelects, commands, state: optionsState, installRequired, installMode, installing, install, launch, pick, retry } = useAgentLaunchOptions(agentId, () => ({ agentId: props.defaultAgentId, model: props.defaultModel, effort: props.defaultEffort }))
+const selectionStore = useNewChatSelectionStore()
+const selectionKey = computed(() => props.draftKey || `new-chat:${props.projectId}`)
+const agentList = computed(() => agents.agents.map(a => ({ value: a.id, label: a.name })))
+const fallbackAgent = () => props.defaultAgentId || agents.agents[0]?.id || ''
+const agentKnown = (id: string) => !agents.agents.length || agents.agents.some(a => a.id === id)
+function resolveAgent() {
+  const saved = selectionStore.get(selectionKey.value)?.agentId
+  if (saved && agentKnown(saved)) return saved
+  if (saved) selectionStore.clearAgent(selectionKey.value)
+  return fallbackAgent()
+}
+const agentId = ref(resolveAgent())
+function setAgent(id: string) {
+  selectionStore.selectAgent(selectionKey.value, id)
+  agentId.value = id
+}
+const gitForTurn = computed({
+  get: () => selectionStore.get(selectionKey.value)?.gitForTurn ?? false,
+  set: (value: boolean) => { selectionStore.setGitForTurn(selectionKey.value, value) },
+})
+const policy = computed({
+  get: () => selectionStore.get(selectionKey.value)?.policy ?? (props.defaultPolicy || 'ask'),
+  set: (value: string) => { selectionStore.setPolicy(selectionKey.value, value) },
+})
+const localError = ref('')
+const { resolvedSelects, commands, state: optionsState, installRequired, installMode, installing, install, launch, pick, retry } = useAgentLaunchOptions(agentId, () => ({ agentId: props.defaultAgentId, model: props.defaultModel, effort: props.defaultEffort }), {
+  key: () => selectionKey.value,
+  load: (key, id) => selectionStore.choicesFor(key, id),
+  save: (key, id, choices) => selectionStore.saveChoices(key, id, choices),
+})
 const usageModel = computed(() => {
   const select = resolvedSelects.value.find(s => s.kind === 'model')
   return select?.options.find(o => o.value === select.current)?.label ?? select?.current
@@ -108,13 +136,14 @@ async function installAgent() {
 const availableCommands = computed(() => mergeCommands(commands?.value ?? [], props.interview
   ? [{ name: 'interview', description: 'Уточнить решения небольшими раундами вопросов', source: 'plangent' }] : []))
 
-const agentList = computed(() => agents.agents.map(a => ({ value: a.id, label: a.name })))
-
-const fallbackAgent = () => props.defaultAgentId || agents.agents[0]?.id || ''
-watch(() => props.projectId, () => { agentId.value = fallbackAgent() }, { immediate: true })
-watch(() => agents.agents.length, () => { if (!agentId.value) agentId.value = fallbackAgent() })
-// The default may arrive late (settings are fetched); it replaces only a pick that is still the old default.
-watch(() => props.defaultAgentId, (_, old) => { if (!agentId.value || agentId.value === (old || agents.agents[0]?.id)) agentId.value = fallbackAgent() })
+watch(selectionKey, () => { agentId.value = resolveAgent() })
+watch(() => agents.agents.length, () => { if (!agentId.value || !agentKnown(agentId.value)) agentId.value = resolveAgent() })
+// The default may arrive late (settings are fetched); it replaces only a pick that is still the old default, never a stored one.
+watch(() => props.defaultAgentId, (_, old) => {
+  const saved = selectionStore.get(selectionKey.value)?.agentId
+  if (saved && agentKnown(saved)) { if (agentId.value !== saved) agentId.value = saved; return }
+  if (!agentId.value || agentId.value === (old || agents.agents[0]?.id)) agentId.value = fallbackAgent()
+})
 
 async function start(content: ContentBlock[]) {
   localError.value = ''

@@ -48,9 +48,10 @@ test('analyst MCP, plan references and execution material selection', async () =
   function value(result: unknown) { return JSON.parse((result as { content: { text: string }[] }).content[0].text); }
   try {
     const client = await connect(analyst);
-    assert.deepEqual((await client.listTools()).tools.map(t => t.name), ['get_interview_guide', 'get_analysis', 'save_section', 'ask_interview_questions']);
+    assert.deepEqual((await client.listTools()).tools.map(t => t.name), ['get_interview_guide', 'get_analysis', 'save_section', 'delete_section', 'ask_interview_questions']);
     assert.deepEqual(allowed({ ...analyst, role: 'executor' }), ['get_step_context', 'request_help', 'report_progress']);
     assert.ok(!allowed({ ...analyst, role: 'planner' }).includes('save_section'));
+    assert.ok(!allowed({ ...analyst, role: 'planner' }).includes('delete_section'));
     const initial = value(await client.callTool({ name: 'get_analysis', arguments: {} }));
     assert.equal(initial.groups[0].sections[0].files[0].content, undefined);
     assert.match(initial.groups[0].sections[0].files[0].path, /api.json$/);
@@ -62,8 +63,18 @@ test('analyst MCP, plan references and execution material selection', async () =
     assert.equal((await client.callTool({ name: 'save_section', arguments: { slug: source.slug, title: 'API', description: 'bad' } })).isError, true);
     assert.equal(analysis.getAnalysisSection(source.id)!.description, 'SOURCE ONLY');
     assert.equal((await client.callTool({ name: 'save_section', arguments: { slug: source.slug, title: 'API', description: 'SOURCE ONLY', source_requested: true } })).isError, undefined);
+    const temporary = value(await client.callTool({ name: 'save_section', arguments: { title: 'Temporary', description: 'TO DELETE' } }));
+    assert.equal(temporary.section.kind, 'worked');
+    assert.equal((await client.callTool({ name: 'delete_section', arguments: { slug: source.slug } })).isError, true);
+    assert.ok(analysis.getAnalysisSection(source.id));
+    assert.equal((await client.callTool({ name: 'delete_section', arguments: { slug: temporary.section.slug } })).isError, undefined);
+    assert.equal(analysis.listAnalysisSections(task.id).some(s => s.slug === temporary.section.slug), false);
+    assert.equal(history(analyst.id).at(-1)!.type, 'delete_section');
+    assert.equal((await client.callTool({ name: 'delete_section', arguments: { slug: temporary.section.slug } })).isError, true);
+    assert.equal((await client.callTool({ name: 'delete_section', arguments: { slug: '' } })).isError, true);
     const foreign = analysis.createAnalysisSection({ task_id: other.id, title: 'Foreign' });
     assert.throws(() => context.saveAnalystSection(task.id, { slug: foreign.slug, title: 'Foreign', description: '' }), /not found/);
+    assert.equal((await client.callTool({ name: 'delete_section', arguments: { slug: foreign.slug } })).isError, true);
     assert.equal((await client.callTool({ name: 'save_section', arguments: { title: '', description: 'bad' } })).isError, true);
     assert.ok(isPlangentToolCall({ title: JSON.stringify({ title: 'Findings', description: 'Done' }), kind: 'other', rawInput: { title: 'Findings', description: 'Done' } }));
     const plan = '- [ ] Read [[findings]]\n- [ ] Read [[api/api.json]]\n- [ ] Code only';
@@ -114,9 +125,13 @@ test('analyst MCP, plan references and execution material selection', async () =
     queue.stages = [{ id: 'stage', pauseAfter: false, sessions: [{ id: 'active', points: ['p1'], agentId: 'agent-codex', queueMode: 'execute', permissionPolicy: 'ask', status: 'running' }] }];
     saveQueue(queue, false);
     assert.equal((await client.callTool({ name: 'save_section', arguments: { title: 'Blocked', description: '' } })).isError, true);
+    assert.equal((await client.callTool({ name: 'delete_section', arguments: { slug: saved.section.slug } })).isError, true);
     queue.status = 'paused'; saveQueue(queue, false);
     assert.equal((await client.callTool({ name: 'save_section', arguments: { title: 'Allowed', description: '' } })).isError, undefined);
+    assert.equal((await client.callTool({ name: 'delete_section', arguments: { slug: saved.section.slug } })).isError, undefined);
+    const allowedSection = analysis.listAnalysisSections(task.id).find(s => s.title === 'Allowed')!;
     updateTask(task.id, { status: 'done' });
+    assert.equal((await client.callTool({ name: 'delete_section', arguments: { slug: allowedSection.slug } })).isError, true);
     assert.equal((await client.callTool({ name: 'save_section', arguments: { title: 'Closed', description: '' } })).isError, true);
   } finally {
     await Promise.all(clients.map(c => c.close()));

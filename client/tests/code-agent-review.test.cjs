@@ -103,6 +103,7 @@ for (const existing of [false, true]) test(`a task review ${existing ? 'replaces
     } } },
     '@features/agent-chat': { useChatStore: () => chats, ReviewAgentBar: Picker, ChatView: empty, UsageMeter: empty },
     '@features/agents': { permissionPolicy: () => 'allow-edits', useAgentsStore: () => ({ agents: [{ id: 'reviewer', name: 'Выбранный агент' }] }) },
+    '@features/projects': { useReviewAgentChoice: () => ({ choice: ref(null), loaded: ref(true) }) },
     '@core/stores/app': { useAppStore: () => ({}) },
     './AgentReview.vue': { default: empty }, './RecentReviews.vue': { default: empty },
     './FinishReview.vue': { default: empty }, './ItemComposer.vue': { default: empty }, './ItemView.vue': { default: empty },

@@ -1,5 +1,5 @@
 import path from 'path';
-import { listAnalysisSections, listAnalysisFiles, createAnalysisSection, updateAnalysisSection } from './analysis';
+import { listAnalysisSections, listAnalysisFiles, createAnalysisSection, updateAnalysisSection, deleteAnalysisSection } from './analysis';
 import { getAnalysisDirectory } from '../tasks';
 import { parsePlanSteps } from './plans';
 import type { AnalysisSection } from '../../models';
@@ -46,6 +46,14 @@ export function saveAnalystSection(taskId: string, args: Record<string, unknown>
   const value = { title: args.title, description: args.description, kind };
   return section ? updateAnalysisSection(section.id, value, 'agent')
     : createAnalysisSection({ task_id: taskId, ...value, author: 'agent' });
+}
+export function deleteAnalystSection(taskId: string, args: Record<string, unknown>) {
+  if (typeof args.slug !== 'string' || !args.slug.trim()) throw new Error('Invalid slug');
+  const section = listAnalysisSections(taskId).find(s => s.slug === args.slug);
+  if (!section) throw new Error('Section not found in this task');
+  if (section.kind !== 'worked') throw new Error('Only worked analysis sections can be deleted; source sections are managed by the developer.');
+  deleteAnalysisSection(section.id, 'agent');
+  return { deleted: true, section: { id: section.id, slug: section.slug, title: section.title, kind: section.kind, author: section.author } };
 }
 /** Analysis and material parts that the steps of one executor session refer to. */
 export function selectedStepContext(taskId: string, repoPath: string, taskKey: string, content: string, points?: string[]) {

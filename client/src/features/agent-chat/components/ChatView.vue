@@ -194,7 +194,7 @@ const pending = ref<{ id: number; text: string }[]>([])
 let follow = true
 let pendingId = 0
 
-const NOTICES: Record<string, string> = { notice: 'Сессия перезапущена', complete_step: 'Шаг завершён', request_help: 'Агенту нужна помощь', report_progress: 'Прогресс', submit_plan: 'План' }
+const NOTICES: Record<string, string> = { notice: 'Сессия перезапущена', complete_step: 'Шаг завершён', request_help: 'Агенту нужна помощь', report_progress: 'Прогресс', submit_plan: 'План', delete_section: 'Раздел анализа удалён' }
 
 const agentList = computed(() => agents.agents.filter(a => a.active || a.id === snap.value?.session.agent_id).map(a => ({ value: a.id, label: a.name })))
 const agentName = computed(() => agents.agents.find(a => a.id === snap.value?.session.agent_id)?.name

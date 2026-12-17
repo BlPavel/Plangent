@@ -49,6 +49,7 @@ interface NativeGit {
 
   repositoryDiscover(path: string): Promise<NativeCallResult>;
   repositoryStatus(operation: string, repository: string): Promise<NativeCallResult>;
+  repositoryChanges(operation: string, repository: string): Promise<NativeCallResult>;
   repositoryRefs(operation: string, repository: string, query: unknown): Promise<NativeCallResult>;
   repositoryResolveRef(operation: string, repository: string, reference: string): Promise<NativeCallResult>;
   repositoryMergeBase(operation: string, repository: string, range: unknown): Promise<NativeCallResult>;
@@ -751,6 +752,7 @@ export function toLineStats(files: DiffFile[]): Record<string, LineStat> {
 export interface RepositoryOperations {
   discover(path: string): Promise<DiscoveredRepository | null>;
   status(repository: string, options?: GitOperationOptions): Promise<RepositoryStatus>;
+  changes(repository: string, options?: GitOperationOptions): Promise<StatusEntry[]>;
   refs(repository: string, query: RefQuery, options?: GitOperationOptions): Promise<RefInfo[]>;
   resolveRef(repository: string, reference: string, options?: GitOperationOptions): Promise<string>;
   mergeBase(repository: string, range: RefPair, options?: GitOperationOptions): Promise<string | null>;
@@ -935,6 +937,7 @@ function createAdapter(): GitAdapter {
         return found ? normalizeRepository(found) : null;
       },
       status: (repository, options = {}) => withOperation(options, operation => git().repositoryStatus(operation, repository)),
+      changes: (repository, options = {}) => withOperation(options, operation => git().repositoryChanges(operation, repository)),
       refs: (repository, query, options = {}) => withOperation(options, operation => git().repositoryRefs(operation, repository, query)),
       resolveRef: (repository, reference, options = {}) => withOperation(options, operation => git().repositoryResolveRef(operation, repository, reference)),
       mergeBase: (repository, range, options = {}) => withOperation(options, operation => git().repositoryMergeBase(operation, repository, range)),

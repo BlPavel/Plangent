@@ -326,3 +326,53 @@ test('plan, architecture and QA can stop from the journal and return to saved re
     } finally { app.unmount(); delete globalThis.reviewTestSessions; }
   }
 });
+
+test('closing a plan review card hides it at once and rolls back when the server refuses', async () => {
+  const calls = [], pending = [];
+  const review = { id:'fast-close', task_id:'t', target:'plan', round:1, plan_version:1, session_id:'session', skill_id:null, overview:'', coverage:[], status:'completed' };
+  const card = (id, status) => ({ id, steps:[], kind:'risk', text:'Card '+id, suggestion:'', status, decision:'', outdated:false,
+    applied_version: status === 'applied' ? 1 : null, closed:false, messages:[] });
+  const detail = { review, remarks:[card('answered','answered'), card('applied','applied')] };
+  global.fetch = (url, options) => {
+    const input = options?.body ? JSON.parse(options.body) : undefined;
+    calls.push({ url, input, method: options?.method });
+    if (url.endsWith('/decision')) {
+      const item = detail.remarks.find(r => r.id === url.split('/').at(-2));
+      return new Promise(resolve => pending.push((status, body) => {
+        let result = body;
+        if (status === 200) { item.closed = input.closed; result = detail; }
+        resolve(new Response(JSON.stringify(result), { status, headers: { 'Content-Type':'application/json' } }));
+      }));
+    }
+    const result = url.includes('/skills') ? [] : url.endsWith('/plan-reviews') ? [review] : url.endsWith('/fast-close') ? detail : undefined;
+    if (!result) throw Error('Unexpected ' + url);
+    return Promise.resolve(new Response(JSON.stringify(result), { status:200, headers: { 'Content-Type':'application/json' } }));
+  };
+  const Panel = await component('client/src/features/tasks/components/plan-review/PlanReviewPanel.vue');
+  const app = createApp({ render: () => h(Panel, { projectId:'p', taskId:'t', defaultAgentId:'agent', locked:false, readonly:false }) });
+  app.mount('#app'); await flush(); await flush();
+  try {
+    const visible = id => [...document.querySelectorAll('article')].some(entry => entry.textContent.includes('Card ' + id));
+    const cardOf = id => [...document.querySelectorAll('article')].find(entry => entry.textContent.includes('Card ' + id));
+    button('Закрыть', cardOf('answered')).click();
+    await flush();
+    // The card disappears before the backend answers the close request.
+    assert.equal(calls.filter(call => call.url.endsWith('/decision')).length, 1);
+    assert.equal(visible('answered'), false);
+    assert.match(document.body.textContent, /Замечание закрыто/);
+    pending.shift()(200);
+    await flush(); await flush();
+    assert.equal(detail.remarks.find(item => item.id === 'answered').closed, true);
+    assert.equal(visible('answered'), false);
+    // A refused close brings the card back with the server error.
+    button('Закрыть', cardOf('applied')).click();
+    await flush();
+    assert.equal(visible('applied'), false);
+    pending.shift()(500, { error:'Close refused' });
+    await flush(); await flush();
+    assert.equal(detail.remarks.find(item => item.id === 'applied').closed, false);
+    assert.equal(visible('applied'), true);
+    assert.match(document.body.textContent, /Close refused/);
+    assert.equal(button('Закрыть', cardOf('applied')).disabled, false);
+  } finally { app.unmount(); }
+});

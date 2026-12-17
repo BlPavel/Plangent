@@ -12,7 +12,7 @@
       <AppSelect class="rab-sel" :model-value="agentId" :options="agentList" :popup-max-width="220" block size="sm" label="Агент" @update:model-value="setAgent" />
       <AppSelect class="rab-sel" v-if="modelSelect" :model-value="modelSelect.current" :options="modelSelect.options" :heading="modelSelect.heading" prefix="Модель" :popup-max-width="220" block size="sm" @update:model-value="change(modelSelect, $event)" />
       <AppSelect class="rab-sel" v-if="effortSelect" :model-value="effortSelect.current" :options="effortSelect.options" :heading="effortSelect.heading" prefix="Рассуждения" :popup-max-width="220" block size="sm" @update:model-value="change(effortSelect, $event)" />
-      <AppSelect class="rab-sel" v-if="!readOnly" :model-value="policy" :options="policyOptions" :heading="POLICY_HEADING" prefix="Права" :popup-max-width="220" block size="sm" @update:model-value="setPolicy" />
+      <AppSelect class="rab-sel" v-if="!readOnly && showPolicy !== false" :model-value="policy" :options="policyOptions" :heading="POLICY_HEADING" prefix="Права" :popup-max-width="220" block size="sm" @update:model-value="setPolicy" />
       <span v-if="optionsState === 'loading'" class="rab-note">Загружаю модели агента…</span>
       <span v-else-if="optionsState" class="rab-note" :title="optionsState">Не удалось получить настройки агента · <AppButton variant="link" size="xs" @click="retry">повторить</AppButton></span>
     </div>
@@ -37,7 +37,7 @@ export interface ReviewAgentPick { agent_id: string; model: string; mode: string
  * shown as one line (agent, model, reasoning, limits) with «Изменить» for this review only. Only what
  * the settings hold can be picked here.
  */
-const props = defineProps<{ /** The agent picked earlier for this very work: shown first, the settings' one is the fallback. */ preferred?: { agent_id: string; model?: string; effort?: string } | null; projectId: string; fallbackAgentId?: string | null; disabled?: boolean; /** The review only reads (a merge request): no permissions to choose. */ readOnly?: boolean; /** The settings stay open as a form: no summary line and no «Изменить». */ expanded?: boolean; /** What the line calls the agent. */ label?: string; /** Which configured agent the bar shows: the reviewer or the fixer. */ purpose?: 'review' | 'fixer' }>()
+const props = defineProps<{ /** The agent picked earlier for this very work: shown first, the settings' one is the fallback. */ preferred?: { agent_id: string; model?: string; effort?: string } | null; projectId: string; fallbackAgentId?: string | null; disabled?: boolean; /** The review only reads (a merge request): no permissions to choose. */ readOnly?: boolean; /** Hide the permissions picker when the role fixes them on the server. */ showPolicy?: boolean; /** The settings stay open as a form: no summary line and no «Изменить». */ expanded?: boolean; /** What the line calls the agent. */ label?: string; /** Which configured agent the bar shows: the reviewer, the fixer or the conflict resolver. */ purpose?: 'review' | 'fixer' | 'conflict' }>()
 const emit = defineEmits<{ change: [pick: ReviewAgentPick] }>()
 const agents = useAgentsStore()
 if (!agents.agents.length) void agents.load()
@@ -70,7 +70,7 @@ const summary = computed(() => {
     agents.agents.find(a => a.id === agentId.value)?.name ?? agentId.value,
     labelOf(modelSelect.value, own?.model),
     effortSelect.value ? 'рассуждения ' + labelOf(effortSelect.value, own?.effort).toLowerCase() : '',
-    props.readOnly ? 'только чтение' : policyOptions.find(o => o.value === policy.value)?.label.toLowerCase(),
+    props.readOnly ? 'только чтение' : props.showPolicy !== false ? policyOptions.find(o => o.value === policy.value)?.label.toLowerCase() : '',
   ].filter(Boolean).join(' · ')
 })
 

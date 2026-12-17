@@ -64,12 +64,17 @@ test('developer merge/rebase: detection, blocked writes, agent tools, edit scope
     let state = await conflicts.conflictState(project.id);
     assert.equal(state.session, null); assert.deepEqual(state.files.map(f => f.conflicted), [true, true]);
     await assert.rejects(conflicts.resolveConflicts(project.id), /агента для конфликтов/);
+    await assert.rejects(conflicts.resolveConflicts(project.id, { agent_id: 'missing-agent' }), /не найден/);
+    const explicit = createAgent({ name: 'Explicit', command: process.execPath, acp_command: process.execPath, acp_args: [mock] });
     updateProject(project.id, { git_settings: { conflict_agent_id: agent.id } });
-    state = await conflicts.resolveConflicts(project.id);
+    state = await conflicts.resolveConflicts(project.id, { agent_id: explicit.id, effort: 'high', config: { effort: 'low' } });
     const id = state.session!.id;
     await waitIdle(id);
     let session = sessions.getSession(id);
     assert.equal(session.role, 'conflict-resolver'); assert.equal(session.policy, 'allow-edits');
+    assert.equal(session.agent_id, explicit.id);
+    assert.equal(session.metadata.reasoningEffort, 'high');
+    assert.deepEqual(session.metadata.preferredConfig, { effort: 'low' });
     assert.deepEqual(session.metadata.conflict_paths, ['a.txt', 'b.txt']);
     assert.deepEqual(allowed(session), ['get_conflicts', 'report_conflict_file']);
 

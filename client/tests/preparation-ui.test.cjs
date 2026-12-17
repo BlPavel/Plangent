@@ -438,6 +438,16 @@ test('MaterialPanel preserves rejected edits, reloads a new version and retries 
   } finally { view.unmount(); delete global.fetch }
 })
 
+test('manual document preview follows typing immediately without a delayed typing animation', async () => {
+  const { MaterialPanel } = await compiled
+  const view = mount(MaterialPanel, { ...materialProps(), type: 'qa', material: material('**Q1** Old') })
+  try {
+    await click('Редактировать вручную')
+    await type('**Q1** Fresh criterion')
+    assert.match(document.querySelector('.material-doc').textContent, /Fresh criterion/)
+  } finally { view.unmount() }
+})
+
 test('MaterialPanel shows the identifier format and inserts the next number at the cursor', async () => {
   const { MaterialPanel } = await compiled
   const proto = window.HTMLTextAreaElement.prototype

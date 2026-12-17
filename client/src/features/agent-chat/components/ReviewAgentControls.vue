@@ -10,7 +10,7 @@
     </div>
     <div class="ar-actions">
       <AppButton v-if="running" size="xs" variant="ghost" :disabled="stopping" @click="emit('stop')">Остановить</AppButton>
-      <AppButton size="xs" variant="ghost" :title="journal === session.id ? 'Вернуться к замечаниям' : 'Полный лог агента: рассуждения, команды, настройки модели'" @click="emit('update:journal', journal === session.id ? '' : session.id)">{{ journal === session.id ? '← Замечания' : 'Журнал' }}</AppButton>
+      <AppButton size="xs" variant="ghost" :title="journal === session.id ? journalBackTitle : 'Полный лог агента: рассуждения, команды, настройки модели'" @click="emit('update:journal', journal === session.id ? '' : session.id)">{{ journal === session.id ? '← ' + journalBackLabel : 'Журнал' }}</AppButton>
     </div>
   </div>
   <div class="ar-usage">
@@ -24,7 +24,7 @@ import AppButton from '@shared/ui/AppButton.vue'
 import UsageMeter, { type UsageInfo } from './UsageMeter.vue'
 import type { ChatSession } from '../stores/sessions'
 
-withDefaults(defineProps<{ session: ChatSession; agentName: string; skill: string; status: string; rangeLabel?: string; running: boolean; stopping: boolean; journal: string }>(), { rangeLabel: '' })
+withDefaults(defineProps<{ session: ChatSession; agentName: string; skill: string; status: string; rangeLabel?: string; running: boolean; stopping: boolean; journal: string; journalBackLabel?: string; journalBackTitle?: string }>(), { rangeLabel: '', journalBackLabel: 'Замечания', journalBackTitle: 'Вернуться к замечаниям' })
 const emit = defineEmits<{ stop: []; 'update:journal': [id: string] }>()
 </script>
 

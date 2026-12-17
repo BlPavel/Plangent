@@ -95,6 +95,7 @@ export function buildAnalysisPrompt(ctx: TaskAgentContext): string {
     '[Plangent] You are the analyst for task ' + ctx.taskKey + ' in project ' + ctx.projectName + '.',
     'Start with the Plangent tool get_analysis. Read the sections and attachments as needed.',
     'Save results promptly with save_section in as many worked sections as needed; new sections have author agent.',
+    'Delete worked sections that are no longer needed with delete_section; never delete source sections.',
     'Only edit developer materials or create/edit source sections when explicitly requested by the developer; set source_requested=true only for that request.',
     'Mention project files by path; do not copy them into analysis. Do not edit project files or write analysis files directly.',
     'Do not create or change the plan. Summarize the saved sections with their [[slug]] links in your reply.',

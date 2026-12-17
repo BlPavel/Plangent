@@ -15,7 +15,7 @@ const { parse, compileScript } = require('@vue/compiler-sfc')
 const root = path.resolve('client/src')
 const stub = 'export default { render: () => null }'
 const mockSources = {
-  '@features/agents': "export const useAgentsStore = () => ({ agents: [{ id: 'agent', name: 'Agent' }] }); export const permissionPolicy = () => 'ask'; export const ensureAgentCli = async () => ({ installed: true, state: 'done' }); export const getAgentInstallMode = async () => 'ask'",
+  '@features/agents': "export const useAgentsStore = () => ({ agents: [{ id: 'agent', name: 'Agent' }, { id: 'other', name: 'Other' }, { id: 'third', name: 'Third' }] }); export const permissionPolicy = () => 'ask'; export const ensureAgentCli = async () => ({ installed: true, state: 'done' }); export const getAgentInstallMode = async () => 'ask'",
   '../composables/useAgentLaunchOptions': "import { ref } from 'vue'; export const useAgentLaunchOptions = () => ({ resolvedSelects: ref([]), state: ref(''), launch: () => ({}), pick() {}, retry() {} })",
   '../composables/useMentionFiles': "import { ref } from 'vue'; export const useMentionFiles = () => ({ files: ref([]), suggestions: ref([]), loading: ref(false), search() {}, clear() {} })",
   '@features/agent-chat': "import { ref } from 'vue'; export const SuggestMenu = { render: () => null }; export const useMentionFiles = () => ({ suggestions: ref([]), loading: ref(false), search() {}, clear() {} }); export const MessageMarkdown = { render: () => null }; export const NewChatPanel = { render: () => null }; export const useComposerReveal = () => {}",
@@ -55,6 +55,41 @@ test('NewChatPanel restores a draft, follows keys and protects typed or delibera
     props.draftKey='task:b:plan-chat'; await nextTick(); assert.equal(view.el.querySelector('textarea').value,'Agent plan arrived')
     props.draftKey='task:a:plan-chat'; await nextTick(); assert.equal(view.el.querySelector('textarea').value,'My draft')
     await type(view.el.querySelector('textarea'),''); props.initialText='Another update'; await nextTick(); assert.equal(view.el.querySelector('textarea').value,'')
+  } finally { view.close() }
+})
+test('new chat keeps the selected agent per draft key when leaving and returning', async () => {
+  const { NewChatPanel } = await compiled
+  const props = reactive({ projectId: 'p', draftKey: 'new-chat:p', defaultAgentId: 'agent', title: 'New chat', text: 'Start' })
+  let view = await mount(NewChatPanel, props)
+  try {
+    const collect = (node, role) => {
+      const found = []
+      const visit = current => {
+        if (current.nodeType === 1 && current.getAttribute('role') === role) found.push(current)
+        for (const child of current.childNodes ?? []) visit(child)
+      }
+      visit(node)
+      return found
+    }
+    const text = node => node.nodeType === 3 ? node.data : [...(node.childNodes ?? [])].map(text).join('')
+    const pick = async label => {
+      view.el.querySelector('.select-btn').click()
+      await nextTick()
+      const option = collect(document.body, 'option').find(o => text(o).trim() === label)
+      assert.ok(option, 'option ' + label)
+      option.click(); await nextTick()
+    }
+    assert.match(text(view.el.querySelector('.select-btn')), /Agent/)
+    await pick('Other')
+    assert.match(text(view.el.querySelector('.select-btn')), /Other/)
+    props.defaultAgentId = 'third'; await nextTick()
+    assert.match(text(view.el.querySelector('.select-btn')), /Other/, 'a late default does not replace an explicit pick')
+    const pinia = view.pinia; view.close(); view = await mount(NewChatPanel, props, pinia)
+    assert.match(text(view.el.querySelector('.select-btn')), /Other/)
+    props.draftKey = 'new-chat:q'; await nextTick()
+    assert.match(text(view.el.querySelector('.select-btn')), /Third/)
+    props.draftKey = 'new-chat:p'; await nextTick()
+    assert.match(text(view.el.querySelector('.select-btn')), /Other/)
   } finally { view.close() }
 })
 test('ItemComposer restores input and attachments, isolates locations, clears on cancel and retains input on failed save', async () => {

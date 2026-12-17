@@ -122,9 +122,9 @@ test('review queue UI adds, groups, configures and opens results; Code labels an
 });
 
 test('queue completion notifications include task review counts', () => {
-  const exports = {}, notifications = [], toasts = []; let onEvent;
+  const exports = {}, notifications = [], toasts = [], announced = []; let onEvent;
   const mocks = {
-    '@features/code': { announceChanges: async () => {} },
+    '@features/code': { announceChanges: async (...args) => { announced.push(args); } },
     '../utils/queue-status': (() => { const out = {}; vm.runInNewContext(ts.transpileModule(fs.readFileSync('client/src/features/tasks/utils/queue-status.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports: out }); return out; })(),
     '@core/api/events': { onServerEvent: handler => { onEvent = handler; } },
     '@core/platform': { platform: { notify: (...args) => notifications.push(args) } },
@@ -135,6 +135,8 @@ test('queue completion notifications include task review counts', () => {
   exports.startQueueNotifications({});
   onEvent({ type: 'queue_finished', taskId: 'task', projectId: 'project', taskKey: 'TASK-1', failed: 0, remarks: 3 });
   assert.match(notifications[0][1], /Ревью: 3 замечания/); assert.match(toasts[0][0], /Ревью: 3 замечания/);
+  assert.equal(toasts.length, 1, 'queue completion shows a single in-app notification'); assert.equal(announced.length, 0);
   onEvent({ type: 'queue_finished', taskId: 'task', taskKey: 'TASK-1', failed: 0 });
   assert.doesNotMatch(notifications[1][1], /Ревью:/);
+  assert.equal(toasts.length, 2); assert.equal(announced.length, 0);
 });

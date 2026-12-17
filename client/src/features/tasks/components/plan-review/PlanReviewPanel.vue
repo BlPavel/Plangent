@@ -78,10 +78,10 @@
         <AppClosedItemNotice v-for="remark in activeRemarks" :key="remark.id" :notice="visibility.notice(remark.id, isClosed(remark))" @reveal="visibility.reveal(remark.id)">
         <RemarkCard :task-id="taskId"
           :ref="el => setCard(remark.id, el)"
-          :remark="remark" :target="target" :number="cardNumber(remark.id)" :readonly="locked" :discussable="!readonly" :busy="state.busy.value" :selected="focused === remark.id" :planner="plannerState(remark)" :reviewer-working="reviewerWorking"
+          :remark="remark" :target="target" :number="cardNumber(remark.id)" :readonly="locked" :discussable="!readonly" :busy="state.busy.value || state.isClosing(remark.id)" :selected="focused === remark.id" :planner="plannerState(remark)" :reviewer-working="reviewerWorking"
           @highlight="$emit('highlight', $event)" @open-planner="remark.planner_session_id && $emit('openPlanner', remark.planner_session_id)" @edit="(text, suggestion) => state.run(() => api.edit(projectId, taskId, detail!.review.id, remark.id, text, suggestion))"
           @decision="(status, comment) => state.run(() => api.decision(projectId, taskId, detail!.review.id, remark.id, status, comment))"
-          @close="closed => state.run(() => api.close(projectId, taskId, detail!.review.id, remark.id, closed))"
+          @close="closed => closeRemark(remark, closed)"
         />
         </AppClosedItemNotice>
       </template>
@@ -146,6 +146,10 @@ async function ask() {
   if (props.locked || props.readonly || !askCount.value) return
   sending.value = 'Отправляю сообщения ревьюеру…'
   try { await state.run(() => api.discuss(props.projectId, props.taskId, detail.value!.review.id)) } finally { sending.value = '' }
+}
+function closeRemark(remark: Remark, closed: boolean) {
+  if (!detail.value) return
+  void state.setClosed(detail.value.review.id, remark.id, closed)
 }
 // The planner gets the accepted cards once every card has a decision.
 const canSend = computed(() => !!acceptedCount.value && !undecided.value)

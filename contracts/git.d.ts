@@ -244,6 +244,11 @@ export type ConflictsGETResponse = {
 export type ConflictsPOSTResolveBody = {
     note?: string;
     answers?: Record<string, string>;
+    agent_id?: string;
+    model?: string;
+    effort?: string;
+    mode?: string;
+    config?: Record<string, string>;
 };
 export type ConflictsPOSTStopResponse = {
     "stopped": boolean;

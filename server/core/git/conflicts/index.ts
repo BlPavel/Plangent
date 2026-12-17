@@ -85,9 +85,16 @@ export async function conflictState(projectId: string, workspaceId?: string) {
  * «Разрешить с агентом», «Отправить ответы» and «Попросить переделать»: one turn of the agent over the current conflicts.
  * `answers` — the developer's replies to the agent's questions, by file.
  */
-export async function resolveConflicts(projectId: string, input: { note?: unknown; answers?: unknown } = {}, workspaceId?: string) {
+export async function resolveConflicts(projectId: string, input: {
+  note?: unknown; answers?: unknown; agent_id?: unknown; model?: unknown; effort?: unknown; mode?: unknown; config?: unknown;
+} = {}, workspaceId?: string) {
   const { repo, operation, resolution: open } = await current(projectId, workspaceId);
   if (!operation) throw new DomainError('Нет незавершённого merge или rebase', 409);
+  for (const key of ['agent_id', 'model', 'effort', 'mode'] as const) {
+    if (input[key] !== undefined && typeof input[key] !== 'string') throw new DomainError('Invalid ' + key, 400);
+  }
+  if (input.config !== undefined && (!input.config || typeof input.config !== 'object' || Array.isArray(input.config)
+    || Object.values(input.config as Record<string, unknown>).some(value => typeof value !== 'string'))) throw new DomainError('Invalid config', 400);
   const step = stepOf(operation);
   let resolution = open;
   if (resolution) {
@@ -108,12 +115,21 @@ export async function resolveConflicts(projectId: string, input: { note?: unknow
   const answers = resolution ? conflictRecords.listUnsentAnswers(resolution.id, step) as FileRow[] : [];
   if (!conflicts.length && !answers.length) throw new DomainError('Конфликтов нет', 409);
   if (!resolution) {
-    const agent = conflictAgent(projectId);
-    if (!getAgent(agent.agentId)) throw new DomainError('Агент для конфликтов не найден: выберите другого в настройках', 409);
+    const explicit = typeof input.agent_id === 'string' ? input.agent_id.trim() : '';
+    const agent = explicit
+      ? { agentId: explicit, model: typeof input.model === 'string' ? input.model : '', effort: typeof input.effort === 'string' ? input.effort : '' }
+      : conflictAgent(projectId);
+    const record = getAgent(agent.agentId);
+    if (!record) throw new DomainError('Агент для конфликтов не найден: выберите другого в настройках', 409);
     const id = randomUUID();
-    const session = createAgentSession({ project_id: projectId, task_id: workspaceId ? getWorkspace(workspaceId).task_id : undefined, agent_id: agent.agentId, model: agent.model, role: 'conflict-resolver', policy: 'allow-edits',
+    const mode = typeof input.mode === 'string' ? input.mode : '';
+    const config = input.config as Record<string, string> | undefined;
+    const model = agent.model || record.model;
+    const effort = agent.effort || record.reasoning_effort;
+    const session = createAgentSession({ project_id: projectId, task_id: workspaceId ? getWorkspace(workspaceId).task_id : undefined, agent_id: agent.agentId, model, role: 'conflict-resolver', policy: 'allow-edits',
+      ...(mode ? { mode } : {}), ...(config ? { config } : {}),
       title: 'Конфликты · ' + operation.kind + (operation.branch ? ' · ' + operation.branch : ''),
-      metadata: { workspace_id: workspaceId ?? null, conflict_resolution: id, ...(agent.effort ? { reasoningEffort: agent.effort } : {}),
+      metadata: { workspace_id: workspaceId ?? null, conflict_resolution: id, ...(effort ? { reasoningEffort: effort } : {}),
         briefing: 'You resolve merge or rebase conflicts in the developer’s worktree. First call get_conflicts for rules, sides, and files. Report each file only through report_conflict_file, not in chat. Write reports in Russian.' } });
     conflictRecords.insertResolution(id, projectId, operation.id, session.id);
     resolution = openResolution(projectId, workspaceId)!;

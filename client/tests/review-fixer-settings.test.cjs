@@ -17,6 +17,8 @@ test('review and fixer choices read their own settings and fixer falls back to r
   let values = {
     review_agent_id: 'reviewer', review_agent_model: 'review-model', review_agent_effort: 'low',
     fixer_agent_id: '', fixer_agent_model: '', fixer_agent_effort: '', fixer_agent_policy: 'ask',
+    git_agent_id: 'git-agent', git_agent_model: 'git-model', git_agent_effort: 'medium',
+    conflict_agent_id: '', conflict_agent_model: '', conflict_agent_effort: '',
   }
   const load = loader({ '../api': { projectsEndpoints: { gitSettings: async () => ({ values }) } } })
   const { useReviewAgentChoice } = load('client/src/features/projects/composables/useReviewAgentChoice.ts')
@@ -39,10 +41,25 @@ test('review and fixer choices read their own settings and fixer falls back to r
     await flush()
     assert.deepEqual(plain(choice.value), { agentId: 'fixer', model: 'fixer-model', effort: 'high', policy: 'allow-all' })
 
-    values = { review_agent_id: '', fixer_agent_id: '', fixer_agent_policy: '' }
+    values = { ...values, conflict_agent_id: '', conflict_agent_model: '', conflict_agent_effort: '' }
+    purpose.value = 'conflict'
+    await flush()
+    assert.deepEqual(plain(choice.value), { agentId: 'git-agent', model: 'git-model', effort: 'medium', policy: '' })
+
+    values = { ...values, conflict_agent_id: 'conflict', conflict_agent_model: 'conflict-model', conflict_agent_effort: 'high' }
+    purpose.value = 'review'
+    await flush()
+    purpose.value = 'conflict'
+    await flush()
+    assert.deepEqual(plain(choice.value), { agentId: 'conflict', model: 'conflict-model', effort: 'high', policy: '' })
+
+    values = { review_agent_id: '', fixer_agent_id: '', fixer_agent_policy: '', git_agent_id: '', conflict_agent_id: '' }
     purpose.value = 'review'
     await flush()
     purpose.value = 'fixer'
+    await flush()
+    assert.equal(choice.value, null)
+    purpose.value = 'conflict'
     await flush()
     assert.equal(choice.value, null)
   } finally {
@@ -65,6 +82,17 @@ const Select = {
   },
 }
 const Button = { inheritAttrs: false, setup(_, { attrs, slots }) { return () => h('button', attrs, slots.default?.()) } }
+const Checkbox = {
+  inheritAttrs: false,
+  props: ['modelValue'],
+  emits: ['update:modelValue'],
+  setup(props, { emit, slots }) {
+    return () => h('label', [
+      h('input', { type: 'checkbox', checked: !!props.modelValue, onChange: () => emit('update:modelValue', !props.modelValue) }),
+      slots.default?.(),
+    ])
+  },
+}
 const Empty = { render: () => null }
 
 function fieldMocks(options = {}) {
@@ -258,6 +286,7 @@ test('ReviewPanel uses the fixer settings for its fixer agent pickers', async ()
     '@shared/ui/AppSegmented.vue': { default: Empty },
     '@features/agents': { permissionPolicy: value => value, useAgentsStore: () => ({ agents: [] }) },
     '@features/agent-chat': { ChatView: Empty, ReviewAgentBar: PickBar, UsageMeter: Empty, statusLabel: status => status },
+    '@features/projects': { useReviewAgentChoice: () => ({ choice: ref(null), loaded: ref(true) }) },
     '../stores/code': { useCodeStore: () => code },
     '../stores/review-agent': { useReviewAgentStore: () => agent },
     '../utils/accepted': { isSendable: () => false },
@@ -292,12 +321,20 @@ test('global review settings show and save the fixer agent separately', async ()
   const saved = []
   const loadFields = loader(fieldMocks())
   const GitAgentFields = loadFields('client/src/features/projects/components/GitAgentFields.vue').default
+  const loadSettingsFields = loader({
+    ...fieldMocks(),
+    '@shared/ui': { AppButton: Button, AppCheckbox: Checkbox, AppChip: Empty, AppInput: Empty, AppTextarea: Empty },
+    '@shared/ui/MemberPicker.vue': { default: Empty },
+    '@shared/ui/BranchSelect.vue': { default: Empty },
+    '@features/finish': { finishScenarioLabels: {} },
+  })
+  const GitSettingsFields = loadSettingsFields('client/src/features/projects/components/GitSettingsFields.vue').default
   const projectsEndpoints = {
     getProjectsGitDefaults: async () => ({ own: {}, values: {}, sources: {} }),
     putProjectsGitDefaults: async ({ body }) => { saved.push(body); return { own: body, values: body, sources: {} } },
   }
   const load = loader({
-    '@features/projects': { projectsEndpoints, GitAgentFields },
+    '@features/projects': { projectsEndpoints, GitAgentFields, GitSettingsFields },
     '@core/stores/app': { useAppStore: () => ({ toast() {} }) },
     '@shared/ui/SaveStatus.vue': { default: Empty },
     '@shared/utils/errorText': { errorText: cause => String(cause) },
@@ -314,6 +351,12 @@ test('global review settings show and save the fixer agent separately', async ()
     await selectOption(fixer.querySelector('select[data-prefix="Разрешения"]'), 'ask')
     await flush()
     assert.deepEqual(plain(saved[0]), { fixer_agent_policy: 'ask' })
+    assert.match(root.textContent, /Автоматически ревьюить поручения/)
+    const autoReview = root.querySelector('input[type="checkbox"]')
+    assert.ok(autoReview)
+    autoReview.dispatchEvent(new window.Event('change'))
+    await flush()
+    assert.deepEqual(plain(saved[1]), { fixer_agent_policy: 'ask', auto_review: true })
   } finally {
     app.unmount()
     root.remove()

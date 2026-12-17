@@ -229,7 +229,24 @@ pub(crate) async fn status(root: &Path, context: &GitContext) -> GitResult<Repos
         None => Vec::new(),
     };
 
-    let changes = git_read(
+    let changes = changes(root, context).await?;
+
+    Ok(RepositoryStatus {
+        head: head.clone(),
+        unborn: head.is_none(),
+        detached: branch.is_none() && head.is_some(),
+        branch,
+        upstream,
+        detached_branches,
+        changes,
+    })
+}
+
+/// Reads the index and working tree entries only. Code browsing calls this
+/// while the agent is changing files, so it avoids the separate branch,
+/// upstream and detached-ref commands of [`status`].
+pub(crate) async fn changes(root: &Path, context: &GitContext) -> GitResult<Vec<StatusEntry>> {
+    let output = git_read(
         root,
         &[
             "status",
@@ -241,16 +258,7 @@ pub(crate) async fn status(root: &Path, context: &GitContext) -> GitResult<Repos
         context,
     )
     .await?;
-
-    Ok(RepositoryStatus {
-        head: head.clone(),
-        unborn: head.is_none(),
-        detached: branch.is_none() && head.is_some(),
-        branch,
-        upstream,
-        detached_branches,
-        changes: parse_status(&changes.stdout)?,
-    })
+    parse_status(&output.stdout)
 }
 
 /// Parses `git status --porcelain=v2 -z` records.

@@ -1,7 +1,7 @@
 import { getProject } from '../../projects';
 import { effectiveGitSettings, gitAgent } from '../../settings';
 import { getTask } from '../../tasks';
-import { rootForTask, rootForWorkspace } from '../../workspaces';
+import { activeWorkspace, rootForTask, rootForWorkspace } from '../../workspaces';
 import { stagedDiff } from '../../../infrastructure/git/operations';
 import { resolveCommitRules } from '../../library';
 import { cleanCommitMessage, validateCommitMessage } from './commit-message';
@@ -25,6 +25,8 @@ export async function generateMessage(projectId: string, input: { taskId?: strin
   const settings = effectiveGitSettings(projectId).values;
   const description = input.includeDescription ?? settings.include_description;
   const root = input.workspace !== undefined ? rootForWorkspace(projectId, input.workspace) : task ? rootForTask(task.id) : project.repo_path;
+  // The one-shot agent reads the current branch (for ticket prefixes in commit rules), so it must run in the same folder as the diff, not the main checkout.
+  const workspaceId = input.workspace !== undefined ? (input.workspace || undefined) : task ? activeWorkspace(task.id)?.id : undefined;
   const diff = await stagedDiff(root);
   if (!diff.trim()) throw new DomainError('Нет изменений к коммиту');
   const prompt = [
@@ -34,5 +36,5 @@ export async function generateMessage(projectId: string, input: { taskId?: strin
     task ? 'Task: ' + (task.external_key || task.key) + ' ' + (task.title ?? '') + '\n' + (task.description ?? '') : '',
     'Staged diff (at most 100000 characters):\n' + diff.slice(0, 100000) + (diff.length > 100000 ? '\n[diff truncated]' : ''),
   ].filter(Boolean).join('\n\n');
-  return parseGeneratedMessage(await request(projectId, gitAgent(projectId), prompt), description, settings);
+  return parseGeneratedMessage(await request(projectId, gitAgent(projectId), prompt, { workspaceId }), description, settings);
 }

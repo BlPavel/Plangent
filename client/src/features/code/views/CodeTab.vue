@@ -129,8 +129,8 @@
           <AppTabs shrink :model-value="rightTab" :items="rightTabs.map(t => ({ value: t.id, label: t.label, count: t.count || undefined, title: t.hint }))" label="Правая панель" @update:model-value="rightTab = $event as RightTab" />
           <AppButton variant="subtle" size="xs" icon title="Свернуть панель (Ctrl+Alt+B)" aria-label="Свернуть правую панель" @click="rightCollapsed = true">»</AppButton>
         </div>
-        <div v-if="rightTab === 'conflicts'" class="ct-scroll">
-          <ConflictPanel @open="path => open(path, 'diff')" />
+        <div v-if="rightTab === 'conflicts'" class="ct-pane">
+          <ConflictPanel :project-id="projectId" :default-agent-id="defaultAgentId" @open="path => open(path, 'diff')" />
         </div>
         <template v-if="rightTab === 'remarks'">
           <!-- A work ends with its МР: the MR's discussions belong to «Код», not to the work's Проверка. -->

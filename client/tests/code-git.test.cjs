@@ -719,3 +719,80 @@ test('finish store keeps close-work notification errors for the active run only'
   emit({ type: 'finish:notification', projectId: 'p1', runId: 'r1', title: 'Ошибка закрытия работы', message: 'Завершение выполнено, но закрыть работу не удалось: EBUSY' })
   assert.match(store.error, /EBUSY/)
 })
+
+test('conflict panel picks the resolving agent, sends its settings and shows the agent journal', async () => {
+  const resolved = [], loaded = []
+  const operation = { kind: 'merge', id: 'op', branch: 'main', commit: { sha: '1234567890', subject: 'Feature', name: 'feature' }, onto: null, step: null }
+  const files = [{ path: 'src/deeply/nested/conflicted-file-with-a-very-long-name.ts', code: 'UU', conflicted: true,
+    note: { outcome: 'resolved', text: 'Обе ветки объединены', answer: '', answer_sent: false } }]
+  const store = reactive({
+    projectId: 'project', busy: false, error: '', operation, conflicted: [], questions: [], mode: 'start', working: false,
+    state: { operation, files, session: null },
+    async resolve(input) {
+      resolved.push(input)
+      store.state = { operation, files, session: { id: 'session-1', status: 'thinking', reason: '' } }
+      store.mode = 'working'; store.working = true; store.conflicted = [files[0]]
+    },
+    async stopAgent() {},
+  })
+  const chats = reactive({
+    sessions: [], snapshots: {}, connect() {},
+    async load(id) {
+      loaded.push(id)
+      const session = { id, project_id: 'project', task_id: null, agent_id: 'chosen', model: 'chosen-model', title: 'Конфликты', status: 'thinking', reason: '', policy: 'allow-edits', role: 'conflict-resolver', metadata: {} }
+      chats.sessions.push(session)
+      chats.snapshots[id] = { session, events: [], queue: [], streaming: null, permissions: [] }
+    },
+  })
+  let bar
+  const ReviewAgentBar = {
+    props: ['label', 'purpose', 'projectId', 'fallbackAgentId', 'showPolicy', 'disabled'], emits: ['change'],
+    setup(props, { emit }) {
+      bar = props
+      emit('change', { agent_id: 'chosen', model: 'chosen-model', mode: '', config: { effort: 'high' }, effort: 'high', policy: 'allow-edits' })
+      return () => h('div', { class: 'pick-bar' }, props.label)
+    },
+  }
+  const ReviewAgentControls = {
+    props: ['session', 'agentName', 'skill', 'status', 'running', 'stopping', 'journal', 'journalBackLabel', 'journalBackTitle'], emits: ['update:journal', 'stop'],
+    setup(props, { emit }) {
+      return () => h('div', { class: 'agent-controls' }, [
+        h('span', props.agentName + ' · ' + props.journalBackLabel),
+        h('button', { onClick: () => emit('update:journal', props.journal === props.session.id ? '' : props.session.id) }, props.journal === props.session.id ? '← ' + props.journalBackLabel : 'Журнал'),
+      ])
+    },
+  }
+  const ChatView = { props: ['sessionId'], setup(props) { return () => h('div', { class: 'journal-view' }, 'Log ' + props.sessionId) } }
+  const ConflictPanel = component('client/src/features/code/components/ConflictPanel.vue', {
+    '../stores/conflicts': { useConflictsStore: () => store },
+    '@features/agent-chat': { ReviewAgentBar, ReviewAgentControls, ChatView, useChatStore: () => chats, statusLabel: status => status },
+    '@features/agents': { useAgentsStore: () => ({ agents: [{ id: 'chosen', name: 'Chosen Agent' }], load: async () => {} }) },
+  })
+  const screen = mount(ConflictPanel, { projectId: 'project', defaultAgentId: 'fallback-agent' })
+  try {
+    await settle()
+    assert.equal(bar.purpose, 'conflict')
+    assert.equal(bar.label, 'Агент для конфликтов')
+    assert.equal(bar.showPolicy, false)
+    assert.equal(bar.projectId, 'project')
+    assert.match(screen.root.querySelector('.cp-path-text').textContent, /conflicted-file-with-a-very-long-name/)
+    assert.ok(screen.root.querySelector('.cp-path'), 'long conflict paths shrink instead of causing horizontal scroll')
+    screen.root.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }))
+    await settle()
+    assert.equal(resolved.length, 1)
+    assert.equal(resolved[0].agent_id, 'chosen')
+    assert.equal(resolved[0].model, 'chosen-model')
+    assert.equal(resolved[0].effort, 'high')
+    assert.equal(resolved[0].mode, '')
+    assert.deepEqual({ ...resolved[0].config }, { effort: 'high' })
+    assert.ok(loaded.includes('session-1'))
+    assert.match(screen.root.querySelector('.agent-controls').textContent, /Chosen Agent/)
+
+    button(screen.root, 'Журнал').click(); await settle()
+    assert.equal(screen.root.querySelector('.journal-view').textContent, 'Log session-1')
+    assert.ok(button(screen.root, '← Конфликты'))
+    button(screen.root, '← Конфликты').click(); await settle()
+    assert.equal(screen.root.querySelector('.journal-view'), null)
+    assert.ok(screen.root.querySelector('.cp-path'))
+  } finally { screen.close() }
+})

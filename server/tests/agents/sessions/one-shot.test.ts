@@ -13,6 +13,8 @@ test('commit generation stays separate from user chats', async () => {
   const { oneShot } = await import('../../../core-services').then(() => import('../../../core/agents/sessions/one-shot'));
   const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents/catalog'));
   const { createProject } = await import('../../../core-services').then(() => import('../../../core/projects'));
+  const { createTask } = await import('../../../core-services').then(() => import('../../../core/tasks'));
+  const { insertWorkspace, updateWorkspace } = await import('../../../core-services').then(() => import('../../../core/workspaces/store'));
   const { killProcessTree } = await import('../../../infrastructure/terminal/adapter');
   sessions.initSessions();
   host.configureSessionHost({ mcp: () => [], terminate: killProcessTree });
@@ -31,6 +33,18 @@ test('commit generation stays separate from user chats', async () => {
     assert.equal(generated.status, 'complete');
     assert.deepEqual(sessions.history(chat.id).map(e => e.payload.text), ['My chat message']);
     assert.ok(sessions.history(generated.id).some(e => e.type === 'assistant'));
+
+    // One-shot work in a task workspace must see that folder's branch, not the main checkout.
+    const workspaceRoot = path.join(root, 'workspace');
+    fs.mkdirSync(workspaceRoot);
+    const task = createTask({ project_id: project.id, key: 'TASK-1' });
+    const workspace = insertWorkspace({ project_id: project.id, task_id: task.id, branch: 'fix/WMT-1', base_branch: 'main', path: workspaceRoot });
+    updateWorkspace(workspace.id, { status: 'ready' });
+    const inspector = createAgent({ name: 'Inspector', command: process.execPath, acp_command: process.execPath,
+      acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs'), '--inspect-workspace'] });
+    const scoped = JSON.parse(await oneShot(project.id, { agentId: inspector.id }, 'Write a commit message', { workspaceId: workspace.id })) as { cwd: string };
+    assert.equal(scoped.cwd, workspaceRoot);
+    assert.equal(sessions.listSessions(project.id).find(s => s.role === 'committer' && s.metadata.workspace_id === workspace.id)?.status, 'complete');
   } finally {
     await host.shutdownSessions();
     getDb().close();

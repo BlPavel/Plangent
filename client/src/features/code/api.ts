@@ -56,9 +56,10 @@ export const codeReviewsApi = {
 }
 
 const conflicts = (p: string) => '/projects/' + id(p) + '/conflicts'
+export type ConflictsResolveInput = Endpoints['POST /api/projects/:projectId/conflicts/resolve']['body']
 export const conflictsApi = {
   state: (p: string, workspaceId?: string) => workspaceApi(workspaceId).get<Endpoints['GET /api/projects/:projectId/conflicts']['response']>(conflicts(p)),
-  resolve: (p: string, input: { note?: string; answers?: Record<string, string> } = {}, workspaceId?: string) => workspaceApi(workspaceId).post<Endpoints['POST /api/projects/:projectId/conflicts/resolve']['response']>(conflicts(p) + '/resolve', input),
+  resolve: (p: string, input: ConflictsResolveInput = {}, workspaceId?: string) => workspaceApi(workspaceId).post<Endpoints['POST /api/projects/:projectId/conflicts/resolve']['response']>(conflicts(p) + '/resolve', input),
   stop: (p: string, workspaceId?: string) => workspaceApi(workspaceId).post<Endpoints['POST /api/projects/:projectId/conflicts/stop']['response']>(conflicts(p) + '/stop', {}),
 }
 

@@ -2,7 +2,9 @@ import type { GitChange } from '@contracts';
 import fs from 'node:fs';
 import { gitAdapter, isNotRepository, toGitChanges } from '../../infrastructure/git/adapter';
 
-// Snapshots of `git status` shared by the Code screen's reads (changes, stats, tree statuses).
+// Snapshots of the working-tree changes shared by the Code screen's reads (changes, stats,
+// tree statuses). They use the changes-only Git read so a tree level does not wait for branch
+// and upstream queries while an agent edits files.
 // Only roots whose whole working tree is watched keep them between requests: any file system
 // event drops the snapshot, so a read never sees a state older than the last change the watcher
 // reported. Elsewhere every read asks Git again.
@@ -36,7 +38,7 @@ export function viewedChanges(root: string): Promise<GitChange[]> {
     // A missing folder has no changes, like a folder outside Git.
     if (!fs.existsSync(root)) return [];
     try {
-      return toGitChanges((await gitAdapter().repository.status(root)).changes);
+      return toGitChanges(await gitAdapter().repository.changes(root));
     } catch (error) {
       if (isNotRepository(error)) return [];
       throw error;

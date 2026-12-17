@@ -6,7 +6,7 @@ import { subscribeCodeProject } from '../events'
 import { codeApi, codeReviewsApi } from '../api'
 import { countUnresolved, screenState } from '../utils/screen-state'
 import { readTreeCache, writeTreeLevel } from '../utils/tree-cache'
-import type { CodeFile, TreeEntry, RepositoryInfo, GitChange, LineStat, CurrentReview, ReviewDetail, ReviewHistory, ReviewDraft, DraftPatch, DiffOptions, SearchOptions, SearchEvent, BaseChanges } from '../types'
+import type { CodeFile, TreeEntry, RepositoryInfo, GitChange, LineStat, CurrentReview, ReviewDetail, ReviewHistory, ReviewDraft, DraftPatch, DiffOptions, SearchOptions, SearchEvent, BaseChanges, CodeReviewItem } from '../types'
 
 export type CompareBase = 'head' | 'agent' | 'review' | 'remote'
 /** «Продолжить» on the commit banner is remembered per review until HEAD moves again. */
@@ -330,8 +330,39 @@ export const useCodeStore = (instance = 'main') => defineStore(instance === 'mai
     if (projectId.value === p && lifecycle === active) await refresh()
     return result
   }
-  const addDraft = (data: ReviewDraft, origin: 'project' | 'task' = 'project', originId?: string) => mutate(p => codeReviewsApi.addDraft(p, data, origin, originId ?? p, workspaceId.value))
-  const updateDraft = (r: string, i: string, data: DraftPatch) => mutate(p => codeReviewsApi.updateDraft(p, r, i, data, workspaceId.value))
+  /** Puts an item returned by a mutation into a loaded snapshot at once; the refresh reconciles the rest. */
+  function rememberItem(snapshot: { items: CodeReviewItem[] }, item: CodeReviewItem, add: boolean) {
+    const index = snapshot.items.findIndex(existing => existing.id === item.id)
+    if (index >= 0) snapshot.items[index] = item
+    else if (add) snapshot.items.push(item)
+  }
+  async function addDraft(data: ReviewDraft, origin: 'project' | 'task' = 'project', originId?: string) {
+    const p = projectId.value
+    if (!p) throw new Error('No project selected')
+    const active = lifecycle
+    const result = await codeReviewsApi.addDraft(p, data, origin, originId ?? p, workspaceId.value)
+    if (projectId.value !== p || lifecycle !== active) return result
+    const { review, item } = result
+    if (current.value && (current.value.review?.id === review.id || !current.value.review)) {
+      if (!current.value.review) current.value.review = review
+      rememberItem(current.value, item, true)
+    }
+    if (openedReview.value?.review.id === review.id) rememberItem(openedReview.value, item, true)
+    void refresh()
+    return result
+  }
+  async function updateDraft(r: string, i: string, data: DraftPatch) {
+    const p = projectId.value
+    if (!p) throw new Error('No project selected')
+    const active = lifecycle
+    const result = await codeReviewsApi.updateDraft(p, r, i, data, workspaceId.value)
+    if (projectId.value !== p || lifecycle !== active) return result
+    if (result) for (const snapshot of [current.value, openedReview.value]) {
+      if (snapshot?.review?.id === result.review_id) rememberItem(snapshot, result, false)
+    }
+    void refresh()
+    return result
+  }
   const removeItem = (r: string, i: string) => mutate(async p => { const result = await codeReviewsApi.removeItem(p, r, i, workspaceId.value); useDraftsStore().clearPrefix(`code-review:${r}:item:${i}:`); useDraftsStore().clearPrefix(`code-review:${r}:composer:item-edit:${i}:`); return result })
   const makeGeneral = (r: string, i: string) => mutate(p => codeReviewsApi.makeGeneral(p, r, i, workspaceId.value))
   async function addMessage(reviewId: string, itemId: string, data: { kind: 'text' | 'implement'; text: string; choice?: number }) {

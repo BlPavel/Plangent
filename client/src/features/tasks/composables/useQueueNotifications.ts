@@ -27,7 +27,7 @@ export function startQueueNotifications() {
   const focused = () => typeof document !== 'undefined' && document.hasFocus()
   const actionFor = (target: string, label = 'Открыть задачу') =>
     !app.isAtTarget?.(target) ? { label, run: () => { void app.openTarget?.(target) } } : undefined
-  // A finished stage that left changes in the repository offers the way to review them (only while the app is in front).
+  // A paused stage that left changes in the repository offers the way to review them (only while the app is in front).
   const announce = (event: { taskId: string; taskKey?: string; projectId?: string }) => {
     if (focused() && event.projectId && event.taskKey) void announceChanges(event.projectId, { id: event.taskId, key: event.taskKey })
   }
@@ -66,7 +66,6 @@ export function startQueueNotifications() {
         break
       case 'queue_finished':
         alert('очередь выполнена', (event.failed ? `Готово, но пропущено шагов: ${event.failed}` : 'Все шаги выполнены — можно проверять изменения') + (event.remarks !== undefined ? ` · Ревью: ${remarksLabel(event.remarks)}, они в «Коде»` : '') + (event.deviations ? ` · Отклонений от плана: ${event.deviations}` : ''), event.failed ? 'warning' : 'success')
-        void announce(event)
         break
       case 'session_failed':
         alert('шаг не выполнен', event.reason, 'error')

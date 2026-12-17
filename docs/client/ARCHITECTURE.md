@@ -42,6 +42,11 @@ Aliases `@core`, `@shared`, `@features`, and `@contracts` are synchronized in
 See [the common contract](../CONTRACTS.md).
 
 `shared/markdown` owns Markdown rendering, Mermaid, smooth text and document links.
+Streaming text keeps the smooth reveal, while manual editor previews pass
+`smooth=false` so changes follow typing immediately. Mermaid keeps the last
+rendered diagram visible while its source is edited, debounces redraws and swaps
+only after the new diagram is ready; invalid source leaves the old diagram with
+an error note.
 `shared/code-viewer` owns code/diff rendering and text diffs. Domain help, platform
 access and server calls belong in their owning feature or core.
 

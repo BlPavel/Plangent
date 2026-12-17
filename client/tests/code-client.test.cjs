@@ -303,6 +303,31 @@ test('a saved review reply updates the card before the code screen finishes refr
   }
 })
 
+test('a saved review draft and its edit appear before the code screen finishes refreshing', async () => {
+  const h = harness()
+  const review = { id: 'review', status: 'open' }
+  const draft = { id: 'draft', review_id: review.id, scope: 'file', kind: 'fix', text: 'Remark', status: 'draft', closed: false, updated_at: '2026-01-01' }
+  const edited = { ...draft, text: 'Edited remark', updated_at: '2026-01-02' }
+  const snapshot = { review, items: [], messages: [], rounds: [], other_reviews: [], file_views: [] }
+  h.codeReviewsApi.current = async () => snapshot
+  h.codeReviewsApi.addDraft = async () => ({ review, item: draft })
+  h.codeReviewsApi.updateDraft = async () => edited
+  let finishRefresh
+  try {
+    await h.store.start('p')
+    const refreshResponse = new Promise(resolve => { finishRefresh = resolve })
+    h.codeReviewsApi.current = () => refreshResponse
+    await h.store.addDraft({ scope: 'file', file: 'a.ts', kind: 'fix', text: 'Remark', refs: [] })
+    assert.equal(h.store.loading, true)
+    assert.deepEqual(plain(h.store.items), [draft], 'the new remark is in the review at once')
+    await h.store.updateDraft(review.id, draft.id, { text: 'Edited remark' })
+    assert.deepEqual(plain(h.store.items), [edited], 'the edited remark shows before the refresh ends')
+  } finally {
+    h.store.stop()
+    finishRefresh?.({ ...snapshot, items: [edited] })
+  }
+})
+
 test('watcher updates data automatically; stop unsubscribes and clears state', async () => {
   const h = harness()
   await h.store.start('p')

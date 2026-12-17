@@ -3,12 +3,19 @@ import { ensureAgentCli, getAgentInstallMode, useAgentsStore, type AgentInstallM
 import { agentSelects, type AgentSelect } from '../utils/agent-options'
 import { useChatStore } from '../stores/sessions'
 
+/** Optional storage for explicit picks, scoped to an owner key and the agent they belong to. */
+export interface AgentLaunchChoicesStorage {
+  key: () => string
+  load: (key: string, agentId: string) => Record<string, string>
+  save: (key: string, agentId: string, choices: Record<string, string>) => void
+}
+
 /**
  * The agent's own models, modes and reasoning levels for a session about to start, and the developer's picks.
  * The mode stays automatic until explicitly picked; the server resolves it from the session's permissions.
  * Model and reasoning depth come from the agent's settings, else the agent's own default.
  */
-export function useAgentLaunchOptions(agentId: Ref<string>, preset?: () => { agentId?: string | null; model?: string; effort?: string }) {
+export function useAgentLaunchOptions(agentId: Ref<string>, preset?: () => { agentId?: string | null; model?: string; effort?: string }, storage?: AgentLaunchChoicesStorage) {
   const store = useChatStore(), agents = useAgentsStore()
   const choices = ref<Record<string, string>>({})
   // The agent reports its own options; the first fetch opens a throwaway session (a few seconds).
@@ -48,7 +55,10 @@ export function useAgentLaunchOptions(agentId: Ref<string>, preset?: () => { age
       ...s.options,
     ] } : {}),
   })))
-  watch(agentId, id => { choices.value = {}; if (id && !store.agentOptions[id]) void store.fetchAgentOptions(id) }, { immediate: true })
+  watch([agentId, () => storage?.key() ?? ''], ([id]) => {
+    choices.value = id && storage ? { ...storage.load(storage.key(), id) } : {}
+    if (id && !store.agentOptions[id]) void store.fetchAgentOptions(id)
+  }, { immediate: true })
 
   /** An empty mode leaves selection to the server; only an explicit pick becomes a mode preference. */
   function launch() {
@@ -59,7 +69,10 @@ export function useAgentLaunchOptions(agentId: Ref<string>, preset?: () => { age
       config: Object.fromEntries(selects.value.filter(s => s.kind === 'config' && (s.configId in choices.value || choice(s) !== s.current)).map(s => [s.configId, choice(s)])),
     }
   }
-  const pick = (select: AgentSelect, value: string) => { choices.value[select.configId] = value }
+  const pick = (select: AgentSelect, value: string) => {
+    choices.value[select.configId] = value
+    if (storage && agentId.value) storage.save(storage.key(), agentId.value, choices.value)
+  }
   const retry = () => store.fetchAgentOptions(agentId.value, true)
   const commands = computed(() => reported.value && !('error' in reported.value) ? reported.value.commands ?? [] : [])
   return { resolvedSelects, commands, state, installRequired, installMode, installing, install, launch, pick, retry }

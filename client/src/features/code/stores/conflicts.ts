@@ -1,7 +1,7 @@
 import { ref, computed } from 'vue'
 import { defineStore } from 'pinia'
 import { onServerEvent } from '@core/api/events'
-import { conflictsApi } from '../api'
+import { conflictsApi, type ConflictsResolveInput } from '../api'
 import type { ConflictState } from '../git-types'
 
 /** The merge/rebase the developer runs themselves, its conflicted files and the agent resolving them. */
@@ -56,7 +56,7 @@ export const useConflictsStore = defineStore('code-conflicts', () => {
     } catch (cause) { if (p === projectId.value) error.value = (cause instanceof Error ? cause.message : String(cause)).replace(/^Error:\s*/, '') }
     finally { if (p === projectId.value) busy.value = false }
   }
-  const resolve = (input: { note?: string; answers?: Record<string, string> } = {}) => act(() => conflictsApi.resolve(projectId.value, input, workspaceId.value))
+  const resolve = (input: ConflictsResolveInput = {}) => act(() => conflictsApi.resolve(projectId.value, input, workspaceId.value))
   const stopAgent = () => act(async () => { await conflictsApi.stop(projectId.value, workspaceId.value); await refresh() })
   return { projectId, state, busy, error, operation, conflicted, working, questions, mode, start, stop, refresh, resolve, stopAgent }
 })

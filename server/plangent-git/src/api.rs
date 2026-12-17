@@ -13,7 +13,8 @@ use crate::contract::{
     RefQuery, RemoteRefsQuery, RemoteUrl, RemoveWorktree, RepoPath, RepositoryInfo,
     RepositoryStatus, ResetOutcome, ResetRequest, Resolution, RevertRequest, RevisionFile,
     RollbackCommits, SearchQuery, SearchStream, SquashRequest, StashAction, StashOutcome,
-    TagAction, TagOutcome, TreeSnapshot, WorktreeInfo, WorktreeRemovalCheck, WorktreeRemovalQuery,
+    StatusEntry, TagAction, TagOutcome, TreeSnapshot, WorktreeInfo, WorktreeRemovalCheck,
+    WorktreeRemovalQuery,
 };
 use crate::operations::locks::LockManager;
 
@@ -29,6 +30,10 @@ pub trait Repository {
 
     /// Reads HEAD, upstream, the index and the working tree.
     async fn status(&self, repo: &RepoPath) -> GitResult<RepositoryStatus>;
+
+    /// Reads only the index and working tree entries, without branch and
+    /// upstream metadata or the extra Git commands that query them.
+    async fn changes(&self, repo: &RepoPath) -> GitResult<Vec<StatusEntry>>;
 
     /// Reads local and remote references and tags.
     async fn refs(&self, repo: &RepoPath, query: RefQuery) -> GitResult<Vec<RefInfo>>;
@@ -393,6 +398,10 @@ impl Repository for RepositoryHandle {
 
     async fn status(&self, repo: &RepoPath) -> GitResult<RepositoryStatus> {
         crate::operations::repository::status(repo.as_path(), &self.context).await
+    }
+
+    async fn changes(&self, repo: &RepoPath) -> GitResult<Vec<StatusEntry>> {
+        crate::operations::repository::changes(repo.as_path(), &self.context).await
     }
 
     async fn refs(&self, repo: &RepoPath, query: RefQuery) -> GitResult<Vec<RefInfo>> {

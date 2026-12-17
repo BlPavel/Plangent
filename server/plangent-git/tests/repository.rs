@@ -214,7 +214,8 @@ async fn status_parses_partial_index_renames_and_deletions() {
     std::fs::remove_file(repo.root().join("deleted.txt")).expect("delete");
     repo.write("untracked.txt", b"new\n");
 
-    let status = handle().status(&repo.path()).await.expect("status");
+    let reader = handle();
+    let status = reader.status(&repo.path()).await.expect("status");
     let partial = status
         .changes
         .iter()
@@ -237,6 +238,9 @@ async fn status_parses_partial_index_renames_and_deletions() {
         .find(|entry| entry.path.as_path() == Path::new("deleted.txt"))
         .expect("delete");
     assert_eq!(deleted.status, ChangeKind::Deleted);
+
+    let changes = reader.changes(&repo.path()).await.expect("changes only");
+    assert_eq!(changes, status.changes);
 }
 
 #[tokio::test]

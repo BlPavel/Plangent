@@ -66,7 +66,7 @@ async function open() {
   if (loading.value) return
   loading.value = true; error.value = ''
   try {
-    const chat = await tasksEndpoints.postProjectsByProjectIdTasksByTaskIdChat({ params: { projectId: props.task.project_id, taskId: props.task.id }, body: { agent_id: props.defaultAgentId ?? undefined } })
+    const chat = await tasksEndpoints.postProjectsByProjectIdTasksByTaskIdChat({ params: { projectId: props.task.project_id, taskId: props.task.id }, body: {} })
     chats.put(chat); primary.value = chat.id
   } catch (cause) { error.value = String(cause) }
   finally { loading.value = false }

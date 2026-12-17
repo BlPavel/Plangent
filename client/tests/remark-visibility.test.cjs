@@ -129,6 +129,7 @@ test('code review list moves closed and restored items between tabs', async () =
     '../stores/review-agent': { useReviewAgentStore: () => ({ permissions: [] }) },
     '@features/agents': { useAgentsStore: () => ({ agents: [] }), permissionPolicy: () => ({}), ensureAgentCli: async () => ({ installed: true, state: 'done' }), getAgentInstallMode: async () => 'ask' },
     '@features/agent-chat': { ChatView: empty, ReviewAgentBar: empty, UsageMeter: empty, statusLabel: () => '' },
+    '@features/projects': { useReviewAgentChoice: () => ({ choice: ref(null), loaded: ref(true) }) },
     '@core/stores/app': { useAppStore: () => ({}) },
     './AgentReview.vue': { default: empty }, './RecentReviews.vue': { default: empty },
     './FinishReview.vue': { default: empty }, './ItemComposer.vue': { default: empty },

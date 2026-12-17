@@ -135,6 +135,7 @@ import AppSegmented from '@shared/ui/AppSegmented.vue'
 import { useAppStore } from '@core/stores/app'
 import { permissionPolicy, useAgentsStore } from '@features/agents'
 import { ChatView, ReviewAgentBar, UsageMeter, statusLabel, type ReviewAgentPick, type UsageInfo } from '@features/agent-chat'
+import { useReviewAgentChoice } from '@features/projects'
 import { useCodeStore } from '../stores/code'
 import { useReviewAgentStore } from '../stores/review-agent'
 import type { CodeReviewItem } from '../types'
@@ -160,6 +161,9 @@ const store = useCodeStore()
 const agent = useReviewAgentStore()
 const agents = useAgentsStore()
 const app = useAppStore()
+const configuredFixer = typeof useReviewAgentChoice === 'function'
+  ? useReviewAgentChoice(() => props.projectId, () => 'fixer').choice
+  : ref<null>(null)
 const composing = useDraft(() => `code-review:${store.review?.id ?? store.projectId}:general-composing`, () => false)
 const journal = ref(false)
 /** Session of the review agent whose log is open instead of the remarks (set by AgentReview). */
@@ -191,11 +195,11 @@ function startWith(ids: string[] | null) {
 const choosing = ref(false)
 const choice = ref<'work' | 'new'>('work')
 const nameOf = (id?: string | null) => agents.agents.find(a => a.id === id)?.name ?? 'Агент'
-const workAgentId = computed(() => agent.workChat?.agent_id ?? props.defaultAgentId)
+const workAgentId = computed(() => agent.workChat?.agent_id ?? configuredFixer.value?.agentId ?? props.defaultAgentId)
 const takerName = computed(() => {
   const planned = agent.planned
   if (planned?.kind === 'new') return [nameOf(planned.request.agent_id), planned.request.model].filter(Boolean).join(' · ')
-  // Without an explicit pick, the first send creates the task's fixer from the executor's agent.
+  // Without an explicit pick, the first send creates the task's fixer from the settings' agent.
   return nameOf(workAgentId.value) + (agent.ownFixer && !agent.workChat ? ' · появится при первой отправке' : '')
 })
 const takerHint = computed(() => agent.planned?.kind === 'new' ? 'Запустится новой сессией по «Отправить»'

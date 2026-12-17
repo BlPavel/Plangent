@@ -60,7 +60,7 @@
             <AppTextarea v-model="draft" mono block class="material-editor" :disabled="saving" :aria-label="'Текст документа: ' + L.title" :placeholder="L.editorPlaceholder" spellcheck="false" />
           </template>
           <template #end>
-            <section ref="editPane" class="material-pane"><MessageMarkdown v-if="draft.trim()" class="material-doc" :text="draft" /><p v-else class="muted">Предпросмотр появится, когда вы начнёте писать.<span v-if="type === 'architecture'"> Схемы — блоки <code>```mermaid</code>.</span></p></section>
+            <section ref="editPane" class="material-pane"><MessageMarkdown v-if="draft.trim()" class="material-doc" :text="draft" :smooth="false" /><p v-else class="muted">Предпросмотр появится, когда вы начнёте писать.<span v-if="type === 'architecture'"> Схемы — блоки <code>```mermaid</code>.</span></p></section>
           </template>
         </SplitPane>
       </template>
@@ -86,7 +86,7 @@
             <AppButton v-if="!done" variant="subtle" size="sm" :disabled="!!lockedReason" @click="startEdit">Редактировать вручную</AppButton>
           </div>
         </div>
-        <section ref="docBody" class="material-body"><MessageMarkdown class="material-doc" :text="material.content" /></section>
+        <section ref="docBody" class="material-body"><MessageMarkdown class="material-doc" :text="material.content" :smooth="false" /></section>
       </div>
     </div>
     <DiagramGuide v-if="type === 'architecture'" v-model="guideOpen" :can-insert="editing && !done" @insert="insertDiagram" />

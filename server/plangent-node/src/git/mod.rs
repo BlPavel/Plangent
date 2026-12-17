@@ -112,6 +112,27 @@ impl GitModule {
     }
 
     #[napi]
+    pub async fn repository_changes(
+        &self,
+        operation: String,
+        repository: String,
+    ) -> NativeCallResult {
+        let context = match self.context(&operation) {
+            Ok(context) => context,
+            Err(result) => return result,
+        };
+        match self
+            .git
+            .repository(context)
+            .changes(&as_repo(repository))
+            .await
+        {
+            Ok(value) => NativeCallResult::json(&value),
+            Err(error) => NativeCallResult::error(error),
+        }
+    }
+
+    #[napi]
     pub async fn repository_refs(
         &self,
         operation: String,

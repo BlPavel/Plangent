@@ -13,6 +13,10 @@ its current owner. Keep text, attachments and mentions together. ChatComposer
 requires a stable `draftKey`; late initial text must preserve deliberately edited
 or erased input. Selection state belongs to its own store.
 
+New-chat agent, permission policy and explicit agent-option picks live in
+`features/agent-chat/stores/new-chat` keyed by the caller's `draftKey`, so leaving
+the tab and returning keeps them. Changing the agent clears its option picks.
+
 Clear the current draft after a successful send/save or explicit cancel. Failed
 requests retain it. Delete an owner's drafts with `clear`/`clearPrefix` only after
 successful deletion; include a trailing delimiter in prefixes to protect siblings.

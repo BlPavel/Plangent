@@ -67,7 +67,7 @@ A plan with open steps keeps the work's stage in Выполнение however ma
 Remarks of a task go to its follow-up agent (`task-chat`, `core/work/task-chat.ts`): the newest one takes every round;
 «Выбрать агента» and «Сменить агента» save the agent, model and effort for the next «Отправить».
 On send, the client uses `POST .../tasks/:taskId/chat` with `replace` to create the selected chat while the previous one is idle.
-The old chat stays as a journal. Without an explicit choice, the first «Отправить» creates the chat from the agent of the task's latest executor (else the project's agent).
+The old chat stays as a journal. Without an explicit choice, the first «Отправить» creates the chat from the project's fixer agent settings (`fixer_agent_*`, falling back to the review agent, then the project/group default).
 An errand has no such replacement: it picks its agent at «изменить» or changes it in its chat (`switchAgent`).
 Developers may edit draft code review findings, including agent findings linked to a round; editing preserves their author and round. Sent and processed items cannot be edited.
 Findings belong to the pinned review/round. Changed HEAD/branch or stale line
