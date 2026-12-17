@@ -41,6 +41,11 @@ test("Plangent's own tools pass under every policy, lookalikes do not", () => {
   // Codex names MCP calls "mcp.<server>.<tool>" with { server, tool, arguments } as input.
   assert.equal(permissionDecision('read-only', { sessionId: 's', options: [], toolCall: { toolCallId: 't', kind: 'execute', title: 'mcp.plangent.get_plan', rawInput: { server: 'plangent', tool: 'get_plan', arguments: {} } } }), 'allow');
   assert.equal(permissionDecision('read-only', { sessionId: 's', options: [], toolCall: { toolCallId: 't', kind: 'execute', rawInput: { server: 'other', tool: 'submit_plan', arguments: {} } } }), 'deny');
+  // Antigravity calls lazy MCP tools via call_mcp_tool with { ServerName, ToolName, Arguments }.
+  assert.equal(permissionDecision('read-only', { sessionId: 's', options: [], toolCall: { toolCallId: 't', kind: 'execute', title: 'call_mcp_tool', rawInput: { ServerName: 'plangent', ToolName: 'get_material', Arguments: {} } } }, undefined, undefined, 'material-author'), 'allow');
+  assert.equal(permissionDecision('allow-all', { sessionId: 's', options: [], toolCall: { toolCallId: 't', kind: 'execute', title: 'call_mcp_tool', rawInput: { ServerName: 'plangent', ToolName: 'run_command', Arguments: { command: 'npm test', heavy: true } } } }, undefined, undefined, 'chat', true), 'allow');
+  assert.equal(permissionDecision('read-only', { sessionId: 's', options: [], toolCall: { toolCallId: 't', kind: 'execute', title: 'call_mcp_tool', rawInput: { ServerName: 'other', ToolName: 'get_material', Arguments: {} } } }), 'deny');
+  assert.equal(permissionDecision('allow-all', { sessionId: 's', options: [], toolCall: { toolCallId: 't', kind: 'execute', title: 'call_mcp_tool', rawInput: { ServerName: 'plangent', ToolName: 'get_material', CommandLine: 'npm test' } } }, undefined, undefined, 'chat', true), 'deny');
 });
 test('automatic approval stops at the project folder', () => {
   const root = path.resolve('repo');
