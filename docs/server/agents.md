@@ -161,30 +161,114 @@ accompany the first message and are resent when conversation context is restored
 
 Agents run shell commands through the Plangent MCP tool `run_command`
 (`sessions/shell-commands.ts`), not their own shell. Once a session has the
-tool, `permissionDecision` refuses the agent's native `execute` calls with a pointer
-to the tool, except a single read-only `git` command and one plain file read, listing
-or search (`isPlainReadCommand`: `cat`, `Get-Content`, `ls`, `rg` and similar, without
-operators, redirection, expansion or options that run or follow anything).
-Writable sessions can also use a single literal PowerShell `Set-Content`,
-`Add-Content` or `New-Item -ItemType File` command. The target must use an
-absolute path under a writable root with an existing parent. The policy checks
-both the supplied path and the resolved parent, excludes protected project
-directories, and rejects existing links as file targets. The ask policy still
-requires approval. Agents
-without a native read tool read files that way, in any policy. The tool applies
-the session policy like a native command: dangerous commands and every policy
-except `allow-all` ask the developer, read-only refuses. The folder must lie
-inside the session's folders. The agent marks a command `heavy` (default) or
-light. Heavy commands take one of a limited number of slots shared by all
-sessions (`infrastructure/terminal/command-slots.ts`, first come first served,
-in memory). The limit is the app setting `command_slots`; empty means a quarter
-of the cores, at least two. Output is cleaned and shortened
-(`output-trim.ts` keeps the start and the end); the full log stays in a
-temporary file for `command_output`. Queue timeout, run timeout and
-cancellation are separate result statuses, not exit codes. File reads and edits use the
-agent's native file tools under the session's file permissions; command redirection does
-not require a read-only sandbox and does not put file operations in the command queue.
-ACP `terminal` is not used: the Claude and Codex adapters never call it.
+tool, permission evaluation refuses the agent's native `execute` calls with a
+pointer to the tool, except a single read-only `git` command and one plain file
+read, listing or search (`isPlainReadCommand`: `cat`, `Get-Content`, `ls`, `rg`
+and similar, without operators, redirection, expansion or options that run or
+follow anything). Writable sessions can also use a single literal PowerShell
+`Set-Content`, `Add-Content` or `New-Item -ItemType File` command. The target
+must use an absolute path under a writable root with an existing parent. The
+policy checks both the supplied path and the resolved parent, excludes
+protected project directories, and rejects existing links as file targets. The
+ask policy still requires approval. Agents without a native read tool read
+files that way, in any policy. The tool applies the session policy like a
+native command: every policy except `allow-all` asks the developer, read-only
+refuses. The folder must lie inside the session's folders. The agent marks a
+command `heavy` (default) or light. Heavy commands take one of a limited number
+of slots shared by all sessions, first come first served and held in memory by
+the single process-wide `plangent-commands` facade; the limit is the app
+setting `command_slots`, and empty means a quarter of the cores, at least two.
+The command runs through the platform shell from the requested `cwd`, with
+project/workspace environment overrides and without the developer UI token
+(`PLANGENT_UI_TOKEN`; the legacy `VITE_PLANGENT_UI_TOKEN` is also stripped). Command timeout defaults to 20
+minutes and is at most one hour; a queued command waits up to the larger of 10
+minutes and its own timeout. The run timeout starts after the slot is acquired.
+Cancelling the turn or closing the MCP request (for example, an adapter timeout
+or disconnect) cancels the command and releases its slot. Output is cleaned and
+shortened by the native runner, keeping the start and the end; the full log
+stays in a temporary file for `command_output` and is readable only by its
+owning session. Queue timeout, run timeout and cancellation are separate result
+statuses, not exit codes. File reads and edits use the agent's native file tools
+under the session's file permissions; command redirection does not require a
+read-only sandbox and does not put file operations in the command queue. ACP
+`terminal` is not used: the Claude and Codex adapters never call it.
+
+Permission and filesystem checks are pure functions of the native
+`server/plangent-commands/` crate, called through
+`infrastructure/commands/adapter.ts`. `core/agents/sessions/permissions.ts` and
+`shell-commands.ts` keep their public functions and request the project's
+effective rules for every operation; confirmations, approval cards and the
+`AbortSignal` binding remain in Node.js. The native evaluator applies system
+invariants (no writing Git in shell, protected `.git`/`.agents`/`.codex`/`.aws`
+paths, `FolderScope`, role and read-only policy), then restriction rules, then
+the native `execute` redirect to `run_command`, then the session policy.
+Restriction rules win over automatic allows: matching `deny` rules refuse
+immediately, and matching `ask` rules ask the developer even in `allow-all`.
+Commands are matched by case-insensitive substring or regular expression; file
+rules are glob masks resolved against the session root and the actual command
+`cwd`, with existing path ancestors resolved through links so symlinks and
+junctions cannot escape the scope. The session root is passed separately from
+the writable folders, so a private MR review still resolves rules such as
+`secrets/**` against its review worktree even though it has no writable roots.
+Recursive search scopes are checked for intersection with read rules before any
+automatic allow, and redirection targets extracted from arbitrary shell commands
+are checked independently of whether the file name has an extension. Shell
+commands are also inspected for path arguments and checked against both
+`read_file` and `write_file` rules.
+
+Restriction rules are managed by the developer only at three levels in the
+settings API and UI: `global`, `group` and `project`, inherited
+`global → group → project` with project-level exclusion and atomic detach into
+a project copy. Each rule has a `command`, `read_file` or `write_file` kind, a
+pattern, `substring`/`regex` (commands) or `glob` (files) match mode, an `ask`
+or `deny` action, an enabled flag and a title. `plangent-settings` validates,
+stores and resolves them in the `restriction_rules` table; the Node-owned
+migration creates the table empty without migrating old project settings. The
+HTTP routes `/api/settings/restrictions*` are guarded by `localOrigin` plus the
+per-process `developerAuth`: the request must carry the
+`X-Plangent-Developer-Token` header matching the server's `PLANGENT_UI_TOKEN`
+(supplied by Electron or generated for the process). The Electron renderer
+receives the token through the preload developer IPC channel
+(`getDeveloperToken`); in browser development it is passed through the URL
+fragment `#plangent-developer-token=<token>` (or kept in tab `sessionStorage`),
+which is never sent to Vite or the API. `client/vite.config.ts` sets
+`envPrefix: []`, so `VITE_*` values such as a developer token never appear in
+resources served by the unauthenticated local Vite server. There are no MCP
+tools for reading or changing restriction rules, and the developer token is
+removed from agent environments and shell commands. A matching rule's title is
+shown in the approval card and denial reason; the rule pattern is never sent to
+the agent or included in the permission event. Rules take effect for open
+sessions on the next operation without a restart.
+
+ACP filesystem access is intercepted through the standard `clientCapabilities.fs`
+handshake: `infrastructure/acp/client.ts` advertises `fs.readTextFile` and
+`fs.writeTextFile` when callbacks are supplied and handles
+`fs/read_text_file` / `fs/write_text_file`, and `pool.ts` routes both by ACP
+session id to the owning chat or rejects an unknown or released session with
+an access-denied error. `acp-host.ts` resolves the requested link chain once, evaluates that physical
+target with `evaluateFsOperation` against the session scope and current
+effective rules, and serves the same physical target for reads (including
+`line`/`limit`) and writes; swapping a symlink while approval is pending cannot
+redirect an approved operation to another file. `ask` shows the same developer
+approval card and `deny` returns an access-denied error.
+`sessions/session-settings.ts` (`agentSessionSettings`) additionally forwards
+`deny` file rules
+(`read_file` → `Read(...)`, `write_file` → `Edit(...)`) as Claude SDK
+`permissions.deny` entries in `session/new` and `session/load` `_meta` for the
+`claude-agent-acp` adapter family; other adapters receive `{}`.
+
+The built-in adapter operations remain in effect only where the adapter honors
+ACP: permission-gated tool calls through `session/request_permission`,
+filesystem callbacks through `clientCapabilities.fs`, and, for
+`claude-agent-acp`, the forwarded Claude SDK permission deny rules. An adapter
+operation that reads or modifies files directly without calling
+`session/request_permission` or `fs/*` is outside Plangent's interception
+boundary and is not controlled by restriction rules. The opt-in Claude smoke
+test `PLANGENT_RESTRICTION_CLI_TESTS=1` (with the adapter installed under
+`data/adapters/`) verifies that a `deny` rule on `.env` physically blocks the
+built-in `Read` tool on the SDK side: it requires a `Read` tool-call attempt and
+a failed tool result from Claude's own permission rule (`permission-rule`),
+not merely a refusal text or a Plangent ACP denial.
 
 New-session pickers leave the mode automatic unless the developer explicitly selects one.
 An empty mode is not a saved preference: the server selects a compatible mode from the
@@ -208,10 +292,12 @@ effective environment (including project/workspace overrides and credentials),
 hashed in memory. Models, modes, directories, MCP tokens and permissions remain
 session-scoped. Options probes still use a short-lived isolated process.
 
-The pool initializes once, routes notifications and permissions by ACP session
-id, and serializes session creation/loading; prompts in different chats remain
+The pool initializes once, routes notifications, permissions and filesystem
+requests (`fs/read_text_file`, `fs/write_text_file`) by ACP session id, and
+serializes session creation/loading; prompts in different chats remain
 concurrent. Updates received before a new session's response are buffered and
-delivered only to its returned id; unknown permission requests are denied.
+delivered only to its returned id; unknown permission or filesystem requests
+are denied.
 Closing, switching or idling a chat releases only its session. The final owner
 stops the whole process tree. A failed session close removes the process from
 reuse but leaves siblings working until they release it. Process/transport

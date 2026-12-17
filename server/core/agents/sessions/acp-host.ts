@@ -9,6 +9,7 @@ import { startAdapter, stopAdapter, configureAdapterTermination } from '../../..
 import { connectAdapter, type AdapterConnection } from '../../../infrastructure/acp/client';
 import { adapterPool, supportsSharedProcess, type AdapterLease } from '../../../infrastructure/acp/pool';
 import { randomUUID } from 'crypto';
+import fs from 'node:fs';
 import os from 'os';
 import path from 'path';
 import { EventEmitter } from 'events';
@@ -24,7 +25,7 @@ import { broadcast } from '../../shared';
 import { addEvent, getSession, listSessions, history, toolCallPayload, updateSession, updateAgentTitle } from './sessions';
 import { getAcpOptions, saveAcpOptions, type AcpOptions } from '../catalog/acp-options';
 import { enqueue, queuedPrompts, editQueued } from './prompt-queue';
-import { permissionDecision, shellGitDecision, plainFileWritePath, shellCommandInput, commandToolAvailable, commandBriefing, gitToolGuidance, COMMAND_REDIRECT_REASON } from './permissions';
+import { evaluateSessionPermission, evaluateSessionFsOperation, restrictionRulesForProject, commandToolAvailable, commandBriefing, gitToolGuidance, COMMAND_REDIRECT_REASON, type FolderScope } from './permissions';
 import { resolvedAgentEnv } from './env';
 import { agentSessionSettings } from './session-settings';
 import { isBypassMode, selectSessionMode } from './session-modes';
@@ -32,6 +33,18 @@ import { APP_VERSION } from '../../shared';
 import { resolveAdapter } from '../catalog/adapter-install';
 import type { AgentSession, PermissionPolicy } from './types';
 import type { Agent } from '../../../models';
+
+export interface RestrictionRuleSummary {
+  id: string;
+  title: string;
+  kind: 'command' | 'read_file' | 'write_file';
+  action: 'ask' | 'deny';
+}
+
+function ruleSummary(rule: { id: string; title: string; kind: RestrictionRuleSummary['kind']; action: RestrictionRuleSummary['action'] } | null | undefined): RestrictionRuleSummary | undefined {
+  // Pick only the public rule fields: the internal pattern must never reach chat cards or the agent.
+  return rule ? { id: rule.id, title: rule.title, kind: rule.kind, action: rule.action } : undefined;
+}
 
 interface LiveSession {
   lease: AdapterLease;
@@ -223,38 +236,124 @@ async function applyMode(id: string, state: LiveSession, modeId: string): Promis
   } else await state.connection.setMode({ sessionId: session.acp_session_id!, modeId });
   rememberMode(id, modeId);
 }
+async function sessionScope(session: AgentSession): Promise<FolderScope | undefined> {
+  const project = getProject(session.project_id);
+  if (!project) return undefined;
+  const sessionRoot = await moduleDependencies.workspaces.rootForSession(session);
+  const conflictFiles = session.role === 'conflict-resolver'
+    ? ((session.metadata.conflict_paths as string[] | undefined) ?? []).map(file => path.resolve(sessionRoot, file)) : undefined;
+  return {
+    root: sessionRoot,
+    writable: await moduleDependencies.workspaces.writableRootsForSession(session),
+    readOnly: readOnlyRoots(),
+    restrictWrites: sessionRoot !== project.repo_path,
+    ...(conflictFiles ? { files: conflictFiles } : {}),
+  };
+}
+
+/** Resolves existing ancestors through links so evaluation and I/O share one physical target. */
+async function resolvePhysicalTarget(target: string): Promise<string> {
+  const resolved = path.resolve(target);
+  let ancestor = resolved;
+  const suffix: string[] = [];
+  for (;;) {
+    try {
+      const real = await fs.promises.realpath(ancestor);
+      return suffix.length ? path.join(real, ...suffix.reverse()) : real;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
+      const parent = path.dirname(ancestor);
+      if (parent === ancestor) return resolved;
+      suffix.push(path.basename(ancestor));
+      ancestor = parent;
+    }
+  }
+}
+
+async function authorizeFileOperation(
+  id: string,
+  session: AgentSession,
+  operation: 'read' | 'write',
+  requestPath: string,
+  title: string,
+): Promise<string> {
+  const state = live.get(id);
+  if (!state || state.cancelled || state.stopping) throw new Error('ACP filesystem access denied');
+  const scope = await sessionScope(session);
+  const rules = restrictionRulesForProject(session.project_id);
+  const base = scope?.root ?? scope?.writable[0] ?? await moduleDependencies.workspaces.rootForSession(session);
+  // Resolve the link chain once, evaluate that physical target and then use the
+  // same path for I/O: swapping a symlink while waiting for approval cannot
+  // redirect the approved operation to another file.
+  const target = await resolvePhysicalTarget(path.resolve(base, requestPath));
+  const physicalScope = scope ? {
+    ...scope,
+    root: await resolvePhysicalTarget(base),
+    writable: await Promise.all(scope.writable.map(resolvePhysicalTarget)),
+    readOnly: await Promise.all((scope.readOnly ?? []).map(resolvePhysicalTarget)),
+  } : scope;
+  const decision = evaluateSessionFsOperation(session.policy, operation, target, physicalScope, session.role, rules);
+  if (decision.outcome === 'deny') {
+    throw new Error(decision.matchedRule ? `ACP filesystem access denied: ${decision.matchedRule.title}` : 'ACP filesystem access denied');
+  }
+  if (decision.outcome === 'ask') {
+    const allowed = await askAllowReject(id, state, session, title, ruleSummary(decision.matchedRule));
+    if (!allowed || state.cancelled || state.stopping) {
+      throw new Error(decision.matchedRule ? `ACP filesystem access denied: ${decision.matchedRule.title}` : 'ACP filesystem access denied');
+    }
+  }
+  return target;
+}
+
+async function readTextFileForSession(id: string, request: ACP.ReadTextFileRequest): Promise<ACP.ReadTextFileResponse> {
+  const session = getSession(id);
+  const target = await authorizeFileOperation(id, session, 'read', request.path, 'Чтение файла: ' + request.path);
+  const content = await fs.promises.readFile(target, 'utf8');
+  if (request.line == null && request.limit == null) return { content };
+  const lines = content.split('\n');
+  const start = Math.max(0, (request.line ?? 1) - 1);
+  const end = request.limit == null ? undefined : start + request.limit;
+  return { content: lines.slice(start, end).join('\n') };
+}
+
+async function writeTextFileForSession(id: string, request: ACP.WriteTextFileRequest): Promise<ACP.WriteTextFileResponse> {
+  const session = getSession(id);
+  const target = await authorizeFileOperation(id, session, 'write', request.path, 'Запись файла: ' + request.path);
+  await fs.promises.mkdir(path.dirname(target), { recursive: true });
+  await fs.promises.writeFile(target, request.content, 'utf8');
+  return {};
+}
+
 export async function requestDeveloperPermission(id: string, request: ACP.RequestPermissionRequest): Promise<ACP.RequestPermissionResponse> {
   const session = getSession(id);
   const state = live.get(id)!;
   if (state.cancelled || state.stopping) return { outcome: { outcome: 'cancelled' } };
-  const project = getProject(session.project_id);
   // Codex asks with little more than the toolCallId; what the call is was sent in the earlier tool_call update.
-  const sessionRoot = await moduleDependencies.workspaces.rootForSession(session);
   const announced = toolCallPayload(id, request.toolCall.toolCallId);
   const toolCall = { ...(announced as Partial<ACP.ToolCallUpdate> | undefined), ...Object.fromEntries(Object.entries(request.toolCall).filter(([, v]) => v != null)) } as ACP.ToolCallUpdate;
-  const conflictFiles = session.role === 'conflict-resolver' && project
-    ? ((session.metadata.conflict_paths as string[] | undefined) ?? []).map(file => path.resolve(sessionRoot, file)) : undefined;
   const redirect = session.policy !== 'read-only' && commandToolAvailable(session);
-  const decision = permissionDecision(session.policy, { ...request, toolCall }, project?.config.dangerous_commands,
-    project ? { writable: await moduleDependencies.workspaces.writableRootsForSession(session), readOnly: readOnlyRoots(), restrictWrites: sessionRoot !== project.repo_path,
-      ...(conflictFiles ? { files: conflictFiles } : {}) } : undefined, session.role, redirect);
-  const option = request.options.find(o => o.kind === (decision === 'allow' ? 'allow_once' : 'reject_once'));
-  const gitDenied = decision === 'deny' && shellGitDecision(toolCall) === 'deny';
-  const fileWriteDenied = decision === 'deny' && toolCall.kind === 'execute' && plainFileWritePath(shellCommandInput(toolCall.rawInput)) !== undefined;
-  const gitReason = gitDenied ? 'Shell Git command refused. ' + gitToolGuidance(session)
-    : fileWriteDenied ? 'Shell file write refused by the session file policy. Check the absolute path and writable folders.'
-    : decision === 'deny' && redirect && toolCall.kind === 'execute' ? COMMAND_REDIRECT_REASON : undefined;
-  if (gitReason === COMMAND_REDIRECT_REASON && state.busy) state.toolFailure = 'shell-routing';
-  if (decision !== 'ask' && option) {
-    addEvent(id, 'permission_result', { title: toolCall.title, toolCallId: toolCall.toolCallId, decision, ...(gitReason ? { gitReason } : {}) });
-    return { outcome: { outcome: 'selected', optionId: option.optionId }, ...(gitReason ? { _meta: { reason: gitReason } } : {}) };
+  const decision = evaluateSessionPermission(session.policy, { ...request, toolCall },
+    restrictionRulesForProject(session.project_id), await sessionScope(session), session.role, redirect);
+  const option = request.options.find(o => o.kind === (decision.outcome === 'allow' ? 'allow_once' : 'reject_once'));
+  const denialReason = decision.outcome !== 'deny' ? undefined
+    : decision.reasonKind === 'git_write_refused' ? 'Shell Git command refused. ' + gitToolGuidance(session)
+    : decision.reasonKind === 'shell_file_write_refused' ? 'Shell file write refused by the session file policy. Check the absolute path and writable folders.'
+    : decision.reasonKind === 'shell_routing_redirect' ? COMMAND_REDIRECT_REASON
+    : decision.reasonKind === 'restriction_rule' && decision.matchedRule ? `Operation denied by restriction rule «${decision.matchedRule.title}»`
+    : undefined;
+  if (denialReason === COMMAND_REDIRECT_REASON && state.busy) state.toolFailure = 'shell-routing';
+  if (decision.outcome !== 'ask' && option) {
+    addEvent(id, 'permission_result', { title: toolCall.title, toolCallId: toolCall.toolCallId, decision: decision.outcome, ...(denialReason ? { gitReason: denialReason } : {}) });
+    return { outcome: { outcome: 'selected', optionId: option.optionId }, ...(denialReason ? { _meta: { reason: denialReason } } : {}) };
   }
-  if (decision === 'deny') {
-    if (gitReason) addEvent(id, 'permission_result', { title: toolCall.title, toolCallId: toolCall.toolCallId, decision, gitReason });
-    return { outcome: { outcome: 'cancelled' }, ...(gitReason ? { _meta: { reason: gitReason } } : {}) };
+  if (decision.outcome === 'deny') {
+    if (denialReason) addEvent(id, 'permission_result', { title: toolCall.title, toolCallId: toolCall.toolCallId, decision: 'deny', gitReason: denialReason });
+    return { outcome: { outcome: 'cancelled' }, ...(denialReason ? { _meta: { reason: denialReason } } : {}) };
   }
   const permissionId = randomUUID();
-  addEvent(id, 'permission', { permissionId, ...request, toolCall });
+  const restrictionRule = ruleSummary(decision.matchedRule);
+  addEvent(id, 'permission', { permissionId, ...request, toolCall, ...(restrictionRule ? { restrictionRule } : {}) });
   updateSession(id, { status: 'waiting', reason: toolCall.title ?? 'Запрос разрешения' });
   return new Promise(resolve => state.permissions.set(permissionId, { request: { ...request, toolCall }, resolve }));
 }
@@ -291,7 +390,7 @@ export async function authorizeGitAction(id: string, title: string, expectedSign
   const allowed = await askAllowReject(id, state, session, title);
   return allowed && !state.cancelled && !state.stopping && state.busy && state.turnId === turnId ? signal : null;
 }
-async function askAllowReject(id: string, state: LiveSession, session: AgentSession, title: string): Promise<boolean> {
+async function askAllowReject(id: string, state: LiveSession, session: AgentSession, title: string, restrictionRule?: RestrictionRuleSummary): Promise<boolean> {
   const permissionId = randomUUID();
   const request: ACP.RequestPermissionRequest = {
     sessionId: session.acp_session_id ?? id,
@@ -301,7 +400,7 @@ async function askAllowReject(id: string, state: LiveSession, session: AgentSess
       { optionId: 'reject', kind: 'reject_once', name: 'Отклонить' },
     ],
   };
-  addEvent(id, 'permission', { permissionId, ...request });
+  addEvent(id, 'permission', { permissionId, ...request, ...(restrictionRule ? { restrictionRule } : {}) });
   updateSession(id, { status: 'waiting', reason: title });
   const response = await new Promise<ACP.RequestPermissionResponse>(resolve => state.permissions.set(permissionId, { request, resolve }));
   return response.outcome.outcome === 'selected' && response.outcome.optionId === 'allow';
@@ -313,10 +412,10 @@ export function captureTurn(id: string): AbortSignal {
   return state.turnAbort.signal;
 }
 /** Ask the developer about a shell command, through the same pending-permission channel as ACP. */
-export async function authorizeCommand(id: string, title: string, signal: AbortSignal): Promise<boolean> {
+export async function authorizeCommand(id: string, title: string, signal: AbortSignal, restrictionRule?: RestrictionRuleSummary): Promise<boolean> {
   const state = live.get(id);
   if (!state || state.cancelled || state.stopping || state.turnAbort?.signal !== signal) return false;
-  const allowed = await askAllowReject(id, state, getSession(id), title);
+  const allowed = await askAllowReject(id, state, getSession(id), title, restrictionRule);
   return allowed && !state.cancelled && !state.stopping && state.turnAbort?.signal === signal && !signal.aborted;
 }
 export async function startSession(id: string): Promise<LiveSession> {
@@ -367,6 +466,8 @@ async function boot(id: string): Promise<LiveSession> {
   const lease = await adapterPool.acquire({ command, args, env, version: APP_VERSION,
     shared: supportsSharedProcess(launch.command, launch.args) }, {
     update: event => update(id, event), permission: request => requestDeveloperPermission(id, request), failed,
+    readTextFile: request => readTextFileForSession(id, request),
+    writeTextFile: request => writeTextFileForSession(id, request),
   });
   const connection = lease.connection;
   state = { lease, connection, get stderr() { return lease.stderr; }, process: lease.process, busy: false, stopping: false, loading: !!session.acp_session_id,
@@ -379,7 +480,7 @@ async function boot(id: string): Promise<LiveSession> {
     let response: ACP.NewSessionResponse | ACP.LoadSessionResponse;
     // A group works in its service folder; its projects live elsewhere and join the session's scope.
     const extra = (await moduleDependencies.workspaces.writableRootsForSession(session)).slice(1);
-    const where = { cwd: sessionRoot, mcpServers, ...agentSessionSettings(agent, env),
+    const where = { cwd: sessionRoot, mcpServers, ...agentSessionSettings(agent, env, restrictionRulesForProject(session.project_id)),
       ...(extra.length && initialized.agentCapabilities?.sessionCapabilities?.additionalDirectories ? { additionalDirectories: extra } : {}) };
     if (session.acp_session_id && initialized.agentCapabilities?.loadSession) {
       try {

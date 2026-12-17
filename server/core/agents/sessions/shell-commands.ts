@@ -1,43 +1,63 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { runCommand, readCommandLog } from '../../../infrastructure/terminal/command-runner';
-import { configureSlotLimit } from '../../../infrastructure/terminal/command-slots';
+import { evaluatePermission, runCommand, readCommandLog } from '../../../infrastructure/commands/adapter';
 import { readSetting } from '../../settings';
 import { getProject, readOnlyRoots } from '../../projects';
 import { isInside } from '../../shared';
 import { moduleDependencies } from '../dependencies';
-import { permissionDecision, shellGitDecision, gitToolGuidance } from './permissions';
-import { captureTurn, authorizeCommand } from './acp-host';
+import { gitToolGuidance, restrictionRulesForProject } from './permissions';
+import { captureTurn, authorizeCommand, type RestrictionRuleSummary } from './acp-host';
 import type { AgentSession } from './types';
 
-// «Настройки» → number of heavy commands that may run at once on this machine; empty or 0 means automatic.
-configureSlotLimit(() => Number(readSetting('command_slots').value) || 0);
-
 const DEFAULT_TIMEOUT_S = 600, MAX_TIMEOUT_S = 3600, QUEUE_TIMEOUT_MS = 10 * 60_000;
+const DEVELOPER_TOKEN_KEYS = ['PLANGENT_UI_TOKEN', 'VITE_PLANGENT_UI_TOKEN'] as const;
 
 /** The folder a command may start in: inside the session's own folders, resolved through links. */
-async function commandFolder(session: AgentSession, requested: unknown): Promise<string> {
+async function commandFolder(session: AgentSession, requested: unknown): Promise<{ root: string; cwd: string }> {
   const root = await moduleDependencies.workspaces.rootForSession(session);
   const roots = [root, ...await moduleDependencies.workspaces.writableRootsForSession(session)];
   const cwd = path.resolve(root, typeof requested === 'string' && requested.trim() ? requested : '.');
   if (!fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) throw new Error('cwd is not a folder: ' + cwd);
   const real = fs.realpathSync(cwd);
   if (!roots.some(folder => fs.existsSync(folder) && isInside(fs.realpathSync(folder), real))) throw new Error('cwd is outside the folders of this session');
-  return cwd;
+  return { root, cwd };
+}
+
+function ruleSummary(decision: { matchedRule: { id: string; title: string; kind: RestrictionRuleSummary['kind']; action: RestrictionRuleSummary['action'] } | null }): RestrictionRuleSummary | undefined {
+  const rule = decision.matchedRule;
+  return rule ? { id: rule.id, title: rule.title, kind: rule.kind, action: rule.action } : undefined;
 }
 
 /** Same rules as the agent's own shell: refused, allowed or asked of the developer by the session policy. */
-async function authorize(session: AgentSession, command: string, signal: AbortSignal): Promise<void> {
-  const toolCall = { toolCallId: 'run_command', kind: 'execute' as const, title: 'Shell command', rawInput: { command } };
-  const decision = permissionDecision(session.policy, { sessionId: session.id, toolCall, options: [] },
-    getProject(session.project_id)?.config.dangerous_commands,
-    { writable: await moduleDependencies.workspaces.writableRootsForSession(session), readOnly: readOnlyRoots() }, session.role);
-  if (decision === 'allow') return;
-  if (decision === 'deny') {
-    throw new Error(shellGitDecision(toolCall) === 'deny' ? 'Shell Git command refused. ' + gitToolGuidance(session)
-      : session.policy === 'read-only' ? 'Commands are not allowed in a read-only session' : 'The command is not allowed in this session');
+async function authorize(session: AgentSession, command: string, root: string, cwd: string, signal: AbortSignal): Promise<void> {
+  const decision = evaluatePermission({
+    policy: session.policy,
+    toolCall: { kind: 'execute', title: 'Shell command', rawInput: { command } },
+    scope: { root, writable: await moduleDependencies.workspaces.writableRootsForSession(session), readOnly: readOnlyRoots() },
+    role: session.role,
+    redirectCommands: false,
+    rules: restrictionRulesForProject(session.project_id),
+    cwd,
+  });
+  if (decision.outcome === 'allow') return;
+  if (decision.outcome === 'deny') {
+    if (decision.reasonKind === 'git_write_refused') throw new Error('Shell Git command refused. ' + gitToolGuidance(session));
+    if (decision.matchedRule) throw new Error(`Command denied by restriction rule «${decision.matchedRule.title}»`);
+    throw new Error(session.policy === 'read-only' ? 'Commands are not allowed in a read-only session' : 'The command is not allowed in this session');
   }
-  if (!await authorizeCommand(session.id, 'Команда: ' + command.slice(0, 300), signal)) throw new Error('The developer did not allow this command');
+  if (!await authorizeCommand(session.id, 'Команда: ' + command.slice(0, 300), signal, ruleSummary(decision))) throw new Error('The developer did not allow this command');
+}
+
+/** Command environment with project/workspace overrides and without developer UI tokens. */
+function commandEnvironment(session: AgentSession): NodeJS.ProcessEnv {
+  const project = getProject(session.project_id);
+  const env: NodeJS.ProcessEnv = { ...project?.config.extra_env, ...moduleDependencies.workspaces.envForSession(session) };
+  for (const key of DEVELOPER_TOKEN_KEYS) {
+    delete env[key];
+    // The native runner inherits the server environment; blank the key so the child cannot see the token.
+    if (process.env[key] !== undefined) env[key] = '';
+  }
+  return env;
 }
 
 export async function runSessionCommand(session: AgentSession, args: Record<string, unknown>) {
@@ -49,12 +69,12 @@ export async function runSessionCommand(session: AgentSession, args: Record<stri
   const signal = captureTurn(session.id);
   // Reading and editing never wait for the folder's setup (dependencies, setup command); running commands does.
   if (session.task_id) await moduleDependencies.workspaces.ensureWorkspaceSetup(session.task_id);
-  const cwd = await commandFolder(session, args.cwd);
-  await authorize(session, command, signal);
-  const project = getProject(session.project_id);
+  const { root, cwd } = await commandFolder(session, args.cwd);
+  await authorize(session, command, root, cwd, signal);
+  const slotLimit = Number(readSetting('command_slots').value) || 0;
   const result = await runCommand({ owner: session.id, command, cwd, heavy: args.heavy !== false, signal,
-    env: { ...project?.config.extra_env, ...moduleDependencies.workspaces.envForSession(session) },
-    timeoutMs: Math.min(seconds, MAX_TIMEOUT_S) * 1000, queueTimeoutMs: QUEUE_TIMEOUT_MS });
+    env: commandEnvironment(session),
+    timeoutMs: Math.min(seconds, MAX_TIMEOUT_S) * 1000, queueTimeoutMs: QUEUE_TIMEOUT_MS, slotLimit });
   const status = result.queueTimedOut ? 'queue_timeout' : result.cancelled ? 'cancelled' : result.timedOut ? 'timed_out' : result.exitCode === 0 ? 'ok' : 'failed';
   return { status, ...(result.queueTimedOut ? { note: 'All command slots stayed busy; try again later. Only short commands should use heavy=false.' } : {}),
     commandId: result.id, exitCode: result.exitCode, ...(result.signal ? { signal: result.signal } : {}),

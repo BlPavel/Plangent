@@ -22,3 +22,21 @@ test('Claude programmatic settings pin the proxy over settings.json without forw
   assert.equal(options.settings.env!.OPENAI_API_KEY, undefined);
   assert.equal(agentSessionSettings({ ...agent, use_proxy: false }, env)._meta!.claudeCode.options.settings.env, undefined);
 });
+
+test('only Claude adapters receive file deny rules as SDK permission denies', () => {
+  const rules = [
+    { id: 'env', kind: 'read_file' as const, pattern: '.env', matchMode: 'glob' as const, action: 'deny' as const, title: 'Secrets' },
+    { id: 'migrations', kind: 'write_file' as const, pattern: 'migrations/**', matchMode: 'glob' as const, action: 'deny' as const, title: 'Migrations' },
+    { id: 'ask-env', kind: 'read_file' as const, pattern: 'config/**', matchMode: 'glob' as const, action: 'ask' as const, title: 'Ask config' },
+    { id: 'command', kind: 'command' as const, pattern: 'deploy', matchMode: 'substring' as const, action: 'deny' as const, title: 'Deploy' },
+  ];
+  const claude = { id: 'custom', command: 'node', acp_command: 'npx', acp_args: ['@agentclientprotocol/claude-agent-acp@0.108.0'] };
+  const options = agentSessionSettings(claude, {}, rules)._meta!.claudeCode.options as {
+    settings: { permissions?: { deny?: string[] } };
+  };
+  assert.deepEqual(options.settings.permissions?.deny, ['Read(./.env)', 'Edit(./migrations/**)']);
+
+  const other = { id: 'custom', command: 'node', acp_command: process.execPath, acp_args: ['mock-agent.mjs'] };
+  assert.deepEqual(agentSessionSettings(other, {}, rules), {});
+  assert.equal(agentSessionSettings(claude, {}, [rules[2]])._meta!.claudeCode.options.settings.permissions, undefined);
+});

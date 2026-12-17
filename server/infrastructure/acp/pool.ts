@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type * as ACP from './types';
-import { connectAdapter, type AdapterConnection } from './client';
+import { connectAdapter, type AdapterCallbacks, type AdapterConnection } from './client';
 import { startAdapter, stopAdapter } from './process';
 
-type Callbacks = Parameters<typeof connectAdapter>[1] & { failed(reason: string): void };
+type Callbacks = AdapterCallbacks & { failed(reason: string): void };
 type Launch = { command: string; args: string[]; env: NodeJS.ProcessEnv; version: string; shared: boolean };
 
 /** Only known multi-session adapter families; arbitrary/custom launchers remain isolated. */
@@ -45,6 +45,7 @@ interface Entry {
   stopped?: Promise<void>;
   failed?: string;
   reusable: boolean;
+  fs: boolean;
   key: string;
 }
 
@@ -53,6 +54,16 @@ export interface AdapterLease {
   connection: AdapterConnection;
   readonly stderr: string;
   release(): Promise<void>;
+}
+
+function routeFileRequest<Request extends { sessionId: string }, Response>(
+  entry: Entry,
+  request: Request,
+  pick: (callbacks: AdapterCallbacks) => ((request: Request) => Promise<Response>) | undefined,
+): Promise<Response> {
+  const owner = entry.routes.get(request.sessionId);
+  const handler = owner && !owner.released ? pick(owner.callbacks) : undefined;
+  return handler ? handler(request) : Promise.reject(new Error('ACP filesystem access denied'));
 }
 
 /** One process/transport, many independently owned ACP sessions. */
@@ -73,10 +84,10 @@ export class AdapterPool {
     return entry.stopped;
   }
 
-  private create(launch: Launch, key: string): Entry {
+  private create(launch: Launch, key: string, fs: boolean): Entry {
     const child = startAdapter(launch.command, launch.args, launch.env);
     const entry: Entry = { process: child, ready: undefined!, owners: new Set(), routes: new Map(),
-      early: [], opening: false, queue: Promise.resolve(), stderr: '', reusable: launch.shared, key };
+      early: [], opening: false, queue: Promise.resolve(), stderr: '', reusable: launch.shared, fs, key };
     const fail = (reason: string) => {
       if (entry.stopped || entry.failed) return;
       entry.failed = reason;
@@ -100,6 +111,10 @@ export class AdapterPool {
             return owner && !owner.released ? owner.callbacks.permission(request)
               : Promise.resolve({ outcome: { outcome: 'cancelled' } });
           },
+          ...(fs ? {
+            readTextFile: request => routeFileRequest(entry, request, callbacks => callbacks.readTextFile),
+            writeTextFile: request => routeFileRequest(entry, request, callbacks => callbacks.writeTextFile),
+          } : {}),
         });
         entry.connection = connection;
         void connection.closed.then(() => fail(`ACP connection closed. ${entry.stderr}`));
@@ -118,7 +133,9 @@ export class AdapterPool {
 
   async acquire(launch: Launch, callbacks: Callbacks): Promise<AdapterLease> {
     const key = launchKey(launch);
-    const entry = (launch.shared ? this.entries.get(key) : undefined) ?? this.create(launch, key);
+    const fs = Boolean(callbacks.readTextFile || callbacks.writeTextFile);
+    const existing = launch.shared ? this.entries.get(key) : undefined;
+    const entry = (existing && (!fs || existing.fs) ? existing : undefined) ?? this.create(launch, key, fs);
     if (launch.shared && entry.reusable) this.entries.set(key, entry);
     const owner: Owner = { callbacks, released: false };
     entry.owners.add(owner); // Reserve before initialize: simultaneous starts share the same handshake.
