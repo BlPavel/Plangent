@@ -1,4 +1,4 @@
-import type { ErrandPlace, ErrandReviewAgent, Project } from '../../models';
+import type { ErrandPlace, ErrandReviewAgent, ErrandReviewer, Project } from '../../models';
 import { getTask, updateTask } from '../tasks';
 import { effectiveGitSettings } from '../settings';
 import { createWorkspace, assertTaskWorkspaceReady } from '../workspaces';
@@ -20,6 +20,34 @@ export function readReviewAgent(pick: unknown): ErrandReviewAgent | undefined {
   const value = pick as ErrandReviewAgent | null;
   if (!value || typeof value !== 'object' || typeof value.agent_id !== 'string') throw new DomainError('Invalid review_agent');
   return value.agent_id ? { agent_id: value.agent_id, model: optional(value.model, 'review model'), effort: optional(value.effort, 'review effort') } : undefined;
+}
+
+/** The reviewers of an errand chosen at creation: each with an agent, launch settings, a review skill and an optional own context. */
+export function readReviewReviewers(value: unknown): ErrandReviewer[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throw new DomainError('Invalid review_reviewers');
+  return value.map(pick => {
+    if (!pick || typeof pick !== 'object' || Array.isArray(pick)) throw new DomainError('Invalid reviewer');
+    const raw = pick as Record<string, unknown>;
+    if (typeof raw.agent_id !== 'string' || !raw.agent_id.trim()) throw new DomainError('Invalid reviewer');
+    const config = raw.config;
+    if (config !== undefined && config !== null && (!config || typeof config !== 'object' || Array.isArray(config)
+      || Object.values(config).some(item => typeof item !== 'string'))) throw new DomainError('Invalid reviewer config');
+    const reviewer: ErrandReviewer = {
+      agent_id: raw.agent_id,
+      model: optional(raw.model, 'review model'),
+      effort: optional(raw.effort, 'review effort'),
+      skill_id: optional(raw.skill_id, 'review skill'),
+    };
+    if (config && Object.keys(config).length) reviewer.config = Object.fromEntries(Object.entries(config).map(([key, item]) => [key, item as string]));
+    const context = optional(raw.context, 'reviewer context').slice(0, 20000);
+    if (context) reviewer.context = context;
+    return reviewer;
+  });
+}
+
+export function reviewAgentOf(reviewer: ErrandReviewer): ErrandReviewAgent {
+  return { agent_id: reviewer.agent_id, model: reviewer.model ?? '', effort: reviewer.effort ?? '' };
 }
 
 export interface WorkPlaceInput { place?: ErrandPlace; base_branch?: string; branch_name?: string; branch?: string }

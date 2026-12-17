@@ -51,6 +51,8 @@ struct TerminalEntry {
     workspace_id: Option<String>,
     /// Shell used to create and restart the PTY.
     shell: ShellInfo,
+    /// Optional command run in that shell; a restart runs it again.
+    command: Option<String>,
     cwd: PathBuf,
     title: Mutex<String>,
     /// `None` only while a restart moves the session between two PTYs.
@@ -158,14 +160,21 @@ impl Sessions for SessionRegistry {
             cols: request.cols.unwrap_or(pty::DEFAULT_COLS),
             rows: request.rows.unwrap_or(pty::DEFAULT_ROWS),
         };
-        let shell_name = shell.name.clone();
         let id = new_terminal_id();
+        let command = request
+            .command
+            .as_deref()
+            .map(str::trim)
+            .filter(|command| !command.is_empty())
+            .map(str::to_owned);
+        let base_title = initial_title(request.title.as_deref(), &shell.name);
 
         // Spawning is the slow part; the registry lock is taken only to reserve
         // the title and store the finished entry.
         let session = PtySession::spawn(
             id.clone(),
             &shell,
+            command.as_deref(),
             &request.cwd,
             size,
             &request.env,
@@ -185,8 +194,9 @@ impl Sessions for SessionRegistry {
             project_id: request.project_id,
             workspace_id: request.workspace_id,
             shell,
+            command,
             cwd: request.cwd,
-            title: Mutex::new(next_title(&taken, &shell_name)),
+            title: Mutex::new(next_title(&taken, &base_title)),
             session: Mutex::new(Some(session)),
             lifecycle: AsyncMutex::new(()),
         });
@@ -287,6 +297,7 @@ impl Sessions for SessionRegistry {
         let session = PtySession::spawn(
             entry.id.clone(),
             &entry.shell,
+            entry.command.as_deref(),
             &entry.cwd,
             pty::DEFAULT_SIZE,
             &env,
@@ -456,6 +467,16 @@ fn next_title(taken: &HashSet<String>, name: &str) -> String {
     }
 }
 
+/// Initial title of a new terminal: the requested title when non-blank (trimmed
+/// and limited by characters), otherwise the shell name.
+fn initial_title(requested: Option<&str>, shell_name: &str) -> String {
+    requested
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+        .map(|title| title.chars().take(TITLE_MAX_CHARS).collect())
+        .unwrap_or_else(|| shell_name.to_owned())
+}
+
 /// New title: trims spaces, keeps the current title for a blank request and
 /// limits the result to [`TITLE_MAX_CHARS`] characters (not bytes).
 fn normalize_title(current: &str, requested: &str) -> String {
@@ -557,6 +578,19 @@ mod tests {
     #[test]
     fn trims_a_requested_title() {
         assert_eq!(normalize_title("pwsh", "  Мой терминал  "), "Мой терминал");
+    }
+
+    #[test]
+    fn chooses_the_initial_title_from_the_request_or_shell_name() {
+        assert_eq!(initial_title(Some("  dev  "), "pwsh"), "dev");
+        assert_eq!(initial_title(Some("   "), "pwsh"), "pwsh");
+        assert_eq!(initial_title(None, "bash"), "bash");
+        assert_eq!(
+            initial_title(Some(&"я".repeat(150)), "pwsh")
+                .chars()
+                .count(),
+            TITLE_MAX_CHARS
+        );
     }
 
     #[test]

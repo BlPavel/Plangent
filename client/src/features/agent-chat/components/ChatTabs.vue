@@ -5,7 +5,7 @@
         <template #item="{ item }">
           <span v-if="statusOf(item.value)" class="chat-dot" :class="statusOf(item.value)" />
           <span class="chat-tab-name">{{ item.label }}</span>
-          <AppCount v-if="countOf(item.value)" :value="countOf(item.value)" />
+          <AppCount v-if="countOf(item.value)" :value="countOf(item.value)" :tone="statusOf(item.value) === 'waiting' || statusOf(item.value) === 'error' ? 'warning' : undefined" />
           <AppButton variant="subtle" size="xs" icon :aria-label="`Удалить чат ${item.label}`" title="Удалить чат" @click.stop="$emit('remove', item.value, item.label)"><UIIconClose /></AppButton>
         </template>
       </AppTabs>

@@ -13,6 +13,7 @@ const Select = { props: ['modelValue', 'options', 'label', 'disabled'], emits: [
 const Picker = { emits: ['change'], setup(_, { emit }) { emit('change', { agent_id: 'reviewer', model: 'model', effort: 'high', config: {} }); return () => h('div', 'Read-only reviewer') } }
 const flush = async () => { await nextTick(); await new Promise(resolve => setTimeout(resolve, 0)); await nextTick() }
 const button = (root, label) => { const result = [...root.querySelectorAll('button')].find(b => b.textContent === label); assert.ok(result, label); return result }
+const plain = value => JSON.parse(JSON.stringify(value))
 
 test('Code review UI previews both ranges, starts read-only review, shows empty reports and stops active work', async () => {
   const requests = [], stopped = []
@@ -68,6 +69,97 @@ test('Code review UI previews both ranges, starts read-only review, shows empty 
     await flush(); assert.doesNotMatch(root.textContent, /новых замечаний нет/); assert.match(root.textContent, /Ревьюер/)
     button(root, '🤖 Ревью ещё раз')
     button(root, 'Журнал').click(); await flush(); assert.equal(journal.value, 'session'); assert.match(root.textContent, /← Замечания/)
+  } finally { app.unmount(); root.remove() }
+})
+
+test('errand review form prefills saved reviewers, their skills and contexts', async () => {
+  const runs = []
+  const code = reactive({ readOnly: false, openedReviewId: null, workspaceId: 'workspace', repository: { head: 'head' }, changes: [],
+    rounds: [], review: null, agentWorking: false, refresh: async () => {}, stopAgent: async () => {} })
+  const git = reactive({ branches: [], baseRef: '' })
+  const chats = reactive({ sessions: [], put() {} })
+  const Additional = {
+    props: ['initial', 'contextEnabled'],
+    setup(props) { return () => h('div', { class: 'additional' }, JSON.stringify(props.initial ?? [])) },
+  }
+  const pick = { agent_id: 'reviewer', model: 'model', effort: 'high', config: {} }
+  const Picker = { emits: ['change'], setup(_, { emit }) { emit('change', pick); return () => h('div', 'Read-only reviewer') } }
+  const load = loader({
+    '@shared/ui/AppButton.vue': { default: Button }, '@shared/ui/AppSelect.vue': { default: Select }, '@shared/ui/BranchSelect.vue': { default: Select },
+    '@shared/ui/AppTextarea.vue': { default: { props: ['modelValue'], emits: ['update:modelValue'], setup(props, { emit }) {
+      return () => h('textarea', { value: props.modelValue, onInput: event => emit('update:modelValue', event.target.value) })
+    } } },
+    '@features/agent-chat': { AdditionalReviewers: Additional, ReviewAgentBar: Picker, ReviewAgentControls: { render: () => null }, useChatStore: () => chats, statusLabel: status => status },
+    '@features/agents': { useAgentsStore: () => ({ agents: [{ id: 'reviewer', name: 'Ревьюер' }, { id: 'second', name: 'Второй' }] }), ensureAgentCli: async () => ({ installed: true, state: 'done' }), getAgentInstallMode: async () => 'ask' },
+    '@features/branch-review': { branchReviewEndpoints: { getProjectsByProjectIdBranchReviewSkills: async () => [
+      { id: 'skill', title: 'Skill', origin: 'direct' }, { id: 'default-skill', title: 'Default', is_default: true },
+    ] } },
+    '../stores/context': { useCodeContext: () => code, useGitContext: () => git },
+    '../api': { codeEndpoints: { previewAgentReview: async () => ({ base: '123456789', files: [], branch: null }), startAgentReview: async () => null } },
+  })
+  const Component = load('client/src/features/code/components/AgentReview.vue').default
+  const root = document.createElement('div'); document.body.append(root)
+  const work = {
+    preferred: { agent_id: 'reviewer', model: 'model', effort: 'high' },
+    reviewers: [
+      { agent_id: 'reviewer', model: 'model', effort: 'high', skill_id: 'skill', context: 'Основной контекст' },
+      { agent_id: 'second', model: 'model-2', effort: 'low', skill_id: '', context: 'Проверь вторую часть' },
+    ],
+    run: async body => { runs.push(body); return true },
+  }
+  const app = createApp({ render: () => h(Component, { projectId: 'project', journal: '', work }) }); app.mount(root)
+  try {
+    await flush()
+    button(root, '🤖 Ревью агентом').click(); await flush()
+    assert.match(root.textContent, /second/)
+    assert.match(root.textContent, /Проверь вторую часть/)
+    const skill = root.querySelector('[aria-label="Скилл ревью"]')
+    assert.equal(skill.querySelector('option[selected]')?.getAttribute('value'), 'skill')
+    const context = [...root.querySelectorAll('textarea')].find(area => area.value === 'Основной контекст')
+    assert.ok(context, 'saved primary context is shown')
+    button(root, 'Начать проверку').click(); await flush()
+    assert.equal(runs.length, 1)
+    assert.equal(runs[0].mode, 'task')
+    assert.equal(runs[0].agent_id, 'reviewer')
+    assert.equal(runs[0].skill_id, 'skill')
+    assert.equal(runs[0].context, 'Основной контекст')
+    assert.deepEqual(plain(runs[0].additional_reviewers), [{ agent_id: 'second', model: 'model-2', effort: 'low', skill_id: '', context: 'Проверь вторую часть' }])
+  } finally { app.unmount(); root.remove() }
+})
+
+test('additional reviewer rows start from saved choices and default a new row to the project skill', async () => {
+  const changes = []
+  const Agent = { props: ['preferred', 'label'], emits: ['change'], setup(props, { emit }) {
+    emit('change', { agent_id: props.preferred?.agent_id ?? 'default', model: props.preferred?.model ?? '', effort: props.preferred?.effort ?? '', config: {} })
+    return () => h('div', `agent:${props.preferred?.agent_id ?? 'default'}`)
+  } }
+  const load = loader({
+    './ReviewAgentBar.vue': { default: Agent },
+    '@shared/ui/AppButton.vue': { default: Button },
+    '@shared/ui/AppSelect.vue': { default: Select },
+    '@shared/ui/AppTextarea.vue': { default: { props: ['modelValue'], emits: ['update:modelValue'], setup(props, { emit }) {
+      return () => h('textarea', { value: props.modelValue, onInput: event => emit('update:modelValue', event.target.value) })
+    } } },
+  })
+  const Component = load('client/src/features/agent-chat/components/AdditionalReviewers.vue').default
+  const root = document.createElement('div'); document.body.append(root)
+  const app = createApp({ render: () => h(Component, {
+    projectId: 'project', defaultSkill: 'default-skill', contextEnabled: true,
+    skillOptions: [{ value: '', label: 'Без скилла' }, { value: 'default-skill', label: 'Default' }, { value: 'skill', label: 'Skill' }],
+    initial: [{ agent_id: 'second', model: 'model-2', effort: 'low', skill_id: 'skill', context: 'Свой контекст' }],
+    onChange: value => changes.push(value),
+  }) }); app.mount(root)
+  try {
+    await flush()
+    assert.match(root.textContent, /agent:second/)
+    assert.equal(root.querySelector('[aria-label="Скилл ревью"] option[selected]')?.getAttribute('value'), 'skill')
+    assert.equal(root.querySelector('textarea').value, 'Свой контекст')
+    button(root, 'Добавить ревьюера').click(); await flush()
+    assert.equal(changes.at(-1).length, 2)
+    assert.equal(changes.at(-1)[0].agent_id, 'second')
+    assert.equal(changes.at(-1)[0].context, 'Свой контекст')
+    assert.equal(changes.at(-1)[1].agent_id, 'default')
+    assert.equal(changes.at(-1)[1].skill_id, 'default-skill')
   } finally { app.unmount(); root.remove() }
 })
 

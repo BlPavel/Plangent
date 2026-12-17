@@ -55,7 +55,8 @@ test('MR worktrees receive current local and library instructions and restore th
   assert.match(fs.readFileSync(path.join(workspace, 'AGENTS.md'), 'utf8'), /Current local rules[\s\S]*Current library rules/);
   assert.match(fs.readFileSync(installedSkill, 'utf8'), /Current library skill/);
   assert.match(fs.readFileSync(path.join(workspace, '.agents/skills/plangent-group-check/SKILL.md'), 'utf8'), /Inherited group skill/);
-  assert.match(fs.readFileSync(path.join(workspace, '.agents/skills/plangent-review-command/SKILL.md'), 'utf8'), /Project command/);
+  const installedCommand = fs.readFileSync(path.join(workspace, '.agents/skills/plangent-review-command/SKILL.md'), 'utf8');
+  assert.match(installedCommand, /^---\nname: review-command\ndescription: Review command\n---\n\nProject command$/);
   assert.equal(fs.readFileSync(path.join(workspace, localSkill), 'utf8'), 'Local skill');
   assert.equal(fs.existsSync(path.join(workspace, '.env')), false);
   assert.equal(fs.readFileSync(path.join(workspace, 'code.txt'), 'utf8'), 'MR code');

@@ -32,8 +32,8 @@ terminalsRouterRoutes.json('GET /api/terminals/running', async (req, res) => {
   catch (error) { fail(res, error); }
 });
 
-terminalsRouterRoutes.json('POST /api/terminals', (req, res) => {
-  try { res.status(201).json(createTerminal(req.body)); }
+terminalsRouterRoutes.json('POST /api/terminals', async (req, res) => {
+  try { res.status(201).json(await createTerminal(req.body)); }
   catch (error) { fail(res, error); }
 });
 

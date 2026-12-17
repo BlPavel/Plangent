@@ -596,6 +596,102 @@ test('tree paths, file tabs and search hits produce references with their owning
   } finally { search.close() }
 })
 
+test('search panel passes its query and options with a text hit, but not with a file-name hit', async () => {
+  const load = require('./client-test-loader.cjs').loader
+  const mentions = load()('client/src/features/agent-chat/utils/mention-drag.ts')
+  const searches = []
+  const code = reactive({
+    projectId: 'p', workspaceId: undefined, files: ['src/Foo.ts'],
+    matches: [{ path: 'src/Foo.ts', line: 12, text: 'const Foo = Foo()' }],
+    searching: false, searchSummary: null, searchError: null,
+    cancelSearch() {}, clearSearch() {}, search(options) { searches.push(options) },
+  })
+  const mocks = {
+    '@features/agent-chat': mentions,
+    '../stores/context': { useCodeContext: () => code },
+    '@shared/code-viewer': { fileIconName: () => '', iconSvg: () => '', ...load()('client/src/shared/code-viewer/find.ts') },
+  }
+  const modules = load(mocks, { ResizeObserver: class { observe() {} disconnect() {} } })
+  const opened = []
+  const screen = mount(modules('client/src/features/code/components/SearchPanel.vue').default, { onOpen: (...args) => opened.push(args) })
+  try {
+    input(screen.root.querySelector('.sp-query'), 'Foo')
+    button(screen.root, 'Aa').click()
+    button(screen.root, 'ab').click()
+    button(screen.root, '.*').click()
+    await settle()
+    const plain = value => JSON.parse(JSON.stringify(value))
+    assert.deepEqual(plain(searches.at(-1)), { query: 'Foo', caseSensitive: true, wholeWord: true, regex: true })
+    screen.root.querySelector('.sp-text').closest('button').click()
+    assert.deepEqual(plain(opened.at(-1)), ['src/Foo.ts', 12, { query: 'Foo', caseSensitive: true, wholeWord: true, regex: true }])
+    const pathHit = [...screen.root.querySelectorAll('button')].find(b => b.querySelector('.sp-file-name') && !b.querySelector('.sp-chevron'))
+    assert.ok(pathHit, 'the matching file name is listed')
+    pathHit.click()
+    assert.deepEqual(opened.at(-1), ['src/Foo.ts'])
+  } finally { screen.close() }
+})
+
+test('code view highlights a project-search query in file and diff rows and jumps to the clicked line', async () => {
+  const load = require('./client-test-loader.cjs').loader
+  const modules = load({
+    '@shared/markdown': { MessageMarkdown: { render: () => null } },
+  }, { ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } })
+  const CodeView = modules('client/src/shared/code-viewer/CodeView.vue').default
+  const height = Object.getOwnPropertyDescriptor(window.HTMLElement.prototype, 'clientHeight')
+  Object.defineProperty(window.HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => 600 })
+  Object.defineProperty(window.HTMLElement.prototype, 'offsetHeight', { configurable: true, get: () => 600 })
+  const openView = (props) => {
+    const root = document.createElement('div')
+    document.body.appendChild(root)
+    const view = require('vue').ref(null)
+    const app = createApp({ render: () => h(CodeView, { ref: view, ...props }) })
+    app.mount(root)
+    return { root, view, close() { app.unmount(); root.remove() } }
+  }
+  const fileView = openView({
+    file: reactive({ path: 'sample.ts', size: 40, kind: 'text', content: 'foo one\nsecond foo\nthird foo\n' }),
+    mode: 'file',
+  })
+  const diffView = openView({
+    file: reactive({ path: 'diff.ts', size: 80, kind: 'text', content: Array.from({ length: 10 }, (_, i) => (i + 1 === 1 || i + 1 === 5 || i + 1 === 9 ? 'foo ' : 'line ') + (i + 1)).join('\n') }),
+    mode: 'diff',
+    hunks: [
+      { oldStart: 1, oldLines: 0, newStart: 1, newLines: 1, lines: [{ type: '+', text: 'foo 1' }] },
+      { oldStart: 2, oldLines: 1, newStart: 9, newLines: 1, lines: [{ type: ' ', text: 'foo 9' }] },
+    ],
+  })
+  try {
+    await nextTick()
+    await fileView.view.value.openFind({ query: 'foo' }, 2)
+    await nextTick()
+    assert.equal(fileView.root.querySelector('.cv-find-input').value, 'foo')
+    assert.equal(fileView.root.querySelector('.cv-find-count').textContent.trim(), '2 из 3')
+    assert.equal(fileView.root.querySelectorAll('mark.cv-hit').length, 3)
+    assert.equal(fileView.root.querySelector('mark.cv-hit-current').closest('.cv-line').getAttribute('data-line'), '2')
+    fileView.root.querySelector('button[title="Следующее (Enter)"]').click()
+    await nextTick()
+    assert.equal(fileView.root.querySelector('.cv-find-count').textContent.trim(), '3 из 3')
+    assert.equal(fileView.root.querySelector('mark.cv-hit-current').closest('.cv-line').getAttribute('data-line'), '3')
+    fileView.view.value.clearFind()
+    await nextTick()
+    assert.equal(fileView.root.querySelector('.cv-find'), null)
+    assert.equal(fileView.root.querySelectorAll('mark.cv-hit').length, 0)
+
+    await diffView.view.value.openFind({ query: 'foo' }, 5)
+    await nextTick()
+    assert.equal(diffView.root.querySelector('.cv-find-count').textContent.trim(), '2 из 3')
+    assert.equal(diffView.root.querySelector('mark.cv-hit-current').closest('.cv-line').getAttribute('data-line'), '5',
+      'the folded target line is expanded to show its hit')
+    assert.equal(diffView.root.querySelectorAll('mark.cv-hit').length, 3)
+  } finally {
+    fileView.close()
+    diffView.close()
+    if (height) Object.defineProperty(window.HTMLElement.prototype, 'clientHeight', height)
+    else delete window.HTMLElement.prototype.clientHeight
+    delete window.HTMLElement.prototype.offsetHeight
+  }
+})
+
 test('file tree renders only the rows in view and shares icons through one sprite', async () => {
   const load = require('./client-test-loader.cjs').loader
   const modules = load({}, { ResizeObserver: class { observe() {} disconnect() {} } })

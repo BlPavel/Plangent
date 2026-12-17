@@ -15,6 +15,7 @@ export type * from './plan-review';
 export type * from './task-mr';
 export type * from './finish';
 export type * from './terminals';
+export type * from './commands';
 export type * from './settings';
 export type * from './files';
 export type * from './events';

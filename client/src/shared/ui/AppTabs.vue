@@ -2,7 +2,7 @@
   <div :role="segmented ? 'group' : 'tablist'" :aria-label="label" :aria-orientation="variant === 'side' ? 'vertical' : 'horizontal'" class="tabs" :class="[variant, { segmented, rich, bare, compact, large, shrink }]">
     <template v-for="item in items" :key="item.value">
       <div v-if="rich" :draggable="draggable && !item.disabled" @dragstart="emit('tab-dragstart', item.value, $event)" role="tab" :data-id="item.value" :aria-selected="modelValue === item.value" :aria-disabled="item.disabled || undefined" :title="item.title" :tabindex="modelValue === item.value || (!items.some(i => i.value === modelValue && !i.disabled) && items.find(i => !i.disabled) === item) ? 0 : -1" :class="{ active: modelValue === item.value, disabled: item.disabled }" @click="!item.disabled && clickTab(item.value, $event)" @dblclick="emit('tab-dblclick', item.value)" @contextmenu.prevent="emit('tab-contextmenu', item.value, $event)" @mousedown.middle.prevent="emit('tab-middle', item.value)" @keydown="key($event, item.value)"><slot name="item" :item="item">{{ item.label }}</slot></div>
-      <button v-else type="button" :role="segmented ? undefined : 'tab'" :aria-selected="segmented ? undefined : modelValue === item.value" :aria-pressed="segmented ? modelValue === item.value : undefined" :disabled="item.disabled" :title="item.title ?? (shrink ? item.label : undefined)" :tabindex="modelValue === item.value || (!items.some(i => i.value === modelValue && !i.disabled) && items.find(i => !i.disabled) === item) ? 0 : -1" :class="{ active: modelValue === item.value }" @click="emit('update:modelValue', item.value)" @keydown="key($event, item.value)"><span class="tab-label">{{ item.label }}</span><AppCount class="tab-count" v-if="item.count !== undefined" :value="item.count" /></button>
+      <button v-else type="button" :role="segmented ? undefined : 'tab'" :aria-selected="segmented ? undefined : modelValue === item.value" :aria-pressed="segmented ? modelValue === item.value : undefined" :disabled="item.disabled" :title="item.title ?? (shrink ? item.label : undefined)" :tabindex="modelValue === item.value || (!items.some(i => i.value === modelValue && !i.disabled) && items.find(i => !i.disabled) === item) ? 0 : -1" :class="{ active: modelValue === item.value }" @click="emit('update:modelValue', item.value)" @keydown="key($event, item.value)"><span class="tab-label">{{ item.label }}</span><AppCount class="tab-count" v-if="item.count !== undefined" :value="item.count" :tone="item.tone" /></button>
     </template>
   </div>
 </template><script setup lang="ts">
@@ -14,6 +14,7 @@ const props = withDefaults(defineProps<{
         label: string;
         disabled?: boolean;
         count?: number;
+        tone?: string;
         title?: string;
     }[];
     variant?: 'line' | 'side';

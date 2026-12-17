@@ -1,9 +1,6 @@
 <template>
-  <div ref="viewRoot" class="task-view" :class="{ deleting: deleting || closing }">
+  <div v-if="!leavingClosing" ref="viewRoot" class="task-view" :class="{ deleting }">
     <div v-if="deleting" class="deleting-note" role="status"><i class="deleting-spin" />Удаляется…</div>
-    <Teleport v-else-if="closing" to="body">
-      <div class="deleting-note closing-note" role="status"><i class="deleting-spin" />Закрывается…</div>
-    </Teleport>
     <WorkHeader v-if="task" :task="task" :branch="workspace?.branch ?? task.branch_name" :main-folder="inMainFolder" :menu="menuItems" @back="goBack" />
     <WorkStages v-if="task" :task="task" :state="entry?.state ?? null" :has-plan="hasPlan" :active="activeTab ?? ''" :tabs="tabs" :stages="task.kind === 'errand' ? [] : stages" :stages-with-content="stagesWithContent" :draft-stages="draftStages" :locked="!!analysisLockedReason || markingStage" :editor-open="stageEditorOpen" @select="activeTab = $event as Tab" @complete="completeStage" @skip="skipStage" />
 
@@ -186,7 +183,18 @@ const agentsStore = useAgentsStore()
 const sessionStore = useTaskSessionStore()
 const chatStore = useChatStore()
 
-const task = ref<Task | null>(appStore.currentTask)
+const routeTaskId = String(route.params.id ?? '')
+const task = ref<Task | null>(appStore.currentTask?.id === routeTaskId ? appStore.currentTask : null)
+/** A closing work lives in the list row only: leave the page at once and never open one. */
+const closing = computed(() => !!task.value && isClosing(task.value.id) && !task.value.closed_at)
+const leavingClosing = ref(false)
+function leaveClosing() {
+  if (leavingClosing.value) return
+  leavingClosing.value = true
+  void router.replace({ path: '/', query: { tab: 'tasks' } })
+}
+watch(closing, value => { if (value) leaveClosing() }, { immediate: true })
+if (isClosing(routeTaskId) && !(task.value?.id === routeTaskId && task.value.closed_at)) leaveClosing()
 const editingTitle = ref(false)
 const titleDraft = ref(''), numberDraft = ref('')
 const savingTitle = ref(false)
@@ -257,6 +265,8 @@ const reviewStarting = ref(false)
 /** The review agent chosen when the work was created (older errands keep it in their chat); the form falls back to the project's one. */
 const reviewPreferred = computed(() => task.value?.review_agent
   ?? chatStore.sessions.find(s => s.task_id === tid.value && s.role === 'errand')?.metadata.review_agent as { agent_id: string; model?: string; effort?: string } | undefined)
+const reviewReviewers = computed(() => task.value?.review_reviewers ?? null)
+const reviewContext = computed(() => task.value?.review_context ?? '')
 async function runReview(body: import('@contracts').WorkPOSTTasksTaskIdReviewBody = {}) {
   if (!task.value || reviewStarting.value) return false
   reviewStarting.value = true
@@ -265,7 +275,9 @@ async function runReview(body: import('@contracts').WorkPOSTTasksTaskIdReviewBod
   finally { reviewStarting.value = false }
 }
 /** Проверка's agent review sits above the remarks, as in «Код»; the work launches it. */
-const agentReview = computed(() => taskDone.value ? null : { preferred: reviewPreferred.value, run: runReview })
+const agentReview = computed(() => taskDone.value ? null : {
+  preferred: reviewPreferred.value, reviewers: reviewReviewers.value, context: reviewContext.value, run: runReview,
+})
 
 // Planning view: the plan next to the task's planning chats.
 const planningOpen = ref(false)
@@ -502,19 +514,33 @@ watch(selectedSession, session => { if (!session) selectedQueueId.value = null }
 const selectedStage = computed(() => queue.stages.value.findIndex(st => st.sessions.some(s => s.id === selectedQueueId.value)))
 const chat = (id?: string) => id ? chatStore.sessions.find(c => c.id === id) : undefined
 const planAttention = ref(0)
+const chatAttention = (list: { status: string }[]) => list.filter(c => c.status === 'waiting' || c.status === 'error').length
+const reviewerAttention = (target: string) => taskChats('plan-reviewer')
+  .filter(s => (s.metadata.review_target ?? 'plan') === target && ['waiting', 'error'].includes(s.status)).length
 const attentionCount = computed(() => queue.sessions.value.filter(s => sessionState(s, chat(s.sessionId)).attention).length)
+const failedCount = computed(() => queue.sessions.value.filter(s => {
+  const state = sessionState(s, chat(s.sessionId))
+  return !state.attention && state.tone === 'danger'
+}).length)
 
 interface TabItem { id: Tab; label: string; count?: number; countTitle?: string; live?: boolean }
 const tabs = computed<TabItem[]>(() => {
   if (!task.value) return []
-  const check: TabItem = { id: 'check', label: 'Проверка', count: entry.value?.state.counts.remarks, countTitle: 'Замечания, по которым нужно решение' }
-  if (task.value.kind === 'errand') return [{ id: 'chat', label: 'Выполнение' }, check]
+  const remarks = (entry.value?.state.counts.remarks ?? 0) + chatAttention(taskChats('task-reviewer')) + chatAttention(taskChats('task-chat'))
+  const check: TabItem = { id: 'check', label: 'Проверка', count: remarks, countTitle: 'Замечания и агенты, которым нужен ваш ответ или с ошибкой' }
+  if (task.value.kind === 'errand') return [
+    { id: 'chat', label: 'Выполнение', count: chatAttention(taskChats('errand')), countTitle: 'Агент ждёт вашего ответа или остановился с ошибкой' },
+    check,
+  ]
+  const architecture = materialAttention.value.architecture + chatAttention(materialChats('architecture')) + reviewerAttention('architecture')
+  const qa = materialAttention.value.qa + chatAttention(materialChats('qa')) + reviewerAttention('qa')
+  const plan = planAttention.value + chatAttention(planningChats.value) + reviewerAttention('plan')
   return [
-    { id: 'analysis', label: 'Анализ' },
-    { id: 'architecture', label: 'Архитектура', count: materialAttention.value.architecture, countTitle: 'Карточки ревью архитектуры, которые ждут вашего решения или ответа автора' },
-    { id: 'qa', label: 'QA', count: materialAttention.value.qa, countTitle: 'Карточки ревью QA, которые ждут вашего решения или ответа автора' },
-    { id: 'plan', label: 'План', count: planAttention.value, countTitle: 'Карточки ревью плана, которые ждут вашего решения или ответа планировщика' },
-    ...(taskDone.value ? [] : [{ id: 'exec' as const, label: 'Выполнение', count: attentionCount.value, countTitle: 'Шаги, которым нужен ваш ответ', live: queue.frozen.value }]),
+    { id: 'analysis', label: 'Анализ', count: chatAttention(analysisChats.value), countTitle: 'Агент ждёт вашего ответа или остановился с ошибкой' },
+    { id: 'architecture', label: 'Архитектура', count: architecture, countTitle: 'Карточки ревью, замечания и агенты, которым нужен ваш ответ или с ошибкой' },
+    { id: 'qa', label: 'QA', count: qa, countTitle: 'Карточки ревью, замечания и агенты, которым нужен ваш ответ или с ошибкой' },
+    { id: 'plan', label: 'План', count: plan, countTitle: 'Карточки ревью, замечания и агенты, которым нужен ваш ответ или с ошибкой' },
+    ...(taskDone.value ? [] : [{ id: 'exec' as const, label: 'Выполнение', count: attentionCount.value + failedCount.value, countTitle: 'Шаги, которым нужен ваш ответ или которые завершились с ошибкой', live: queue.frozen.value }]),
     check,
   ]
 })
@@ -555,26 +581,15 @@ async function addPlanToErrand() {
   appStore.toast('Добавлены вкладки «Анализ» и «План»', 'success')
 }
 async function closeWork() {
-  if (!task.value) return
+  const current = task.value
+  if (!current) return
   // One question (actions.close): a plain confirmation, or a warning when uncommitted changes would be lost.
-  const closed = await actions.close(task.value)
-  if (closed) { appStore.toast('Работа закрыта. Открыть снова можно из списка «Готово»', 'success'); await onClosed(closed) }
+  // Starting to close leaves the page (see the closing watcher); the request finishes in the list.
+  const closed = await actions.close(current)
+  if (!closed) return
+  if (appStore.currentTask?.id === closed.id) appStore.currentTask = closed
+  await work.load()
 }
-async function onClosed(closed: Task) {
-  closingHere.value = false
-  task.value = closed; appStore.currentTask = closed
-  await work.load(pid.value ? [pid.value] : [])
-  goBack()
-}
-// The server closes the work right after its Завершение went through: the page shows it closing, then returns to the list.
-const closing = computed(() => !!task.value && isClosing(task.value.id))
-const closingHere = ref(false)
-watch(closing, value => { if (value) closingHere.value = true })
-watch(() => task.value?.closed_at, (closedAt, before) => {
-  if (!closedAt || before || !closingHere.value || !task.value) return
-  appStore.toast('Работа закрыта. Открыть снова можно из списка «Готово»', 'success')
-  void onClosed(task.value)
-})
 
 /** The queue starts at once: the branch is the one chosen above the queue, the review follows the task or the project's settings. */
 async function startQueue() {
@@ -695,9 +710,11 @@ async function loadPlan() {
 }
 
 onMounted(async () => {
+  if (leavingClosing.value) return
   stopEvents = onServerEvent<OrchestratorEvent>(e => { void handleEvent(e) })
   void work.load(appStore.currentProject ? [appStore.currentProject.id] : [])
   await loadTask()
+  if (leavingClosing.value || closing.value) { leaveClosing(); return }
   restorePlanning()
   await Promise.all([loadPlan(), loadAnalysis(), loadStages(), ...materialTypes.map(loadMaterial), agentsStore.load(), loadOrchestratorDefaults(), queue.load()])
   if (task.value?.kind === 'errand') activeTab.value = 'chat'
@@ -842,7 +859,6 @@ async function closePlanEditor() {
 .task-view { display: flex; flex-direction: column; height: 100%; overflow: hidden; position: relative; }
 .task-view.deleting > :not(.deleting-note) { opacity: 0.55; pointer-events: none; }
 .deleting-note { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 10; display: flex; align-items: center; gap: 8px; padding: 6px 14px; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); background: var(--bg2); color: var(--text); font-size: var(--fs-md); }
-.closing-note { position: fixed; top: 50%; transform: translate(-50%, -50%); z-index: var(--z-banner); }
 .deleting-spin { width: 12px; height: 12px; border: 2px solid var(--border-strong); border-top-color: var(--blue-hover); border-radius: var(--radius-round); animation: deleting-spin 0.8s linear infinite; }
 @keyframes deleting-spin { to { transform: rotate(360deg); } }
 

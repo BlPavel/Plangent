@@ -6,6 +6,7 @@ import { planReviewRouter } from './routes/plan-review';
 import { branchReviewRouter } from './routes/branch-review';
 import { integrationsRouter } from './routes/integrations';
 import { terminalsRouter } from './routes/terminals';
+import { commandsRouter } from './routes/commands';
 import { agentSessionsRouter } from './routes/agent-sessions';
 import { mcpRouter } from '../mcp/server';
 import express from 'express';
@@ -81,6 +82,7 @@ export function createApp() {
   app.use('/api/projects/:projectId/tasks/:taskId/plan-reviews', planReviewRouter);
   app.use('/api/work', workAttentionRouter);
   app.use('/api/projects/:projectId/workspaces', workspacesRouter);
+  app.use('/api/projects/:projectId/commands', commandsRouter);
   app.use('/api/projects/:projectId', workRouter);
   app.use('/api/projects', projectsRouter);
   app.use('/api/projects/:projectId/tasks', tasksRouter);

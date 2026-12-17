@@ -6,6 +6,7 @@ import { addPlanReviewClosed } from './021-plan-review-closed';
 import { addBranchQuestionRemark } from './012-branch-question-remark';
 import { addWorkspacePortSlot } from './013-workspace-port-slot';
 import { addTaskReviewAgent } from './014-task-review-agent';
+import { addTaskReviewReviewers } from './022-task-review-reviewers';
 import { addWorkspaceSetupDone } from './015-workspace-setup-done';
 import { addAgentProxy } from './016-agent-proxy';
 import { addAgentDeletion } from './017-agent-deletion';
@@ -267,6 +268,7 @@ export function migrate(db: Database.Database): void {
   addBranchReviewAuthors(db);
   addWorkspacePortSlot(db);
   addTaskReviewAgent(db);
+  addTaskReviewReviewers(db);
   addWorkspaceSetupDone(db);
   addAgentProxy(db);
   addAgentDeletion(db);

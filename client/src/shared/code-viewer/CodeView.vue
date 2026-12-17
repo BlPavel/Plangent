@@ -92,7 +92,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { MessageMarkdown } from '@shared/markdown'
 import { changeBlocks, diffRows, diffStats, fileRows, stripes, type DiffHunk, type DiffRow } from './diff-model'
 import { fileIconName, iconSvg } from './file-icons'
-import { findInLine, findPattern, markHtml, type TextRange } from './find'
+import { findInLine, findPattern, markHtml, type FindOptions, type TextRange } from './find'
 import { highlightLines } from './highlight'
 import type { CodeSide, LineMarker, LineSelection, ViewerFile } from './types'
 
@@ -247,22 +247,97 @@ const rowHits = computed(() => {
   })
   return map
 })
+let revealTurn = 0
 function revealHit() {
   const hit = hits.value[activeHit.value]
-  if (hit) scrollToRow(hit.row)
+  if (!hit) return
+  scrollToRow(hit.row)
+  const turn = ++revealTurn
+  void nextTick(() => { if (turn === revealTurn) revealHitHorizontally() })
+}
+/** Long lines are scrolled sideways only when the current mark is outside the visible area. */
+function revealHitHorizontally() {
+  const el = scroller.value
+  if (!el) return
+  const mark = el.querySelector<HTMLElement>('mark.cv-hit-current')
+  if (!mark) return
+  const box = el.getBoundingClientRect?.()
+  const markBox = mark.getBoundingClientRect?.()
+  if (!box || !markBox || !box.width || !markBox.width) return
+  const gutter = el.querySelector<HTMLElement>('.cv-line .cv-gutter')?.getBoundingClientRect?.().width ?? 0
+  const left = box.left + gutter + 8
+  const right = box.right - 8
+  if (markBox.left >= left && markBox.right <= right) return
+  const center = left + (right - left) / 2
+  el.scrollLeft = Math.max(0, el.scrollLeft + markBox.left + markBox.width / 2 - center)
 }
 function stepFind(direction: 1 | -1) {
   if (!hits.value.length) return
   activeHit.value = (activeHit.value + direction + hits.value.length) % hits.value.length
   revealHit()
 }
-async function openFind() {
+function hitOnLine(line: number): number {
+  return hits.value.findIndex(hit => {
+    const row = rows.value[hit.row]
+    return !!row && row.kind !== 'fold' && row.kind !== 'deleted' && row.newLine === line
+  })
+}
+/** Makes the first match on `line` current, expanding the fold or picking the nearest match when needed. */
+async function selectHitOnLine(line: number): Promise<boolean> {
+  let index = hitOnLine(line)
+  if (index < 0) {
+    const fold = rows.value.find(row => row.kind === 'fold' && line >= row.start && line < row.start + row.count)
+    if (fold?.kind === 'fold') {
+      expanded.add(fold.start)
+      await nextTick()
+      index = hitOnLine(line)
+    }
+  }
+  if (index < 0) {
+    let closest = -1, distance = Infinity
+    hits.value.forEach((hit, n) => {
+      const row = rows.value[hit.row]
+      if (!row || row.kind === 'fold') return
+      const delta = Math.abs(lineOf(row) - line)
+      if (delta < distance) { distance = delta; closest = n }
+    })
+    index = closest
+  }
+  if (index < 0) return false
+  activeHit.value = index
+  revealHit()
+  return true
+}
+/** Opens the in-file bar; with options (e.g. a project-search hit) prefills the query and jumps to `line`. */
+async function openFind(options?: FindOptions, line?: number) {
+  if (options && isMarkdown.value && effectiveMode.value === 'file' && markdownMode.value === 'preview') {
+    markdownMode.value = 'source'
+    await nextTick()
+  }
   if (!canFind.value) return
   findOpen.value = true
-  await nextTick()
+  if (options) {
+    findText.value = options.query
+    findCase.value = !!options.caseSensitive
+    findWord.value = !!options.wholeWord
+    findRegex.value = !!options.regex
+    await nextTick()
+    if (line !== undefined) {
+      const found = await selectHitOnLine(line)
+      if (!found) await scrollToLine(line)
+    }
+  } else await nextTick()
   findInput.value?.focus(); findInput.value?.select()
 }
 function closeFind() { findOpen.value = false }
+function clearFind() {
+  findOpen.value = false
+  findText.value = ''
+  findCase.value = false
+  findWord.value = false
+  findRegex.value = false
+  activeHit.value = 0
+}
 // A new query or option restarts from the first match; content refreshes keep the position when possible.
 watch([findText, findCase, findWord, findRegex, mode], () => { activeHit.value = 0; void nextTick(revealHit) })
 watch(hits, list => { if (activeHit.value >= list.length) activeHit.value = 0 })
@@ -415,6 +490,7 @@ watch(() => props.file.path, () => {
   expanded.clear()
   expandAll.value = false
   currentBlock.value = -1
+  activeHit.value = 0
   scrollTop.value = 0
   if (scroller.value) scroller.value.scrollTop = 0
 })
@@ -428,7 +504,7 @@ function formatSize(bytes: number): string {
   return (bytes / 1024 / 1024).toFixed(1) + ' МБ'
 }
 
-defineExpose({ scrollToLine, clearSelection, step, openFind })
+defineExpose({ scrollToLine, clearSelection, step, openFind, clearFind })
 </script>
 
 <style scoped>

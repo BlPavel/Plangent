@@ -27,7 +27,7 @@
 
       <!-- Tab bar: the work places; the settings open from the header. -->
       <div class="tab-bar">
-        <AppTabs bare :model-value="activeTab" :items="tabs.map(t => ({ value: t.id, label: t.label, count: t.count || undefined, title: t.countTitle }))" @update:model-value="activeTab = $event as HomeTab" />
+        <AppTabs bare :model-value="activeTab" :items="tabs.map(t => ({ value: t.id, label: t.label, count: t.count || undefined, tone: t.count ? 'warning' : undefined, title: t.countTitle }))" @update:model-value="activeTab = $event as HomeTab" />
       </div>
 
       <div v-show="activeTab === 'agents'" class="tab-content"><AgentChats :project-id="currentProject.id" :default-agent-id="projectsStore.agentFor(currentProject)" /></div>
@@ -71,7 +71,7 @@ const lastTab: { projectId: string | null; tab: HomeTab } = { projectId: null, t
 
 <script setup lang="ts">
 import { tasksEndpoints } from '@features/tasks'
-import { AgentChats, useComposerReveal } from '@features/agent-chat'
+import { AgentChats, useChatStore, useComposerReveal } from '@features/agent-chat'
 import { CodeTab, useCodeAttentionStore } from '@features/code'
 import { BranchReviewTab } from '@features/branch-review'
 import { ref, computed, watch, onMounted, onErrorCaptured } from 'vue'
@@ -141,7 +141,14 @@ const tabs = computed<TabItem[]>(() => isGroup.value
 
 // «Код» opened from a task (query set by the task's button or a notification) shows the way back to it.
 const codeAttentionStore = useCodeAttentionStore()
-const codeAttentionCount = computed(() => (currentProject.value ? codeAttentionStore.countFor(codeAttentionStore.forCode(currentProject.value.id)) : 0))
+const chatStore = useChatStore()
+const codeAttentionCount = computed(() => {
+  const project = currentProject.value
+  if (!project) return 0
+  const decisions = codeAttentionStore.countFor(codeAttentionStore.forCode(project.id))
+  const permissions = chatStore.sessions.filter(s => s.project_id === project.id && s.role === 'code-fixer' && s.status === 'waiting').length
+  return decisions + permissions
+})
 const codeTaskId = ref<string | null>(null)
 const codeTask = computed(() => {
   const task = tasks.value.find(t => t.id === codeTaskId.value)
@@ -153,6 +160,11 @@ function backToTask() {
 watch(() => route.query, query => {
   if (query.tab === 'settings' && currentProject.value) {
     activeTab.value = 'settings'
+    void router.replace({ path: '/' })
+    return
+  }
+  if (query.tab === 'tasks') {
+    if (currentProject.value?.kind === 'project') activeTab.value = 'tasks'
     void router.replace({ path: '/' })
     return
   }

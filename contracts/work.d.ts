@@ -51,6 +51,13 @@ export interface ErrandReviewAgent {
     model?: string;
     effort?: string;
 }
+export interface ErrandReviewer extends ErrandReviewAgent {
+    config?: Record<string, string>;
+    /** The review skill chosen for this reviewer; an empty string means no skill. */
+    skill_id?: string;
+    /** The developer's context for this reviewer; overrides the shared errand review context. */
+    context?: string;
+}
 export interface ErrandInput {
     /** Описание: what the developer sees in the list; the details go to the chat. */
     title?: string;
@@ -65,6 +72,10 @@ export interface ErrandInput {
     auto_review?: boolean;
     /** Who reviews the work: the agent shown at creation (the project's review agent by default). */
     review_agent?: ErrandReviewAgent;
+    /** Reviewers chosen when the errand is created, in launch order. Replaces the single legacy review_agent. */
+    review_reviewers?: ErrandReviewer[];
+    /** What all reviewers of the errand should know; an individual reviewer's context overrides it. */
+    review_context?: string;
     place?: ErrandPlace;
     base_branch?: string;
     branch_name?: string;

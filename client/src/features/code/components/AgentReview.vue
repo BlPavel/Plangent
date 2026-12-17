@@ -6,7 +6,7 @@
       <p class="ar-note">{{ mode === 'task' ? 'Всё, что изменилось с начала работы, вместе с закоммиченным.' : mode === 'worktree' ? 'Staged, unstaged и новые файлы относительно HEAD.' : 'От общей базы с выбранной веткой, включая незакоммиченные изменения.' }}</p>
       <ReviewAgentBar label="Агент проверки" :project-id="projectId" :preferred="work?.preferred" :fallback-agent-id="defaultAgentId" read-only :disabled="starting" @change="pick = $event" />
       <AppSelect v-model="skillId" :options="skillOptions" label="Скилл ревью" block size="sm" :disabled="starting" />
-      <AdditionalReviewers :project-id="projectId" :preferred="work?.preferred" :fallback-agent-id="defaultAgentId" :default-skill="defaultSkill" :skill-options="skillOptions" :disabled="starting" :context-enabled="!!work" @change="additional = $event" />
+      <AdditionalReviewers :key="setupKey" :project-id="projectId" :preferred="work?.preferred" :fallback-agent-id="defaultAgentId" :default-skill="defaultSkill" :skill-options="skillOptions" :disabled="starting" :context-enabled="!!work" :initial="initialAdditional" @change="additional = $event" />
       <AppTextarea v-model="context" aria-label="Что знать агенту" block rows="3" size="sm" spellcheck="false" :disabled="starting" placeholder="Что знать агенту и на что обратить внимание. Например: это первый шаг миграции, особенно посмотри обработку ошибок" />
       <p v-if="preview" class="ar-note">{{ mode === 'branch' ? 'Относительно ' + refLabel : 'Относительно HEAD' }} · {{ preview.files.length }} {{ fileWord(preview.files.length) }} · база {{ preview.base.slice(0, 8) }}</p>
       <p v-else-if="previewing" class="ar-note">Собираю область проверки…</p>
@@ -56,15 +56,27 @@ const reportSkill = (session: ChatSession) => (session.metadata.task_review_skil
 const agentName = computed(() => reportAgent(selected.value))
 const mode = ref<'task' | 'worktree' | 'branch'>(props.work ? 'task' : 'worktree'), refName = ref(''), skillId = ref(''), context = ref('')
 const pick = ref<ReviewAgentPick | null>(null), preview = ref<CodeReviewPreview | null>(null), previewing = ref(false)
-const skills = ref<{ id: string; title: string; is_default?: boolean }[]>([]), selectedId = ref('')
+const skills = ref<{ id: string; title: string; origin?: string; is_default?: boolean }[]>([]), selectedId = ref('')
 const modes = [...(props.work ? [{ value: 'task', label: 'Всё по работе' }] : []), { value: 'worktree', label: 'Текущие изменения' }, { value: 'branch', label: 'Относительно ветки…' }]
 const branchOptions = computed(() => git.branches.map(b => ({ value: b.ref, label: b.name })))
 const refLabel = computed(() => branchOptions.value.find(b => b.value === refName.value)?.label ?? refName.value)
 const fileWord = (n: number) => n % 10 === 1 && n % 100 !== 11 ? 'файл' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'файла' : 'файлов'
 const defaultSkill = computed(() => skills.value.find(s => s.is_default)?.id ?? '')
 const additional = ref<CodeReviewerChoice[]>([])
-function openSetup() { skillId.value = defaultSkill.value; additional.value = []; setup.value = true }
-const skillOptions = computed(() => [{ value: '', label: 'Без скилла' }, ...skills.value.map(s => ({ value: s.id, label: s.title }))])
+const setupKey = ref(0)
+const savedReviewers = computed(() => props.work?.reviewers ?? [])
+const initialAdditional = computed(() => savedReviewers.value.slice(1).map(row => ({ ...row })))
+function openSetup() {
+  const saved = savedReviewers.value, first = saved[0]
+  setupKey.value++
+  skillId.value = first?.skill_id !== undefined ? first.skill_id : defaultSkill.value
+  additional.value = saved.slice(1).map(row => ({ ...row }))
+  if (props.work) context.value = first?.context ?? props.work.context ?? ''
+  setup.value = true
+}
+const originLabels: Record<string, string> = { direct: 'проект', group: 'группа', global: 'везде' }
+const skillOptions = computed(() => [{ value: '', label: 'Без скилла' },
+  ...skills.value.map(s => ({ value: s.id, label: s.origin ? `${s.title} · ${originLabels[s.origin] ?? s.origin}` : s.title }))])
 const reports = computed(() => [...new Set(code.rounds.map(round => round.session_id))].reverse().flatMap(id => {
   const session = chats.sessions.find(s => s.id === id && s.role === 'task-reviewer')
   return session ? [session] : []

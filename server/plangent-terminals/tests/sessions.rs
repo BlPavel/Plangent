@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use plangent_terminals::{
-    CreateTerminalRequest, EventSink, Sessions, TerminalEvent, TerminalFilter, TerminalId,
+    CreateTerminalRequest, EventSink, Sessions, Shells, TerminalEvent, TerminalFilter, TerminalId,
     TerminalInfo, TerminalStatus, Terminals, WorkspaceFilter,
 };
 
@@ -122,9 +122,25 @@ fn request(project_id: &str, workspace_id: Option<&str>, cwd: &Path) -> CreateTe
         workspace_id: workspace_id.map(str::to_owned),
         cwd: cwd.to_path_buf(),
         shell: preferred_shell(),
+        command: None,
+        title: None,
         env: HashMap::new(),
         cols: None,
         rows: None,
+    }
+}
+
+/// A command understood by the first detected shell that prints a marker and
+/// exits with code 7.
+fn initial_command_for(shell_id: &str, shell_name: &str) -> &'static str {
+    let id = shell_id.to_ascii_lowercase();
+    let name = shell_name.to_ascii_lowercase();
+    if id == "pwsh" || id == "powershell" || name.contains("pwsh") || name.contains("powershell") {
+        "Write-Output 'plangent-command-marker'; exit 7"
+    } else if id == "cmd" || name.contains("cmd") {
+        "echo plangent-command-marker & exit /b 7"
+    } else {
+        "printf '%s\\n' plangent-command-marker; exit 7"
     }
 }
 
@@ -235,6 +251,75 @@ async fn numbers_titles_renames_filters_and_closes() {
 
     sessions.shutdown().await.expect("shut the terminals down");
     assert!(sessions.list(TerminalFilter::default()).is_empty());
+}
+
+#[tokio::test]
+async fn runs_an_initial_command_and_restarts_it() {
+    let recorder = Arc::new(Recorder::default());
+    let terminals = Terminals::new(recorder.sink());
+    let sessions = terminals.sessions();
+    let dir = tempfile::tempdir().expect("temp dir");
+    let shell = terminals
+        .shells()
+        .list()
+        .into_iter()
+        .next()
+        .expect("a default shell");
+    let command = initial_command_for(&shell.id, &shell.name);
+    let mut create = CreateTerminalRequest {
+        project_id: "project-command".to_owned(),
+        workspace_id: None,
+        cwd: dir.path().to_path_buf(),
+        shell: None,
+        command: Some(command.to_owned()),
+        title: Some("dev".to_owned()),
+        env: HashMap::new(),
+        cols: None,
+        rows: None,
+    };
+
+    let terminal = sessions
+        .create(create.clone())
+        .expect("create the command terminal");
+    assert_eq!(terminal.title, "dev");
+    answer_cursor_position_request(&sessions, &terminal.id, &recorder, 0);
+    wait_for("the initial command output", || {
+        recorder
+            .data(&terminal.id)
+            .contains("plangent-command-marker")
+            .then_some(())
+    });
+    wait_for("the initial command exit", || {
+        recorder.exit_code(&terminal.id)
+    });
+    assert_eq!(recorder.exit_code(&terminal.id), Some(7));
+    assert_eq!(
+        sessions.get(&terminal.id).expect("terminal").status,
+        TerminalStatus::Exited
+    );
+
+    create.title = Some("dev".to_owned());
+    let second = sessions
+        .create(create)
+        .expect("create another command terminal");
+    assert_eq!(second.title, "dev 2");
+    assert!(sessions.close(&second.id).await.is_ok());
+
+    sessions
+        .restart(&terminal.id, HashMap::new())
+        .await
+        .expect("restart the command terminal");
+    assert_eq!(sessions.get(&terminal.id).expect("terminal").title, "dev");
+    answer_cursor_position_request(&sessions, &terminal.id, &recorder, 1);
+    wait_for("the command to run again after restart", || {
+        (recorder
+            .data(&terminal.id)
+            .matches("plangent-command-marker")
+            .count()
+            >= 2)
+            .then_some(())
+    });
+    sessions.shutdown().await.expect("shut the terminals down");
 }
 
 #[tokio::test]

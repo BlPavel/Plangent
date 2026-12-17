@@ -52,10 +52,15 @@ export function useWorkActions() {
       + (commits ? `\n\n${commits} ${plural(commits, 'коммит есть', 'коммита есть', 'коммитов есть')} только локально, в origin не отправлены. Они останутся в ветке.` : '')
     if (!await app.confirm(message, files ? { title: 'Закрыть задачу', confirmLabel: 'Закрыть и потерять изменения', danger: true } : { title: 'Закрыть задачу', confirmLabel: 'Закрыть' })) return
     // The folder may have changed since the question: losing what appeared later still asks again.
-    // A closed work stays marked: the page leaves it and the list drops the mark once it shows the work closed.
+    // The page returns to the list at once (see TaskView); the list row drops the mark when the work is closed.
     setClosing(t.id, true)
     const closed = await guarded(discard => workApi.close(t.project_id, t.id, files > 0 || discard), 'Пока вы подтверждали, в папке работы появились новые изменения. Они пропадут при закрытии.')
-    if (!closed) setClosing(t.id, false)
+    if (!closed) { setClosing(t.id, false); return }
+    // The list may have refreshed first and already announced the closed work.
+    if (isClosing(t.id)) {
+      setClosing(t.id, false)
+      app.toast('Работа закрыта. Открыть снова можно из списка «Готово»', 'success')
+    }
     return closed
   }
   const reopen = (t: Task) => attempt(() => workApi.reopen(t.project_id, t.id))

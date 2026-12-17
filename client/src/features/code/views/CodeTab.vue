@@ -126,7 +126,7 @@
       <PaneRail v-if="rightCollapsed" side="right" shortcut="Ctrl+Alt+B" :items="rightRail" @expand="rightCollapsed = false" @pick="showRight($event as RightTab)" />
       <aside v-show="!rightCollapsed" class="ct-right">
         <div class="ct-tabs">
-          <AppTabs shrink :model-value="rightTab" :items="rightTabs.map(t => ({ value: t.id, label: t.label, count: t.count || undefined, title: t.hint }))" label="Правая панель" @update:model-value="rightTab = $event as RightTab" />
+          <AppTabs shrink :model-value="rightTab" :items="rightTabs.map(t => ({ value: t.id, label: t.label, count: t.count || undefined, tone: t.warning && t.count ? 'warning' : undefined, title: t.hint }))" label="Правая панель" @update:model-value="rightTab = $event as RightTab" />
           <AppButton variant="subtle" size="xs" icon title="Свернуть панель (Ctrl+Alt+B)" aria-label="Свернуть правую панель" @click="rightCollapsed = true">»</AppButton>
         </div>
         <div v-if="rightTab === 'conflicts'" class="ct-pane">
@@ -172,11 +172,12 @@ import AppTabs from '@shared/ui/AppTabs.vue'
 import { useDraftsStore } from '@core/stores/drafts'
 import { useDraft } from '@core/composables/useDraft'
 import { FinishPanel } from '@features/finish'
+import { useChatStore } from '@features/agent-chat'
 import { TaskMrPanel } from '@features/task-mr'
 import { useFinishStore, finishStages as stages } from '@features/finish'
 import { useRoute } from 'vue-router'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { FileTree, type CodeSide, type LineMarker, type LineSelection } from '@shared/code-viewer'
+import { FileTree, type CodeSide, type FindOptions, type LineMarker, type LineSelection } from '@shared/code-viewer'
 import { useAppStore } from '@core/stores/app'
 import { codeReviewsApi } from '../api'
 import { useCodeStore } from '../stores/code'
@@ -457,8 +458,8 @@ async function selectLeft(tab: LeftTab) {
   if (tab === 'search') { await nextTick(); search.value?.focus() }
 }
 
-/** Opens a file; `line` scrolls to it once the content is on screen. */
-async function open(path: string, as: 'diff' | 'file', line?: number, side: CodeSide = 'new'): Promise<boolean> {
+/** Opens a file; `line` scrolls to it once the content is on screen, `search` also highlights the query there. */
+async function open(path: string, as: 'diff' | 'file', line?: number, side: CodeSide = 'new', search?: FindOptions): Promise<boolean> {
   const mine = opening
   fileTabs.open(fileState.value, path, as)
   if (!(await activate(path))) return false
@@ -466,8 +467,12 @@ async function open(path: string, as: 'diff' | 'file', line?: number, side: Code
   if (line) {
     // The viewer mounts one tick after the file arrives.
     await nextTick(); await nextTick()
-    await viewer.value?.scrollToLine(line, side)
-  }
+    if (search) await viewer.value?.openFind?.(search, line)
+    else {
+      viewer.value?.clearFind?.()
+      await viewer.value?.scrollToLine(line, side)
+    }
+  } else viewer.value?.clearFind?.()
   return true
 }
 /** Selecting a tab preserves its own file/diff mode. Missing files leave their neighbour active. */
@@ -541,6 +546,21 @@ async function discussExternal(t: ExternalThread) {
 }
 // --- right panel: the review and its agent ---------------------------------------
 const attention = computed(() => store.items.filter(item => threadState(item, store.messages) === 'waiting').length)
+const chats = useChatStore()
+/** Latest session of each review role: an agent waiting for the developer or failed. */
+const reviewAgentsAttention = computed(() => {
+  const ids = new Set(store.rounds.map(round => round.session_id).filter((id): id is string => !!id))
+  const seen = new Set<string>()
+  let count = 0
+  const sessions = (chats.sessions ?? []).filter(session => ids.has(session.id)).sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))
+  for (const session of sessions) {
+    if (seen.has(session.role)) continue
+    seen.add(session.role)
+    if (session.status === 'waiting' || session.status === 'error') count++
+  }
+  return count
+})
+const remarksAttention = computed(() => attention.value + reviewAgentsAttention.value)
 // --- right panel tabs: the review, «Завершение работ» and the branch's MR ----------
 type RightTab = 'remarks' | 'finish' | 'mr' | 'conflicts'
 const route = useRoute()
@@ -557,13 +577,13 @@ const conflictAttention = computed(() => conflicts.mode === 'answer' ? conflicts
 watch(() => conflicts.operation, operation => { if (!operation && rightTab.value === 'conflicts') rightTab.value = 'remarks' })
 const rightTabs = computed(() => [
   ...(conflicts.operation ? [{ id: 'conflicts' as const, label: 'Конфликты', count: conflictAttention.value || conflicts.conflicted.length, warning: !!conflictAttention.value, hint: conflictAttention.value ? `Агент ждёт ответа: ${conflictAttention.value}` : 'Конфликтных файлов' }] : []),
-  { id: 'remarks' as const, label: 'Замечания', count: attention.value || store.items.length, warning: !!attention.value, hint: attention.value ? `Ждут вашего ответа: ${attention.value}` : '' },
+  { id: 'remarks' as const, label: 'Замечания', count: remarksAttention.value || store.items.length, warning: !!remarksAttention.value, hint: remarksAttention.value ? `Ждут вашего ответа: ${remarksAttention.value}` : '' },
   { id: 'finish' as const, label: 'Завершение', count: finishAttention.value ? 1 : 0, warning: true, hint: finishAttention.value ? 'Ждёт вашего решения' : finish.run && !finishDone.value ? 'Идёт завершение · ' + (finishStages[finish.run.stage] || finish.run.stage) : 'Коммиты, push и МР' },
   { id: 'mr' as const, label: 'МР', count: 0, warning: false, hint: '' },
 ])
 const rightRail = computed(() => [
   ...(conflicts.operation ? [{ id: 'conflicts', label: 'Конфликты', icon: 'conflicts' as const, count: conflictAttention.value || conflicts.conflicted.length, tone: conflictAttention.value ? 'warning' as const : undefined, dot: conflicts.state?.session?.status }] : []),
-  { id: 'remarks', label: 'Замечания', icon: 'remarks' as const, count: attention.value || store.items.length, tone: attention.value ? 'warning' as const : undefined, dot: agent.session?.status },
+  { id: 'remarks', label: 'Замечания', icon: 'remarks' as const, count: remarksAttention.value || store.items.length, tone: remarksAttention.value ? 'warning' as const : undefined, dot: agent.session?.status },
   { id: 'finish', label: 'Завершение работ', icon: 'finish' as const, count: finishAttention.value ? 1 : 0, tone: 'warning' as const },
   { id: 'mr', label: 'МР', icon: 'mr' as const },
 ])
@@ -575,8 +595,9 @@ async function showChange(roundId: string, file?: string) {
   leftTab.value = 'changes'
   if (target) await open(target, 'diff')
 }
-/** A search hit: a line opens the file there; a file found by name opens like in the changes list. */
-const openFound = (path: string, line?: number) => open(path, line || !store.changes.some(c => c.path === path) ? 'file' : 'diff', line)
+/** A search hit: a line opens the file there and keeps the query highlighted; a file found by name opens like in the changes list. */
+const openFound = (path: string, line?: number, search?: FindOptions) =>
+  open(path, line || !store.changes.some(c => c.path === path) ? 'file' : 'diff', line, 'new', search)
 
 function openRef(ref: string) {
   if (store.files.includes(ref)) void open(ref, 'file')

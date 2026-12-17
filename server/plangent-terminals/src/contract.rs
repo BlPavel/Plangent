@@ -64,6 +64,11 @@ pub struct CreateTerminalRequest {
     /// Identifier from [`ShellInfo::id`]; `None` or an unknown value selects the
     /// first (default) shell.
     pub shell: Option<String>,
+    /// Optional command line to run in the shell instead of an interactive prompt.
+    /// A restart runs the same command again.
+    pub command: Option<String>,
+    /// Initial tab title; falls back to the shell name and stays unique per project.
+    pub title: Option<String>,
     /// Extra environment variables, layered over `std::env` and
     /// `TERM=xterm-256color`.
     #[serde(default)]
@@ -278,6 +283,8 @@ mod tests {
         assert_eq!(request.workspace_id, None);
         assert_eq!(request.cwd, PathBuf::from("C:/repo"));
         assert_eq!(request.shell, None);
+        assert_eq!(request.command, None);
+        assert_eq!(request.title, None);
         assert!(request.env.is_empty());
         assert_eq!(request.cols, None);
         assert_eq!(request.rows, None);
@@ -290,6 +297,8 @@ mod tests {
             "workspaceId": "workspace-1",
             "cwd": "C:/repo",
             "shell": "pwsh",
+            "command": "npm run dev",
+            "title": "dev",
             "env": { "TERM": "xterm-256color" },
             "cols": 220,
             "rows": 50,
@@ -297,6 +306,8 @@ mod tests {
         .expect("decode");
         assert_eq!(request.workspace_id.as_deref(), Some("workspace-1"));
         assert_eq!(request.shell.as_deref(), Some("pwsh"));
+        assert_eq!(request.command.as_deref(), Some("npm run dev"));
+        assert_eq!(request.title.as_deref(), Some("dev"));
         assert_eq!(
             request.env.get("TERM").map(String::as_str),
             Some("xterm-256color")

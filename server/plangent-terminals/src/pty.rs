@@ -96,6 +96,7 @@ impl PtySession {
     pub fn spawn(
         id: TerminalId,
         shell: &ShellInfo,
+        initial_command: Option<&str>,
         cwd: &Path,
         size: TerminalSize,
         env: &HashMap<String, String>,
@@ -109,7 +110,9 @@ impl PtySession {
             .map_err(|error| spawn_failed(&shell.command, &error))?;
 
         let mut command = CommandBuilder::new(&shell.command);
-        command.args(&shell.args);
+        for arg in shell_launch_args(shell, initial_command) {
+            command.arg(arg);
+        }
         command.cwd(cwd);
         command.env("TERM", "xterm-256color");
         for (key, value) in env {
@@ -262,6 +265,86 @@ impl PtySession {
             let _ = killer.kill();
         }
     }
+}
+
+/// Arguments for the shell process: the shell's defaults plus the optional
+/// initial command. Each shell family gets its own non-interactive command
+/// switch; PowerShell uses `-EncodedCommand` to avoid Windows quoting issues
+/// and explicitly propagates `$LASTEXITCODE` as the process exit code.
+fn shell_launch_args(shell: &ShellInfo, command: Option<&str>) -> Vec<String> {
+    let mut args = shell.args.clone();
+    let Some(command) = command else {
+        return args;
+    };
+    if is_powershell(shell) {
+        args.push("-EncodedCommand".to_owned());
+        args.push(encode_powershell_command(command));
+    } else if is_cmd(shell) {
+        args.push("/D".to_owned());
+        args.push("/S".to_owned());
+        args.push("/C".to_owned());
+        args.push(command.to_owned());
+    } else {
+        args.push("-c".to_owned());
+        args.push(command.to_owned());
+    }
+    args
+}
+
+fn shell_name(shell: &ShellInfo) -> String {
+    Path::new(&shell.command)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(&shell.command)
+        .to_ascii_lowercase()
+}
+
+fn is_powershell(shell: &ShellInfo) -> bool {
+    let id = shell.id.to_ascii_lowercase();
+    let name = shell_name(shell);
+    id == "pwsh"
+        || id == "powershell"
+        || matches!(
+            name.as_str(),
+            "pwsh" | "pwsh.exe" | "powershell" | "powershell.exe"
+        )
+}
+
+fn is_cmd(shell: &ShellInfo) -> bool {
+    let id = shell.id.to_ascii_lowercase();
+    let name = shell_name(shell);
+    id == "cmd" || matches!(name.as_str(), "cmd" | "cmd.exe")
+}
+
+fn encode_powershell_command(command: &str) -> String {
+    let script =
+        format!("& {{\n{command}\n}}\nif ($null -ne $LASTEXITCODE) {{ exit $LASTEXITCODE }}\n");
+    let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    base64_encode(&utf16)
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut output = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let first = chunk[0] as u32;
+        let second = chunk.get(1).copied().unwrap_or(0) as u32;
+        let third = chunk.get(2).copied().unwrap_or(0) as u32;
+        let value = (first << 16) | (second << 8) | third;
+        output.push(ALPHABET[((value >> 18) & 63) as usize] as char);
+        output.push(ALPHABET[((value >> 12) & 63) as usize] as char);
+        output.push(if chunk.len() > 1 {
+            ALPHABET[((value >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        output.push(if chunk.len() > 2 {
+            ALPHABET[(value & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    output
 }
 
 /// Rejects a PTY size with a zero column or row.
@@ -675,5 +758,84 @@ mod tests {
             validate_cwd(&file),
             Err(TerminalError::InvalidCwd { .. })
         ));
+    }
+
+    #[test]
+    fn builds_shell_arguments_for_an_initial_command() {
+        let posix = ShellInfo {
+            id: "default".to_owned(),
+            name: "bash".to_owned(),
+            label: "bash".to_owned(),
+            command: "/bin/bash".to_owned(),
+            args: vec!["-l".to_owned()],
+        };
+        assert_eq!(
+            shell_launch_args(&posix, Some("npm run dev")),
+            vec!["-l", "-c", "npm run dev"]
+        );
+        assert_eq!(shell_launch_args(&posix, None), vec!["-l"]);
+
+        let cmd = ShellInfo {
+            id: "cmd".to_owned(),
+            name: "cmd".to_owned(),
+            label: "cmd".to_owned(),
+            command: "cmd.exe".to_owned(),
+            args: Vec::new(),
+        };
+        assert_eq!(
+            shell_launch_args(&cmd, Some("npm run dev")),
+            vec!["/D", "/S", "/C", "npm run dev"]
+        );
+
+        let pwsh = ShellInfo {
+            id: "pwsh".to_owned(),
+            name: "pwsh".to_owned(),
+            label: "PowerShell 7".to_owned(),
+            command: "pwsh.exe".to_owned(),
+            args: vec!["-NoLogo".to_owned()],
+        };
+        let args = shell_launch_args(&pwsh, Some("npm run dev"));
+        assert_eq!(args[0], "-NoLogo");
+        assert_eq!(args[1], "-EncodedCommand");
+        let decoded = decode_base64(&args[2]).expect("decode PowerShell command");
+        let units: Vec<u16> = decoded
+            .chunks(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .collect();
+        let script = String::from_utf16(&units).expect("UTF-16 script");
+        assert!(script.contains("npm run dev"));
+        assert!(script.contains("$LASTEXITCODE"));
+    }
+
+    fn decode_base64(input: &str) -> Option<Vec<u8>> {
+        let value = |byte: u8| -> Option<u32> {
+            match byte {
+                b'A'..=b'Z' => Some((byte - b'A') as u32),
+                b'a'..=b'z' => Some((byte - b'a' + 26) as u32),
+                b'0'..=b'9' => Some((byte - b'0' + 52) as u32),
+                b'+' => Some(62),
+                b'/' => Some(63),
+                _ => None,
+            }
+        };
+        let compact: Vec<u8> = input.bytes().filter(|byte| *byte != b'=').collect();
+        if compact.len() % 4 == 1 {
+            return None;
+        }
+        let mut output = Vec::with_capacity(compact.len() * 3 / 4);
+        for chunk in compact.chunks(4) {
+            let mut accumulator = 0u32;
+            for (index, byte) in chunk.iter().enumerate() {
+                accumulator |= value(*byte)? << (18 - index * 6);
+            }
+            output.push((accumulator >> 16) as u8);
+            if chunk.len() > 2 {
+                output.push((accumulator >> 8) as u8);
+            }
+            if chunk.len() > 3 {
+                output.push(accumulator as u8);
+            }
+        }
+        Some(output)
     }
 }

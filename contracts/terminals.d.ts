@@ -42,6 +42,8 @@ export type TerminalsPOSTBody = {
     workspaceId?: string | null;
     workspace?: string | null;
     shell?: string;
+    /** Opens the terminal with an auto-discovered project command instead of a plain shell. */
+    commandId?: string;
 };
 export type TerminalsPATCHIdBody = {
     title?: string;

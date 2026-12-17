@@ -44,6 +44,9 @@ Core modules:
 - `execution/`: orchestrator, queue and step context.
 - `review/`: shared `kernel/` and `code/`, `plan/`, `branch/` workflows.
 - `work/`: errands, task chat, work launch and state.
+- `commands/`: auto-discovered project launch commands (package scripts, mise tasks,
+  manifests). Implemented in Node for now; it is to move into the future Rust
+  commands module while keeping the `DiscoveredCommand` contract and route.
 - `terminals/`: terminal domain lifecycle.
 
 Delivery lives in `api/http/` (including `routes/`, `typed-route.ts` and

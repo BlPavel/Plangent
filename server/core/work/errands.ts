@@ -1,5 +1,6 @@
 import { agentPreferences } from '../agents';
-import type { ErrandInput } from '@contracts';
+import type { ErrandInput, ErrandReviewer, WorkPOSTTasksTaskIdReviewBody } from '@contracts';
+import type { Task } from '../../models';
 export type { ErrandPlace, ErrandInput } from '@contracts';
 import { createTask, getTask, updateTask } from '../tasks';
 import { getProject } from '../projects';
@@ -10,7 +11,7 @@ import { runAgentWork, onAgentEvent } from '../agents';
 import { activeWorkspace, ensureWorkspaceSetup, recreateWorkspace } from '../workspaces';
 import { broadcast } from '../shared';
 import { DomainError } from '../../models/domain-error';
-import { optional, prepareWorkPlace, readReviewAgent, readWorkPlace } from './place';
+import { optional, prepareWorkPlace, readReviewAgent, readReviewReviewers, readWorkPlace, reviewAgentOf } from './place';
 import type { WorkPlace } from './place';
 import { withWorkStart } from './start';
 import { captureTaskBaseCommit } from '../git';
@@ -32,10 +33,15 @@ export async function createErrand(projectId: string, input: ErrandInput, create
   if (!['ask', 'allow-edits', 'allow-all', 'read-only'].includes(policy)) throw new DomainError('Invalid policy');
   if (input.auto_review !== undefined && typeof input.auto_review !== 'boolean') throw new DomainError('Invalid auto_review');
   const model = optional(input.model, 'model'), mode = optional(input.mode, 'mode');
-  const reviewAgentPick = readReviewAgent(input.review_agent);
+  const reviewers = readReviewReviewers(input.review_reviewers);
+  const legacyReviewAgent = readReviewAgent(input.review_agent);
+  const savedReviewers = reviewers?.length ? reviewers : undefined;
+  const reviewAgentPick = savedReviewers ? reviewAgentOf(savedReviewers[0]) : legacyReviewAgent;
+  const reviewContext = optional(input.review_context, 'review_context').slice(0, 20000);
   const place = await readWorkPlace(project, input);
   const task = createTask({ project_id: projectId, kind: 'errand', title, external_key: externalKey || null, description: text || undefined,
-    auto_review: input.auto_review ?? effectiveGitSettings(projectId).values.auto_review, review_agent: reviewAgentPick ?? null });
+    auto_review: input.auto_review ?? effectiveGitSettings(projectId).values.auto_review, review_agent: reviewAgentPick ?? null,
+    review_reviewers: savedReviewers ?? null, review_context: reviewContext || null });
   updateTask(task.id, { status: 'in_progress' });
   broadcast({ type: 'task_updated', taskId: task.id, projectId });
   created?.(getTask(task.id)!);
@@ -98,6 +104,37 @@ export async function retryErrandPreparation(taskId: string) {
   await resumeErrandPreparation(taskId, session.id, session.metadata.pending_place as WorkPlace);
   return getTask(taskId)!;
 }
+type AutomaticReviewer = {
+  agent_id: string;
+  model: string;
+  effort: string;
+  skill_id: string;
+  config?: Record<string, string>;
+  context?: string;
+};
+
+function automaticReviewer(reviewer: ErrandReviewer, commonContext: string): AutomaticReviewer {
+  const context = (reviewer.context?.trim() || commonContext).slice(0, 20000);
+  const config = reviewer.config && Object.keys(reviewer.config).length ? { config: reviewer.config } : {};
+  return {
+    agent_id: reviewer.agent_id, model: reviewer.model ?? '', effort: reviewer.effort ?? '', skill_id: reviewer.skill_id ?? '',
+    ...config, ...(context ? { context } : {}),
+  };
+}
+
+/** What the one automatic review of a completed errand starts with: every reviewer saved at creation, in order. */
+function automaticReviewInput(task: Task): WorkPOSTTasksTaskIdReviewBody {
+  const reviewers: ErrandReviewer[] = task.review_reviewers?.length ? task.review_reviewers : task.review_agent ? [task.review_agent] : [];
+  const common = task.review_context?.trim() ?? '';
+  if (!reviewers.length) return { skill_id: '', ...(common ? { context: common } : {}) };
+  const [first, ...rest] = reviewers.map(reviewer => automaticReviewer(reviewer, common));
+  return {
+    agent_id: first.agent_id, model: first.model, effort: first.effort, skill_id: first.skill_id,
+    ...(first.config ? { config: first.config } : {}),
+    ...(first.context ? { context: first.context } : {}),
+    ...(rest.length ? { additional_reviewers: rest } : {}),
+  };
+}
 onAgentEvent('turn_end', (id: string) => {
   const session = getSession(id), task = session.task_id && getTask(session.task_id);
   if (session.role !== 'errand' || !task || session.status !== 'complete') return;
@@ -107,6 +144,7 @@ onAgentEvent('turn_end', (id: string) => {
   if (session.metadata.work_done || session.metadata.auto_review_turn) return;
   updateSession(id, { metadata: { ...session.metadata, work_done: true } });
   if (!task.auto_review) return;
-  void import('../review').then(module => module.codeTaskReview).then(m => m.launchIndependentReview(task.id, { skill_id: '' }))
+  const launch = automaticReviewInput(task);
+  void import('../review').then(module => module.codeTaskReview).then(m => m.launchIndependentReview(task.id, launch))
     .catch(error => updateSession(id, { reason: session.reason + '\nРевью не запущено: ' + String(error) }));
 });

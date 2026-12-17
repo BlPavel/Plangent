@@ -85,9 +85,13 @@ const compiled = (async () => {
           export const FileTree = { render: () => null };
           export const CodeView = { props: ['file', 'mode'], setup(props, { expose }) {
             const target = ref(null);
-            expose({ scrollToLine(line, side) { target.value = { line, side } } });
+            expose({
+              scrollToLine(line, side) { target.value = { line, side } },
+              openFind(options, line) { target.value = { line, side: 'new', query: options?.query } },
+              clearFind() { target.value = null },
+            });
             return () => h('div', { 'data-viewer-path': props.file.path, 'data-viewer-mode': props.mode,
-              'data-viewer-line': target.value?.line, 'data-viewer-side': target.value?.side }, props.file.content);
+              'data-viewer-line': target.value?.line, 'data-viewer-side': target.value?.side, 'data-viewer-query': target.value?.query }, props.file.content);
           } };`, loader: 'ts', resolveDir: path.dirname(args.path),
       }))
       build.onLoad({ filter: /\.vue$/ }, args => {
@@ -223,6 +227,7 @@ test('project search recovers from an empty stream, opens a matching line and up
     assert.equal(viewer.getAttribute('data-viewer-mode'), 'file')
     assert.equal(viewer.getAttribute('data-viewer-line'), '7')
     assert.equal(viewer.getAttribute('data-viewer-side'), 'new')
+    assert.equal(viewer.getAttribute('data-viewer-query'), 'needle')
 
     files = [path, 'src/needle.ts']
     for (const listener of serverListeners) listener({ type: 'code:changed', projectId: 'p' })

@@ -8,12 +8,12 @@ export const externalKeyExistsTasks = (projectId: string, externalKey: string) =
 export const externalKeyConflictTasks = (projectId: string, externalKey: string, excludeId: string) =>
   getDb().prepare('SELECT 1 FROM tasks WHERE project_id = ? AND external_key = ? AND id != ?').get(projectId, externalKey, excludeId);
 export const createTaskInsertTasks = (...params: unknown[]) => getDb().prepare(`
-      INSERT INTO tasks (id, project_id, key, title, description, jira_url, branch_name, kind, auto_review, closed_at, close_reason, origin_task_id, external_key, review_agent)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO tasks (id, project_id, key, title, description, jira_url, branch_name, kind, auto_review, closed_at, close_reason, origin_task_id, external_key, review_agent, review_reviewers, review_context)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(...params);
 export const createTaskUpdateTasks = (...params: unknown[]) => getDb().prepare('UPDATE tasks SET description=NULL, description_migrated=1 WHERE id=?').run(...params);
 export const updateTaskUpdateTasks = (...params: unknown[]) => getDb().prepare(`
-    UPDATE tasks SET key=?, title=?, description=?, jira_url=?, branch_name=?, status=?, finish_scenario=?, target_branch=?, external_key=?, base_branch=?, kind=?, auto_review=?, closed_at=?, close_reason=?, origin_task_id=?, review_agent=? WHERE id=?
+    UPDATE tasks SET key=?, title=?, description=?, jira_url=?, branch_name=?, status=?, finish_scenario=?, target_branch=?, external_key=?, base_branch=?, kind=?, auto_review=?, closed_at=?, close_reason=?, origin_task_id=?, review_agent=?, review_reviewers=?, review_context=? WHERE id=?
   `).run(...params);
 /**
  * A finish keeps a reference to the working folder it used, and the folders go with their task: without letting go of that

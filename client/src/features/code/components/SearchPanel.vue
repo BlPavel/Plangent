@@ -44,7 +44,7 @@
               <span class="sp-file-dir">{{ dirOf(rows[index].path) }}</span>
               <span class="sp-count">{{ rows[index].count }}</span>
             </AppButton>
-            <AppButton v-else draggable="true" @dragstart="dragMention($event, rows[index].path, false, rows[index].line)" variant="subtle" size="xs" block @click="emit('open', rows[index].path, rows[index].line)">
+            <AppButton v-else draggable="true" @dragstart="dragMention($event, rows[index].path, false, rows[index].line)" variant="subtle" size="xs" block @click="openMatch(rows[index].path, rows[index].line)">
               <span class="sp-line">{{ rows[index].line }}</span>
               <!-- eslint-disable-next-line vue/no-v-html -- escaped text with <mark> only -->
               <span class="sp-text" v-html="marked(rows[index].text)" />
@@ -63,6 +63,7 @@ import AppInput from '@shared/ui/AppInput.vue'
 import AppButton from '@shared/ui/AppButton.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { fileIconName, findInLine, findPattern, iconSvg, markHtml } from '@shared/code-viewer'
+import type { FindOptions } from '@shared/code-viewer'
 import { useCodeContext } from '../stores/context'
 
 const dragMention = useMentionDrag()
@@ -71,7 +72,7 @@ const OVERSCAN = 10
 const MAX_TEXT = 240
 
 const MAX_PATHS = 50
-const emit = defineEmits<{ open: [path: string, line?: number] }>()
+const emit = defineEmits<{ open: [path: string, line?: number, search?: FindOptions] }>()
 const store = useCodeContext()
 const input = ref<InstanceType<typeof AppInput>>()
 const scroller = ref<HTMLElement>()
@@ -99,7 +100,7 @@ const summary = computed(() => store.searchSummary)
 const error = computed(() => store.searchError ?? (query.value.trim() ? findPattern({ query: query.value, regex: regex.value }).error : undefined))
 
 /** The query the results belong to: set by the debounced run, not by every keystroke. */
-const applied = ref<{ query: string; caseSensitive: boolean; wholeWord: boolean; regex: boolean } | null>(null)
+const applied = ref<FindOptions | null>(null)
 const pattern = computed(() => (applied.value ? findPattern(applied.value).pattern : null))
 /** Escaped text with the matches marked; called for the rows on screen only. */
 const marked = (text: string) => {
@@ -173,6 +174,14 @@ function run() {
 function runNow() { run() }
 watch([query, mask, caseSensitive, wholeWord, regex], () => { clearTimeout(timer); timer = setTimeout(run, 300) })
 onBeforeUnmount(() => { clearTimeout(timer); observer?.disconnect(); store.cancelSearch() })
+
+/** A text hit carries the query so the opened file highlights the same occurrences. */
+function openMatch(path: string, line: number) {
+  const current = applied.value
+  emit('open', path, line, current
+    ? { query: current.query, caseSensitive: !!current.caseSensitive, wholeWord: !!current.wholeWord, regex: !!current.regex }
+    : undefined)
+}
 
 function focus(text?: string) {
   if (text && text.trim() && text !== query.value) query.value = text

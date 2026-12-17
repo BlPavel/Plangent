@@ -279,6 +279,8 @@ mod tests {
             "workspaceId": "workspace-1",
             "cwd": "C:/repo",
             "shell": "pwsh",
+            "command": "npm run dev",
+            "title": "dev",
             "env": { "TERM": "xterm-256color" },
             "cols": 220,
             "rows": 50,
@@ -287,6 +289,8 @@ mod tests {
         assert_eq!(request.project_id, "project-1");
         assert_eq!(request.workspace_id.as_deref(), Some("workspace-1"));
         assert_eq!(request.shell.as_deref(), Some("pwsh"));
+        assert_eq!(request.command.as_deref(), Some("npm run dev"));
+        assert_eq!(request.title.as_deref(), Some("dev"));
         assert_eq!(
             request.env.get("TERM").map(String::as_str),
             Some("xterm-256color")
@@ -301,6 +305,8 @@ mod tests {
         .expect("decode the minimal create request");
         assert_eq!(minimal.workspace_id, None);
         assert_eq!(minimal.shell, None);
+        assert_eq!(minimal.command, None);
+        assert_eq!(minimal.title, None);
         assert!(minimal.env.is_empty());
     }
 

@@ -1,6 +1,7 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
 import { onServerEvent } from '@core/api/events'
+import { useAppStore } from '@core/stores/app'
 import { onWorkEvent, onWorkspaceEvent } from '../events'
 import type { WorkEntry } from '@contracts'
 import { workApi } from '../api'
@@ -8,6 +9,7 @@ import { isClosing, setClosing } from '../composables/useWorkActions'
 
 /** Work list of the open project (a group page also lists its members' work). Refreshed on server events. */
 export const useWorkStore = defineStore('work', () => {
+  const app = useAppStore()
   const entries = ref<WorkEntry[]>([]), loading = ref(false), error = ref('')
   let projects: string[] = [], version = 0, timer: ReturnType<typeof setTimeout> | undefined
 
@@ -20,7 +22,11 @@ export const useWorkStore = defineStore('work', () => {
       const lists = await Promise.all(ids.map(id => workApi.list(id)))
       if (mine === version) {
         entries.value = lists.flat(); error.value = ''
-        for (const entry of entries.value) if (entry.task.closed_at && isClosing(entry.task.id)) setClosing(entry.task.id, false)
+        for (const entry of entries.value) {
+          if (!entry.task.closed_at || !isClosing(entry.task.id)) continue
+          setClosing(entry.task.id, false)
+          app.toast('Работа закрыта. Открыть снова можно из списка «Готово»', 'success')
+        }
       }
     } catch (cause) { if (mine === version) error.value = String(cause) }
     finally { if (mine === version) loading.value = false }

@@ -2,8 +2,12 @@ import type { FinishScenario } from './index';
 export interface Task {
     kind: 'task' | 'errand';
     auto_review: boolean;
-    /** The review agent chosen when the work was created; null — the project's review agent. */
+    /** The review agent chosen when the work was created; null — the project's review agent. For an errand with several reviewers, the first one. */
     review_agent?: import('./work').ErrandReviewAgent | null;
+    /** All reviewers chosen when the errand was created, in launch order; absent for older works. */
+    review_reviewers?: import('./work').ErrandReviewer[] | null;
+    /** The shared review context chosen when the errand was created. */
+    review_context?: string | null;
     closed_at: string | null;
     close_reason: 'done' | 'cancelled' | null;
     origin_task_id: string | null;

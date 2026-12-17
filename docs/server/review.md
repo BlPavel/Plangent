@@ -25,8 +25,11 @@ Code, task and MR reviews always include the common code review instruction.
 Each reviewer can add a selected code review skill. A batch starts its reviewers
 in order, and more reviewers can be added to the current review. Their findings
 share the review, and follow-up questions on those findings go to the author.
-Review skills are available to developer-configured reviews. Automatic work
-verification uses the common instruction alone.
+Review skills are available to developer-configured reviews. An errand's
+automatic review after completion runs the reviewers chosen when it was
+created, in order: each reviewer keeps its own skill and optional own context
+overriding the errand's shared review context (legacy errands with one
+`review_agent` still run without a skill).
 
 The current code review belongs to its checkout and branch (or detached HEAD).
 A new workspace on the same branch starts with its own review. Reviews of
@@ -41,7 +44,7 @@ A task review launched by hand (`launchIndependentReview`) takes a range: `task`
 the work's base commit), `worktree` (uncommitted changes against HEAD) or `branch` (merge-base with a ref, plus
 uncommitted), an agent/model/effort and free-text `context` (brief: `developer_context`). The agent is the explicit
 pick, else the review agent chosen when the work was created (`tasks.review_agent`; older errands keep it in their
-session's metadata; also used by the automatic review), else the project's review agent from the settings
+session's metadata; for an errand with several saved reviewers, the first one), else the project's review agent from the settings
 (`review_agent_*`). Reviewers are always read-only. The agent that executes remarks is configured separately
 (`fixer_agent_*` and its `fixer_agent_policy` permissions); when no fixer agent is set it falls back to the review
 agent, then the project/group default. Legacy `review_agent_policy` is read as `fixer_agent_policy`. The task brief always carries
@@ -61,7 +64,10 @@ A task with a plan gets
 the same review (`core/work/plan-tasks.ts`) after its queue first finishes without failures; it runs only while the
 task has no review yet. The queue itself carries no automatic review stage. Both kinds choose their branch at
 creation (`POST /api/projects/:projectId/errands`, `.../plan-tasks`) through `core/work/place.ts`. An errand chooses
-its review then too; a task chooses it (`auto_review`, `review_agent`) when its queue starts (`.../queue/start`). The same mark (or, for a plan, any filled plan)
+its review then too: `review_reviewers` stores all reviewers in launch order with their agent, model, effort, config,
+skill and optional own context, and `review_context` stores the shared context; the legacy single `review_agent`
+remains accepted and stored as the first reviewer (`tasks.review_agent`). A task chooses it (`auto_review`,
+`review_agent`) when its queue starts (`.../queue/start`). The same mark (or, for a plan, any filled plan)
 gives the work's state `canCheck`, which opens Проверка; it stays closed only while a queue runs.
 A plan with open steps keeps the work's stage in Выполнение however many queues have run.
 Remarks of a task go to its follow-up agent (`task-chat`, `core/work/task-chat.ts`): the newest one takes every round;

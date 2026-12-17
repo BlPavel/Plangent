@@ -19,8 +19,8 @@ export interface Endpoint<Key extends `${HttpMethod} ${string}`, Body, Reply, Qu
     kind: Kind;
     event: Event;
 }
-import type { TerminalsEndpoints, TaskMrEndpoints, PlanReviewEndpoints, BranchReviewEndpoints, IntegrationsEndpoints, AgentSessionsEndpoints, CodeEndpoints, GitEndpoints, FinishEndpoints, CodeReviewsEndpoints, ProjectsEndpoints, TasksEndpoints, WorkEndpoints, LibraryEndpoints, AgentsEndpoints, FilesEndpoints, SettingsEndpoints, QueueEndpoints } from "./index";
-export interface Endpoints extends TerminalsEndpoints, TaskMrEndpoints, PlanReviewEndpoints, BranchReviewEndpoints, IntegrationsEndpoints, AgentSessionsEndpoints, CodeEndpoints, GitEndpoints, FinishEndpoints, CodeReviewsEndpoints, ProjectsEndpoints, TasksEndpoints, WorkEndpoints, LibraryEndpoints, AgentsEndpoints, FilesEndpoints, SettingsEndpoints, QueueEndpoints {
+import type { TerminalsEndpoints, CommandsEndpoints, TaskMrEndpoints, PlanReviewEndpoints, BranchReviewEndpoints, IntegrationsEndpoints, AgentSessionsEndpoints, CodeEndpoints, GitEndpoints, FinishEndpoints, CodeReviewsEndpoints, ProjectsEndpoints, TasksEndpoints, WorkEndpoints, LibraryEndpoints, AgentsEndpoints, FilesEndpoints, SettingsEndpoints, QueueEndpoints } from "./index";
+export interface Endpoints extends TerminalsEndpoints, CommandsEndpoints, TaskMrEndpoints, PlanReviewEndpoints, BranchReviewEndpoints, IntegrationsEndpoints, AgentSessionsEndpoints, CodeEndpoints, GitEndpoints, FinishEndpoints, CodeReviewsEndpoints, ProjectsEndpoints, TasksEndpoints, WorkEndpoints, LibraryEndpoints, AgentsEndpoints, FilesEndpoints, SettingsEndpoints, QueueEndpoints {
 }
 export type EndpointKey = keyof Endpoints;
 

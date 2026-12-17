@@ -17,7 +17,7 @@
       <IconChevron v-if="icon === 'chevron'" />
       <IconDots v-else />
     </AppButton>
-    <AppPopover v-model="open" focus-on-open :anchor="anchor ?? root" :align="align" :min-width="minWidth" role="menu" :label="title">
+    <AppPopover v-model="open" focus-on-open :anchor="anchor ?? root" :align="align" :min-width="minWidth" :max-width="maxWidth" role="menu" :label="title">
       <template v-for="(item, i) in items" :key="i">
         <div v-if="item.separator" class="separator" />
         <div v-else-if="item.heading" class="heading">{{ item.heading }}</div>
@@ -53,6 +53,7 @@ withDefaults(defineProps<{
     disabled?: boolean;
     compact?: boolean;
     minWidth?: number;
+    maxWidth?: number;
     triggerVariant?: ButtonVariant;
     join?: 'start' | 'end';
 }>(), { anchor: undefined, title: 'Ещё', size: 'sm', align: 'right', triggerVariant: 'subtle', minWidth: 220 });

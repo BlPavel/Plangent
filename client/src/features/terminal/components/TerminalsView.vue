@@ -2,7 +2,7 @@
   <div class="terminals">
     <div v-if="terminals.length" class="strip" :class="{ compact }">
       <div ref="tabsEl" class="terminal-tabs" @wheel="onWheel">
-        <AppTabs v-model="selected" rich :items="terminalTabItems" label="Терминалы" @tab-middle="close" @tab-dblclick="startRename" @tab-contextmenu="(id, event) => openMenu(event, { kind: 'tab', id })">
+        <AppTabs v-model="selected" rich bare :items="terminalTabItems" label="Терминалы" @tab-middle="close" @tab-dblclick="startRename" @tab-contextmenu="(id, event) => openMenu(event, { kind: 'tab', id })">
         <template #item="{ item }">
           <span class="dot" :class="{ exited: terminals.find(t => t.id === item.value)?.exitCode !== undefined }" />
           <AppInput
@@ -31,6 +31,12 @@
           <UIIconChevron />
         </AppButton>
       </div>
+      <span class="strip-spacer" />
+      <div v-if="commands.length" ref="stripRunEl" class="run">
+        <AppButton variant="ghost" size="xs" icon :disabled="creating" title="Запустить команду" aria-label="Запустить команду" :aria-expanded="commandsOpen" @click.stop="commandsOpen = !commandsOpen">
+          <UIIconPlay />
+        </AppButton>
+      </div>
     </div>
 
     <main class="body">
@@ -51,6 +57,11 @@
           <AppButton v-if="shells.length > 1" variant="primary" join="end" icon :disabled="creating" title="Выбрать оболочку" @click.stop="openMenu($event, { kind: 'shells' })">
             <UIIconChevron />
           </AppButton>
+          <span v-if="commands.length" ref="emptyRunEl" class="open-run">
+            <AppButton variant="ghost" icon :disabled="creating" title="Запустить команду" aria-label="Запустить команду" :aria-expanded="commandsOpen" @click.stop="commandsOpen = !commandsOpen">
+              <UIIconPlay />
+            </AppButton>
+          </span>
         </div>
         <p class="empty-hint">{{ shells[0]?.label }}<template v-if="shells[0]"> · </template><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>`</kbd></p>
       </div>
@@ -74,37 +85,62 @@
       </template>
       </template>
     </AppPopover>
+    <AppMenu v-if="commands.length && terminals.length && stripRunEl" v-model:open="commandsOpen" :anchor="stripRunEl" :items="commandMenuItems" title="Запустить команду" align="right" :min-width="240" :max-width="360" />
+    <AppMenu v-if="commands.length && !terminals.length && loaded && emptyRunEl" v-model:open="commandsOpen" :anchor="emptyRunEl" :items="commandMenuItems" title="Запустить команду" align="left" :min-width="240" :max-width="360" />
   </div>
 </template>
 
 <script setup lang="ts">
 import AppButton from '@shared/ui/AppButton.vue'
 import AppInput from '@shared/ui/AppInput.vue'
+import AppMenu, { type MenuItem } from '@shared/ui/AppMenu.vue'
 import AppPopover from '@shared/ui/AppPopover.vue'
 import AppTabs from '@shared/ui/AppTabs.vue'
-import { IconChevron as UIIconChevron, IconTerminal as UIIconTerminal } from '@shared/ui/icons'
+import { IconChevron as UIIconChevron, IconPlay as UIIconPlay, IconTerminal as UIIconTerminal } from '@shared/ui/icons'
+import { commandEndpoints } from '@features/commands'
 import { terminalEndpoints } from '../api'
 
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useAppStore } from '@core/stores/app'
 import TerminalPane from './TerminalPane.vue'
 
-import type { Terminal, TerminalShell } from '@contracts'
+import type { DiscoveredCommand, Terminal, TerminalShell } from '@contracts'
 type Menu = { x: number; y: number } & ({ kind: 'shells' } | { kind: 'tab'; id: string })
 
 const props = defineProps<{ projectId: string; visible: boolean; compact?: boolean; /** Workspace whose folder new terminals open in and whose terminals are listed; null — the main place. */ workspaceId?: string | null }>()
 const app = useAppStore()
 const terminals = ref<Terminal[]>([])
 const shells = ref<TerminalShell[]>([])
+const commands = ref<DiscoveredCommand[]>([])
 const selected = ref(''), creating = ref(false), generation = ref(0), loaded = ref(false)
 const renameId = ref(''), title = ref('')
 const menu = ref<Menu | null>(null)
+const commandsOpen = ref(false)
+const stripRunEl = ref<HTMLElement>(), emptyRunEl = ref<HTMLElement>()
 const tabsEl = ref<HTMLElement>(), renameEl = ref<InstanceType<typeof AppInput>>()
 const current = computed(() => terminals.value.find(t => t.id === selected.value))
 const terminalTabItems = computed(() => terminals.value.map(t => ({ value: t.id, label: t.title, title: t.exitCode === undefined ? t.title : `${t.title} — процесс завершён (код ${t.exitCode})` })))
-let timer: ReturnType<typeof setInterval>
+const commandMenuItems = computed<MenuItem[]>(() => commands.value.map(command => ({
+  label: command.name,
+  hint: command.command,
+  action: () => { void runCommand(command) },
+})))
+let timer: ReturnType<typeof setInterval>, commandsVersion = 0
 
 function fail(e: unknown) { app.toast(String(e), 'error') }
+
+async function loadCommands() {
+  const version = ++commandsVersion
+  const projectId = props.projectId, workspace = props.workspaceId ?? ''
+  try {
+    const rows = await commandEndpoints.projectCommands({ params: { projectId }, query: { workspace } })
+    if (version !== commandsVersion || props.projectId !== projectId) return
+    commands.value = rows
+  } catch {
+    if (version !== commandsVersion || props.projectId !== projectId) return
+    commands.value = []
+  }
+}
 
 async function load() {
   try {
@@ -116,7 +152,11 @@ async function load() {
     if (!rows.some(t => t.id === selected.value)) selected.value = rows[0]?.id ?? ''
   } catch (e) { fail(e) }
 }
-watch(() => [props.projectId, props.workspaceId], () => { selected.value = ''; loaded.value = false; void load() }, { immediate: true })
+watch(() => [props.projectId, props.workspaceId], () => {
+  selected.value = ''; loaded.value = false; commands.value = []; commandsOpen.value = false
+  void load(); void loadCommands()
+}, { immediate: true })
+watch(() => props.visible, visible => { if (visible) void loadCommands() })
 
 // Open a terminal when entering an empty tab, after the project's sessions are loaded.
 // Closing the last terminal keeps the tab empty until the user returns to it.
@@ -129,7 +169,7 @@ watch([() => props.visible, loaded], ([visible, isLoaded]) => {
 watch(selected, id => nextTick(() => tabsEl.value?.querySelector(`[data-id="${id}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })))
 
 async function create(shell?: string) {
-  menu.value = null
+  menu.value = null; commandsOpen.value = false
   if (creating.value) return
   creating.value = true
   try {
@@ -137,6 +177,20 @@ async function create(shell?: string) {
     terminals.value.push(t)
     selected.value = t.id
   } catch (e) { fail(e) } finally { creating.value = false }
+}
+
+async function runCommand(command: DiscoveredCommand) {
+  menu.value = null; commandsOpen.value = false
+  if (creating.value) return
+  creating.value = true
+  try {
+    const t = await terminalEndpoints.postTerminals({
+      params: {},
+      body: { projectId: props.projectId, workspaceId: props.workspaceId ?? null, commandId: command.id },
+    })
+    terminals.value.push(t)
+    selected.value = t.id
+  } catch (e) { fail(e); void loadCommands() } finally { creating.value = false }
 }
 
 async function action(id: string, name: 'restart' | 'clear') {
@@ -232,6 +286,8 @@ onBeforeUnmount(() => {
 .rename { flex: 0 0 130px; }
 
 /* "+" with an optional "˅" shell picker, joined like a split button */
+.strip-spacer { flex: 1; }
+.run { display: flex; flex-shrink: 0; }
 .new { display: flex; flex-shrink: 0; }
 .new-btn { height: var(--size-sm); width: var(--size-sm); display: inline-flex; align-items: center; justify-content: center; background: none; border: 1px solid transparent; border-radius: var(--radius); color: var(--text-muted); cursor: pointer; transition: background var(--motion-instant), color var(--motion-instant); }
 .new-btn svg { width: 15px; height: 15px; }
@@ -248,6 +304,7 @@ onBeforeUnmount(() => {
 
 .empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-2); text-align: center; }
 .open { display: flex; }
+.open-run { display: inline-flex; margin-left: 6px; }
 .open-main:has(+ .open-more) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .open-more { width: 30px; border-top-left-radius: 0; border-bottom-left-radius: 0; border-left-color: var(--divider-light); }
 .open-more:not(:disabled):hover { border-left-color: var(--divider-light); }
@@ -255,12 +312,7 @@ onBeforeUnmount(() => {
 kbd { padding: 1px 5px; border: 1px solid var(--border-strong); border-radius: var(--radius-4); background: var(--bg2); font-family: inherit; font-size: var(--fs-xs); }
 
 /* Popup menu (tab context menu / shell picker) */
-.menu { position: fixed; z-index: var(--z-modal); min-width: 190px; padding: 4px; background: var(--bg2); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow-md); display: flex; flex-direction: column; }
 .menu-label { padding: 6px 10px 4px; font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-faint); }
-.menu-item { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); height: 30px; padding: 0 10px; background: none; border: none; border-radius: var(--radius-sm); color: var(--text); font: inherit; font-size: var(--fs-md); text-align: left; cursor: pointer; }
-.menu-item:not(:disabled):hover { background: var(--bg-hover); }
-.menu-item:disabled { opacity: 0.4; cursor: default; }
-.menu-item.danger { color: var(--danger-hover); }
 .menu-note { font-size: var(--fs-xs); color: var(--text-faint); }
 .menu-sep { height: 1px; margin: 4px 2px; background: var(--border); }
 </style>

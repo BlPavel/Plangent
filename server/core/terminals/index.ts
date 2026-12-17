@@ -6,9 +6,11 @@
  * native terminals adapter. The HTTP route stays a thin translation of requests
  * and errors; this module owns the application rules.
  */
+import path from 'node:path';
 import type { WebSocket } from 'ws';
 import type { RunningTerminal, Terminal, TerminalShell } from '@contracts';
 import { DomainError } from '../../models/domain-error';
+import { discoverCommands } from '../commands';
 import { getProject } from '../projects';
 import { getWorkspace, rootForWorkspace, viewedWorkspaceId, workspaceEnv } from '../workspaces';
 import * as adapter from '../../infrastructure/terminal/adapter';
@@ -34,14 +36,18 @@ export function listTerminals(query: { projectId?: string; workspace?: string } 
   });
 }
 
-export function createTerminal(input: {
+export async function createTerminal(input: {
   projectId: string;
   workspaceId?: string | null;
   workspace?: string | null;
   shell?: string;
-}): Terminal {
+  commandId?: string;
+}): Promise<Terminal> {
   const project = getProject(input.projectId);
   if (!project) throw new DomainError('Проект не найден', 400);
+  if (input.commandId !== undefined && (typeof input.commandId !== 'string' || !input.commandId.trim())) {
+    throw new DomainError('Некорректная команда запуска', 400);
+  }
   // Without an explicit choice the terminal opens where the user is viewing.
   const workspaceId = input.workspaceId === undefined && input.workspace === undefined
     ? viewedWorkspaceId(project.id)
@@ -58,11 +64,29 @@ export function createTerminal(input: {
     if (error instanceof DomainError) throw new DomainError(error.message, 400);
     throw error;
   }
+  let command: string | undefined;
+  let title: string | undefined;
+  if (input.commandId !== undefined) {
+    const found = (await discoverCommands(cwd)).find(item => item.id === input.commandId);
+    if (!found) throw new DomainError('Команда не найдена', 404);
+    command = found.command;
+    title = found.name;
+    if (found.cwd) {
+      const target = path.resolve(cwd, found.cwd);
+      const relative = path.relative(cwd, target);
+      if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+        throw new DomainError('Некорректная папка команды', 400);
+      }
+      cwd = target;
+    }
+  }
   return adapter.createTerminal({
     projectId: project.id,
     workspaceId,
     cwd,
     ...(input.shell !== undefined ? { shell: input.shell } : {}),
+    ...(command !== undefined ? { command } : {}),
+    ...(title !== undefined ? { title } : {}),
     env,
   });
 }

@@ -1,3 +1,4 @@
+import type { ErrandReviewer, WorkPOSTTasksTaskIdReviewBody } from '@contracts'
 export type { RepositoryInfo, GitChange, TreeEntry, LineStat, CodeFile, DiffOptions, SearchOptions, SearchEvent, ReviewDraft, DraftPatch, ReviewAttention, ReviewDetail, CurrentReview, BaseChanges, ReviewHistory, ExternalNote, ExternalThread, ExternalThreads, CodeReview, CodeReviewItem, CodeReviewMessage, CodeReviewRound, CodeReviewFileView } from '@contracts';
 /** Where a GitLab thread card sends its actions: the Код tab's own MR by default, or another MR (the Ревью tab). */
 export interface ExternalThreadActions {
@@ -11,5 +12,9 @@ export interface ExternalThreadActions {
 export interface WorkAgentReview {
   /** The review agent picked when the work was created; the project's one otherwise. */
   preferred?: { agent_id: string; model?: string; effort?: string } | null
-  run: (body: import('@contracts').WorkPOSTTasksTaskIdReviewBody) => Promise<boolean>
+  /** All reviewers saved when the errand was created, in launch order; the first one is the main picker. */
+  reviewers?: ErrandReviewer[] | null
+  /** The shared review context saved when the errand was created. */
+  context?: string | null
+  run: (body: WorkPOSTTasksTaskIdReviewBody) => Promise<boolean>
 }

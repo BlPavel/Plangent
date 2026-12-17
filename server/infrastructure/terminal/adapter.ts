@@ -28,6 +28,8 @@ export interface CreateNativeTerminalRequest {
   workspaceId: string | null;
   cwd: string;
   shell?: string;
+  command?: string;
+  title?: string;
   env?: Record<string, string>;
 }
 
@@ -200,6 +202,8 @@ export function createTerminal(request: CreateNativeTerminalRequest): Terminal {
     workspaceId: request.workspaceId,
     cwd: request.cwd,
     ...(request.shell !== undefined ? { shell: request.shell } : {}),
+    ...(request.command !== undefined ? { command: request.command } : {}),
+    ...(request.title !== undefined ? { title: request.title } : {}),
     ...(request.env !== undefined ? { env: request.env } : {}),
   })));
 }

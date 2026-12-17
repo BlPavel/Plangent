@@ -130,9 +130,8 @@ function resolveBody(item: LibraryItem, agentType: string): string {
   return override ?? readItemContent(item);
 }
 
-function buildFileContent(item: LibraryItem, body: string): string {
-  if (item.type === 'skill') return buildSkillFileContent(item, body);
-  if (item.type === 'command') return body;
+function buildFileContent(item: LibraryItem, body: string, asSkill = false): string {
+  if (item.type === 'skill' || asSkill) return buildSkillFileContent(item, body);
   return body;
 }
 
@@ -310,7 +309,7 @@ function targetsForItem(item: LibraryItem, agent: Agent, project: Project | null
   if (slot.asMerged) {
     const mainPath = getMainTarget(profile, item.scope, project?.repo_path);
     if (mainPath) {
-      const content = buildFileContent(item, body);
+      const content = buildFileContent(item, body, !!slot.asSkill);
       targets.push({ path: mainPath, content, isMain: true, mainSlug: `${item.type}-${item.slug}` });
     }
     return targets;
@@ -318,7 +317,7 @@ function targetsForItem(item: LibraryItem, agent: Agent, project: Project | null
 
   const targetPath = resolveTargetPath(slot, item.slug, item.scope, project?.repo_path);
   if (targetPath) {
-    targets.push({ path: targetPath, content: buildFileContent(item, body) });
+    targets.push({ path: targetPath, content: buildFileContent(item, body, !!slot.asSkill) });
   }
   return targets;
 }

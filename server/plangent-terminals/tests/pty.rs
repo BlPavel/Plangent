@@ -113,6 +113,7 @@ fn runs_a_real_shell_with_data_resize_and_exit() {
     let session = PtySession::spawn(
         TerminalId("shell-pty-test".to_owned()),
         &shell(),
+        None,
         dir.path(),
         DEFAULT_SIZE,
         &HashMap::new(),
@@ -170,6 +171,7 @@ fn publishes_the_output_of_a_command_that_exits_immediately_before_the_exit() {
     let session = PtySession::spawn(
         TerminalId("shell-pty-order".to_owned()),
         &shell(),
+        None,
         dir.path(),
         DEFAULT_SIZE,
         &HashMap::new(),
@@ -216,6 +218,37 @@ fn publishes_the_output_of_a_command_that_exits_immediately_before_the_exit() {
 }
 
 #[test]
+fn runs_an_initial_command_and_propagates_its_exit_code() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let recorder = Arc::new(Recorder::default());
+    #[cfg(windows)]
+    let command = "echo plangent-initial-marker & exit /b 7";
+    #[cfg(not(windows))]
+    let command = "printf '%s\\n' plangent-initial-marker; exit 7";
+    let session = PtySession::spawn(
+        TerminalId("shell-pty-command".to_owned()),
+        &shell(),
+        Some(command),
+        dir.path(),
+        DEFAULT_SIZE,
+        &HashMap::new(),
+        recorder.sink(),
+    )
+    .expect("spawn the pty with a command");
+
+    #[cfg(windows)]
+    answer_cursor_position_request(&session, &recorder);
+
+    let exit_code = wait_for("the command exit event", || recorder.exit_code());
+    assert_eq!(exit_code, 7);
+    assert!(
+        recorder.data().contains("plangent-initial-marker"),
+        "the initial command output must reach the terminal: {:?}",
+        recorder.data()
+    );
+}
+
+#[test]
 fn fails_to_spawn_a_missing_command() {
     let dir = tempfile::tempdir().expect("temp dir");
     let recorder = Arc::new(Recorder::default());
@@ -230,6 +263,7 @@ fn fails_to_spawn_a_missing_command() {
     let error = match PtySession::spawn(
         TerminalId("shell-missing".to_owned()),
         &missing,
+        None,
         dir.path(),
         DEFAULT_SIZE,
         &HashMap::new(),

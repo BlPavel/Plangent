@@ -68,7 +68,7 @@ import { useMentionDrag } from '../composables/useMentionDrag'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import AppButton from '@shared/ui/AppButton.vue'
 import AppTabs from '@shared/ui/AppTabs.vue'
-import { FileTree, type LineSelection } from '@shared/code-viewer'
+import { FileTree, type FindOptions, type LineSelection } from '@shared/code-viewer'
 import { useAppStore } from '@core/stores/app'
 import { useCodeStore, type CompareBase } from '../stores/code'
 import { useGitStore } from '../stores/git'
@@ -190,14 +190,18 @@ async function activate(path: string, mine = turn) {
   if (!code.file && !code.shownChanges.some(change => change.path === path)) { await closeFile(path); return false }
   return true
 }
-async function open(path: string, as: 'diff' | 'file', line?: number): Promise<boolean> {
+async function open(path: string, as: 'diff' | 'file', line?: number, search?: FindOptions): Promise<boolean> {
   panels.open(state.value, path, as)
   if (code.selectedPath !== path && !(await activate(path))) return false
   if (line) {
     // The viewer mounts one tick after the file arrives.
     await nextTick(); await nextTick()
-    await viewer.value?.scrollToLine(line)
-  }
+    if (search) await viewer.value?.openFind?.(search, line)
+    else {
+      viewer.value?.clearFind?.()
+      await viewer.value?.scrollToLine(line)
+    }
+  } else viewer.value?.clearFind?.()
   return true
 }
 
@@ -227,8 +231,9 @@ async function closeOthers(path: string) {
   panels.closeOthers(state.value, path)
   if (code.selectedPath !== path) await activate(path)
 }
-/** A search hit: a line opens the file there; a file found by name opens like in the changes list. */
-const openFound = (path: string, line?: number) => open(path, line || !code.changes.some(change => change.path === path) ? 'file' : 'diff', line)
+/** A search hit: a line opens the file there and keeps the query highlighted; a file found by name opens like in the changes list. */
+const openFound = (path: string, line?: number, search?: FindOptions) =>
+  open(path, line || !code.changes.some(change => change.path === path) ? 'file' : 'diff', line, search)
 async function selectList(tab: SideListTab, path = code.selectedPath) {
   state.value.list = tab
   if (tab === 'files' && path) {
@@ -243,7 +248,7 @@ async function selectList(tab: SideListTab, path = code.selectedPath) {
 function onKey(event: KeyboardEvent) {
   if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && (event.code || '') === 'KeyF' && active.value) {
     event.preventDefault()
-    void viewer.value?.openFind()
+    void viewer.value?.openFind?.()
   }
 }
 

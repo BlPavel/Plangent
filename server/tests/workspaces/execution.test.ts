@@ -334,6 +334,74 @@ test('execution roots, errands, task chats and independent review rounds', async
         assert.equal(sessions.history(id).filter(e => e.type === 'complete_step').length, 1, 'follow-ups never create another completion card');
       }
     });
+    await t.test('errand automatic review runs its saved reviewers in order with their own skills and contexts', async () => {
+      const library = await import('../../core-services').then(() => import('../../core/library'));
+      const skill = library.createLibraryItem({ type: 'review-skill', slug: 'errand-reviewers', title: 'Errand review skill', scope: 'project', targets: [project.id] });
+      const secondAgent = createAgent({ name: 'Second review fixture', command: process.execPath, acp_command: process.execPath,
+        acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs'), '--hold-task-review'] });
+      const previous = projects.getProject(project.id)?.git_settings ?? {};
+      projects.updateProject(project.id, { git_settings: { ...previous, review_skill_id: skill.id } });
+      let errandTaskId = '';
+      try {
+        await assert.rejects(createErrand(project.id, { title: 'Bad reviewers', agent_id: agent.id, review_reviewers: 'x' as never }), /Invalid review_reviewers/);
+        await assert.rejects(createErrand(project.id, { title: 'Bad reviewer', agent_id: agent.id, review_reviewers: [{ agent_id: '' }] }), /Invalid reviewer/);
+        await assert.rejects(createErrand(project.id, { title: 'Bad context', agent_id: agent.id, review_context: 42 as never }), /Invalid review_context/);
+        const errand = await createErrand(project.id, {
+          text: 'Let us discuss the change first', agent_id: completionAgent.id, auto_review: true,
+          review_reviewers: [
+            { agent_id: agent.id, skill_id: skill.id },
+            { agent_id: secondAgent.id, skill_id: '', context: 'Own reviewer note' },
+            { agent_id: agent.id, skill_id: skill.id },
+          ],
+          review_context: 'Shared errand note',
+        });
+        errandTaskId = errand.task.id;
+        const saved = tasks.getTask(errand.task.id)!;
+        assert.deepEqual(saved.review_reviewers, [
+          { agent_id: agent.id, model: '', effort: '', skill_id: skill.id },
+          { agent_id: secondAgent.id, model: '', effort: '', skill_id: '', context: 'Own reviewer note' },
+          { agent_id: agent.id, model: '', effort: '', skill_id: skill.id },
+        ]);
+        assert.equal(saved.review_context, 'Shared errand note');
+        assert.deepEqual(saved.review_agent, { agent_id: agent.id, model: '', effort: '' });
+        const id = errand.session.id;
+        const reviewers = () => sessions.listSessions(project.id).filter(s => s.task_id === errand.task.id && s.role === 'task-reviewer').reverse();
+        await until(() => sessions.getSession(id).status === 'ready' && sessions.history(id).some(e => e.type === 'turn_end'));
+        fs.writeFileSync(path.join(workspaces.activeWorkspace(errand.task.id)!.path, 'code.txt'), 'errand multi review\n');
+        await host.sendPrompt(id, [{ type: 'text', text: 'Use the complete_step tool now' }]);
+        await until(() => reviewers().length === 1 && sessions.getSession(reviewers()[0].id).status === 'thinking');
+        const first = sessions.getSession(reviewers()[0].id);
+        assert.equal(first.agent_id, agent.id);
+        assert.equal((first.metadata.task_review_skill as { id?: string } | null)?.id, skill.id);
+        assert.equal((await taskReview.taskReviewBrief(first)).developer_context, 'Shared errand note');
+        await taskReview.submitTaskReview(first, 'First reviewer done');
+        await host.closeSession(first.id);
+        host.sessionSignals.emit('turn_end', first.id);
+        await until(() => reviewers().length === 2 && sessions.getSession(reviewers()[1].id).status === 'thinking');
+        const second = sessions.getSession(reviewers()[1].id);
+        assert.equal(second.agent_id, secondAgent.id);
+        assert.equal(second.metadata.task_review_skill, null);
+        assert.equal((await taskReview.taskReviewBrief(second)).developer_context, 'Own reviewer note');
+        await taskReview.submitTaskReview(second, 'Second reviewer done');
+        await host.closeSession(second.id);
+        host.sessionSignals.emit('turn_end', second.id);
+        await until(() => reviewers().length === 3 && sessions.getSession(reviewers()[2].id).status === 'thinking');
+        const third = sessions.getSession(reviewers()[2].id);
+        assert.equal(third.agent_id, agent.id);
+        assert.equal((third.metadata.task_review_skill as { id?: string } | null)?.id, skill.id);
+        assert.equal((await taskReview.taskReviewBrief(third)).developer_context, 'Shared errand note');
+        await taskReview.submitTaskReview(third, 'Third reviewer done');
+        await host.closeSession(third.id);
+        await until(() => sessions.getSession(third.id).status === 'complete');
+        const current = await reviews(workspaces.activeWorkspace(errand.task.id)!.id).current(project.id);
+        assert.equal(current.rounds.length, 3);
+      } finally {
+        for (const reviewer of sessions.listSessions(project.id).filter(s => s.task_id === errandTaskId && s.role === 'task-reviewer'))
+          await host.closeSession(reviewer.id).catch(() => {});
+        projects.updateProject(project.id, { git_settings: previous });
+        library.deleteLibraryItem(skill.id);
+      }
+    });
     await t.test('explicit completion without automatic review still marks the work ready for checking', async () => {
       const errand = await createErrand(project.id, { text: 'Use the complete_step tool', agent_id: completionAgent.id, auto_review: false });
       await until(() => sessions.getSession(errand.session.id).metadata.work_done === true);

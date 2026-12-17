@@ -31,8 +31,23 @@
           <AppButton type="submit" variant="blue" size="sm" :disabled="!canSubmit">{{ busy ? 'Создаю…' : kind === 'errand' ? '⚡ Поручить' : 'Создать задачу' }}</AppButton>
         </div>
       </div>
-      <div v-if="kind === 'errand' && review && !isGroup" class="nw-review">
-        <ReviewAgentBar label="Агент ревью" read-only :project-id="project.id" :fallback-agent-id="defaultAgentId" @change="reviewPick = $event" />
+      <div v-if="reviewConfigured" class="nw-reviewers">
+        <div class="nw-review-head">
+          <span class="nw-review-title">Ревью после выполнения</span>
+          <AppButton type="button" size="xs" variant="link" :disabled="busy" @click="addReviewer">+ Добавить ревьюера</AppButton>
+        </div>
+        <div v-for="(row, index) in reviewers" :key="row.id" class="nw-reviewer">
+          <div class="nw-reviewer-head">
+            <ReviewAgentBar class="nw-reviewer-agent" label="Агент проверки" read-only :project-id="project.id" :fallback-agent-id="defaultAgentId" :disabled="busy" @change="setReviewerAgent(row, $event)" />
+            <AppButton v-if="reviewers.length > 1" type="button" variant="danger-subtle" size="xs" icon :disabled="busy" title="Убрать ревьюера" :aria-label="'Убрать ревьюера ' + (index + 1)" @click="removeReviewer(row.id)"><IconTrash /></AppButton>
+          </div>
+          <div class="nw-reviewer-fields">
+            <AppSelect class="nw-reviewer-skill" :model-value="row.choice.skill_id ?? ''" :options="skillOptions" label="Скилл ревью" heading="Скилл ревью" :popup-max-width="220" block size="sm" :disabled="busy" @update:model-value="setReviewerSkill(row, $event)" />
+            <AppTextarea class="nw-reviewer-context" :model-value="row.choice.context ?? ''" aria-label="Что знать агенту" block rows="2" size="sm" autosize spellcheck="false" :disabled="busy" maxlength="20000"
+              placeholder="Что знать агенту и на что обратить внимание" @update:model-value="setReviewerContext(row, $event)" />
+          </div>
+        </div>
+        <p class="nw-review-hint">Проверят изменения после выполнения; замечания появятся черновиками в «Проверке».</p>
       </div>
     </div>
     <p v-if="error" class="nw-error" role="alert">{{ error }}</p>
@@ -40,12 +55,15 @@
 </template>
 <script setup lang="ts">
 import AppInput from '@shared/ui/AppInput.vue'
+import AppTextarea from '@shared/ui/AppTextarea.vue'
 import { AppSegmented, AppSwitch } from '@shared/ui'
+import { IconTrash } from '@shared/ui/icons'
 
 import { useDraft } from '@core/composables/useDraft'
 import { computed, ref, watch } from 'vue'
-import type { Agent, Project, Task } from '@contracts'
+import type { Agent, CodeReviewerChoice, ErrandReviewer, Project, Task } from '@contracts'
 import { AgentSettingsBar, ReviewAgentBar, useAgentLaunchOptions, type ReviewAgentPick } from '@features/agent-chat'
+import { branchReviewEndpoints } from '@features/branch-review'
 import { gitApi } from '@features/code'
 import AppButton from '@shared/ui/AppButton.vue'
 import AppSelect from '@shared/ui/AppSelect.vue'
@@ -64,8 +82,29 @@ const number = useDraft(() => `project:${props.project.id}:new-work:number`, () 
 
 // Errand: who does it and how — chosen every time, starting from the project's agent and its own settings.
 const agentId = ref(''), policy = ref('allow-all'), review = ref(false)
-/** Who reviews the errand: the project's review agent from the settings until the developer changes it. */
-const reviewPick = ref<ReviewAgentPick | null>(null)
+type ReviewerRow = { id: number; choice: CodeReviewerChoice; skillTouched: boolean }
+const reviewers = ref<ReviewerRow[]>([])
+let nextReviewerId = 0
+const reviewSkills = ref<{ id: string; title: string; origin?: string; is_default?: boolean }[]>([])
+const originLabels: Record<string, string> = { direct: 'проект', group: 'группа', global: 'везде' }
+const defaultSkill = computed(() => reviewSkills.value.find(s => s.is_default)?.id ?? '')
+const skillOptions = computed(() => [{ value: '', label: 'Без скилла' },
+  ...reviewSkills.value.map(s => ({ value: s.id, label: s.origin ? `${s.title} · ${originLabels[s.origin] ?? s.origin}` : s.title }))])
+const reviewConfigured = computed(() => kind.value === 'errand' && review.value && !isGroup.value)
+function addReviewer() {
+  reviewers.value.push({ id: nextReviewerId++, choice: { skill_id: defaultSkill.value }, skillTouched: false })
+}
+function removeReviewer(id: number) { reviewers.value = reviewers.value.filter(row => row.id !== id) }
+function setReviewerAgent(row: ReviewerRow, { agent_id, model, effort, config }: ReviewAgentPick) {
+  row.choice = { ...row.choice, agent_id, model, effort, config }
+}
+function setReviewerSkill(row: ReviewerRow, skill_id: string) {
+  row.skillTouched = true
+  row.choice = { ...row.choice, skill_id }
+}
+function setReviewerContext(row: ReviewerRow, context: string) {
+  row.choice = { ...row.choice, context }
+}
 const agentList = computed(() => props.agents.filter(a => a.active).map(a => ({ value: a.id, label: a.name })))
 const fallbackAgent = () => (props.defaultAgentId && agentList.value.some(a => a.value === props.defaultAgentId) ? props.defaultAgentId : agentList.value[0]?.value ?? '')
 watch(() => [props.project.id, agentList.value.length], () => { if (!agentList.value.some(a => a.value === agentId.value)) agentId.value = fallbackAgent() }, { immediate: true })
@@ -79,12 +118,42 @@ const taken = computed(() => Object.fromEntries(work.entries.filter(e => e.works
 watch(() => props.project.id, async id => {
   place.value = { place: 'new', branch_name: '', base_branch: '', branch: '' }
   review.value = false
+  reviewers.value = []
   if (isGroup.value) return
   try { const settings = await gitApi.settings(id); if (id === props.project.id) review.value = !!settings.auto_review } catch { /* keep off */ }
 }, { immediate: true })
+watch(() => props.project.id, async (id, _old, cleanup) => {
+  let stale = false
+  cleanup(() => { stale = true })
+  reviewSkills.value = []
+  if (isGroup.value) return
+  try {
+    const value = await branchReviewEndpoints.getProjectsByProjectIdBranchReviewSkills({ params: { projectId: id } })
+    if (!stale) reviewSkills.value = value
+  } catch { /* the review can run without a skill */ }
+}, { immediate: true })
+watch(defaultSkill, skill => {
+  if (!skill) return
+  for (const row of reviewers.value) if (!row.skillTouched && !row.choice.skill_id) row.choice.skill_id = skill
+})
+// Each reviewer owns its skill and context; closing the review block (or switching the work kind) clears the roster.
+watch(reviewConfigured, visible => {
+  reviewers.value = []
+  if (visible) addReviewer()
+}, { immediate: true })
 
 const placeReady = computed(() => isGroup.value || !where.value?.invalid)
-const canSubmit = computed(() => !busy.value && !!(number.value.trim() || title.value.trim()) && placeReady.value && (kind.value === 'task' || !!agentId.value))
+const reviewReady = computed(() => !reviewConfigured.value || (reviewers.value.length > 0 && reviewers.value.every(row => !!row.choice.agent_id)))
+const canSubmit = computed(() => !busy.value && !!(number.value.trim() || title.value.trim()) && placeReady.value && reviewReady.value
+  && (kind.value === 'task' || !!agentId.value))
+
+function errandReviewers(): ErrandReviewer[] {
+  return reviewers.value.map(row => ({
+    agent_id: row.choice.agent_id ?? '', model: row.choice.model ?? '', effort: row.choice.effort ?? '', skill_id: row.choice.skill_id ?? '',
+    ...(row.choice.config && Object.keys(row.choice.config).length ? { config: row.choice.config } : {}),
+    ...(row.choice.context?.trim() ? { context: row.choice.context.trim().slice(0, 20000) } : {}),
+  }))
+}
 
 async function submit() {
   if (!canSubmit.value) {
@@ -100,8 +169,10 @@ async function submit() {
       ...(isGroup.value ? {} : p.place === 'new' ? { place: 'new' as const, branch_name: p.branch_name, base_branch: p.base_branch } : { place: 'existing' as const, branch: p.branch, base_branch: p.base_branch }),
     }
     if (kind.value === 'errand') {
+      const chosen = reviewConfigured.value ? errandReviewers() : []
+      const first = chosen[0]
       const { task } = await workApi.errand(props.project.id, { ...common, auto_review: review.value,
-        ...(review.value && reviewPick.value ? { review_agent: { agent_id: reviewPick.value.agent_id, model: reviewPick.value.model, effort: reviewPick.value.effort } } : {}),
+        ...(first ? { review_agent: { agent_id: first.agent_id, model: first.model ?? '', effort: first.effort ?? '' }, review_reviewers: chosen } : {}),
         agent_id: agentId.value, policy: policy.value, ...launch() })
       emit('created', task, 'chat')
     } else {
@@ -126,7 +197,17 @@ async function submit() {
 /* Two classes: the settings bar's own top padding (for under a composer) would otherwise win and lower it against the agent select. */
 .nw-bar > .nw-settings { padding: 0; }
 .nw-send { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); margin-left: auto; }
-.nw-review { padding-top: var(--sp-1); }
+.nw-reviewers { display: flex; flex-direction: column; gap: var(--sp-2); padding-top: var(--sp-1); }
+.nw-review-head { display: flex; align-items: center; gap: var(--sp-2); }
+.nw-review-title { flex: 1; min-width: 0; color: var(--text-muted); font-size: var(--fs-sm); }
+.nw-reviewer { display: flex; flex-direction: column; gap: 6px; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg2); }
+.nw-reviewer-head { display: flex; align-items: flex-start; gap: var(--sp-2); min-width: 0; }
+.nw-reviewer-agent { flex: 1; min-width: 0; }
+.nw-reviewer-head > button { flex-shrink: 0; }
+.nw-reviewer-fields { display: grid; grid-template-columns: minmax(130px, 170px) minmax(0, 1fr); gap: var(--sp-2); align-items: start; }
+.nw-reviewer-skill, .nw-reviewer-context { min-width: 0; }
+.nw-reviewer-context { padding-block: 4px; }
+.nw-review-hint { color: var(--text-faint); font-size: var(--fs-xs); }
 .nw-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-sm); color: var(--text-faint); padding: 0 6px; white-space: nowrap; }
 .nw-owner { width: 200px; }
 @media (max-width: 760px) {
@@ -134,6 +215,7 @@ async function submit() {
   .nw-fields { flex-wrap: wrap; }
   .nw-number { flex: 1 1 100%; }
   .nw-send { width: 100%; justify-content: flex-end; }
+  .nw-reviewer-fields { grid-template-columns: 1fr; }
 }
 .nw-error { margin-top: 6px; font-size: var(--fs-sm); color: var(--danger-hover); white-space: pre-wrap; }
 </style>

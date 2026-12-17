@@ -20,6 +20,9 @@ for (const legacy of [false, true]) {
       }
       migrate(db);
       migrate(db);
+      const taskColumns = (db.prepare('PRAGMA table_info(tasks)').all() as { name: string }[]).map(column => column.name);
+      assert.ok(taskColumns.includes('review_reviewers'));
+      assert.ok(taskColumns.includes('review_context'));
       if (legacy) {
         assert.deepEqual(db.prepare('SELECT source_type,repo_path,key FROM projects WHERE id=?').get('old'),
           { source_type: 'folder', repo_path: '/existing', key: 'reference' });

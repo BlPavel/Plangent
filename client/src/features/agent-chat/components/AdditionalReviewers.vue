@@ -1,7 +1,7 @@
 <template>
   <div class="additional-reviewers">
     <div v-for="row in rows" :key="row.id" class="reviewer-row">
-      <ReviewAgentBar label="Агент проверки" :project-id="projectId" :preferred="preferred" :fallback-agent-id="fallbackAgentId" read-only :disabled="disabled"
+      <ReviewAgentBar label="Агент проверки" :project-id="projectId" :preferred="row.preferred" :fallback-agent-id="fallbackAgentId" read-only :disabled="disabled"
         @change="setAgent(row, $event)" />
       <AppSelect :model-value="row.choice.skill_id ?? ''" :options="skillOptions" label="Скилл ревью" block size="sm" :disabled="disabled"
         @update:model-value="setSkill(row, $event)" />
@@ -24,22 +24,31 @@ import AppSelect from '@shared/ui/AppSelect.vue'
 import AppTextarea from '@shared/ui/AppTextarea.vue'
 import ReviewAgentBar, { type ReviewAgentPick } from './ReviewAgentBar.vue'
 
+type Preferred = { agent_id: string; model?: string; effort?: string }
 const props = defineProps<{
   projectId: string
-  preferred?: { agent_id: string; model?: string; effort?: string } | null
+  preferred?: Preferred | null
   fallbackAgentId?: string | null
   defaultSkill: string
   skillOptions: { value: string; label: string }[]
   disabled?: boolean
   contextEnabled?: boolean
+  /** Reviewers to show when the form opens (saved with an errand); the parent remounts the component to reset them. */
+  initial?: CodeReviewerChoice[]
 }>()
 const emit = defineEmits<{ change: [choices: CodeReviewerChoice[]] }>()
-type Row = { id: number; choice: CodeReviewerChoice }
+type Row = { id: number; choice: CodeReviewerChoice; preferred: Preferred | null }
 const rows = ref<Row[]>([])
 let nextId = 0
+const rowOf = (choice: CodeReviewerChoice): Row => ({
+  id: nextId++,
+  choice: { ...choice },
+  preferred: choice.agent_id ? { agent_id: choice.agent_id, model: choice.model, effort: choice.effort } : props.preferred ?? null,
+})
+rows.value = (props.initial ?? []).map(rowOf)
 const publish = () => emit('change', rows.value.map(row => ({ ...row.choice })))
 function add() {
-  rows.value.push({ id: nextId++, choice: { skill_id: props.defaultSkill } })
+  rows.value.push(rowOf({ skill_id: props.defaultSkill }))
   publish()
 }
 function remove(id: number) {

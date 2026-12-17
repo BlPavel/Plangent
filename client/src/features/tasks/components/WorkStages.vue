@@ -2,7 +2,7 @@
   <nav class="stage-nav" aria-label="Этапы работы">
     <AppTabs bare large :model-value="active" :items="tabs.map(s => ({ value: s.id, label: s.label, count: s.count, title: blocked(s.id) || s.countTitle, disabled: !!blocked(s.id) }))" rich label="Этапы работы" @update:model-value="$emit('select', $event)">
       <template #item="{ item }">
-        <StageMark :state="mark(item.value)" :live="live(item.value)" :attention="['architecture', 'qa', 'plan'].includes(item.value) && !!item.count" :label="item.value === 'chat' && state?.canCheck ? 'Агент выполнил то, что вы написали' : undefined" />{{ item.label }}
+        <StageMark :state="mark(item.value)" :live="live(item.value)" :attention="!!item.count" :label="item.value === 'chat' && state?.canCheck ? 'Агент выполнил то, что вы написали' : undefined" />{{ item.label }}
         <AppCount v-if="item.count" :value="item.count" tone="warning" :title="item.title" />
       </template>
     </AppTabs>

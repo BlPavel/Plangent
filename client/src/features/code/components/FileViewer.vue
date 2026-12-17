@@ -26,7 +26,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import AppErrorNotice from '@shared/ui/AppErrorNotice.vue'
-import { CodeView, parseUnifiedDiff, type CodeSide, type DiffHunk, type LineMarker, type LineSelection, type ViewerFile } from '@shared/code-viewer'
+import { CodeView, parseUnifiedDiff, type CodeSide, type DiffHunk, type FindOptions, type LineMarker, type LineSelection, type ViewerFile } from '@shared/code-viewer'
 import { codeApi } from '../api'
 import { useCodeContext } from '../stores/context'
 
@@ -117,7 +117,8 @@ async function scrollToLine(line: number, side: CodeSide = 'new') {
 }
 defineExpose({
   scrollToLine,
-  openFind: () => view.value?.openFind(),
+  openFind: (options?: FindOptions, line?: number) => view.value?.openFind?.(options, line),
+  clearFind: () => view.value?.clearFind?.(),
   clearSelection: () => view.value?.clearSelection(),
 })
 </script>

@@ -150,13 +150,17 @@ function mainTabsHarness(h) {
   const source = fs.readFileSync(file, 'utf8')
   const navigation = source.slice(source.indexOf('/** Opens a file;'), source.indexOf('const openChange ='))
   const begin = source.slice(source.indexOf('async function begin('), source.indexOf('onMounted(() =>'))
-  const scope = effectScope(), scrolls = []
+  const scope = effectScope(), scrolls = [], searches = [], cleared = []
   const api = scope.run(() => moduleAt(file, {}, {
     fileTabs, fileState, props, store: h.store, loaded: ref(false), takeCodeOpen: () => null,
-    viewer: ref({ scrollToLine: async (...args) => scrolls.push(args) }),
+    viewer: ref({
+      scrollToLine: async (...args) => scrolls.push(args),
+      openFind: async (...args) => searches.push(args),
+      clearFind: () => cleared.push(true),
+    }),
   }, "import { nextTick, ref, watch } from 'vue'; let opening = 0; const ready = ref(false);\n" + navigation + begin +
     '\nexports.api = { open, activate, closeFile, closeAllFiles, begin };').api)
-  return { ...api, fileTabs, fileState, props, scrolls, stop: () => { scope.stop(); h.store.stop() } }
+  return { ...api, fileTabs, fileState, props, scrolls, searches, cleared, stop: () => { scope.stop(); h.store.stop() } }
 }
 
 test('removed-line questions and remarks use the actual diff base, including HEAD', () => {
@@ -180,6 +184,24 @@ test('removed-line questions and remarks use the actual diff base, including HEA
   assert.equal(store.items.length, 5, 'switching bases leaves the saved items available in the review list')
   store.diffEnds = { base: 'head', end: 'later' }
   assert.deepEqual(visibleIds(), ['question', 'fix', 'legacy', 'new-side'])
+})
+
+test('main screen highlights a project-search query in the file and clears it on a plain open', async () => {
+  const h = harness(), tabs = mainTabsHarness(h)
+  try {
+    h.codeApi.changes = async () => [{ path: 'a.ts', status: 'M' }]
+    await tabs.begin('p')
+    tabs.cleared.length = 0
+    const search = { query: 'openFound', caseSensitive: true, wholeWord: false, regex: false }
+    await tabs.open('b.ts', 'file', 12, 'new', search)
+    assert.deepEqual(tabs.searches, [[search, 12]])
+    assert.deepEqual(tabs.scrolls, [])
+    await tabs.open('b.ts', 'file', 7)
+    assert.deepEqual(tabs.scrolls, [[7, 'new']])
+    assert.equal(tabs.cleared.length, 1, 'a plain line jump clears the previous query highlight')
+    await tabs.open('c.ts', 'file')
+    assert.equal(tabs.cleared.length, 2, 'opening another file without a search clears the highlight')
+  } finally { tabs.stop() }
 })
 
 test('main screen restores tabs, opens search lines, closes missing files and keeps closed tabs closed on revisit', async () => {
