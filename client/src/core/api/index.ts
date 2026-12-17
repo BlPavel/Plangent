@@ -1,4 +1,5 @@
 import type { ApiError } from '@contracts'
+import { browserDeveloperToken } from './developer-token'
 
 const BASE = '/api'
 /** How long a read waits for a server that is (re)starting: `tsx watch` restarts it on every source change. */
@@ -19,8 +20,28 @@ function pause(ms: number, signal?: AbortSignal) {
   })
 }
 
+async function developerToken(): Promise<string | null> {
+  const electronAPI = typeof window !== 'undefined'
+    ? (window as unknown as { electronAPI?: { getDeveloperToken?: () => Promise<string | null> } }).electronAPI
+    : undefined
+  if (electronAPI?.getDeveloperToken) {
+    try {
+      const token = await electronAPI.getDeveloperToken()
+      if (token) return token
+    } catch {
+      // Fall back to the browser development token when the shell cannot provide one.
+    }
+  }
+  return browserDeveloperToken()
+}
+
 async function response(method: string, path: string, body?: unknown, signal?: AbortSignal, keepalive?: boolean): Promise<Response> {
-  const opts: RequestInit = { method, headers: { 'Content-Type': 'application/json' }, signal, keepalive }
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (/^\/(?:api\/)?settings\/restrictions(?:[/?#]|$)/.test(path)) {
+    const token = await developerToken()
+    if (token) headers['X-Plangent-Developer-Token'] = token
+  }
+  const opts: RequestInit = { method, headers, signal, keepalive }
   if (body !== undefined) opts.body = JSON.stringify(body)
   // Reads wait for a restarting server; changes are never repeated (the first one may have arrived), they fail with a clear reason.
   const started = Date.now()

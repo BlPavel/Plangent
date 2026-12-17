@@ -30,6 +30,12 @@ export const settingsEndpoints = {
   deleteIntegrationsOrganizationsById: endpoint('DELETE /api/integrations/organizations/:id'),
   deleteIntegrationsCredentialsById: endpoint('DELETE /api/integrations/credentials/:id'),
   deleteIntegrationsConnectionsById: endpoint('DELETE /api/integrations/connections/:id'),
+  getRestrictions: endpoint('GET /api/settings/restrictions'),
+  postRestrictions: endpoint('POST /api/settings/restrictions'),
+  putRestrictionsById: endpoint('PUT /api/settings/restrictions/:id'),
+  deleteRestrictionsById: endpoint('DELETE /api/settings/restrictions/:id'),
+  postRestrictionsByIdExclude: endpoint('POST /api/settings/restrictions/:id/exclude'),
+  postRestrictionsByIdDetach: endpoint('POST /api/settings/restrictions/:id/detach'),
   putSettingsByKey: endpoint('PUT /api/settings/:key'),
   getSettingsByKey: endpoint('GET /api/settings/:key'),
 }

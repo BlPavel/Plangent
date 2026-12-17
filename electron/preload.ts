@@ -13,6 +13,7 @@ const electronAPI = {
   getClipboardImage: (): Promise<string | null> => ipcRenderer.invoke('clipboard:image'),
   getClipboardText: (): Promise<string> => ipcRenderer.invoke('clipboard:text'),
   setClipboardText: (text: string): Promise<void> => ipcRenderer.invoke('clipboard:write-text', text),
+  getDeveloperToken: (): Promise<string | null> => ipcRenderer.invoke('developer:token'),
   pickFolder: (defaultPath?: string): Promise<string | null> => ipcRenderer.invoke('dialog:pick-folder', defaultPath),
   updates: {
     getState: () => ipcRenderer.invoke('update:get-state'),

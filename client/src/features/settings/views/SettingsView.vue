@@ -143,6 +143,8 @@
       <CodeFixerInstructionEditor scope="global" :type="LIBRARY_SECTIONS.global['queue-orchestrator'].types[0]" />
     </div>
 
+    <div v-if="tab === 'restrictions'" class="tab-body"><RestrictionsManager scope="global" /></div>
+
     <div v-if="tab === 'commands'" class="tab-body"><CommandSlots /></div>
 
     <!-- Personal improvement notes -->
@@ -259,6 +261,7 @@ import { SETTINGS_NAV, type SettingsTab } from '../utils/nav'
 import ImprovementNotes from '../components/ImprovementNotes.vue'
 import GlobalGitAgent from '../components/GlobalGitAgent.vue'
 import CommandSlots from '../components/CommandSlots.vue'
+import RestrictionsManager from '../components/RestrictionsManager.vue'
 
 const appStore = useAppStore()
 const projectsStore = useProjectsStore()
@@ -301,6 +304,7 @@ const description = computed(() => ({
   'code-fixer': 'Действует во всех проектах, если проект или группа не переопределили её в своих настройках → «Инструкции».',
   'commit-rules': 'Действуют во всех проектах, если проект или группа не переопределили их в своих настройках → «Git» → «Коммиты».',
   'plan-template': 'Применяется ко всем проектам, если проект не переопределил шаблон в своих инструкциях.',
+  restrictions: 'Правила ограничивают действия агентов: запрашивают подтверждение разработчика или запрещают команды, чтение и запись файлов. Проект и группа наследуют глобальные правила и могут исключить или изменить их у себя.',
   commands: 'Агенты запускают команды через Plangent. Здесь ограничивается, сколько тяжёлых команд (тесты, сборка, линтеры) выполняется одновременно на этом компьютере.',
   'plan-review': 'Общие проверки плана действуют во всех проектах всегда. Свои требования проекта или группы пишутся скиллами в их настройках → «Ревью» → «План».',
 } as Partial<Record<Tab, string>>)[tab.value])

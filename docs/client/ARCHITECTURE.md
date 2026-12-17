@@ -19,6 +19,13 @@ Client code never imports `server/`.
 Features may import it directly for library types, sections and labels. It has
 no application dependencies; `contracts/` remains declarations only.
 
+Agent restriction management lives in `features/settings` (`RestrictionsManager`
+and its `settingsEndpoints` wrappers). Project and group settings reuse
+`RestrictionsManager` only through the public `@features/settings` entry point:
+the global screen edits global rules, while a project shows inherited rules with
+exclude/restore and detach-to-project actions. Chat permission cards display the
+triggered rule title from `permission.restrictionRule` when the server includes it.
+
 New-session mode selection in `features/agent-chat` starts at <Автоматически>.
 Only an explicit mode pick is sent as a preference; an empty mode lets the server
 resolve it from session permissions. Keep the options probe's current mode separate
