@@ -41,6 +41,7 @@ const compiled = (async () => {
       export { default as MaterialPanel } from './client/src/features/tasks/components/MaterialPanel.vue'
       export { default as PlanPanel } from './client/src/features/tasks/components/PlanPanel.vue'
       export { default as AnalysisLinks } from './client/src/features/tasks/components/AnalysisLinks.vue'
+      export { default as AnalysisSectionCard } from './client/src/features/tasks/components/AnalysisSectionCard.vue'
       export { default as MessageMarkdown } from './client/src/shared/markdown/MessageMarkdown.vue'
       export * from './client/src/features/tasks/utils/work-state'
       export * from './client/src/features/tasks/utils/preparation-drafts'
@@ -51,6 +52,10 @@ const compiled = (async () => {
     bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vue', 'pinia'], loader: { '.css': 'empty' },
     alias: { '@shared': path.resolve('client/src/shared'), '@core': path.resolve('client/src/core'), '@features': path.resolve('client/src/features') },
     plugins: [{ name: 'vue-test', setup(build) {
+      build.onResolve({ filter: /^mermaid$/ }, () => ({ path: 'mermaid', namespace: 'mermaid-mock' }))
+      build.onLoad({ filter: /.*/, namespace: 'mermaid-mock' }, () => ({
+        contents: `export default { initialize() {}, async render() { return { svg: '<svg data-test="mermaid"></svg>' } } }`, loader: 'js',
+      }))
       build.onLoad({ filter: /features[\\/]code[\\/]stores[\\/]review-agent\.ts$/ }, () => ({
         contents: 'export const useReviewAgentStore = () => ({ work: null, session: null })', loader: 'ts',
       }))
@@ -387,6 +392,25 @@ test('completed errand execution stays ready and does not pulse during follow-up
       assert.equal(mark.getAttribute('aria-label'), 'Агент выполнил то, что вы написали', status)
       assert.equal(mark.getAnimations?.().length ?? (mark.classList.contains('live') ? 1 : 0), 0, status)
     }
+  } finally { view.unmount() }
+})
+
+test('analysis section editor previews Markdown and inserts Mermaid diagrams from the guide', async () => {
+  const { AnalysisSectionCard } = await compiled
+  const section = { id: 'section', task_id: 'task', title: 'Section', description: 'Old body', kind: 'source', author: 'developer', files: [] }
+  const view = mount(AnalysisSectionCard, { section, locked: false, highlight: false, opened: false, agentRevision: 0 })
+  try {
+    document.querySelector('[aria-label="Редактировать раздел"]').click(); await flush()
+    const field = document.querySelector('textarea[aria-label="Описание раздела"]')
+    assert.ok(field)
+    await type('Fresh **body**')
+    const preview = () => document.querySelector('section[aria-label="Предпросмотр: Описание раздела"]')
+    assert.match(preview().textContent, /Fresh body/)
+    assert.equal(preview().querySelector('strong')?.textContent, 'body')
+    await click('Как рисовать схемы')
+    await click('Вставить в документ')
+    assert.match(field.value, /```mermaid\nflowchart TD/)
+    assert.match(preview().textContent, /flowchart TD/)
   } finally { view.unmount() }
 })
 

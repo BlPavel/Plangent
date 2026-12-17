@@ -103,9 +103,12 @@ OpenCode uses its native stdio ACP mode, `opencode acp`. The `opencode` preset
 installs `@opencode/cli` (use `opencode-ai` for OpenCode 1.x). Install the CLI
 and run `opencode auth login` interactively before checking or launching the
 agent; provider credentials stay in `~/.local/share/opencode/auth.json` and are
-not copied into Plangent. Library instructions use `AGENTS.md` (global:
-`~/.config/opencode/AGENTS.md`); skills and commands export under
-`.opencode/skills` and `.opencode/commands` (global:
+not copied into Plangent. Subscription usage comes from OpenCode's own account
+endpoint via `opencode api get /api/experimental/usage/limits`: the Go rolling
+(5 hours), weekly and monthly meters are shown when the Console workspace is
+signed in and has Go; Console budgets are not shown. Library instructions use
+`AGENTS.md` (global: `~/.config/opencode/AGENTS.md`); skills and commands export
+under `.opencode/skills` and `.opencode/commands` (global:
 `~/.config/opencode/skills`, `~/.config/opencode/commands`).
 References: [ACP](https://opencode.ai/docs/cli/acp/),
 [rules](https://opencode.ai/docs/rules/),
@@ -178,13 +181,19 @@ inside the session's folders. The agent marks a command `heavy` (default) or
 light. Heavy commands take one of a limited number of slots shared by all
 sessions (`infrastructure/terminal/command-slots.ts`, first come first served,
 in memory). The limit is the app setting `command_slots`; empty means a quarter
-of the cores, at least two. Output is cleaned and shortened
+of the cores, at least two. Command timeout defaults to 20 minutes and is at
+most one hour; a queued command waits up to the larger of 10 minutes and its
+own timeout. The run timeout starts after the slot is acquired. Cancelling the
+turn or closing the MCP request (for example, an adapter timeout or disconnect)
+cancels the command and releases its slot. Output is cleaned and shortened
 (`output-trim.ts` keeps the start and the end); the full log stays in a
 temporary file for `command_output`. Queue timeout, run timeout and
 cancellation are separate result statuses, not exit codes. File reads and edits use the
 agent's native file tools under the session's file permissions; command redirection does
 not require a read-only sandbox and does not put file operations in the command queue.
 ACP `terminal` is not used: the Claude and Codex adapters never call it.
+The stdio MCP bridge (`api/mcp/stdio-proxy.cjs`) uses `node:http(s)` without a
+request timeout, so long commands are limited only by `run_command` itself.
 
 New-session pickers leave the mode automatic unless the developer explicitly selects one.
 An empty mode is not a saved preference: the server selects a compatible mode from the

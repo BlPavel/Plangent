@@ -420,6 +420,23 @@ pub struct RepositoryStatus {
     pub changes: Vec<StatusEntry>,
 }
 
+/// HEAD, tracking and HEAD's message without scanning the working tree.
+///
+/// Used by screens that only need repository metadata while files are edited.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepositorySummary {
+    pub head: Option<CommitId>,
+    pub branch: Option<String>,
+    pub detached: bool,
+    pub unborn: bool,
+    pub upstream: Option<UpstreamStatus>,
+    /// Local branches that contain HEAD.
+    pub detached_branches: Vec<String>,
+    /// Full message of HEAD; `None` before the first commit.
+    pub message: Option<String>,
+}
+
 /// One commit of [`crate::api::Repository::history`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -161,7 +161,7 @@ async function begin() {
   if (props.place.blocked) return
   const { projectId, workspaceId } = props.place
   const remembered = state.value
-  await code.start(projectId, workspaceId ?? undefined)
+  await code.start(projectId, workspaceId ?? undefined, { quick: true })
   if (mine !== turn) return
   if (remembered.base !== 'head') await code.setBase(remembered.base, remembered.baseRound)
   if (mine !== turn) return

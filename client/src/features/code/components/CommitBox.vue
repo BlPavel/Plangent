@@ -1,5 +1,5 @@
 <template>
-  <section v-if="git.repository" class="commit" @keydown.enter.ctrl.exact.prevent="commitByKey" @keydown.enter.meta.exact.prevent="commitByKey">
+  <section class="commit" @keydown.enter.ctrl.exact.prevent="commitByKey" @keydown.enter.meta.exact.prevent="commitByKey">
     <AppTextarea
       v-model="message" block mono :invalid="forbidden" :warning="formatWarning && !forbidden" rows="4" spellcheck="false"
       :placeholder="generating ? 'Агент пишет сообщение…' : 'Сообщение коммита: первая строка — заголовок, дальше — описание'" aria-label="Сообщение коммита" :disabled="generating"

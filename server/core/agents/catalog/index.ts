@@ -10,7 +10,7 @@ const execAsync = promisify(exec);
 
 export { agentCliStatus, installAgentCliForAgent, forgetAgentCliState, AgentCliMissingError, agentInstallPlan, isCommandAvailable, launchCommandFor, managedNpmSpec } from './cli';
 export type { AgentCliStatus, AgentInstallPlan } from './cli';
-export { listAgents, getAgent, createAgent } from '../../../infrastructure/db/repositories/agents/catalog';
+export { listAgents, listAllAgents, getAgent, createAgent } from '../../../infrastructure/db/repositories/agents/catalog';
 export type { AgentInput } from '../../../infrastructure/db/repositories/agents/catalog';
 import { getAgent, updateAgent as persistAgent } from '../../../infrastructure/db/repositories/agents/catalog';
 export function updateAgent(id: string, data: Partial<Omit<Agent, 'id' | 'created_at'>>): Agent | null {

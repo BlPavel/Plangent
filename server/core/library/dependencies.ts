@@ -4,7 +4,7 @@ import type * as preparation from '../preparation';
 import type * as workspaces from '../workspaces';
 
 export const moduleDependencies = {} as {
-  agents: Pick<typeof agents, 'getSession' | 'listAgents'>;
+  agents: Pick<typeof agents, 'getSession' | 'listAgents' | 'listAllAgents'>;
   preparation: Pick<typeof preparation, 'MATERIAL_KINDS'>;
   workspaces: Pick<typeof workspaces, 'listWorkspaces'>;
 };

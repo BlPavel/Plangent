@@ -35,7 +35,7 @@
           <form v-if="adding === kind && !lockedReason" class="new-section" @submit.prevent="newTitle.trim() && create()">
             <div class="new-section-head">Новый {{ kind === 'source' ? 'исходный' : 'проработанный' }} раздел</div>
             <AppInput v-model="newTitle"  placeholder="Заголовок" aria-label="Заголовок нового раздела" />
-            <AppTextarea v-model="newDescription" block mono rows="5" placeholder="Описание в markdown" aria-label="Описание нового раздела" />
+            <SectionBodyEditor v-model="newDescription" :rows="6" aria-label="Описание нового раздела" />
             <div class="new-section-foot">
               <span class="hint">Файлы можно приложить сразу после создания.</span>
               <AppButton variant="ghost" size="sm" type="button" @click="adding = null; newTitle = ''; newDescription = ''">Отмена</AppButton>
@@ -61,7 +61,6 @@
 </template>
 <script setup lang="ts">
 import AppInput from '@shared/ui/AppInput.vue'
-import AppTextarea from '@shared/ui/AppTextarea.vue'
 import { useDraftsStore } from '@core/stores/drafts'
 import { analysisDraftKey } from '../utils/preparation-drafts'
 import { useDraft } from '@core/composables/useDraft'
@@ -75,6 +74,7 @@ import { NewChatPanel, useComposerReveal, type NewChatRequest, type ContentBlock
 import AppButton from '@shared/ui/AppButton.vue'
 import AnalysisSectionGroup from './AnalysisSectionGroup.vue'
 import AnalysisFileView from './AnalysisFileView.vue'
+import SectionBodyEditor from './SectionBodyEditor.vue'
 import TaskChats from './TaskChats.vue'
 const props = defineProps<{ projectId: string; workspaceId?: string | null; taskId: string; defaultAgentId?: string | null; sections: AnalysisSection[]; done: boolean; lockedReason: string; highlights: string[]; opened: string | null; openFile?: string; agentRevision: number; chats: { id: string; title: string }[]; selectedChat: string | null; initials: Record<string, ContentBlock[]>; launching: boolean; launchError: string }>()
 // «В чат» with the chat folded away: unfold it; without a conversation it shows the new message field.

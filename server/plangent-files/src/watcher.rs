@@ -164,10 +164,11 @@ fn workspace_relevance(relative_path: &str) -> PathRelevance {
         };
     };
     let rest = parts[git_index + 1..].join("/");
-    let changed = has_git_metadata_prefix(&rest);
-    // Git config and the local exclude file affect `git status` even though
-    // they do not change a visible file; objects and logs are write-only noise.
-    let invalidate = changed || rest.is_empty() || rest == "config" || rest == "info/exclude";
+    // The local exclude file changes which files appear in Git status even
+    // though it is not a visible workspace file, so the Code screen must refresh.
+    let changed = has_git_metadata_prefix(&rest) || rest == "info/exclude";
+    // Git config affects `git status` too; objects and logs are write-only noise.
+    let invalidate = changed || rest.is_empty() || rest == "config";
     PathRelevance {
         changed,
         invalidate,
@@ -609,6 +610,8 @@ mod tests {
         assert!(is_relevant_change("src/main.ts"));
         assert!(is_relevant_change("src/.plangent/keep.ts"));
         assert!(is_relevant_change(".gitignore"));
+        assert!(is_relevant_change(".git/info/exclude"));
+        assert!(is_relevant_change(".git\\info\\exclude"));
         assert!(is_relevant_change(".git/HEAD"));
         assert!(is_relevant_change(".git\\HEAD"));
         assert!(is_relevant_change(".git/index"));

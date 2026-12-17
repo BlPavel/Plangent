@@ -13,7 +13,7 @@ import type { AgentSession } from './types';
 // «Настройки» → number of heavy commands that may run at once on this machine; empty or 0 means automatic.
 configureSlotLimit(() => Number(readSetting('command_slots').value) || 0);
 
-const DEFAULT_TIMEOUT_S = 600, MAX_TIMEOUT_S = 3600, QUEUE_TIMEOUT_MS = 10 * 60_000;
+const DEFAULT_TIMEOUT_S = 1200, MAX_TIMEOUT_S = 3600, MIN_QUEUE_TIMEOUT_MS = 10 * 60_000;
 
 /** The folder a command may start in: inside the session's own folders, resolved through links. */
 async function commandFolder(session: AgentSession, requested: unknown): Promise<string> {
@@ -40,25 +40,40 @@ async function authorize(session: AgentSession, command: string, signal: AbortSi
   if (!await authorizeCommand(session.id, 'Команда: ' + command.slice(0, 300), signal)) throw new Error('The developer did not allow this command');
 }
 
-export async function runSessionCommand(session: AgentSession, args: Record<string, unknown>) {
+/** Waits for the shared workspace setup without letting one cancelled command abort preparation for other sessions. */
+async function waitForSetup(taskId: string, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) throw signal.reason ?? new Error('Aborted');
+  const setup = moduleDependencies.workspaces.ensureWorkspaceSetup(taskId);
+  await new Promise<void>((resolve, reject) => {
+    const abort = () => reject(signal.reason ?? new Error('Aborted'));
+    signal.addEventListener('abort', abort, { once: true });
+    setup.then(() => { signal.removeEventListener('abort', abort); resolve(); },
+      error => { signal.removeEventListener('abort', abort); reject(error); });
+  });
+}
+
+export async function runSessionCommand(session: AgentSession, args: Record<string, unknown>, requestSignal?: AbortSignal) {
   const command = String(args.command ?? '').trim();
   if (!command) throw new Error('Invalid command');
   if (session.metadata.mr_private) throw new Error('Commands are not available in this session');
   const seconds = args.timeout_seconds === undefined ? DEFAULT_TIMEOUT_S : Number(args.timeout_seconds);
   if (!Number.isFinite(seconds) || seconds < 1) throw new Error('Invalid timeout_seconds');
-  const signal = captureTurn(session.id);
+  if (seconds > MAX_TIMEOUT_S) throw new Error(`timeout_seconds must be at most ${MAX_TIMEOUT_S}`);
+  const turnSignal = captureTurn(session.id);
+  const signal = requestSignal ? AbortSignal.any([turnSignal, requestSignal]) : turnSignal;
   // Reading and editing never wait for the folder's setup (dependencies, setup command); running commands does.
-  if (session.task_id) await moduleDependencies.workspaces.ensureWorkspaceSetup(session.task_id);
+  if (session.task_id) await waitForSetup(session.task_id, signal);
   const cwd = await commandFolder(session, args.cwd);
   await authorize(session, command, signal);
   const project = getProject(session.project_id);
+  const timeoutMs = seconds * 1000;
   const result = await runCommand({ owner: session.id, command, cwd, heavy: args.heavy !== false, signal,
     env: { ...project?.config.extra_env, ...moduleDependencies.workspaces.envForSession(session) },
-    timeoutMs: Math.min(seconds, MAX_TIMEOUT_S) * 1000, queueTimeoutMs: QUEUE_TIMEOUT_MS });
+    timeoutMs, queueTimeoutMs: Math.max(MIN_QUEUE_TIMEOUT_MS, timeoutMs) });
   const status = result.queueTimedOut ? 'queue_timeout' : result.cancelled ? 'cancelled' : result.timedOut ? 'timed_out' : result.exitCode === 0 ? 'ok' : 'failed';
   return { status, ...(result.queueTimedOut ? { note: 'All command slots stayed busy; try again later. Only short commands should use heavy=false.' } : {}),
     commandId: result.id, exitCode: result.exitCode, ...(result.signal ? { signal: result.signal } : {}),
-    waitedSeconds: Math.round(result.waitedMs / 1000), ranSeconds: Math.round(result.ranMs / 1000),
+    timeoutSeconds: seconds, waitedSeconds: Math.round(result.waitedMs / 1000), ranSeconds: Math.round(result.ranMs / 1000),
     ...(result.omittedLines ? { omittedLines: result.omittedLines } : {}), output: result.output };
 }
 

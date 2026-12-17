@@ -15,8 +15,8 @@ export function gitRoot(projectId: string, workspace?: unknown): string {
 export async function repositoryState(projectId: string, root: string) {
   let busyReason = '';
   try { assertRepositoryIdle(projectId, undefined, root); } catch (error) { busyReason = (error as Error).message; }
-  const info = await trackingInfo(root);
-  return info ? { ...info, busyReason, operation: await gitOperation(root) } : null;
+  const [info, operation] = await Promise.all([trackingInfo(root), gitOperation(root)]);
+  return info ? { ...info, busyReason, operation } : null;
 }
 export function gitSettings(projectId: string) {
   let agent: ReturnType<typeof gitAgent> | null = null;

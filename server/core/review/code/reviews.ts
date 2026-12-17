@@ -74,14 +74,17 @@ export function createReviewService(records = createCodeReviewRepository(), depe
     const root = project(projectId).repo_path;
     const info = await repository(root);
     if (info) {
-      const existing = new Set(await branches(root));
-      for (const review of store.listOpenReviewsInReadyCheckouts(projectId)) {
-        if (matches(review, info)) {
-          queries.contextUpdateCodeReview(info.head ?? noGitHead, review.id);
-        } else if (review.branch !== null && !existing.has(review.branch) && review.branch !== info.branch) {
-          store.updateReview(review.id, { status: 'abandoned', head_end: review.head_last || review.head_start });
-          // Abandoned means a missing branch, not a completed review.
-          queries.contextUpdateCodeReview2(review.id);
+      const open = store.listOpenReviewsInReadyCheckouts(projectId);
+      if (open.length) {
+        const existing = new Set(await branches(root));
+        for (const review of open) {
+          if (matches(review, info)) {
+            queries.contextUpdateCodeReview(info.head ?? noGitHead, review.id);
+          } else if (review.branch !== null && !existing.has(review.branch) && review.branch !== info.branch) {
+            store.updateReview(review.id, { status: 'abandoned', head_end: review.head_last || review.head_start });
+            // Abandoned means a missing branch, not a completed review.
+            queries.contextUpdateCodeReview2(review.id);
+          }
         }
       }
     }

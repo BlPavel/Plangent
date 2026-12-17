@@ -177,6 +177,7 @@ test('watcher debounces, shares root, handles HEAD and releases last subscriptio
   assert.ok(!relevantChange('.git/objects/ab/cd'));
   assert.ok(!relevantChange('.plangent/T-1/architecture.md'));
   assert.ok(relevantChange('.git/HEAD'));
+  assert.ok(relevantChange('.git/info/exclude'));
   assert.ok(relevantChange('.git/refs/heads/main'));
   let count = 0, secondCount = 0;
   const stop = subscribeCode(root, 'one', () => count++);

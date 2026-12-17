@@ -65,7 +65,7 @@
                   v-if="needsInstall(a)"
                   variant="update"
                   size="sm"
-                  :disabled="!!installingId || !!updatingAgentId"
+                  :disabled="!!installingId || updatingAgents.has(a.id)"
                   title="Скачать CLI агента в данные Plangent"
                   @click="install(a)"
                 >
@@ -75,11 +75,11 @@
                   v-else-if="canUpdate(a)"
                   variant="update"
                   size="sm"
-                  :disabled="updatingAgentId === a.id || !!installingId"
+                  :disabled="updatingAgents.has(a.id) || !!installingId"
                   title="Обновить CLI агента и ACP-адаптер до последней версии"
                   @click="updateAgent(a)"
                 >
-                  {{ updatingAgentId === a.id ? 'Обновление…' : '⟳ Обновить' }}
+                  {{ updatingAgents.has(a.id) ? 'Обновление…' : '⟳ Обновить' }}
                 </AppButton>
                 <AppButton variant="ghost" size="sm" @click="openEdit(a)">Изменить</AppButton>
                 <AppButton variant="danger-ghost" size="sm" @click="remove(a.id)">
@@ -497,7 +497,7 @@ async function remove(id: string) {
   catch (e: unknown) { appStore.toast(String(e), 'error') }
 }
 
-const updatingAgentId = ref<string | null>(null)
+const updatingAgents = ref(new Set<string>())
 
 // Same shape the server looks for: an adapter package pinned to an exact version.
 const PINNED_PACKAGE = /^(?:@[\w.-]+\/)?[\w.-]+@\d+\.\d+\.\d+(?:-[\w.]+)?$/
@@ -507,8 +507,8 @@ const canUpdate = (a: Agent) => (installMode.value !== 'never' || cli.value[a.id
 
 
 async function updateAgent(agent: Agent) {
-  if (!canUpdate(agent)) return
-  updatingAgentId.value = agent.id
+  if (!canUpdate(agent) || updatingAgents.value.has(agent.id)) return
+  updatingAgents.value.add(agent.id)
   try {
     const { cli: cliResult, adapter } = await agentsEndpoints.postAgentsByIdUpdate({ params: { id: agent.id } })
     const adapterBumped = adapter?.ok && adapter.from !== adapter.to
@@ -529,7 +529,7 @@ async function updateAgent(agent: Agent) {
   } catch (e: unknown) {
     appStore.toast(`${agent.name}: ${String(e)}`, 'error')
   } finally {
-    updatingAgentId.value = null
+    updatingAgents.value.delete(agent.id)
   }
 }
 

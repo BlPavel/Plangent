@@ -40,7 +40,7 @@ export function allowed(session: AgentSession): PlangentTool[] {
     && (!['run_command', 'command_output'].includes(name) || !session.metadata.mr_private))
     .sort((a, b) => tools[a].roles[profile] - tools[b].roles[profile]);
 }
-export async function callTool(id: string, name: string, args: Record<string, unknown>) {
+export async function callTool(id: string, name: string, args: Record<string, unknown>, signal?: AbortSignal) {
   const session = getSession(id);
   if (!allowed(session).includes(name as PlangentTool)) throw new Error('Tool not allowed for this role');
   if (!['thinking', 'waiting'].includes(session.status)) throw new Error('Session has no active turn');
@@ -51,7 +51,7 @@ export async function callTool(id: string, name: string, args: Record<string, un
   try {
     const blocked = interviewBlocksTool(session, name, () => history(id));
     if (blocked) throw new Error(blocked);
-    const result = await tool.handle(session, args, (event, payload) => addEvent(id, event, payload));
+    const result = await tool.handle(session, args, (event, payload) => addEvent(id, event, payload), signal);
     return { content: [{ type: 'text' as const, text: JSON.stringify(result) }] };
   } catch (error) {
     return { isError: true, content: [{ type: 'text' as const, text: error instanceof Error ? error.message : String(error) }] };
@@ -62,12 +62,13 @@ mcpRouter.post('/', async (req, res) => {
   const token = req.headers.authorization?.replace(/^Bearer /, '') ?? '';
   const id = tokens.get(token);
   if (!id) return res.status(401).json({ error: 'Unauthorized' });
+  const requestAbort = new AbortController();
   const server = new Server({ name: 'Plangent', version: APP_VERSION }, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: allowed(getSession(id)).map(name => ({ name, description: tools[name].description,
     inputSchema: { type: 'object' as const, properties: tools[name].fields, required: tools[name].required, additionalProperties: false } })) }));
-  server.setRequestHandler(CallToolRequestSchema, async request => callTool(id, request.params.name, request.params.arguments ?? {}));
+  server.setRequestHandler(CallToolRequestSchema, async request => callTool(id, request.params.name, request.params.arguments ?? {}, requestAbort.signal));
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-  res.on('close', () => { void transport.close(); void server.close(); });
+  res.on('close', () => { if (!res.writableEnded) requestAbort.abort(); void transport.close(); void server.close(); });
   try { await server.connect(transport); await transport.handleRequest(req, res, req.body); }
   catch (e) { if (!res.headersSent) res.status(500).json({ error: String(e) }); }
 });

@@ -13,9 +13,10 @@ APIs instead of accessing persistence or external providers.
 analysis, executors' reports and changed files on demand; its briefing is only a pointer to the tool.
 
 `run_command` and `command_output` (`tools/commands.ts`) are given to the chat, task-chat, errand, executor and code-fixer
-roles, never to read-only profiles or private MR reviews. See [agents](agents.md) for how commands are authorized and limited.
+roles, never to read-only profiles or private MR reviews. Closing the MCP request cancels its running command; heavy commands
+share the slot queue and get a timeout of up to one hour. See [agents](agents.md) for how commands are authorized and limited.
 
-The analyst saves analysis sections with `save_section` and deletes unneeded worked sections with `delete_section` by slug (`tools/analysis.ts`, `core/preparation/analysis-context.ts`). Only `worked` sections can be deleted; source sections remain developer-managed.
+The analyst saves analysis sections with `save_section` and deletes unneeded worked sections with `delete_section` by slug (`tools/analysis.ts`, `core/preparation/analysis-context.ts`). Section descriptions are Markdown; the analyst is told to use Mermaid `mermaid` code blocks for structure, flows and interactions. Only `worked` sections can be deleted; source sections remain developer-managed.
 
 Every call checks the session profile and active turn. Profiles include
 read-only execution, branch review and full finish workflows. `git_action`

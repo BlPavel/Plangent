@@ -408,3 +408,87 @@ test('ChatView offers the agent list in queue-orchestrator chats only where swit
     assert.equal(settings.getAttribute('data-agents'), 'none')
   } finally { taskChat.unmount() }
 })
+
+test('ChatView keeps picked model, plan and reasoning visible until the new session reports its own options', async () => {
+  const snapshots = reactive({})
+  const agentOptions = reactive({ agent: {
+    modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'plan', name: 'Plan' }] },
+    configOptions: [
+      { id: 'model', category: 'model', type: 'select', currentValue: 'probe-model', options: [{ value: 'probe-model', name: 'Probe Model' }, { value: 'chosen-model', name: 'Chosen Model' }] },
+      { id: 'effort', category: 'thought_level', type: 'select', currentValue: 'low', options: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }] },
+      { id: 'collaboration', category: 'collaboration_mode', type: 'select', currentValue: 'default', options: [{ value: 'default', name: 'Default' }, { value: 'plan', name: 'Plan' }] },
+    ],
+  } })
+  const store = {
+    snapshots, agentOptions, connect: async () => {}, load: async () => {},
+    put() {}, remove: async () => {}, fetchLimits: async () => {}, fetchAgentOptions: async () => {},
+  }
+  const empty = { props: ['text', 'live', 'sessionId', 'call', 'round', 'commands', 'busy', 'agentId', 'usage'], setup: () => () => h('div') }
+  let seen = []
+  const SettingsBar = {
+    name: 'AgentSettingsBar',
+    props: ['policy', 'selects', 'locked', 'busy', 'agents', 'agent'],
+    setup(props) { return () => { seen = props.selects; return h('div', { 'data-test-settings': '1' }) } },
+  }
+  const Composer = {
+    props: ['commands', 'busy'], setup(_props, { expose }) { expose({ setText() {}, focus() {} }); return () => h('div') },
+  }
+  const mocks = {
+    '../api': { agentChatEndpoints: { postAgentSessionsByIdByAction: async () => {}, deleteAgentSessionsByIdQueueByPromptId: async () => {} } },
+    '../stores/sessions': { useChatStore: () => store, statusLabel: status => status, statusTone: () => 'neutral' },
+    '../utils/interview': { answersMessage: () => [], clarifiedQuestions: () => new Map(), sentAnswers: () => new Map() },
+    '../utils/commands': { mergeCommands: () => [] },
+    '@features/agents': { useAgentsStore: () => ({ agents: [{ id: 'agent', name: 'Agent', active: true }] }), permissionPolicy: value => value },
+    '@features/projects': { useProjectsStore: () => ({ byId: () => ({ kind: 'project' }) }) },
+    '@shared/markdown': { MessageMarkdown: empty },
+    '@shared/ui/AppButton.vue': { default: empty },
+    '@shared/ui/AppEmptyState.vue': { default: empty },
+    '@shared/ui/AppBadge.vue': { default: empty },
+    '@shared/ui/icons': { IconChevronRight: empty, IconClose: empty },
+    './ChatComposer.vue': { default: Composer },
+    './ToolCallCard.vue': { default: empty },
+    './InterviewCard.vue': { default: empty },
+    './UsageMeter.vue': { default: empty },
+    './AgentSettingsBar.vue': { default: SettingsBar },
+  }
+  const ChatView = loader(mocks, { ResizeObserver: global.ResizeObserver })('client/src/features/agent-chat/components/ChatView.vue').default
+  const snapshot = {
+    session: {
+      id: 'new', project_id: 'project', agent_id: 'agent', policy: 'ask', role: 'chat', status: 'starting', title: 'Чат', reason: '', model: 'chosen-model',
+      metadata: { preferredMode: 'plan', preferredConfig: { effort: 'high', collaboration: 'plan' } },
+    },
+    events: [], permissions: [], queue: [], streaming: null, commands: [],
+  }
+  snapshots.new = snapshot
+  const picked = () => Object.fromEntries(seen.map(select => [select.kind === 'model' ? 'model' : select.category, select.current]))
+  const view = mount(ChatView, { sessionId: 'new' })
+  try {
+    await flush()
+    assert.deepEqual(picked(), { model: 'chosen-model', mode: 'plan', thought_level: 'high', collaboration_mode: 'plan' })
+    const mode = seen.find(select => select.kind === 'mode')
+    assert.ok(mode.options.some(option => option.value === '' && option.label === 'Автоматически'))
+    // The agent may report its defaults before the chosen preferences are applied.
+    snapshots.new.session.metadata = {
+      preferredMode: 'plan', preferredConfig: { effort: 'high', collaboration: 'plan' },
+      modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'plan', name: 'Plan' }] },
+      configOptions: [
+        { id: 'model', category: 'model', type: 'select', currentValue: 'chosen-model', options: [{ value: 'chosen-model', name: 'Chosen Model' }] },
+        { id: 'effort', category: 'thought_level', type: 'select', currentValue: 'low', options: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }] },
+        { id: 'collaboration', category: 'collaboration_mode', type: 'select', currentValue: 'default', options: [{ value: 'default', name: 'Default' }, { value: 'plan', name: 'Plan' }] },
+      ],
+    }
+    await flush()
+    assert.deepEqual(picked(), { model: 'chosen-model', mode: 'plan', thought_level: 'high', collaboration_mode: 'plan' })
+    assert.equal(seen.find(select => select.kind === 'mode').options.some(option => option.value === ''), false, 'reported options replace the cached ones')
+    // Once the chat has messages, the values reported by the session win.
+    snapshots.new.events.push({ seq: 1, session_id: 'new', type: 'user', payload: { text: 'Привет' } })
+    snapshots.new.session.metadata = {
+      ...snapshots.new.session.metadata,
+      preferredMode: 'plan',
+      modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'plan', name: 'Plan' }] },
+      configOptions: snapshots.new.session.metadata.configOptions.map(option => option.id === 'effort' ? { ...option, currentValue: 'low' } : option),
+    }
+    await flush()
+    assert.deepEqual(picked(), { model: 'chosen-model', mode: 'default', thought_level: 'low', collaboration_mode: 'default' })
+  } finally { view.unmount() }
+})

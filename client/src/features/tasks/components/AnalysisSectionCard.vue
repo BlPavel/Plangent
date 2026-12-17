@@ -29,7 +29,7 @@
     <form v-if="editing && !locked" class="card-edit" @submit.prevent="$emit('save', { title, description }, saved => { if (saved) cancelEdit() })">
       <StaleDraftNote v-if="conflict" @reload="showChanges" />
       <AppInput v-model="title"  placeholder="Заголовок" aria-label="Заголовок раздела" :disabled="locked" />
-      <AppTextarea v-model="description" block mono placeholder="Описание в markdown" aria-label="Описание раздела" :disabled="locked" rows="8" />
+      <SectionBodyEditor v-model="description" :disabled="locked" :rows="8" />
       <div class="card-edit-foot">
         <AppButton type="button" variant="ghost" size="sm" @click="cancelEdit">Отмена</AppButton>
         <AppButton type="submit" variant="primary" size="sm" :disabled="locked || !title.trim() || conflict" :title="conflict ? 'Сначала выберите, чью версию оставить' : ''">Сохранить</AppButton>
@@ -79,7 +79,6 @@
 <script setup lang="ts">
 import AppBadge from '@shared/ui/AppBadge.vue'
 import AppInput from '@shared/ui/AppInput.vue'
-import AppTextarea from '@shared/ui/AppTextarea.vue'
 import { IconChevronRight as UIIconChevronRight } from '@shared/ui/icons'
 import { useDraft } from '@core/composables/useDraft'
 import StaleDraftNote from '@shared/ui/StaleDraftNote.vue'
@@ -88,6 +87,7 @@ import type { AnalysisFile, AnalysisSection } from '@contracts'
 import { MessageMarkdown } from '@features/agent-chat'
 import AppButton from '@shared/ui/AppButton.vue'
 import AppMenu from '@shared/ui/AppMenu.vue'
+import SectionBodyEditor from './SectionBodyEditor.vue'
 const props = defineProps<{ section: AnalysisSection; locked: boolean; highlight: boolean; opened: boolean; agentRevision: number }>()
 const emit = defineEmits<{
   save: [data: { title: string; description: string }, finish: (saved: boolean) => void]

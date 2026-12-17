@@ -273,6 +273,61 @@ async fn status_reports_upstream_and_ahead_behind() {
 }
 
 #[tokio::test]
+async fn summary_reads_head_tracking_and_message_including_special_states() {
+    let repo = TestRepo::init();
+    repo.write("a.txt", b"one\n");
+    repo.commit("initial");
+    let branch = repo.git(&["symbolic-ref", "--short", "HEAD"]);
+    let head = repo.rev("HEAD");
+    let reader = handle();
+
+    let summary = reader.summary(&repo.path()).await.expect("summary");
+    assert_eq!(
+        summary.head.as_ref().map(|id| id.as_str()),
+        Some(head.as_str())
+    );
+    assert_eq!(summary.branch.as_deref(), Some(branch.as_str()));
+    assert!(!summary.detached);
+    assert!(!summary.unborn);
+    assert!(summary.upstream.is_none());
+    assert!(summary.detached_branches.contains(&branch));
+    assert_eq!(summary.message.as_deref(), Some("initial"));
+
+    let bare = TempDir::new().expect("bare");
+    git_at(bare.path(), &["init", "--bare", "-q"]);
+    repo.git(&[
+        "remote",
+        "add",
+        "origin",
+        bare.path().to_str().expect("UTF-8 path"),
+    ]);
+    repo.git(&["push", "-q", "-u", "origin", "HEAD"]);
+    repo.write("a.txt", b"two\n");
+    repo.commit("two");
+    let summary = reader.summary(&repo.path()).await.expect("ahead");
+    let upstream = summary.upstream.expect("upstream");
+    assert_eq!(upstream.reference, format!("origin/{branch}"));
+    assert_eq!((upstream.ahead, upstream.behind), (1, 0));
+    assert_eq!(summary.message.as_deref(), Some("two"));
+
+    repo.git(&["checkout", "--detach", "HEAD"]);
+    let detached = reader.summary(&repo.path()).await.expect("detached");
+    assert!(detached.detached);
+    assert!(!detached.unborn);
+    assert!(detached.branch.is_none());
+    assert!(detached.head.is_some());
+    assert_eq!(detached.message.as_deref(), Some("two"));
+
+    let fresh = TestRepo::init();
+    let unborn = reader.summary(&fresh.path()).await.expect("unborn");
+    assert!(unborn.unborn);
+    assert!(!unborn.detached);
+    assert!(unborn.head.is_none());
+    assert!(unborn.branch.is_some());
+    assert!(unborn.message.is_none());
+}
+
+#[tokio::test]
 async fn refs_merge_base_ancestor_and_history_use_typed_revisions() {
     let repo = TestRepo::init();
     repo.write("a.txt", b"one\n");

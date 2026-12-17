@@ -57,7 +57,7 @@
         </div>
         <template v-if="leftTab === 'changes'">
           <BranchBar v-if="git.repository" :key="'branch' + projectId" :task="task" />
-          <CommitBox v-if="store.repository && !store.openedReviewId" :key="projectId" :task-id="task?.id" />
+          <CommitBox v-if="!store.openedReviewId && (!!store.repository || !loaded)" :key="projectId" :task-id="task?.id" />
         </template>
         <div v-show="leftTab === 'files'" class="ct-pane">
           <FileTree draggable @drag-path="dragMention"
@@ -242,7 +242,6 @@ async function discardChange(list: GitChange[]) {
 }
 /** Ticks «к коммиту» only make sense for the folder against HEAD. */
 const stageable = computed(() => !!store.repository && store.effectiveBase === 'head' && !store.openedReviewId)
-watch(() => [props.projectId, props.workspaceId] as const, ([id]) => { void git.start(id, props.workspaceId ?? undefined) }, { immediate: true })
 const store = useCodeStore()
 provideCodeStores(store, git)
 const dragMention = useMentionDrag(store)
@@ -554,7 +553,6 @@ function showRight(tab: RightTab) { rightCollapsed.value = false; rightTab.value
 watch(() => route.query.finish, value => { if (value === '1') showRight('finish') })
 // --- the developer's merge/rebase: its conflicts and the agent resolving them ----------
 const conflicts = useConflictsStore()
-watch(() => [props.projectId, props.workspaceId] as const, ([id]) => { void conflicts.start(id, props.workspaceId ?? undefined) }, { immediate: true })
 const conflictAttention = computed(() => conflicts.mode === 'answer' ? conflicts.questions.length : 0)
 watch(() => conflicts.operation, operation => { if (!operation && rightTab.value === 'conflicts') rightTab.value = 'remarks' })
 const rightTabs = computed(() => [
@@ -612,7 +610,7 @@ async function begin(projectId: string) {
   const mine = ++opening
   ready.value = false
   loaded.value = false
-  await store.start(projectId, props.workspaceId ?? undefined)
+  await store.start(projectId, props.workspaceId ?? undefined, { quick: true })
   if (mine !== opening) return
   loaded.value = true
   const firstVisit = !fileState.value.initialized
@@ -638,6 +636,10 @@ async function begin(projectId: string) {
 onMounted(() => { window.addEventListener('keydown', onKey) })
 onBeforeUnmount(() => { opening++; ready.value = false; window.removeEventListener('keydown', onKey); store.stop(); git.stop(); conflicts.stop(); if (props.work) agent.work = null })
 watch(() => [props.projectId, props.workspaceId] as const, ([id]) => { void begin(id) }, { immediate: true })
+// Start the folder reads before the auxiliary Git metadata and conflict probe, so
+// changes and the commit area do not wait behind them for connections.
+watch(() => [props.projectId, props.workspaceId] as const, ([id]) => { void git.start(id, props.workspaceId ?? undefined) }, { immediate: true })
+watch(() => [props.projectId, props.workspaceId] as const, ([id]) => { void conflicts.start(id, props.workspaceId ?? undefined) }, { immediate: true })
 
 // A file link from Markdown opens here when this screen already owns the place (side code is unavailable).
 const linkRequest = computed(() => links.peek(props.projectId, props.workspaceId ?? null))

@@ -17,7 +17,7 @@ export type { LimitWindow, AgentLimits } from '@contracts';
 const TTL = 5 * 60_000, MIN_GAP = 10_000, TIMEOUT = 25_000;
 const cache = new Map<string, { value: Promise<AgentLimits>; at: number }>();
 
-type LimitsProvider = 'claude' | 'codex' | 'antigravity';
+type LimitsProvider = 'claude' | 'codex' | 'antigravity' | 'opencode';
 
 function executableName(command: string): string {
   const trimmed = command.trim();
@@ -29,6 +29,7 @@ function provider(agent: Agent): LimitsProvider | null {
   if (hint.includes('claude')) return 'claude';
   if (hint.includes('codex')) return 'codex';
   if (executableName(agent.command) === 'agy' || executableName(agent.acp_command) === 'agy') return 'antigravity';
+  if (executableName(agent.command) === 'opencode' || executableName(agent.acp_command) === 'opencode') return 'opencode';
   return null;
 }
 
@@ -217,10 +218,52 @@ async function antigravityLimits(agent: Agent): Promise<LimitWindow[]> {
   return parseAntigravityUsage(payload);
 }
 
+interface OpencodeMeter {
+  percent?: number | null;
+  limited?: boolean;
+  resetsAt?: number | null;
+}
+
+interface OpencodeUsage {
+  data?: {
+    go?: {
+      rolling?: OpencodeMeter | null;
+      weekly?: OpencodeMeter | null;
+      monthly?: OpencodeMeter | null;
+    } | null;
+  } | null;
+}
+
+const OPENCODE_WINDOWS: { key: 'rolling' | 'weekly' | 'monthly'; label: string }[] = [
+  { key: 'rolling', label: '5 часов' },
+  { key: 'weekly', label: 'Неделя' },
+  { key: 'monthly', label: 'Месяц' },
+];
+
+export function parseOpencodeUsage(payload: unknown): LimitWindow[] {
+  const usage = (payload && typeof payload === 'object' ? payload : {}) as OpencodeUsage;
+  if (!usage.data) throw new Error('OpenCode не авторизован');
+  const windows = OPENCODE_WINDOWS.flatMap(({ key, label }) => {
+    const meter = usage.data?.go?.[key];
+    if (typeof meter?.percent !== 'number' || !Number.isFinite(meter.percent)) return [];
+    const resetsAt = typeof meter.resetsAt === 'number' && Number.isFinite(meter.resetsAt) ? meter.resetsAt : null;
+    return [{ id: `go:${key}`, label, percent: meter.percent, resetsAt }];
+  });
+  if (!windows.length) throw new Error('OpenCode не отдал лимиты');
+  return windows;
+}
+
+async function opencodeLimits(agent: Agent): Promise<LimitWindow[]> {
+  // Same account read as OpenCode's own usage view; the CLI talks to its local service, so no provider key is read here.
+  const payload = await runJsonCommand<OpencodeUsage>(agent, agent.command || 'opencode', ['api', 'get', '/api/experimental/usage/limits']);
+  return parseOpencodeUsage(payload);
+}
+
 const limitReaders: Record<LimitsProvider, (agent: Agent) => Promise<LimitWindow[]>> = {
   claude: claudeLimits,
   codex: codexLimits,
   antigravity: antigravityLimits,
+  opencode: opencodeLimits,
 };
 
 async function read(agent: Agent): Promise<AgentLimits> {

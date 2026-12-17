@@ -66,3 +66,9 @@ are rejected using the shared registry.
 Only ordinary skills, commands and main sections are installed in agent
 directories. Internal Plangent texts and review skills retain their existing
 runtime consumers; built-in texts and file synchronization stay on the server.
+
+Adding, updating or deleting an agent resynchronizes the library. Files under
+the layouts of inactive or deleted agents are removed while their directories
+are still known, before the managed Git exclude block drops their patterns.
+Projects with `hide_from_git` therefore keep Plangent-managed skills and
+commands out of Git status after agent changes and stale layouts are cleaned.

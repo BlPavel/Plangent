@@ -55,7 +55,9 @@ test('analyst MCP, plan references and execution material selection', async () =
     const initial = value(await client.callTool({ name: 'get_analysis', arguments: {} }));
     assert.equal(initial.groups[0].sections[0].files[0].content, undefined);
     assert.match(initial.groups[0].sections[0].files[0].path, /api.json$/);
-    assert.match(buildPrompt({ projectName: project.name, taskKey: task.key, purpose: 'analysis', }), /Start with.*get_analysis/);
+    const analysisPrompt = buildPrompt({ projectName: project.name, taskKey: task.key, purpose: 'analysis', });
+    assert.match(analysisPrompt, /Start with.*get_analysis/);
+    assert.match(analysisPrompt, /```mermaid/);
     const saved = value(await client.callTool({ name: 'save_section', arguments: { title: 'Findings', description: 'WORKED ONLY' } }));
     assert.equal(saved.section.kind, 'worked'); assert.equal(saved.section.author, 'agent');
     assert.equal(saved.link, '[[findings]]');

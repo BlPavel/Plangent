@@ -225,11 +225,6 @@ fn conflicted_files_from(entries: &[StatusEntry]) -> Vec<ConflictFile> {
         .collect()
 }
 
-async fn conflicted_files(root: &Path, context: &GitContext) -> GitResult<Vec<ConflictFile>> {
-    let status = repository::status(root, context).await?;
-    Ok(conflicted_files_from(&status.changes))
-}
-
 fn parse_rebase_step(done: &str, total: &str) -> Option<ConflictStep> {
     let done = done.trim().parse().ok()?;
     let total = total.trim().parse().ok()?;
@@ -240,6 +235,7 @@ async fn rebase_state(
     root: &Path,
     directory: &Path,
     merge_backend: bool,
+    files: Vec<ConflictFile>,
     context: &GitContext,
 ) -> GitResult<ConflictState> {
     let branch = read_metadata(&directory.join("head-name"))
@@ -285,16 +281,22 @@ async fn rebase_state(
         onto,
         step,
         message,
-        files: conflicted_files(root, context).await?,
+        files,
     })
 }
 
 /// Reads the unfinished operation, its unmerged paths and the commit it
 /// applies; `None` when no operation is running.
 pub(crate) async fn state(root: &Path, context: &GitContext) -> GitResult<Option<ConflictState>> {
-    let paths = git_paths(root, context).await?;
+    // The operation files and the changes-only status are independent, and a
+    // clean checkout only needs them to decide there is nothing to resolve.
+    let (paths, entries) =
+        tokio::join!(git_paths(root, context), repository::changes(root, context));
+    let paths = paths?;
+    let entries = entries?;
+    let conflicts = conflicted_files_from(&entries);
     if exists(&paths.rebase_merge).await {
-        return rebase_state(root, &paths.rebase_merge, true, context)
+        return rebase_state(root, &paths.rebase_merge, true, conflicts, context)
             .await
             .map(Some);
     }
@@ -304,11 +306,10 @@ pub(crate) async fn state(root: &Path, context: &GitContext) -> GitResult<Option
         if exists(&paths.rebase_apply.join("applying")).await {
             return Ok(None);
         }
-        return rebase_state(root, &paths.rebase_apply, false, context)
+        return rebase_state(root, &paths.rebase_apply, false, conflicts, context)
             .await
             .map(Some);
     }
-    let branch = current_branch(root, context).await?;
     let operations = [
         (&paths.merge_head, ConflictKind::Merge, "MERGE_HEAD"),
         (
@@ -320,6 +321,7 @@ pub(crate) async fn state(root: &Path, context: &GitContext) -> GitResult<Option
     ];
     for (path, kind, reference) in operations {
         if exists(path).await {
+            let branch = current_branch(root, context).await?;
             let details = commit_details(root, reference, context).await?;
             let (commit, message) = match details {
                 Some(details) => {
@@ -335,15 +337,15 @@ pub(crate) async fn state(root: &Path, context: &GitContext) -> GitResult<Option
                 onto: None,
                 step: None,
                 message,
-                files: conflicted_files(root, context).await?,
+                files: conflicts,
             }));
         }
     }
 
-    let files = conflicted_files(root, context).await?;
-    if files.is_empty() {
+    if conflicts.is_empty() {
         return Ok(None);
     }
+    let branch = current_branch(root, context).await?;
     Ok(Some(ConflictState {
         kind: ConflictKind::Unmerged,
         branch,
@@ -351,7 +353,7 @@ pub(crate) async fn state(root: &Path, context: &GitContext) -> GitResult<Option
         onto: None,
         step: None,
         message: None,
-        files,
+        files: conflicts,
     }))
 }
 

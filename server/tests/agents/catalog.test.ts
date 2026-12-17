@@ -12,7 +12,7 @@ import { addEvent, createSession, getSession, history, initSessions } from '../.
 import { addAgentDeletion } from '../../infrastructure/db/migrations/017-agent-deletion';
 import { updateAgentCli, agentInstallPlan, agentCliStatus, installAgentCliForAgent, isCommandAvailable, managedNpmSpec } from '../../core/agents/catalog';
 import { agentPresets } from '../../core/agents/catalog/presets';
-import { parseAntigravityUsage } from '../../core/agents/catalog/limits';
+import { parseAntigravityUsage, parseOpencodeUsage } from '../../core/agents/catalog/limits';
 import { agentCliPath, cliBinDirs } from '../../infrastructure/acp/cli-install';
 import type { Agent } from '../../models';
 import { DATA_DIR } from '../../infrastructure/paths';
@@ -123,6 +123,33 @@ test('Antigravity preset configures agy update and parses multi-group usage limi
   assert.equal(windows[3].resetsAt, null);
 
   assert.throws(() => parseAntigravityUsage({ status: 'ERROR' }), /ERROR/);
+});
+
+test('OpenCode preset parses Go usage meters from the usage endpoint', () => {
+  const windows = parseOpencodeUsage({
+    location: { directory: '/repo' },
+    data: {
+      workspace: { id: 'org_1', name: 'dev@example.com', usageURL: 'https://opencode.ai/console/org_1/activity/overview' },
+      go: {
+        rolling: { percent: 11.4, limited: false, resetsAt: 1797512482000 },
+        weekly: { percent: 100, limited: true, resetsAt: 1797811200000 },
+        monthly: { percent: 4, limited: false, resetsAt: 1800080426000 },
+      },
+      budgets: [],
+    },
+  });
+  assert.equal(windows.length, 3);
+  assert.equal(windows[0].id, 'go:rolling');
+  assert.equal(windows[0].label, '5 часов');
+  assert.equal(Math.round(windows[0].percent), 11);
+  assert.equal(windows[0].resetsAt, 1797512482000);
+  assert.equal(windows[1].label, 'Неделя');
+  assert.equal(windows[1].percent, 100);
+  assert.equal(windows[2].label, 'Месяц');
+  assert.equal(windows[2].resetsAt, 1800080426000);
+
+  assert.throws(() => parseOpencodeUsage({ location: {}, data: null }), /не авторизован/);
+  assert.throws(() => parseOpencodeUsage({ data: { workspace: {}, budgets: [] } }), /не отдал лимиты/);
 });
 
 test('automatic install accepts only plain npm global commands', () => {

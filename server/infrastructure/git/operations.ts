@@ -16,7 +16,7 @@ import {
   gitAdapter, isNotRepository,
   type ChangeKind, type CommitPlan, type CommitPlanOutcome, type ConflictState,
   type CreateWorktree, type DiffFile, type GitOperationOptions as AdapterOptions,
-  type RefInfo, type RepositoryStatus, type WorktreeInfo,
+  type RefInfo, type WorktreeInfo,
 } from './adapter';
 import { GitOperationError } from './errors';
 import { codePath } from '../files/code-path';
@@ -86,38 +86,25 @@ export async function isRepository(root: string): Promise<boolean> {
   catch { return path.resolve(root) === path.resolve(found.root); }
 }
 
-async function headMessage(root: string, head: string | null): Promise<string | null> {
-  if (!head) return null;
-  // The whole message keeps the body and trailers the commit view shows.
-  return adapter().repository.commitMessage(root, head);
-}
-
 export async function repositoryInfo(root: string): Promise<RepositoryInfo | null> {
   if (!await isRepository(root)) return null;
-  const status = await adapter().repository.status(root);
-  return repositoryInfoFromStatus(root, status);
-}
-
-async function repositoryInfoFromStatus(root: string, status: RepositoryStatus): Promise<RepositoryInfo> {
-  return {
-    branch: status.branch,
-    head: status.head,
-    message: await headMessage(root, status.head),
-    detached: status.detached,
-  };
+  const summary = await adapter().repository.summary(root);
+  return { branch: summary.branch, head: summary.head, message: summary.message, detached: summary.detached };
 }
 
 export async function trackingInfo(root: string) {
   if (!await isRepository(root)) return null;
-  const status = await adapter().repository.status(root);
-  const [info, origin] = await Promise.all([repositoryInfoFromStatus(root, status), originUrl(root)]);
+  const [summary, origin] = await Promise.all([adapter().repository.summary(root), originUrl(root)]);
   return {
-    ...info,
-    upstream: status.upstream?.reference ?? null,
-    ahead: status.upstream?.ahead ?? 0,
-    behind: status.upstream?.behind ?? 0,
+    branch: summary.branch,
+    head: summary.head,
+    message: summary.message,
+    detached: summary.detached,
+    upstream: summary.upstream?.reference ?? null,
+    ahead: summary.upstream?.ahead ?? 0,
+    behind: summary.upstream?.behind ?? 0,
     origin: origin ? publicRemoteUrl(origin) : null,
-    detachedBranches: status.detachedBranches,
+    detachedBranches: summary.detachedBranches,
   };
 }
 

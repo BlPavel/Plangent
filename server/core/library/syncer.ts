@@ -79,6 +79,52 @@ function safeDelete(targetPath: string): void {
   } catch (error) { rethrowFileError(error); }
 }
 
+/** Removes plangent-* entries in a slot directory that are not expected in this sync. */
+function cleanPlangentEntry(target: string, expectedPaths: Set<string>): void {
+  let stat: fs.Stats;
+  try { stat = fs.lstatSync(target); } catch { return; }
+  if (stat.isDirectory()) {
+    let entries: string[];
+    try { entries = fs.readdirSync(target); } catch { return; }
+    for (const entry of entries) cleanPlangentEntry(path.join(target, entry), expectedPaths);
+    try {
+      if (fs.existsSync(target) && fs.readdirSync(target).length === 0) fs.rmdirSync(target);
+    } catch (error) { rethrowFileError(error); }
+    return;
+  }
+  if (!stat.isFile() || expectedPaths.has(target)) return;
+  safeDelete(target);
+}
+
+function cleanPlangentDirectory(directory: string, expectedPaths: Set<string>): void {
+  if (!directory) return;
+  let entries: string[];
+  try { entries = fs.readdirSync(directory); } catch { return; }
+  for (const entry of entries) {
+    if (entry.startsWith('plangent-')) cleanPlangentEntry(path.join(directory, entry), expectedPaths);
+  }
+}
+
+function layoutDirectories(profile: LayoutProfile | null | undefined): { local: string; global: string }[] {
+  const result: { local: string; global: string }[] = [];
+  for (const slot of [profile?.skills, profile?.commands]) {
+    if (!slot?.dir) continue;
+    result.push({ local: slot.dir.replace(/\\/g, '/').replace(/\/+$/, ''), global: slot.global ? expandHome(slot.global) : '' });
+  }
+  return result;
+}
+
+/** Removes every synced file of one agent layout from project workspaces and global folders. */
+export function removeAgentLibraryFiles(agent: Agent): void {
+  const directories = layoutDirectories(agent.layout_profile);
+  if (!directories.length) return;
+  const roots = workspaceProjects(listProjects('project')).filter((project): project is Project => !!project);
+  for (const slot of directories) {
+    if (slot.global) cleanPlangentDirectory(slot.global, new Set());
+    for (const project of roots) cleanPlangentDirectory(path.join(project.repo_path, slot.local), new Set());
+  }
+}
+
 function resolveBody(item: LibraryItem, agentType: string): string {
   const override = readOverrideContent(item, agentType);
   return override ?? readItemContent(item);
@@ -348,6 +394,7 @@ export async function syncAll(): Promise<void> {
   const agents = moduleDependencies.agents.listAgents(true);
   // Reference sources are never written to; a group's service folder has no git.
   const projects = listProjects('project');
+  const knownAgents = moduleDependencies.agents.listAllAgents();
 
   // Collect expected paths
   const expectedPaths = new Set<string>();
@@ -376,31 +423,21 @@ export async function syncAll(): Promise<void> {
     await syncItem(item);
   }
 
-  // Cleanup orphaned plangent-* files in known directories
+  // Cleanup orphaned plangent-* files in known directories, including layouts of
+  // inactive and deleted agents whose exclude patterns are no longer managed.
   const dirsToScan = new Set<string>();
   for (const p of expectedPaths) {
     dirsToScan.add(path.dirname(p));
     // Also scan parent (e.g. .claude/skills/ to find stale plangent-<slug>/ dirs)
     dirsToScan.add(path.dirname(path.dirname(p)));
   }
-
-  for (const dir of dirsToScan) {
-    if (!fs.existsSync(dir)) continue;
-    for (const entry of fs.readdirSync(dir)) {
-      if (!entry.startsWith('plangent-')) continue;
-      const fullPath = path.join(dir, entry);
-      const stat = fs.statSync(fullPath);
-      if (stat.isDirectory()) {
-        // Check all files inside
-        for (const f of fs.readdirSync(fullPath)) {
-          const fp = path.join(fullPath, f);
-          if (!expectedPaths.has(fp)) safeDelete(fp);
-        }
-      } else {
-        if (!expectedPaths.has(fullPath)) safeDelete(fullPath);
-      }
+  const projectRoots = workspaceProjects(projects).filter((project): project is Project => !!project);
+  for (const agent of knownAgents) {
+    for (const slot of layoutDirectories(agent.layout_profile)) {
+      for (const project of projectRoots) dirsToScan.add(path.join(project.repo_path, slot.local));
     }
   }
+  for (const dir of dirsToScan) cleanPlangentDirectory(dir, expectedPaths);
 
   // Apply git exclude for projects with hide_from_git
   for (const project of projects) {

@@ -14,8 +14,9 @@ use tokio::sync::mpsc;
 use crate::contract::{
     ChangeKind, Coauthor, CommitId, CommitInfo, Diff, DiffFile, DiffQuery, DiffRange,
     ExcludeUpdate, FileQuery, GitContext, GitError, GitOutput, GitRef, GitResult, HistoryQuery,
-    RefInfo, RefKind, RefPair, RefQuery, RepositoryInfo, RepositoryStatus, Revision, RevisionFile,
-    SearchMatch, SearchQuery, SearchStream, StatusEntry, TreeSnapshot, UpstreamStatus,
+    RefInfo, RefKind, RefPair, RefQuery, RepositoryInfo, RepositoryStatus, RepositorySummary,
+    Revision, RevisionFile, SearchMatch, SearchQuery, SearchStream, StatusEntry, TreeSnapshot,
+    UpstreamStatus,
 };
 use crate::operations::locks::LockManager;
 use crate::operations::process::{
@@ -96,41 +97,44 @@ pub(crate) async fn discover(
     path: &Path,
     context: &GitContext,
 ) -> GitResult<Option<RepositoryInfo>> {
-    let output = match run_git_read(path, &["rev-parse", "--show-toplevel"], None, context).await {
+    // One Git invocation reports the root and both directories; reads happen on
+    // every repository-backed screen, so the extra process is noticeable on Windows.
+    let output = match run_git_read(
+        path,
+        &[
+            "rev-parse",
+            "--show-toplevel",
+            "--path-format=absolute",
+            "--git-dir",
+            "--git-common-dir",
+        ],
+        None,
+        context,
+    )
+    .await
+    {
         Ok(output) => output,
         // Git reports a folder outside any repository as a normal failure.
         Err(GitError::Failed { .. }) => return Ok(None),
         Err(error) => return Err(error),
     };
-    let top = trim(&output.stdout);
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut lines = text.lines();
+    let top = lines.next().unwrap_or_default().trim();
     if top.is_empty() {
         return Ok(None);
     }
-    let canonical_root = canonical_or_absolute(Path::new(&top)).await?;
-    let canonical_path = canonical_or_absolute(path).await?;
-    if canonical_root != canonical_path {
-        return Ok(None);
-    }
-
-    let directories = git_read(
-        path,
-        &[
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-dir",
-            "--git-common-dir",
-        ],
-        context,
-    )
-    .await?;
-    let text = String::from_utf8_lossy(&directories.stdout);
-    let mut lines = text.lines();
     let git_dir = lines.next().unwrap_or_default().trim();
     let common_dir = lines.next().unwrap_or_default().trim();
     if git_dir.is_empty() || common_dir.is_empty() {
         return Err(GitError::Io {
             message: "Git did not report its directories".into(),
         });
+    }
+    let canonical_root = canonical_or_absolute(Path::new(top)).await?;
+    let canonical_path = canonical_or_absolute(path).await?;
+    if canonical_root != canonical_path {
+        return Ok(None);
     }
     Ok(Some(RepositoryInfo {
         root: canonical_root,
@@ -239,6 +243,125 @@ pub(crate) async fn status(root: &Path, context: &GitContext) -> GitResult<Repos
         upstream,
         detached_branches,
         changes,
+    })
+}
+
+fn parse_track(track: &str) -> (u32, u32) {
+    let mut ahead = 0;
+    let mut behind = 0;
+    for part in track.split(',') {
+        let mut words = part.split_whitespace();
+        let label = words.next();
+        let value = words.next().and_then(|value| value.parse::<u32>().ok());
+        match (label, value) {
+            (Some("ahead"), Some(value)) => ahead = value,
+            (Some("behind"), Some(value)) => behind = value,
+            _ => {}
+        }
+    }
+    (ahead, behind)
+}
+
+/// Reads HEAD, tracking and HEAD's message without scanning the working tree.
+///
+/// The common attached-branch path asks `for-each-ref` for local branch
+/// metadata and reads the message in parallel. Detached and unborn checkouts
+/// fall back to the full status read so their special states stay exact.
+pub(crate) async fn summary(root: &Path, context: &GitContext) -> GitResult<RepositorySummary> {
+    let branches = git_read(
+        root,
+        &[
+            "for-each-ref",
+            "--format=%(HEAD)%00%(refname:short)%00%(objectname)%00%(upstream:short)%00%(upstream:track,nobracket)",
+            "refs/heads",
+        ],
+        context,
+    );
+    let contains = git_read(
+        root,
+        &[
+            "for-each-ref",
+            "--contains",
+            "HEAD",
+            "--format=%(refname:short)",
+            "refs/heads/",
+        ],
+        context,
+    );
+    let message = git_read(root, &["log", "-1", "--format=%B", "HEAD", "--"], context);
+    let (branches, contains, message) = tokio::join!(branches, contains, message);
+    let branches = branches?;
+
+    let mut attached = None;
+    for line in String::from_utf8_lossy(&branches.stdout).lines() {
+        let fields: Vec<&str> = line.split('\0').collect();
+        if fields.len() < 5 || fields[0].trim() != "*" {
+            continue;
+        }
+        let branch = fields[1].trim();
+        if branch.is_empty() {
+            continue;
+        }
+        let head = CommitId::new(fields[2].trim().to_owned())?;
+        let upstream_ref = fields[3].trim();
+        let track = fields[4].trim();
+        let upstream = if upstream_ref.is_empty() || track == "gone" {
+            None
+        } else {
+            let (ahead, behind) = parse_track(track);
+            Some(UpstreamStatus {
+                reference: upstream_ref.to_owned(),
+                ahead,
+                behind,
+            })
+        };
+        attached = Some((branch.to_owned(), head, upstream));
+        break;
+    }
+    if let Some((branch, head, upstream)) = attached {
+        let detached_branches = match contains {
+            Ok(output) => String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .collect(),
+            Err(GitError::Failed { .. }) => Vec::new(),
+            Err(error) => return Err(error),
+        };
+        let message = match message {
+            Ok(output) => Some(
+                String::from_utf8_lossy(&output.stdout)
+                    .trim_end()
+                    .to_owned(),
+            ),
+            Err(GitError::Failed { .. }) => None,
+            Err(error) => return Err(error),
+        };
+        return Ok(RepositorySummary {
+            head: Some(head),
+            branch: Some(branch),
+            detached: false,
+            unborn: false,
+            upstream,
+            detached_branches,
+            message,
+        });
+    }
+
+    let status = status(root, context).await?;
+    let message = match &status.head {
+        Some(head) => Some(commit_message(root, head, context).await?),
+        None => None,
+    };
+    Ok(RepositorySummary {
+        head: status.head,
+        branch: status.branch,
+        detached: status.detached,
+        unborn: status.unborn,
+        upstream: status.upstream,
+        detached_branches: status.detached_branches,
+        message,
     })
 }
 

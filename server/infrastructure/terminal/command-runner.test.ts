@@ -58,3 +58,19 @@ test('queue timeout, run timeout and cancellation are reported separately from e
   assert.equal(stopped.cancelled, true);
   assert.equal(slotStatus().running.length, 0);
 });
+
+test('cancelling a queued command reports cancelled and leaves the queue', async () => {
+  configureSlotLimit(() => 1);
+  const holder = runCommand({ ...base, owner: 's1', command: node('setTimeout(() => {}, 400)') });
+  await new Promise(resolve => setTimeout(resolve, 80));
+  const controller = new AbortController();
+  const queued = runCommand({ ...base, owner: 's2', signal: controller.signal, command: node('1') });
+  await new Promise(resolve => setTimeout(resolve, 60));
+  controller.abort();
+  const result = await queued;
+  assert.equal(result.cancelled, true);
+  assert.equal(result.exitCode, null);
+  assert.equal(slotStatus().waiting.length, 0);
+  await holder;
+  assert.equal(slotStatus().running.length, 0);
+});

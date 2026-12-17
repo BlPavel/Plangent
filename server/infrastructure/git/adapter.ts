@@ -49,6 +49,7 @@ interface NativeGit {
 
   repositoryDiscover(path: string): Promise<NativeCallResult>;
   repositoryStatus(operation: string, repository: string): Promise<NativeCallResult>;
+  repositorySummary(operation: string, repository: string): Promise<NativeCallResult>;
   repositoryChanges(operation: string, repository: string): Promise<NativeCallResult>;
   repositoryRefs(operation: string, repository: string, query: unknown): Promise<NativeCallResult>;
   repositoryResolveRef(operation: string, repository: string, reference: string): Promise<NativeCallResult>;
@@ -261,6 +262,16 @@ export interface RepositoryStatus {
   upstream: UpstreamStatus | null;
   detachedBranches: string[];
   changes: StatusEntry[];
+}
+
+export interface RepositorySummary {
+  head: string | null;
+  branch: string | null;
+  detached: boolean;
+  unborn: boolean;
+  upstream: UpstreamStatus | null;
+  detachedBranches: string[];
+  message: string | null;
 }
 
 export interface CommitInfo {
@@ -752,6 +763,7 @@ export function toLineStats(files: DiffFile[]): Record<string, LineStat> {
 export interface RepositoryOperations {
   discover(path: string): Promise<DiscoveredRepository | null>;
   status(repository: string, options?: GitOperationOptions): Promise<RepositoryStatus>;
+  summary(repository: string, options?: GitOperationOptions): Promise<RepositorySummary>;
   changes(repository: string, options?: GitOperationOptions): Promise<StatusEntry[]>;
   refs(repository: string, query: RefQuery, options?: GitOperationOptions): Promise<RefInfo[]>;
   resolveRef(repository: string, reference: string, options?: GitOperationOptions): Promise<string>;
@@ -937,6 +949,7 @@ function createAdapter(): GitAdapter {
         return found ? normalizeRepository(found) : null;
       },
       status: (repository, options = {}) => withOperation(options, operation => git().repositoryStatus(operation, repository)),
+      summary: (repository, options = {}) => withOperation(options, operation => git().repositorySummary(operation, repository)),
       changes: (repository, options = {}) => withOperation(options, operation => git().repositoryChanges(operation, repository)),
       refs: (repository, query, options = {}) => withOperation(options, operation => git().repositoryRefs(operation, repository, query)),
       resolveRef: (repository, reference, options = {}) => withOperation(options, operation => git().repositoryResolveRef(operation, repository, reference)),

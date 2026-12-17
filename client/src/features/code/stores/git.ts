@@ -26,18 +26,23 @@ export const useGitStore = (instance = 'main') => defineStore(instance === 'main
   let timer: ReturnType<typeof setTimeout> | undefined
   let generation = 0
 
-  async function refresh() {
+  async function refresh(prioritize = false) {
     const p = projectId.value, w = workspaceId.value, token = ++generation
     if (!p) return
     const current = () => token === generation && p === projectId.value && w === workspaceId.value
+    const repositoryRequest = gitApi.repository(p, w).then(info => { if (current()) repository.value = info })
+    const metadata = () => Promise.all([
+      Promise.all([gitApi.branches(p, w), gitApi.settings(p, w)]).then(([refs, prefs]) => {
+        if (current()) { branches.value = refs; settings.value = prefs }
+      }),
+      gitApi.coauthors(p, w).then(authors => { if (current()) coauthors.value = authors }),
+    ])
     try {
-      await Promise.all([
-        gitApi.repository(p, w).then(info => { if (current()) repository.value = info }),
-        Promise.all([gitApi.branches(p, w), gitApi.settings(p, w)]).then(([refs, prefs]) => {
-          if (current()) { branches.value = refs; settings.value = prefs }
-        }),
-        gitApi.coauthors(p, w).then(authors => { if (current()) coauthors.value = authors }),
-      ])
+      if (!prioritize) { await Promise.all([repositoryRequest, metadata()]); return }
+      // The branch bar and commit area need only the tracking state: let it
+      // arrive first instead of competing with chooseable branches and coauthors.
+      await repositoryRequest
+      if (current()) await metadata()
     } catch (cause) { if (current()) error.value = String(cause) }
   }
   /** Events of other projects (and file changes of another folder) do not reload this store; an event without a project still does. */
@@ -61,7 +66,7 @@ export const useGitStore = (instance = 'main') => defineStore(instance === 'main
         timer = setTimeout(() => void refresh(), 200)
       }
     })
-    await refresh()
+    await refresh(true)
   }
   async function refreshBranches() {
     const p = projectId.value

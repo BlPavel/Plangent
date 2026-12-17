@@ -206,16 +206,39 @@ const commands = computed(() => {
   const agent = ([...(snap.value?.events ?? [])].reverse().find(e => e.type === 'available_commands_update')?.payload.availableCommands ?? []) as ChatCommand[]
   return mergeCommands(agent, own)
 })
-interface SessionMeta extends AgentOptionsSource { usage?: UsageInfo }
+interface SessionMeta extends AgentOptionsSource { usage?: UsageInfo; preferredMode?: string; preferredConfig?: Record<string, string> }
 const meta = computed(() => (snap.value?.session.metadata ?? {}) as SessionMeta)
+const cachedOptions = computed(() => {
+  const value = snap.value ? store.agentOptions?.[snap.value.session.agent_id] : undefined
+  return value && !('error' in value) ? value : null
+})
 // Planning/review steps pin the session read-only until execution starts.
 const locked = computed(() => snap.value?.session.policy === 'read-only' && snap.value?.session.role !== 'chat')
-const selects = computed(() => agentSelects(meta.value).map(select => {
-  // session.model may be an alias the agent reports differently; prefer a value that is actually listed.
-  if (select.kind !== 'model') return select
-  const listed = [snap.value?.session.model, select.current].find(v => v && select.options.some(o => o.value === v))
-  return { ...select, current: listed ?? select.current }
-}))
+const selects = computed(() => {
+  const own = agentSelects(meta.value)
+  // A new session reports its models, modes and reasoning levels only when its agent starts.
+  // Until then keep the choices picked in the new-chat screen from the agent's reported options.
+  const cached = !own.length
+  const base = cached ? agentSelects(cachedOptions.value) : own
+  const pending = !snap.value?.events.length
+  return base.map(select => {
+    if (select.kind === 'model') {
+      // session.model may be an alias the agent reports differently; prefer a value that is actually listed.
+      const listed = [snap.value?.session.model, select.current].find(v => v && select.options.some(o => o.value === v))
+      return { ...select, current: listed ?? select.current }
+    }
+    const preferred = select.kind === 'mode' ? meta.value.preferredMode : meta.value.preferredConfig?.[select.configId]
+    const chosen = preferred && select.options.some(o => o.value === preferred) ? preferred : undefined
+    if (cached && select.kind === 'mode') {
+      return { ...select, current: chosen ?? '', options: [{ value: '', label: 'Автоматически', description: 'Режим определяется выбранными разрешениями сессии' }, ...select.options] }
+    }
+    if (chosen && (cached || pending)) return { ...select, current: chosen }
+    return select
+  })
+})
+watch(() => snap.value?.session.agent_id, agentId => {
+  if (agentId && !agentSelects(meta.value).length && !store.agentOptions?.[agentId]) void store.fetchAgentOptions?.(agentId)
+}, { immediate: true })
 
 const usageModel = computed(() => {
   const select = selects.value.find(s => s.kind === 'model')

@@ -19,7 +19,7 @@ async function field(label, value) {
   input.value = value; input.dispatchEvent(new window.Event('input', { bubbles: true })); await flush()
 }
 
-function mountSettings(query) {
+function mountSettings(query, { agents = [], updateAgent = async () => ({}) } = {}) {
   const route = reactive({ query })
   const writes = []
   let proxy = { url: '', username: '', hasPassword: false, ca: '' }
@@ -39,7 +39,7 @@ function mountSettings(query) {
     checkAgentProxy: async () => ({ ok: true, results: [] }),
   }
   const empty = { render: () => null }
-  const agentsStore = reactive({ agents: [], load: async () => {}, update: async () => {}, create: async () => {}, remove: async () => {} })
+  const agentsStore = reactive({ agents, load: async () => {}, update: async () => {}, create: async () => {}, remove: async () => {} })
   const chatStore = { agentOptions: {}, fetchAgentOptions: async () => {} }
   const load = loader({
     '../api': { settingsEndpoints },
@@ -49,7 +49,7 @@ function mountSettings(query) {
     '../components/CommandSlots.vue': { default: empty },
     '@core/stores/app': { useAppStore: () => ({ toast() {}, async confirm() { return true }, currentProject: null }) },
     '@features/agents': {
-      agentsEndpoints: { getAgentsPresets: async () => ({}), getAgentsByIdCli: async () => ({ installed: true }), postAgentsByIdUpdate: async () => ({}) },
+      agentsEndpoints: { getAgentsPresets: async () => ({}), getAgentsByIdCli: async () => ({ installed: true }), postAgentsByIdUpdate: updateAgent },
       ensureAgentCli: async () => ({ installed: true }), agentAuthHint: () => '',
       getAgentInstallMode: async () => 'ask', saveAgentInstallMode: async () => {},
       DEFAULT_AGENT_INSTALL_MODE: 'ask', useAgentsStore: () => agentsStore,
@@ -136,4 +136,39 @@ test('switching to ?tab=proxy opens the proxy modal on the agents tab', async t 
   view.route.query.tab = 'proxy'; await flush()
   assert.ok(document.body.textContent.includes('Установка CLI агентов'))
   assert.ok([...document.querySelectorAll('label')].some(label => label.textContent === 'Адрес прокси'))
+})
+
+test('updating one agent keeps its loading state while another agent updates', async t => {
+  const agent = (id, name) => ({
+    id, name, use_proxy: false, command: id, update_command: `update-${id}`,
+    acp_command: id, acp_args: [], env: {}, model: '', reasoning_effort: '', layout_profile: null,
+  })
+  const pending = new Map()
+  const view = mountSettings({}, {
+    agents: [agent('a1', 'Agent One'), agent('a2', 'Agent Two')],
+    updateAgent: ({ params }) => new Promise(resolve => { pending.set(params.id, resolve) }),
+  })
+  t.after(() => view.unmount()); await flush()
+  const updateButtons = () => [...document.querySelectorAll('button')].filter(button => /Обновить|Обновление…/.test(button.textContent))
+  assert.deepEqual(updateButtons().map(button => button.textContent.trim()), ['⟳ Обновить', '⟳ Обновить'])
+
+  updateButtons()[0].click(); await flush()
+  assert.deepEqual(updateButtons().map(button => button.textContent.trim()), ['Обновление…', '⟳ Обновить'])
+  assert.equal(updateButtons()[0].disabled, true)
+  assert.equal(updateButtons()[1].disabled, false)
+
+  updateButtons()[1].click(); await flush()
+  assert.deepEqual(updateButtons().map(button => button.textContent.trim()), ['Обновление…', 'Обновление…'])
+  assert.equal(updateButtons()[0].disabled, true)
+  assert.equal(updateButtons()[1].disabled, true)
+
+  pending.get('a1')({}); await flush()
+  assert.deepEqual(updateButtons().map(button => button.textContent.trim()), ['⟳ Обновить', 'Обновление…'])
+  assert.equal(updateButtons()[0].disabled, false)
+  assert.equal(updateButtons()[1].disabled, true)
+
+  pending.get('a2')({}); await flush()
+  assert.deepEqual(updateButtons().map(button => button.textContent.trim()), ['⟳ Обновить', '⟳ Обновить'])
+  assert.equal(updateButtons()[0].disabled, false)
+  assert.equal(updateButtons()[1].disabled, false)
 })

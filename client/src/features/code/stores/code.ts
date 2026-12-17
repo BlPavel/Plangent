@@ -67,6 +67,7 @@ export const useCodeStore = (instance = 'main') => defineStore(instance === 'mai
   let pendingForeground = false
   let initialSubscribe = false
   let reconnected = false
+  const readyWaiters = new Set<() => void>()
 
   const head = computed(() => repository.value?.head ?? null)
   const branch = computed(() => repository.value?.branch ?? null)
@@ -177,20 +178,26 @@ export const useCodeStore = (instance = 'main') => defineStore(instance === 'mai
     historyLoaded = true
     return read('history', (p, signal) => codeReviewsApi.history(p, signal, workspaceId.value), value => { assign(history, value) })
   }
-  async function performRefresh(foreground: boolean) {
+  async function performRefresh(foreground: boolean, onCritical?: (jobs: Promise<unknown>) => void) {
     if (!projectId.value) return
     const revision = ++generation
     if (foreground) loading.value = true
     error.value = null
     const paths = new Set(['', ...Object.keys(trees.value)])
-    const jobs = [
-      read('repository', (p, s) => codeApi.repository(p, s, workspaceId.value), value => { assign(repository, value) }),
-      read('changes', (p, s) => codeApi.changes(p, s, workspaceId.value), value => { assign(changes, value) }),
+    const repositoryJob = read('repository', (p, s) => codeApi.repository(p, s, workspaceId.value), value => { assign(repository, value) })
+    const changesJob = read('changes', (p, s) => codeApi.changes(p, s, workspaceId.value), value => { assign(changes, value) })
+    const currentJob = read('current', (p, s) => codeReviewsApi.current(p, s, workspaceId.value), value => { assign(current, value) })
+    const jobs: Promise<unknown>[] = [
+      repositoryJob,
+      changesJob,
+      currentJob,
       read('stats', (p, s) => codeApi.stats(p, s, workspaceId.value), value => { assign(stats, value) }),
       read('files', (p, s) => codeApi.files(p, includeIgnored.value, s, workspaceId.value), value => { assign(files, value) }),
-      read('current', (p, s) => codeReviewsApi.current(p, s, workspaceId.value), value => { assign(current, value) }),
       ...[...paths].map(loadTree),
     ]
+    // The screen can open its first file and commit box once the folder state,
+    // changes and current review are known; statistics, file index and trees arrive behind.
+    onCritical?.(Promise.allSettled([repositoryJob, changesJob, currentJob]))
     if (selectedPath.value !== null) {
       const path = selectedPath.value
       jobs.push(loadFile(path))
@@ -230,12 +237,16 @@ export const useCodeStore = (instance = 'main') => defineStore(instance === 'mai
     }
     return pendingRefresh
   }
+  function launchRefresh(foreground: boolean, onCritical?: (jobs: Promise<unknown>) => void): Promise<void> {
+    if (!projectId.value) return Promise.resolve()
+    const run = performRefresh(foreground, onCritical).finally(() => { if (runningRefresh === run) runningRefresh = null })
+    runningRefresh = run
+    return run
+  }
   function runRefresh(foreground: boolean): Promise<void> {
     if (!projectId.value) return Promise.resolve()
     if (runningRefresh) return queueRefresh(foreground)
-    const run = performRefresh(foreground).finally(() => { if (runningRefresh === run) runningRefresh = null })
-    runningRefresh = run
-    return run
+    return launchRefresh(foreground)
   }
   function refresh(): Promise<void> { return runRefresh(true) }
   function scheduleRefresh() {
@@ -244,6 +255,8 @@ export const useCodeStore = (instance = 'main') => defineStore(instance === 'mai
   }
   function stop() {
     generation++; lifecycle++; historyLoaded = false; clearTimeout(timer)
+    for (const resolve of readyWaiters) resolve()
+    readyWaiters.clear()
     stopWatch?.(); stopWatch = undefined
     stopEvents?.(); stopEvents = undefined
     for (const controller of requests.values()) controller.abort()
@@ -257,7 +270,7 @@ export const useCodeStore = (instance = 'main') => defineStore(instance === 'mai
     base.value = 'head'; remoteRef.value = ''; baseRound.value = null; baseData.value = null; continuedHead.value = null
     matches.value = []; searchSummary.value = null; error.value = null; watchError.value = null; searchError.value = null
   }
-  async function start(p: string, workspace?: string) {
+  async function start(p: string, workspace?: string, options: { quick?: boolean } = {}) {
     stop(); projectId.value = p; workspaceId.value = workspace
     initialSubscribe = true; reconnected = false
     trees.value = readTreeCache(p, workspace, includeIgnored.value)
@@ -281,7 +294,16 @@ export const useCodeStore = (instance = 'main') => defineStore(instance === 'mai
       if (reviewSessionChanged || ['code:changed', 'code_review_updated', 'code_review_needs_decision'].includes(event.type)) scheduleRefresh()
     })
     stopWatch = subscribeCodeProject(p, workspace)
-    await refresh()
+    if (!options.quick) { await refresh(); return }
+    await new Promise<void>(resolve => {
+      let done = false
+      const finish = () => { if (done) return; done = true; readyWaiters.delete(finish); resolve() }
+      readyWaiters.add(finish)
+      const run = launchRefresh(true, critical => {
+        void critical.then(finish, finish)
+      })
+      void run.catch(finish)
+    })
   }
   async function setIncludeIgnored(value: boolean) {
     includeIgnored.value = value

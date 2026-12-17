@@ -26,6 +26,11 @@ export function listAgents(activeOnly = false): Agent[] {
   return (getDb().prepare(sql).all() as Record<string, unknown>[]).map(parse);
 }
 
+/** Includes soft-deleted rows so library sync can clean files installed for old layouts. */
+export function listAllAgents(): Agent[] {
+  return (getDb().prepare('SELECT * FROM agents ORDER BY created_at ASC').all() as Record<string, unknown>[]).map(parse);
+}
+
 export function getAgent(id: string): Agent | null {
   const row = getDb().prepare('SELECT * FROM agents WHERE id = ? AND deleted_at IS NULL').get(id) as Record<string, unknown> | undefined;
   return row ? parse(row) : null;
