@@ -2,10 +2,10 @@
  * Loading of the shared native addon `plangent-node.node`.
  *
  * The addon exports one constructor per Rust module section (`Git`,
- * `Terminals`, `Integrations`, `Files`) plus the shared `NativeRuntime` and
- * the domain handles `NativeSettings` and `NativeProjects`. Every adapter
- * loads it through this module, so the file is looked up and cached once per
- * process. Requests are typed objects
+ * `Terminals`, `Integrations`, `Files`, `NativeCommands`) plus the shared
+ * `NativeRuntime` and the domain handles `NativeSettings` and `NativeProjects`.
+ * Every adapter loads it through this module, so the file is looked up and
+ * cached once per process. Requests are typed objects
  * encoded as JSON; failures cross the boundary as `NativeError` values of
  * `NativeCallResult`.
  *
@@ -190,9 +190,38 @@ export interface NativeSettings {
     inputJson: string,
     syncCallbacks?: NativeExternalVaultCallbacks,
   ): NativeCallResult;
+
+  listRestrictionRules(scope: string, targetId?: string | null): NativeCallResult;
+  effectiveRestrictionRules(projectId: string): NativeCallResult;
+  createRestrictionRule(inputJson: string): NativeCallResult;
+  updateRestrictionRule(id: string, inputJson: string): NativeCallResult;
+  deleteRestrictionRule(id: string): NativeCallResult;
+  setRestrictionRuleExcluded(
+    ruleId: string,
+    projectId: string,
+    excluded: boolean,
+  ): NativeCallResult;
+  detachRestrictionRule(
+    ruleId: string,
+    projectId: string,
+    overridesJson?: string | null,
+  ): NativeCallResult;
 }
 
 export type NativeSettingsConstructor = new () => NativeSettings;
+
+/** Commands section of the addon: the Rust `NativeCommands` class. */
+export interface NativeCommands {
+  autoSlotLimit(): number;
+  evaluatePermission(requestJson: string): NativeCallResult;
+  evaluateFsOperation(requestJson: string): NativeCallResult;
+  runCommand(requestJson: string, operationId: string): Promise<NativeCallResult>;
+  cancelCommand(operationId: string): boolean;
+  readCommandLog(queryJson: string): NativeCallResult;
+  slotStatus(slotLimit: number): NativeCallResult;
+}
+
+export type NativeCommandsConstructor = new () => NativeCommands;
 
 /** Synchronous hooks of the Node-owned docs-sources engine. */
 export interface NativeDocsHooks {
@@ -293,6 +322,7 @@ export interface NativeAddonBinding<GitConstructor extends new () => unknown = n
   Terminals: NativeTerminalsConstructor;
   Integrations: NativeIntegrationsConstructor;
   Files: NativeFilesConstructor;
+  NativeCommands: NativeCommandsConstructor;
   NativeRuntime: NativeRuntimeConstructor;
   NativeSettings: NativeSettingsConstructor;
   NativeProjects: NativeProjectsConstructor;

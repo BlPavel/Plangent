@@ -94,6 +94,9 @@
 
         <div v-for="permission in snap.permissions" :key="permission.permissionId" class="card permission">
           <div class="card-label">Нужно разрешение</div>
+          <div v-if="permissionRuleTitle(permission)" class="permission-rule">
+            <AppBadge tone="warning">Правило ограничения: {{ permissionRuleTitle(permission) }}</AppBadge>
+          </div>
           <div class="permission-title">{{ permission.toolCall.title }}</div>
           <div class="permission-actions">
             <AppButton
@@ -195,6 +198,11 @@ let follow = true
 let pendingId = 0
 
 const NOTICES: Record<string, string> = { notice: 'Сессия перезапущена', complete_step: 'Шаг завершён', request_help: 'Агенту нужна помощь', report_progress: 'Прогресс', submit_plan: 'План', delete_section: 'Раздел анализа удалён' }
+
+interface PermissionWithRule { permissionId: string; restrictionRule?: { title?: string } }
+function permissionRuleTitle(permission: PermissionWithRule): string {
+  return permission.restrictionRule?.title ?? ''
+}
 
 const agentList = computed(() => agents.agents.filter(a => a.active || a.id === snap.value?.session.agent_id).map(a => ({ value: a.id, label: a.name })))
 const agentName = computed(() => agents.agents.find(a => a.id === snap.value?.session.agent_id)?.name
@@ -459,6 +467,7 @@ summary.git-progress-head:hover { color: var(--text); background: var(--bg3); }
 .notice.complete_step { border-color: var(--accent-soft); }
 
 .permission { border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-soft); }
+.permission-rule { margin-bottom: 8px; }
 .permission-title { font-family: var(--font-mono); font-size: var(--fs-md); margin-bottom: 10px; overflow-wrap: anywhere; }
 .permission-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 

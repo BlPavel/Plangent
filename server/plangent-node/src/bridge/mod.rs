@@ -9,6 +9,7 @@ use std::time::Duration;
 use napi::bindgen_prelude::{Buffer, Unknown};
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi::{Result, Status};
+use plangent_commands::{CommandsError, CommandsResult};
 use plangent_files::{ContentSearchEvent, FilesError, FilesResult, ReadBytesOutcome};
 use plangent_git::{GitContext, GitError, IndexStages};
 use plangent_integrations::{IntegrationError, IntegrationsResult};
@@ -194,6 +195,28 @@ impl From<SettingsError> for NativeError {
         Self {
             code: code.to_owned(),
             message,
+            output: None,
+            status,
+            details: None,
+        }
+    }
+}
+
+/// A commands failure that crossed the Node boundary.
+///
+/// The wire code and HTTP status follow [`CommandsError::code`]:
+/// `validation` → 400, `not_found` → 404 and `io` → 500.
+impl From<CommandsError> for NativeError {
+    fn from(error: CommandsError) -> Self {
+        let code = error.code();
+        let status = match code {
+            "validation" => 400,
+            "not_found" => 404,
+            _ => 500,
+        };
+        Self {
+            code: code.to_owned(),
+            message: error.to_string(),
             output: None,
             status,
             details: None,
@@ -445,6 +468,40 @@ impl NativeCallResult {
     }
 
     pub fn settings_error(error: SettingsError) -> Self {
+        Self {
+            ok: false,
+            error: Some(error.into()),
+            json: None,
+            bytes: None,
+        }
+    }
+
+    /// Encodes a commands result as a successful JSON payload or a typed error.
+    pub fn commands<T: serde::Serialize>(result: CommandsResult<T>) -> Self {
+        match result {
+            Ok(value) => Self::commands_json(&value),
+            Err(error) => Self::commands_error(error),
+        }
+    }
+
+    /// Encodes an infallible commands value as a successful JSON payload.
+    pub fn commands_json<T: serde::Serialize>(value: &T) -> Self {
+        match serde_json::to_string(value) {
+            Ok(json) => Self {
+                ok: true,
+                error: None,
+                json: Some(json),
+                bytes: None,
+            },
+            Err(error) => Self::failure(
+                "io",
+                format!("Could not serialize the commands result: {error}"),
+                500,
+            ),
+        }
+    }
+
+    pub fn commands_error(error: CommandsError) -> Self {
         Self {
             ok: false,
             error: Some(error.into()),
@@ -1321,6 +1378,54 @@ mod tests {
         let internal: NativeError = ProjectError::internal("boom").into();
         assert_eq!(internal.code, "internal");
         assert_eq!(internal.status, 500);
+    }
+
+    #[test]
+    fn maps_commands_errors_and_encodes_results() {
+        let cases = [
+            (
+                CommandsError::Validation {
+                    message: "bad".into(),
+                },
+                "validation",
+                400,
+            ),
+            (
+                CommandsError::NotFound {
+                    message: "gone".into(),
+                },
+                "not_found",
+                404,
+            ),
+            (
+                CommandsError::Io {
+                    message: "boom".into(),
+                },
+                "io",
+                500,
+            ),
+        ];
+        for (error, code, status) in cases {
+            let message = error.to_string();
+            let mapped: NativeError = error.into();
+            assert_eq!(mapped.code, code);
+            assert_eq!(mapped.status, status);
+            assert_eq!(mapped.message, message);
+        }
+
+        let ok = NativeCallResult::commands(Ok(serde_json::json!({ "outcome": "allow" })));
+        assert!(ok.ok);
+        assert_eq!(ok.json.as_deref(), Some("{\"outcome\":\"allow\"}"));
+        assert!(ok.error.is_none());
+
+        let failed = NativeCallResult::commands_error(CommandsError::NotFound {
+            message: "gone".into(),
+        });
+        assert!(!failed.ok);
+        assert!(failed.json.is_none());
+        let error = failed.error.expect("the typed error");
+        assert_eq!(error.code, "not_found");
+        assert_eq!(error.status, 404);
     }
 
     #[test]

@@ -27,6 +27,7 @@ pub use api::Settings;
 pub use models::{
     AgentChoice, AgentChoiceInput, AgentProxySettings, AgentPurpose, AppSetting,
     ExplicitAgentOverride, GitSettings, PartialGitSettings, ProjectSettingsRecord, ProxyConnection,
-    ResolvedGitSettings, SavedAgentProxy, SettingSource, SettingsError, SettingsResult,
-    WorkspacePort,
+    ResolvedGitSettings, ResolvedRestrictionRule, RestrictionAction, RestrictionMatchMode,
+    RestrictionRuleInput, RestrictionRuleKind, RestrictionRuleOverrides, RestrictionRuleRecord,
+    RestrictionScope, SavedAgentProxy, SettingSource, SettingsError, SettingsResult, WorkspacePort,
 };

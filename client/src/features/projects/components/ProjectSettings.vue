@@ -37,6 +37,7 @@
         <CommitSettings :project-id="project.id" />
         <CodeFixerInstructionEditor scope="project" :type="LIBRARY_SECTIONS.project.commits.types[0]" :project-id="project.id" />
       </template>
+      <RestrictionsManager v-else-if="page === 'restrictions'" :scope="isProject ? 'project' : 'group'" :target-id="project.id" />
     </div>
 
     <template v-if="agentOpen && libraryPage" #panel>
@@ -46,7 +47,7 @@
 </template>
 
 <script lang="ts">
-export type ProjectSettingsPage = 'general' | 'git-agents' | 'review-agent' | 'queue-orchestrator' | 'workspace-files' | 'workspace-setup' | 'hosting' | 'branches' | 'mr' | 'items' | 'guide' | 'fixer' | 'commits' | 'plan-template' | 'architecture-template' | 'qa-template' | 'mr-review' | 'plan-review' | 'architecture-review' | 'qa-review'
+export type ProjectSettingsPage = 'general' | 'git-agents' | 'review-agent' | 'queue-orchestrator' | 'workspace-files' | 'workspace-setup' | 'hosting' | 'branches' | 'mr' | 'items' | 'guide' | 'fixer' | 'commits' | 'restrictions' | 'plan-template' | 'architecture-template' | 'qa-template' | 'mr-review' | 'plan-review' | 'architecture-review' | 'qa-review'
 </script>
 
 <script setup lang="ts">
@@ -54,6 +55,7 @@ import { computed, provide, ref, watch } from 'vue'
 import type { Project } from '@contracts'
 import { AppButton, AppNavTree, AppPageHeader, AppSettingsLayout, navTreePage, type NavTreeItem } from '@shared/ui'
 import { CodeFixerInstructionEditor, CommitSettings, InstructionGuideEditor, LibrarianPanel, PlanTemplateEditor, SkillsManager, libraryAgentKey, pageTitledKey } from '@features/library'
+import { RestrictionsManager } from '@features/settings'
 import { librarySection, LIBRARY_SECTIONS } from '../../../../../common/library-registry'
 import { useProjectsStore } from '../stores/projects'
 import ProjectGeneralSettings from './ProjectGeneralSettings.vue'
@@ -99,6 +101,7 @@ const nav = computed<NavTreeItem[]>(() => [
     children: [{ page: 'review-agent', label: 'Агенты' }, { page: 'mr-review', label: LIBRARY_SECTIONS.project['mr-review'].title }, { page: 'plan-review', label: 'План' }, { page: 'architecture-review', label: 'Архитектура' }, { page: 'qa-review', label: 'QA' }],
   },
   { id: 'queue-orchestrator', label: LIBRARY_SECTIONS.project['queue-orchestrator'].title, page: 'queue-orchestrator' },
+  { id: 'restrictions', label: 'Ограничения', page: 'restrictions' },
 ])
 const header = computed(() => navTreePage(nav.value, page.value))
 // The templates and the review instructions are texts: the nearest level applies, like in the global settings.
@@ -118,6 +121,7 @@ const description = computed(() => ({
   branches: inherits.value,
   mr: inherits.value,
   commits: inherits.value,
+  restrictions: inherits.value,
   guide: inherits.value,
   fixer: inherits.value,
   'plan-template': inherits.value,

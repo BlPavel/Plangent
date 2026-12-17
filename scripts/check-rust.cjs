@@ -48,6 +48,7 @@ function auditDependencies() {
 const DEPENDENCY_LEVELS = {
   'plangent-platform': 0,
   'plangent-utils': 0,
+  'plangent-commands': 1,
   'plangent-files': 1,
   'plangent-git': 1,
   'plangent-integrations': 1,

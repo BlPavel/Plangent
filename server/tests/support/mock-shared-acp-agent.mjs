@@ -3,13 +3,15 @@ import { Readable, Writable } from 'node:stream';
 const sessions = new Map();
 let sequence = 0;
 let initialized = false;
+let clientCapabilities = {};
 const update = (ctx, sessionId, text) => ctx.client.notify('session/update', {
   sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } },
 });
 agent({ name: 'mock-shared' })
-  .onRequest('initialize', () => {
+  .onRequest('initialize', ctx => {
     if (initialized) throw new Error('Initialized twice');
     initialized = true;
+    clientCapabilities = ctx.params.clientCapabilities ?? {};
     return { protocolVersion: PROTOCOL_VERSION, agentCapabilities: {
       loadSession: true, mcpCapabilities: { http: true },
       ...(process.env.MOCK_NO_CLOSE ? {} : { sessionCapabilities: { close: {} } }),
@@ -49,6 +51,22 @@ agent({ name: 'mock-shared' })
       .join('');
     if (text === 'crash') { process.exit(7); }
     session.cancelled = false;
+    if (text === 'capabilities') {
+      await update(ctx, sessionId, JSON.stringify({ clientCapabilities }));
+      return { stopReason: 'end_turn' };
+    }
+    if (text.startsWith('fs:read:') || text.startsWith('fs:write:')) {
+      const write = text.startsWith('fs:write:');
+      const payload = JSON.parse(text.slice(write ? 'fs:write:'.length : 'fs:read:'.length));
+      const method = write ? 'fs/write_text_file' : 'fs/read_text_file';
+      try {
+        const result = await ctx.client.request(method, { ...payload, sessionId: payload.sessionId ?? sessionId });
+        await update(ctx, sessionId, JSON.stringify({ ok: true, result }));
+      } catch (error) {
+        await update(ctx, sessionId, JSON.stringify({ ok: false, error: error?.message ?? String(error) }));
+      }
+      return { stopReason: 'end_turn' };
+    }
     if (text === 'hold') while (!session.cancelled) await new Promise(resolve => setTimeout(resolve, 10));
     if (text === 'permission') {
       const answer = await ctx.client.request('session/request_permission', {

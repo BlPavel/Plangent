@@ -25,6 +25,7 @@ export interface ElectronAPI<FileType> {
   getClipboardImage: () => Promise<string | null>
   getClipboardText: () => Promise<string>
   setClipboardText: (text: string) => Promise<void>
+  getDeveloperToken: () => Promise<string | null>
   pickFolder?: (defaultPath?: string) => Promise<string | null>
   updates?: AppUpdates
 }

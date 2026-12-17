@@ -13,7 +13,8 @@
 use napi::Env;
 use plangent_settings::models::{
     AgentChoice, AgentChoiceInput, AgentProxySettings, AgentPurpose, ExplicitAgentOverride,
-    PartialGitSettings, ProxyConnection, SavedAgentProxy, SettingsError,
+    PartialGitSettings, ProxyConnection, RestrictionRuleInput, RestrictionRuleOverrides,
+    RestrictionScope, SavedAgentProxy, SettingsError,
 };
 use plangent_settings::Settings;
 use serde::{Deserialize, Serialize};
@@ -184,6 +185,29 @@ fn decode_choices(json: &str) -> Result<AgentChoiceInput, SettingsError> {
     Ok(parsed.into())
 }
 
+fn decode_restriction_scope(scope: &str) -> Result<RestrictionScope, SettingsError> {
+    serde_json::from_value(Value::String(scope.to_string()))
+        .map_err(|error| validation(error.to_string()))
+}
+
+fn decode_restriction_input(json: &str) -> Result<RestrictionRuleInput, SettingsError> {
+    serde_json::from_str(json).map_err(|error| validation(error.to_string()))
+}
+
+fn decode_restriction_overrides(
+    json: Option<String>,
+) -> Result<Option<RestrictionRuleOverrides>, SettingsError> {
+    let Some(text) = json else {
+        return Ok(None);
+    };
+    if text.trim().is_empty() || text.trim() == "null" {
+        return Ok(None);
+    }
+    let parsed: RestrictionRuleOverrides =
+        serde_json::from_str(&text).map_err(|error| validation(error.to_string()))?;
+    Ok(Some(parsed))
+}
+
 fn decode_explicit(json: Option<String>) -> Result<Option<ExplicitAgentOverride>, SettingsError> {
     let Some(text) = json else {
         return Ok(None);
@@ -213,6 +237,75 @@ impl SettingsModule {
     #[napi]
     pub fn write_setting(&self, key: String, value: String) -> NativeCallResult {
         call(move |settings| settings.write_setting(&key, &value).map(|()| Value::Null))
+    }
+
+    // Agent restriction rules ----------------------------------------------
+
+    #[napi]
+    pub fn list_restriction_rules(
+        &self,
+        scope: String,
+        target_id: Option<String>,
+    ) -> NativeCallResult {
+        let scope = match decode_restriction_scope(&scope) {
+            Ok(scope) => scope,
+            Err(error) => return NativeCallResult::settings_error(error),
+        };
+        call(move |settings| settings.list_restriction_rules(scope, target_id.as_deref()))
+    }
+
+    #[napi]
+    pub fn effective_restriction_rules(&self, project_id: String) -> NativeCallResult {
+        call(move |settings| settings.effective_restriction_rules(&project_id))
+    }
+
+    #[napi]
+    pub fn create_restriction_rule(&self, input_json: String) -> NativeCallResult {
+        let input = match decode_restriction_input(&input_json) {
+            Ok(input) => input,
+            Err(error) => return NativeCallResult::settings_error(error),
+        };
+        call(move |settings| settings.create_restriction_rule(input))
+    }
+
+    #[napi]
+    pub fn update_restriction_rule(&self, id: String, input_json: String) -> NativeCallResult {
+        let input = match decode_restriction_input(&input_json) {
+            Ok(input) => input,
+            Err(error) => return NativeCallResult::settings_error(error),
+        };
+        call(move |settings| settings.update_restriction_rule(&id, input))
+    }
+
+    #[napi]
+    pub fn delete_restriction_rule(&self, id: String) -> NativeCallResult {
+        call(move |settings| settings.delete_restriction_rule(&id).map(|()| Value::Null))
+    }
+
+    #[napi]
+    pub fn set_restriction_rule_excluded(
+        &self,
+        rule_id: String,
+        project_id: String,
+        excluded: bool,
+    ) -> NativeCallResult {
+        call(move |settings| {
+            settings.set_restriction_rule_excluded(&rule_id, &project_id, excluded)
+        })
+    }
+
+    #[napi]
+    pub fn detach_restriction_rule(
+        &self,
+        rule_id: String,
+        project_id: String,
+        overrides_json: Option<String>,
+    ) -> NativeCallResult {
+        let overrides = match decode_restriction_overrides(overrides_json) {
+            Ok(overrides) => overrides,
+            Err(error) => return NativeCallResult::settings_error(error),
+        };
+        call(move |settings| settings.detach_restriction_rule(&rule_id, &project_id, overrides))
     }
 
     // Hierarchical Git settings ---------------------------------------------
@@ -551,6 +644,47 @@ mod tests {
             .expect("null")
             .is_none());
         assert!(decode_explicit(Some("{bad".into())).is_err());
+    }
+
+    #[test]
+    fn restriction_inputs_and_partial_overrides_decode_from_public_json() {
+        assert_eq!(
+            decode_restriction_scope("project").expect("scope"),
+            RestrictionScope::Project
+        );
+        assert!(decode_restriction_scope("unknown").is_err());
+
+        let input = decode_restriction_input(
+            r#"{
+                "scope": "global",
+                "target_id": null,
+                "kind": "command",
+                "pattern": "rm -rf",
+                "match_mode": "substring",
+                "action": "ask",
+                "enabled": true,
+                "title": "Dangerous",
+                "description": ""
+            }"#,
+        )
+        .expect("restriction input");
+        assert_eq!(input.pattern, "rm -rf");
+
+        let overrides = decode_restriction_overrides(Some(r#"{"action":"deny"}"#.into()))
+            .expect("overrides")
+            .expect("present overrides");
+        assert_eq!(
+            overrides.action,
+            Some(plangent_settings::models::RestrictionAction::Deny)
+        );
+        assert_eq!(overrides.kind, None);
+        assert!(decode_restriction_overrides(None)
+            .expect("missing overrides")
+            .is_none());
+        assert!(decode_restriction_overrides(Some("null".into()))
+            .expect("null overrides")
+            .is_none());
+        assert!(decode_restriction_overrides(Some("{bad".into())).is_err());
     }
 
     #[test]

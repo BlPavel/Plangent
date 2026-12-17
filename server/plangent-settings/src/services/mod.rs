@@ -9,6 +9,7 @@ pub mod agent_proxy;
 pub mod agent_selection;
 pub mod app_settings;
 pub mod git_settings;
+pub mod restrictions;
 
 pub use self::agent_proxy::{
     agent_proxy_connection, agent_proxy_settings, save_agent_proxy, AGENT_PROXY_KEY,
@@ -24,4 +25,9 @@ pub use self::git_settings::{
     default_git_settings, effective_git_settings, global_git_settings, parse_port_setting,
     resolve_git_settings, save_global_git_settings, validate_git_settings, without_project_only,
     GIT_SETTINGS_KEY, LEGACY_GIT_SETTING_KEYS, PROJECT_ONLY_KEYS,
+};
+pub use self::restrictions::{
+    create_restriction_rule, delete_restriction_rule, detach_restriction_rule,
+    effective_restriction_rules, list_restriction_rules, set_restriction_rule_excluded,
+    update_restriction_rule,
 };

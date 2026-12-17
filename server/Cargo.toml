@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "plangent-commands",
     "plangent-files",
     "plangent-git",
     "plangent-integrations",

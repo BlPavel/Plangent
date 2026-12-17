@@ -1,3 +1,4 @@
+import type { RestrictionAction, RestrictionKind } from "./settings";
 export interface ChatSession {
     id: string;
     project_id: string;
@@ -56,6 +57,13 @@ export interface ChatPayload {
     /** The user message also carried Plangent's hidden briefing. */
     briefing?: boolean;
     permissionId?: string;
+    /** Restriction rule that triggered the permission prompt; never includes its pattern. */
+    restrictionRule?: {
+        id: string;
+        title: string;
+        kind: RestrictionKind;
+        action: RestrictionAction;
+    };
     /** interview_questions: one round of the clarification interview. */
     round?: number;
     total_rounds?: number;

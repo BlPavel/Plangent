@@ -4,8 +4,11 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use crate::models::{AppSetting, PartialGitSettings, ProjectSettingsRecord, SettingsResult};
-use crate::repositories::{ProjectSettingsLookup, SettingsRepository};
+use crate::models::{
+    AppSetting, PartialGitSettings, ProjectSettingsRecord, RestrictionRuleRecord, SettingsError,
+    SettingsResult,
+};
+use crate::repositories::{ProjectSettingsLookup, RestrictionRulesRepository, SettingsRepository};
 
 /// In-memory `SettingsRepository` used by the service tests.
 #[derive(Debug, Default)]
@@ -68,6 +71,90 @@ impl ProjectSettingsLookup for StubProjects {
         let records = self.records.lock().expect("projects mutex");
         Ok(records.get(id).cloned())
     }
+}
+
+/// In-memory `RestrictionRulesRepository` used by the service tests.
+#[derive(Debug, Default)]
+pub struct MemoryRestrictionRulesRepository {
+    rules: Mutex<BTreeMap<String, RestrictionRuleRecord>>,
+}
+
+impl MemoryRestrictionRulesRepository {
+    /// Creates an empty repository.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn stamp(mut record: RestrictionRuleRecord) -> RestrictionRuleRecord {
+        if record.created_at.is_empty() {
+            record.created_at = "2026-01-01 00:00:00".to_string();
+        }
+        if record.updated_at.is_empty() {
+            record.updated_at = "2026-01-01 00:00:00".to_string();
+        }
+        record
+    }
+}
+
+impl RestrictionRulesRepository for MemoryRestrictionRulesRepository {
+    fn list_all(&self) -> SettingsResult<Vec<RestrictionRuleRecord>> {
+        let rules = self.rules.lock().expect("restriction rules mutex");
+        let mut values: Vec<_> = rules.values().cloned().collect();
+        values.sort_by(|left, right| {
+            left.created_at
+                .cmp(&right.created_at)
+                .then_with(|| left.id.cmp(&right.id))
+        });
+        Ok(values)
+    }
+
+    fn get(&self, id: &str) -> SettingsResult<Option<RestrictionRuleRecord>> {
+        let rules = self.rules.lock().expect("restriction rules mutex");
+        Ok(rules.get(id).cloned())
+    }
+
+    fn insert(&self, record: &RestrictionRuleRecord) -> SettingsResult<()> {
+        let mut rules = self.rules.lock().expect("restriction rules mutex");
+        rules.insert(record.id.clone(), Self::stamp(record.clone()));
+        Ok(())
+    }
+
+    fn update(&self, record: &RestrictionRuleRecord) -> SettingsResult<()> {
+        let mut rules = self.rules.lock().expect("restriction rules mutex");
+        if !rules.contains_key(&record.id) {
+            return Err(SettingsError::NotFound {
+                message: "Restriction rule not found".to_string(),
+            });
+        }
+        rules.insert(record.id.clone(), Self::stamp(record.clone()));
+        Ok(())
+    }
+
+    fn delete(&self, id: &str) -> SettingsResult<bool> {
+        let mut rules = self.rules.lock().expect("restriction rules mutex");
+        Ok(rules.remove(id).is_some())
+    }
+
+    fn detach_rule(
+        &self,
+        parent: &RestrictionRuleRecord,
+        child: &RestrictionRuleRecord,
+    ) -> SettingsResult<()> {
+        let mut rules = self.rules.lock().expect("restriction rules mutex");
+        if !rules.contains_key(&parent.id) {
+            return Err(SettingsError::NotFound {
+                message: "Restriction rule not found".to_string(),
+            });
+        }
+        rules.insert(child.id.clone(), Self::stamp(child.clone()));
+        rules.insert(parent.id.clone(), Self::stamp(parent.clone()));
+        Ok(())
+    }
+}
+
+/// Creates a fresh in-memory restriction rules repository behind an `Arc`.
+pub fn memory_restrictions_repository() -> Arc<MemoryRestrictionRulesRepository> {
+    Arc::new(MemoryRestrictionRulesRepository::new())
 }
 
 /// Builds a project/group slice for [`StubProjects`].

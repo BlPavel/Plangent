@@ -62,6 +62,55 @@ export interface SavedAgentProxy {
   connection: ProxyConnection | null;
 }
 
+export type RestrictionScope = 'global' | 'group' | 'project';
+export type RestrictionKind = 'command' | 'read_file' | 'write_file';
+export type RestrictionMatchMode = 'glob' | 'substring' | 'regex';
+export type RestrictionAction = 'ask' | 'deny';
+
+export interface RestrictionRuleRecord {
+  id: string;
+  scope: RestrictionScope;
+  target_id: string | null;
+  excluded: string[];
+  detached_from: string | null;
+  kind: RestrictionKind;
+  pattern: string;
+  match_mode: RestrictionMatchMode;
+  action: RestrictionAction;
+  enabled: boolean;
+  title: string;
+  description: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ResolvedRestrictionRule {
+  rule: RestrictionRuleRecord;
+  origin: RestrictionScope;
+}
+
+export interface RestrictionRuleInput {
+  scope: RestrictionScope;
+  target_id: string | null;
+  kind: RestrictionKind;
+  pattern: string;
+  match_mode: RestrictionMatchMode;
+  action: RestrictionAction;
+  enabled: boolean;
+  title: string;
+  description: string;
+}
+
+export interface RestrictionRuleOverrides {
+  kind?: RestrictionKind;
+  pattern?: string;
+  match_mode?: RestrictionMatchMode;
+  action?: RestrictionAction;
+  enabled?: boolean;
+  title?: string;
+  description?: string;
+}
+
 let instance: NativeSettings | undefined;
 
 function native(): NativeSettings {
@@ -241,4 +290,50 @@ export function agentProxyConnection(): ProxyConnection {
 
 export function saveAgentProxy(input: unknown): SavedAgentProxy {
   return decode(settingsRuntime().saveAgentProxy(payload(input), activeVaultCallbacks()));
+}
+
+// ---------------------------------------------------------------------------
+// Agent restriction rules
+
+export function listRestrictionRules(
+  scope: RestrictionScope,
+  targetId?: string | null,
+): ResolvedRestrictionRule[] {
+  return decode(settingsRuntime().listRestrictionRules(scope, targetId ?? null));
+}
+
+export function effectiveRestrictionRules(projectId: string): ResolvedRestrictionRule[] {
+  return decode(settingsRuntime().effectiveRestrictionRules(projectId));
+}
+
+export function createRestrictionRule(input: RestrictionRuleInput): RestrictionRuleRecord {
+  return decode(settingsRuntime().createRestrictionRule(payload(input)));
+}
+
+export function updateRestrictionRule(
+  id: string,
+  input: RestrictionRuleInput,
+): RestrictionRuleRecord {
+  return decode(settingsRuntime().updateRestrictionRule(id, payload(input)));
+}
+
+export function deleteRestrictionRule(id: string): void {
+  decode(settingsRuntime().deleteRestrictionRule(id));
+}
+
+export function setRestrictionRuleExcluded(
+  ruleId: string,
+  projectId: string,
+  excluded: boolean,
+): RestrictionRuleRecord {
+  return decode(settingsRuntime().setRestrictionRuleExcluded(ruleId, projectId, excluded));
+}
+
+export function detachRestrictionRule(
+  ruleId: string,
+  projectId: string,
+  overrides?: RestrictionRuleOverrides,
+): RestrictionRuleRecord {
+  const overridesJson = overrides === undefined ? null : JSON.stringify(overrides);
+  return decode(settingsRuntime().detachRestrictionRule(ruleId, projectId, overridesJson));
 }

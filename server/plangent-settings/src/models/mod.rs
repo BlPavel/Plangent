@@ -5,6 +5,7 @@ mod agent_proxy;
 mod app_setting;
 mod error;
 mod git_settings;
+mod restrictions;
 
 pub use self::agent_choice::{AgentChoice, AgentChoiceInput, AgentPurpose, ExplicitAgentOverride};
 pub use self::agent_proxy::{AgentProxySettings, ProxyConnection, SavedAgentProxy};
@@ -13,4 +14,8 @@ pub use self::error::{SettingsError, SettingsResult};
 pub use self::git_settings::{
     GitSettings, PartialGitSettings, ProjectSettingsRecord, ResolvedGitSettings, SettingSource,
     WorkspacePort, GIT_SETTING_FIELDS,
+};
+pub use self::restrictions::{
+    ResolvedRestrictionRule, RestrictionAction, RestrictionMatchMode, RestrictionRuleInput,
+    RestrictionRuleKind, RestrictionRuleOverrides, RestrictionRuleRecord, RestrictionScope,
 };

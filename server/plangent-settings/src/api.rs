@@ -14,30 +14,49 @@ use serde_json::Value;
 
 use crate::models::{
     AgentChoice, AgentChoiceInput, AgentProxySettings, AppSetting, ExplicitAgentOverride,
-    GitSettings, PartialGitSettings, ProxyConnection, ResolvedGitSettings, SavedAgentProxy,
-    SettingsResult, WorkspacePort,
+    GitSettings, PartialGitSettings, ProxyConnection, ResolvedGitSettings, ResolvedRestrictionRule,
+    RestrictionRuleInput, RestrictionRuleOverrides, RestrictionRuleRecord, RestrictionScope,
+    SavedAgentProxy, SettingsResult, WorkspacePort,
 };
 use crate::repositories::sqlite::{init_sqlite_schema, SqliteSettingsRepository};
-use crate::repositories::{ProjectSettingsLookup, SettingsRepository};
+use crate::repositories::{ProjectSettingsLookup, RestrictionRulesRepository, SettingsRepository};
 use crate::services;
 
 /// Fully assembled settings domain.
 pub struct Settings {
     repo: Arc<dyn SettingsRepository>,
+    restrictions: Arc<dyn RestrictionRulesRepository>,
     vault: Arc<dyn SecretVault>,
     projects: Arc<dyn ProjectSettingsLookup>,
 }
 
 impl Settings {
-    /// Builds the facade for any repository, vault and project lookup
-    /// (SQLite and the Node-owned vault today; mocks and PostgreSQL later).
-    pub fn new(
+    /// Builds the facade for a repository implementing both settings storage
+    /// contracts, a vault and a project lookup (SQLite and the Node-owned
+    /// vault today; mocks and PostgreSQL later).
+    pub fn new<R>(
+        repo: Arc<R>,
+        vault: Arc<dyn SecretVault>,
+        projects: Arc<dyn ProjectSettingsLookup>,
+    ) -> Self
+    where
+        R: SettingsRepository + RestrictionRulesRepository + 'static,
+    {
+        let settings_repo: Arc<dyn SettingsRepository> = repo.clone();
+        let restrictions_repo: Arc<dyn RestrictionRulesRepository> = repo;
+        Self::with_repositories(settings_repo, restrictions_repo, vault, projects)
+    }
+
+    /// Builds the facade from separate storage contracts.
+    pub fn with_repositories(
         repo: Arc<dyn SettingsRepository>,
+        restrictions: Arc<dyn RestrictionRulesRepository>,
         vault: Arc<dyn SecretVault>,
         projects: Arc<dyn ProjectSettingsLookup>,
     ) -> Self {
         Self {
             repo,
+            restrictions,
             vault,
             projects,
         }
@@ -234,12 +253,107 @@ impl Settings {
     ) -> SettingsResult<SavedAgentProxy> {
         services::agent_proxy::save_agent_proxy(self.repo.as_ref(), vault, input)
     }
+
+    // Agent restriction rules (`restriction_rules`)
+
+    /// Rules of a level or, for a project, its own and inherited rules.
+    pub fn list_restriction_rules(
+        &self,
+        scope: RestrictionScope,
+        target_id: Option<&str>,
+    ) -> SettingsResult<Vec<ResolvedRestrictionRule>> {
+        services::restrictions::list_restriction_rules(
+            self.restrictions.as_ref(),
+            self.projects.as_ref(),
+            scope,
+            target_id,
+        )
+    }
+
+    /// Active rules effective for a project.
+    pub fn effective_restriction_rules(
+        &self,
+        project_id: &str,
+    ) -> SettingsResult<Vec<ResolvedRestrictionRule>> {
+        services::restrictions::effective_restriction_rules(
+            self.restrictions.as_ref(),
+            self.projects.as_ref(),
+            project_id,
+        )
+    }
+
+    /// Creates a validated restriction rule.
+    pub fn create_restriction_rule(
+        &self,
+        input: RestrictionRuleInput,
+    ) -> SettingsResult<RestrictionRuleRecord> {
+        services::restrictions::create_restriction_rule(
+            self.restrictions.as_ref(),
+            self.projects.as_ref(),
+            input,
+        )
+    }
+
+    /// Updates an existing restriction rule.
+    pub fn update_restriction_rule(
+        &self,
+        id: &str,
+        input: RestrictionRuleInput,
+    ) -> SettingsResult<RestrictionRuleRecord> {
+        services::restrictions::update_restriction_rule(
+            self.restrictions.as_ref(),
+            self.projects.as_ref(),
+            id,
+            input,
+        )
+    }
+
+    /// Deletes a restriction rule.
+    pub fn delete_restriction_rule(&self, id: &str) -> SettingsResult<()> {
+        services::restrictions::delete_restriction_rule(self.restrictions.as_ref(), id)
+    }
+
+    /// Excludes or restores an inherited rule for one project.
+    pub fn set_restriction_rule_excluded(
+        &self,
+        rule_id: &str,
+        project_id: &str,
+        excluded: bool,
+    ) -> SettingsResult<RestrictionRuleRecord> {
+        services::restrictions::set_restriction_rule_excluded(
+            self.restrictions.as_ref(),
+            self.projects.as_ref(),
+            rule_id,
+            project_id,
+            excluded,
+        )
+    }
+
+    /// Atomically detaches an inherited rule into a project copy with
+    /// optional partial overrides.
+    pub fn detach_restriction_rule(
+        &self,
+        rule_id: &str,
+        project_id: &str,
+        overrides: Option<RestrictionRuleOverrides>,
+    ) -> SettingsResult<RestrictionRuleRecord> {
+        services::restrictions::detach_restriction_rule(
+            self.restrictions.as_ref(),
+            self.projects.as_ref(),
+            rule_id,
+            project_id,
+            overrides,
+        )
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{AgentPurpose, SettingSource, SettingsError};
+    use crate::models::{
+        AgentPurpose, RestrictionAction, RestrictionMatchMode, RestrictionRuleKind, SettingSource,
+        SettingsError,
+    };
     use crate::test_support::{record, StubProjects};
     use plangent_platform::secrets::InMemoryVault;
     use serde_json::json;
@@ -441,5 +555,101 @@ mod tests {
             .expect("explicit vault");
         assert_eq!(saved_with.settings.username, "bob");
         assert_eq!(saved_with.connection.unwrap().password, "other");
+    }
+
+    fn restriction_input(scope: RestrictionScope, target_id: Option<&str>) -> RestrictionRuleInput {
+        RestrictionRuleInput {
+            scope,
+            target_id: target_id.map(str::to_string),
+            kind: RestrictionRuleKind::Command,
+            pattern: "rm -rf".to_string(),
+            match_mode: RestrictionMatchMode::Substring,
+            action: RestrictionAction::Ask,
+            enabled: true,
+            title: "Dangerous command".to_string(),
+            description: String::new(),
+        }
+    }
+
+    #[test]
+    fn delegates_restriction_rules_to_sqlite() {
+        let (settings, _) = facade();
+
+        let global = settings
+            .create_restriction_rule(restriction_input(RestrictionScope::Global, None))
+            .expect("create global");
+        let own = settings
+            .create_restriction_rule(restriction_input(
+                RestrictionScope::Project,
+                Some("project"),
+            ))
+            .expect("create project rule");
+        assert_eq!(
+            settings
+                .list_restriction_rules(RestrictionScope::Global, None)
+                .expect("list global")
+                .len(),
+            1
+        );
+        let effective = settings
+            .effective_restriction_rules("project")
+            .expect("effective");
+        assert_eq!(effective.len(), 2);
+        assert_eq!(effective[0].origin, RestrictionScope::Global);
+        assert_eq!(effective[1].origin, RestrictionScope::Project);
+
+        let detached = settings
+            .detach_restriction_rule(
+                &global.id,
+                "project",
+                Some(RestrictionRuleOverrides {
+                    action: Some(RestrictionAction::Deny),
+                    ..RestrictionRuleOverrides::default()
+                }),
+            )
+            .expect("detach");
+        assert_eq!(detached.detached_from.as_deref(), Some(global.id.as_str()));
+        assert_eq!(detached.action, RestrictionAction::Deny);
+        let effective = settings
+            .effective_restriction_rules("project")
+            .expect("effective after detach");
+        assert_eq!(effective.len(), 2);
+        assert!(effective
+            .iter()
+            .all(|entry| entry.origin == RestrictionScope::Project));
+        assert!(effective.iter().any(|entry| entry.rule.id == own.id));
+        assert!(effective.iter().any(|entry| {
+            entry.rule.id == detached.id && entry.rule.action == RestrictionAction::Deny
+        }));
+
+        let restored = settings
+            .set_restriction_rule_excluded(&global.id, "project", false)
+            .expect("restore parent");
+        assert!(restored.excluded.is_empty());
+        let effective = settings
+            .effective_restriction_rules("project")
+            .expect("effective after restore");
+        assert_eq!(effective.len(), 3);
+
+        let mut updated_input = restriction_input(RestrictionScope::Project, Some("project"));
+        updated_input.title = "Updated".to_string();
+        updated_input.enabled = false;
+        let updated = settings
+            .update_restriction_rule(&own.id, updated_input)
+            .expect("update");
+        assert_eq!(updated.title, "Updated");
+        assert!(!updated.enabled);
+
+        settings
+            .delete_restriction_rule(&own.id)
+            .expect("delete rule");
+        assert!(matches!(
+            settings.delete_restriction_rule(&own.id),
+            Err(SettingsError::NotFound { .. })
+        ));
+        assert!(matches!(
+            settings.effective_restriction_rules("missing"),
+            Err(SettingsError::NotFound { .. })
+        ));
     }
 }

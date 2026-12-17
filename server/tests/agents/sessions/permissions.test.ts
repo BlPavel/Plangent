@@ -5,9 +5,16 @@ import { isPlangentToolCall } from '../../../api/mcp/plangent-tools';
 configureApplicationTools(isPlangentToolCall);
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { permissionDecision } from '../../../core/agents/sessions/permissions';
+import { permissionDecision, type RestrictionRule } from '../../../core/agents/sessions/permissions';
 import type { RequestPermissionRequest } from '@agentclientprotocol/sdk';
 const request = (kind: string, title: string): RequestPermissionRequest => ({ sessionId: 's', options: [], toolCall: { toolCallId: 't', kind: kind as 'execute', title } });
+const rule = (
+  kind: RestrictionRule['kind'],
+  pattern: string,
+  action: RestrictionRule['action'],
+  matchMode: RestrictionRule['matchMode'] = kind === 'command' ? 'substring' : 'glob',
+  title = pattern,
+): RestrictionRule => ({ id: `${kind}:${pattern}:${action}:${matchMode}`, kind, pattern, matchMode, action, title });
 test('read-only rejects writes and commands even when disguised as read tools', () => {
   assert.equal(permissionDecision('read-only', request('edit', 'update file')), 'deny');
   assert.equal(permissionDecision('read-only', request('execute', 'npm test')), 'deny');
@@ -20,11 +27,32 @@ test('additional git inspection forms do not allow writes', () => {
   for (const command of ['branch new', 'branch -D main', 'tag new', 'remote add origin url', 'stash drop', 'worktree add dir', 'config user.name value', 'reflog expire --all', 'grep -O pattern', 'diff --textconv', 'cat-file --filters HEAD:file'])
     assert.equal(permissionDecision('allow-all', request('execute', `git ${command}`)), 'deny', command);
 });
-test('automatic approval retains dangerous-command interception', () => {
-  for (const command of ['rm -rf test', 'Remove-Item foo -Recurse'])
-    assert.equal(permissionDecision('allow-all', request('execute', command)), 'ask', command);
+test('restriction rules stop automatic approval while deny wins over ask', () => {
+  for (const command of ['rm -rf test', 'Remove-Item foo -Recurse']) {
+    const commandRule = rule('command', command === 'rm -rf test' ? 'rm -rf' : 'remove-item', 'ask');
+    assert.equal(permissionDecision('allow-all', request('execute', command)), 'allow', command);
+    assert.equal(permissionDecision('allow-all', request('execute', command), [commandRule]), 'ask', command);
+  }
   assert.equal(permissionDecision('allow-all', request('execute', 'npm test')), 'allow');
-  assert.equal(permissionDecision('allow-all', request('execute', 'deploy prod'), ['deploy prod']), 'ask');
+  const deploy = rule('command', 'deploy prod', 'ask');
+  assert.equal(permissionDecision('allow-all', request('execute', 'deploy prod'), [deploy]), 'ask');
+  assert.equal(permissionDecision('allow-all', request('execute', 'deploy prod'), [deploy, rule('command', 'deploy', 'deny')]), 'deny');
+});
+test('file rules cover plain shell reads and native edits under automatic approval', () => {
+  const scope = { writable: [path.resolve('repo')] };
+  for (const action of ['ask', 'deny'] as const) {
+    for (const command of ['cat .env', 'rg secret .env']) {
+      const call: RequestPermissionRequest = { sessionId: 's', options: [], toolCall: { toolCallId: 't', kind: 'execute', rawInput: { command } } };
+      assert.equal(permissionDecision('allow-all', call, [rule('read_file', '.env', action)], scope, 'chat', true), action, command);
+    }
+  }
+  const read = (command: string): RequestPermissionRequest => ({ sessionId: 's', options: [], toolCall: { toolCallId: 't', kind: 'execute', rawInput: { command } } });
+  assert.equal(permissionDecision('allow-all', read('cat README.md'), [rule('read_file', '.env', 'deny')], scope, 'chat', true), 'allow');
+  assert.equal(permissionDecision('read-only', read('cat .env'), [rule('read_file', '.env', 'ask')], scope, 'chat', true), 'ask');
+  const edit = (file: string): RequestPermissionRequest => ({ sessionId: 's', options: [], toolCall: { toolCallId: 't', kind: 'edit', title: 'Write', locations: [{ path: file }],
+    content: [{ type: 'diff', path: file, oldText: '', newText: 'x' }] } });
+  assert.equal(permissionDecision('allow-all', edit('migrations/001.sql'), [rule('write_file', 'migrations/**', 'deny')], scope), 'deny');
+  assert.equal(permissionDecision('allow-all', edit('src/a.ts'), [rule('write_file', 'migrations/**', 'deny')], scope), 'allow');
 });
 test("Plangent's own tools pass under every policy, lookalikes do not", () => {
   const args = (rawInput: Record<string, unknown>, title = JSON.stringify(rawInput)): RequestPermissionRequest =>
@@ -112,7 +140,7 @@ test('shell git writes are denied for every role and policy', () => {
   }
   assert.equal(permissionDecision('allow-all', { ...request('execute', 'Run command'), toolCall: { toolCallId: 't', kind: 'execute', rawInput: { command: 'git status && git commit -m x' } } }), 'deny');
   assert.equal(permissionDecision('allow-all', request('execute', 'powershell -Command "git commit -m x"')), 'deny');
-  assert.equal(permissionDecision('allow-all', request('execute', 'git status && rm -rf test')), 'ask');
+  assert.equal(permissionDecision('allow-all', request('execute', 'git status && rm -rf test'), [rule('command', 'rm -rf', 'ask')]), 'ask');
   assert.equal(permissionDecision('allow-all', request('execute', 'git -c alias.x=commit x')), 'deny');
   assert.equal(permissionDecision('allow-all', request('execute', 'git diff --output=patch')), 'deny');
   assert.equal(permissionDecision('allow-all', { sessionId: 's', options: [], toolCall: { toolCallId: 't', kind: 'execute', title: 'mcp__plangent__git_action', rawInput: { command: 'git commit -m bad' } } }), 'deny');

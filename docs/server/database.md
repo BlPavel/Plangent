@@ -9,16 +9,34 @@ Windows — and releases it.
 
 Ordered files live in `infrastructure/db/migrations/`; the runner is in
 `001-schema.ts`. Preserve upgrades from existing databases and cover renamed
-tables, removed legacy data and retained relationships.
+tables, removed legacy data and retained relationships. Node owns the
+production migrations even for domains whose SQL lives in Rust; for example
+`022-restriction-rules.ts` creates the empty `restriction_rules` table without
+migrating legacy `projects.config.dangerous_commands` data.
 
-SQL belongs in `infrastructure/db/repositories/<domain>/`. Core imports only
-its own repositories. Expose explicit operations preserving conditions such as
+SQL belongs in the repository of the domain that owns the table. For domains
+still implemented in TypeScript it lives in
+`infrastructure/db/repositories/<domain>/`; core imports only its own
+repositories. Expose explicit operations preserving conditions such as
 updating only running work; wrap multi-write changes in transactions.
-Repositories depend on database helpers and models, never core. The
-integrations domain is the exception since its move to Rust: its SQL lives in
-`server/plangent-integrations/src/repositories/sqlite.rs` behind the
-DBMS-neutral `IntegrationsRepository` trait, and the Node side keeps only the
-migrations.
+Repositories depend on database helpers and models, never core.
+
+Domains moved to Rust keep their SQL in `<crate>/src/repositories/sqlite.rs`
+behind a DBMS-neutral repository trait; the Node side keeps only the migrations
+and the thin adapter. Each crate's `init_sqlite_schema` defines a minimal DDL
+fixture for standalone `cargo test` runs, while `plangent-node`'s shared
+`NativeRuntime` opens the already migrated database and hands one
+`SqliteDatabase` connection to the domain repositories:
+
+- `server/plangent-integrations/src/repositories/sqlite.rs` implements
+  `IntegrationsRepository` for the `integration_*` tables.
+- `server/plangent-settings/src/repositories/sqlite.rs` implements
+  `SettingsRepository` for `app_settings` and `RestrictionRulesRepository` for
+  `restriction_rules` (three-level `global → group → project` agent
+  restrictions with `excluded` project lists and `detached_from` provenance).
+- `server/plangent-projects/src/repositories/sqlite.rs` implements
+  `ProjectsRepository` for the `projects` table, including groups, reference
+  sources, Git settings, documentation selection and sync state.
 
 `server/tests/support/database.ts` supplies isolated databases.
 `npm test` covers persistence/migrations; `npm run lint` rejects SQL and direct

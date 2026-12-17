@@ -5,6 +5,10 @@ import path from 'path'
 export default defineConfig({
   plugins: [vue()],
   root: path.resolve(__dirname),
+  // Never bake VITE_* values (such as a developer API token) into modules served
+  // by the unauthenticated local dev server; the browser gets its token through
+  // the developer-only URL fragment/sessionStorage channel instead.
+  envPrefix: [],
   build: {
     outDir: path.resolve(__dirname, 'dist'),
     emptyOutDir: true,

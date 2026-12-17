@@ -49,6 +49,9 @@ export function codexProxyConfig(value?: string): string {
  */
 export function agentEnv(...layers: (Env | undefined)[]): Env {
   const env: Env = Object.assign({}, ...layers);
+  // Developer-only UI tokens must never leak to agent child processes.
+  delete env.PLANGENT_UI_TOKEN;
+  delete env.VITE_PLANGENT_UI_TOKEN;
   const current = [env.NO_PROXY, env.no_proxy].filter(Boolean).join(',').split(',').map(s => s.trim()).filter(Boolean);
   const noProxy = [...new Set([...current, '127.0.0.1', 'localhost'])].join(',');
   env.NO_PROXY = noProxy;
