@@ -50,12 +50,25 @@ agent({ name: 'mock' })
       } });
       return { stopReason: 'end_turn' };
     }
+    if (text === 'mcp-unknown-stop' || text === 'mcp-permission-stop' || text === 'mcp-permission-error') {
+      shellFailure = text;
+      const unknownTool = 'unknown tool: "mcp_plangent_get_material" — check spelling';
+      const permissionDenial = 'permission check failed for mcp "plangent/get_material": user denied permission for mcp(plangent/get_material)';
+      if (text === 'mcp-permission-error') throw new Error(permissionDenial);
+      await ctx.client.notify('session/update', { sessionId: ctx.params.sessionId, update: {
+        sessionUpdate: 'tool_call', toolCallId: 'mcp-failure', title: 'mcp_plangent_get_material', kind: 'other', status: 'failed',
+        rawOutput: text === 'mcp-permission-stop' ? unknownTool + '\n' + permissionDenial : unknownTool,
+      } });
+      return { stopReason: 'end_turn' };
+    }
     if (text.startsWith('Continue the last developer request.')) {
       const refusal = shellFailure;
       shellFailure = '';
       if (refusal === 'shell-permission-stop-again') return { stopReason: 'end_turn' };
-      const hint = refusal === 'routing' ? 'Use the permitted tool' : 'Do not retry it';
-      if (!refusal || !text.includes(hint)) throw new Error('Unexpected shell recovery prompt');
+      const hint = refusal === 'routing' ? 'Use the permitted tool'
+        : refusal === 'mcp-unknown-stop' ? 'Use only the exact name from your available tools'
+        : 'Do not retry it';
+      if (!refusal || !text.includes(hint)) throw new Error('Unexpected tool recovery prompt');
       await ctx.client.notify('session/update', { sessionId: ctx.params.sessionId, update: {
         sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `continued after ${refusal}` },
       } });

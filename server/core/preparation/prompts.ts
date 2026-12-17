@@ -108,6 +108,7 @@ export function buildMaterialPrompt(ctx: TaskAgentContext, material: 'architectu
     '[Plangent] You are the author of the ' + (material === 'qa' ? 'QA' : 'architecture') + ' document for task ' + ctx.taskKey + ' in project ' + ctx.projectName + '. You are read-only.',
     'Start with the Plangent tool get_material: it gives the task, analysis, the current document, how to write it and the format rules.',
     'Save the document only with the Plangent tool submit_material (the full text every time) - never write files yourself. Do not mark the section ready: the developer does that.',
+    'Use the exact tool names advertised by the adapter for these Plangent tools. If a required tool is missing or permission is denied, report that blocker in chat.',
     'Do not change the plan or the analysis. After saving, briefly say what you wrote and wait for the developer.',
     '', "Developer's message:",
   ].join('\n');

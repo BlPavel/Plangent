@@ -49,7 +49,7 @@ interface LiveSession {
   idleSince: number;
   text: string;
   textType: string;
-  shellRefusal: 'routing' | 'permission' | null;
+  toolFailure: ToolFailure | null;
   permissions: Map<string, { request: ACP.RequestPermissionRequest; resolve: (response: ACP.RequestPermissionResponse) => void }>;
 }
 const live = new Map<string, LiveSession>();
@@ -146,9 +146,17 @@ function flush(id: string, state: LiveSession): void {
   if (state.text) addEvent(id, state.textType, { text: state.text });
   state.text = '';
 }
-function isSandboxPermissionFailure(details: string): boolean {
-  return details.includes('permission check failed for unsandboxed')
-    && details.includes('user denied permission to run command');
+type ToolFailure = 'shell-routing' | 'shell-permission' | 'mcp-permission' | 'mcp-unknown';
+
+function toolFailureFrom(details: string, previous: ToolFailure | null): ToolFailure | null {
+  if (details.includes('permission check failed for unsandboxed')
+    && details.includes('user denied permission to run command')) return 'shell-permission';
+  if (/permission check failed for mcp/i.test(details)
+    && /user denied permission/i.test(details)) return 'mcp-permission';
+  if (/unknown tool:\s*(?:\\?["'])?mcp_+plangent_+\w+/i.test(details)) {
+    return previous === 'mcp-permission' ? previous : 'mcp-unknown';
+  }
+  return null;
 }
 function update(id: string, notification: ACP.SessionNotification): void {
   const state = live.get(id);
@@ -166,9 +174,10 @@ function update(id: string, notification: ACP.SessionNotification): void {
   if (isTerminalOutputDelta(event)) return;
   if (state.busy) {
     if (event.sessionUpdate === 'tool_call' || (event.sessionUpdate === 'agent_message_chunk'
-      && (event.content.type !== 'text' || event.content.text.trim()))) state.shellRefusal = null;
-    if ((event.sessionUpdate === 'tool_call' || event.sessionUpdate === 'tool_call_update') && event.status === 'failed'
-      && isSandboxPermissionFailure(JSON.stringify([event.rawOutput, event.content]))) state.shellRefusal = 'permission';
+      && (event.content.type !== 'text' || event.content.text.trim()))) state.toolFailure = null;
+    if ((event.sessionUpdate === 'tool_call' || event.sessionUpdate === 'tool_call_update') && event.status === 'failed') {
+      state.toolFailure = toolFailureFrom(JSON.stringify([event.rawOutput, event.content]), state.toolFailure) ?? state.toolFailure;
+    }
   }
   if (event.sessionUpdate === 'agent_message_chunk' || event.sessionUpdate === 'agent_thought_chunk') {
     const type = event.sessionUpdate === 'agent_message_chunk' ? 'assistant' : 'thought';
@@ -235,7 +244,7 @@ export async function requestDeveloperPermission(id: string, request: ACP.Reques
   const gitReason = gitDenied ? 'Shell Git command refused. ' + gitToolGuidance(session)
     : fileWriteDenied ? 'Shell file write refused by the session file policy. Check the absolute path and writable folders.'
     : decision === 'deny' && redirect && toolCall.kind === 'execute' ? COMMAND_REDIRECT_REASON : undefined;
-  if (gitReason === COMMAND_REDIRECT_REASON && state.busy) state.shellRefusal = 'routing';
+  if (gitReason === COMMAND_REDIRECT_REASON && state.busy) state.toolFailure = 'shell-routing';
   if (decision !== 'ask' && option) {
     addEvent(id, 'permission_result', { title: toolCall.title, toolCallId: toolCall.toolCallId, decision, ...(gitReason ? { gitReason } : {}) });
     return { outcome: { outcome: 'selected', optionId: option.optionId }, ...(gitReason ? { _meta: { reason: gitReason } } : {}) };
@@ -361,7 +370,7 @@ async function boot(id: string): Promise<LiveSession> {
   });
   const connection = lease.connection;
   state = { lease, connection, get stderr() { return lease.stderr; }, process: lease.process, busy: false, stopping: false, loading: !!session.acp_session_id,
-    cancelled: false, gitForTurn: false, turnId: '', turnAbort: null, idleSince: Date.now(), text: '', textType: '', shellRefusal: null, permissions: new Map() };
+    cancelled: false, gitForTurn: false, turnId: '', turnAbort: null, idleSince: Date.now(), text: '', textType: '', toolFailure: null, permissions: new Map() };
   live.set(id, state);
   try {
     const initialized = await connection.initialize(APP_VERSION);
@@ -507,7 +516,7 @@ export async function sendPrompt(id: string, content: ACP.ContentBlock[], gitFor
   state.gitForTurn = gitForTurn;
   state.turnId = randomUUID();
   state.turnAbort = new AbortController();
-  state.shellRefusal = null;
+  state.toolFailure = null;
   const session = getSession(id);
   const text = content.filter(c => c.type === 'text').map(c => (c as ACP.TextContent).text).join('\n');
   updateSession(id, { status: 'thinking', reason: '', ...(session.title === 'Новый чат' && !['manual', 'custom', 'agent'].includes(String(session.metadata.titleSource)) ? { title: text.slice(0, 60) || 'Вложение' } : {}) });
@@ -544,23 +553,31 @@ export async function sendPrompt(id: string, content: ACP.ContentBlock[], gitFor
   sessionSignals.emit('turn_start', id, text);
   const promptAgent = async () => {
     const sessionId = session.acp_session_id!;
-    const result = await state.connection.prompt({ sessionId, prompt }).catch(error => {
-      if (!isSandboxPermissionFailure(agentFailure(error, ''))) throw error;
-      state.shellRefusal = 'permission';
+    const handleToolFailure = (error: unknown) => {
+      const failure = toolFailureFrom(agentFailure(error, ''), state.toolFailure);
+      if (!failure) throw error;
+      state.toolFailure = failure;
       return { stopReason: 'end_turn' as const };
-    });
-    const refusal = state.shellRefusal;
-    if (!refusal || result.stopReason !== 'end_turn' || state.cancelled || state.stopping || state.permissions.size) return result;
+    };
+    const result = await state.connection.prompt({ sessionId, prompt }).catch(handleToolFailure);
+    const failure = state.toolFailure;
+    if (!failure || result.stopReason !== 'end_turn' || state.cancelled || state.stopping || state.permissions.size) return result;
 
     // Keep the same Plangent turn open while the adapter processes one internal follow-up.
-    const instruction = refusal === 'routing'
-      ? 'Plangent refused the native command because of tool routing. Use the permitted tool for the operation if available.'
-      : 'Permission to run a shell command was denied. Skip that operation. Do not retry it or access the refused resource through another tool.';
+    const instruction = {
+      'shell-routing': 'Plangent refused the native command because of tool routing. Use the permitted tool for the operation if available.',
+      'shell-permission': 'Permission to run a shell command was denied. Skip that operation. Do not retry it or access the refused resource through another tool.',
+      'mcp-permission': 'Permission to call an MCP tool was denied. Skip that operation. Do not retry it or access the refused resource through another tool.',
+      'mcp-unknown': 'The Plangent tool name was not recognized. Use only the exact name from your available tools. If the required tool is absent, report it as unavailable.',
+    }[failure];
     const resumed = await state.connection.prompt({ sessionId, prompt: [{ type: 'text', text:
       `Continue the last developer request. ${instruction} Complete independent work and reply. If you cannot proceed, explain the specific blocker in your reply.`,
-    }] });
-    if (resumed.stopReason === 'end_turn' && state.shellRefusal && !state.cancelled && !state.stopping) {
-      addEvent(id, 'notice', { text: 'Запуск команды был отклонён. Агент завершил ход без ответа после отказа.' });
+    }] }).catch(handleToolFailure);
+    if (resumed.stopReason === 'end_turn' && state.toolFailure && !state.cancelled && !state.stopping) {
+      const text = state.toolFailure.startsWith('mcp-')
+        ? 'Не удалось вызвать инструмент MCP. Агент завершил ход без ответа после ошибки.'
+        : 'Запуск команды был отклонён. Агент завершил ход без ответа после отказа.';
+      addEvent(id, 'notice', { text });
     }
     return resumed;
   };

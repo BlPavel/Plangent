@@ -93,7 +93,13 @@ test('stdio ACP lifecycle persists coalesced messages, serializes queue, resolve
       await until(() => repository.history(session.id).some(e => e.type === 'permission_result' && e.payload.decision === 'deny' && String(e.payload.gitReason).includes('run_command')));
       await until(() => repository.getSession(session.id).status === 'ready');
       assert.equal(host.snapshot(session.id).permissions.length, 0);
-      for (const [prompt, reply] of [['shell-routing-stop', 'continued after routing'], ['shell-permission-stop', 'continued after shell-permission-stop']]) {
+      for (const [prompt, reply] of [
+        ['shell-routing-stop', 'continued after routing'],
+        ['shell-permission-stop', 'continued after shell-permission-stop'],
+        ['mcp-unknown-stop', 'continued after mcp-unknown-stop'],
+        ['mcp-permission-stop', 'continued after mcp-permission-stop'],
+        ['mcp-permission-error', 'continued after mcp-permission-error'],
+      ]) {
         const previous = repository.history(session.id).length;
         await host.sendPrompt(session.id, [{ type: 'text', text: prompt }]);
         await until(() => repository.getSession(session.id).status === 'ready');
