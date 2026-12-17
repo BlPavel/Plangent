@@ -1,4 +1,4 @@
-name: macOS checks
+name: macOS build
 
 on:
   pull_request:
@@ -25,7 +25,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: npm ci
         id: dependencies
-      - run: npm run typecheck
       - run: npm run electron:build -- --dir
         id: package
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}

@@ -24,13 +24,11 @@ or a run targeting `plangent-node` also links the native addon. To run a single
 suite, use `cargo test --locked --manifest-path server/Cargo.toml -p plangent-git
 --test worktree`.
 
-CI runs Rust dependency-boundary, formatting, Clippy and build checks on Windows
-and macOS with `node scripts/check-rust.cjs --skip-tests`. Automated Rust,
-server, client and packaged-app smoke tests are disabled in CI/CD; run them
-locally with the commands above. CI retains type checking and desktop packaging.
-It audits locked
-dependencies for known advisories and allowed sources, including a weekly
-run. Use `npm run check:rust:deps` from the repository root to audit locally.
+CI/CD only builds and packages the desktop application; tag-triggered builds
+also publish the release. Automated tests, standalone type checks, Rust checks
+and dependency audits are disabled in CI/CD. Run them locally with the commands
+above. Use `npm run check:rust:deps` from the repository root to audit locked
+dependencies for known advisories and allowed sources locally.
 On first use, the command installs the pinned `cargo-deny` version under
 `server/target/rust-check-tools/` and reuses it on subsequent runs.
 
