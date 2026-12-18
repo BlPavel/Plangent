@@ -76,7 +76,11 @@ interface LiveSession {
   idleSince: number;
   text: string;
   textType: string;
-  toolFailure: ToolFailure | null;
+  toolFailure: ToolFailureState | null;
+  /** Routing refusal sent via ACP reject_once (adapters like OpenCode hide _meta.reason from the model). */
+  unexplainedRoutingRefusal: ToolFailureState | null;
+  /** Monotonic counter of completed tool calls and non-empty assistant chunks in the active turn. */
+  turnProgress: number;
   permissions: Map<string, {
     request: ACP.RequestPermissionRequest & { restrictionRule?: RestrictionRuleSummary };
     resolve: (response: ACP.RequestPermissionResponse) => void;
@@ -178,19 +182,130 @@ function flush(id: string, state: LiveSession): void {
   if (state.text) addEvent(id, state.textType, { text: state.text });
   state.text = '';
 }
-type ToolFailure = 'shell-routing' | 'git-routing' | 'shell-permission' | 'mcp-permission' | 'mcp-unknown';
+type ToolFailureKind =
+  | 'shell-routing'
+  | 'git-routing'
+  | 'read-only-shell'
+  | 'shell-file-write'
+  | 'outside-scope'
+  | 'restriction-deny'
+  | 'tool-interrupted'
+  | 'shell-permission'
+  | 'mcp-permission'
+  | 'mcp-unknown';
 
-function toolFailureFrom(details: string, previous: ToolFailure | null): ToolFailure | null {
+interface ToolFailureState {
+  kind: ToolFailureKind;
+  command?: string;
+  reason?: string;
+}
+
+const MAX_TOOL_RECOVERIES = 4;
+
+const SPECIFIC_TOOL_FAILURES = new Set<ToolFailureKind>([
+  'shell-routing',
+  'git-routing',
+  'read-only-shell',
+  'shell-file-write',
+  'outside-scope',
+  'restriction-deny',
+]);
+
+function commandPreview(toolCall: Pick<ACP.ToolCallUpdate, 'title' | 'rawInput'>): string | undefined {
+  const input = toolCall.rawInput;
+  if (input && typeof input === 'object' && !Array.isArray(input)) {
+    const record = input as Record<string, unknown>;
+    for (const key of ['command', 'CommandLine', 'commandLine', 'cmd']) {
+      const value = record[key];
+      if (typeof value === 'string' && value.trim()) return value.trim().slice(0, 200);
+      if (Array.isArray(value) && value.length && value.every(part => typeof part === 'string')) {
+        return value.join(' ').trim().slice(0, 200);
+      }
+    }
+  }
+  return typeof toolCall.title === 'string' && toolCall.title.trim() ? toolCall.title.trim().slice(0, 200) : undefined;
+}
+
+function toolFailureFrom(details: string, previous: ToolFailureState | null): ToolFailureState | null {
+  if (/Native shell command refused by Plangent routing/i.test(details)) {
+    return previous?.kind === 'shell-routing' ? previous : { kind: 'shell-routing' };
+  }
+  if (/Shell Git command refused/i.test(details)) {
+    return previous?.kind === 'git-routing' ? previous : { kind: 'git-routing' };
+  }
+  if (/Shell command refused by read-only session policy/i.test(details)) {
+    return previous?.kind === 'read-only-shell' ? previous : { kind: 'read-only-shell' };
+  }
   if (details.includes('permission check failed for unsandboxed')
-    && details.includes('user denied permission to run command')) return 'shell-permission';
+    && details.includes('user denied permission to run command')) {
+    return previous && SPECIFIC_TOOL_FAILURES.has(previous.kind) ? previous : { kind: 'shell-permission' };
+  }
   if (/permission check failed for mcp/i.test(details)
-    && /user denied permission/i.test(details)) return 'mcp-permission';
+    && /user denied permission/i.test(details)) return { kind: 'mcp-permission' };
   const unknown = /unknown tool:\s*(?:\\?["'])?([a-z0-9_.-]+)/i.exec(details);
   if (unknown && (/^mcp_+plangent_+\w+$/i.test(unknown[1]) || isKnownApplicationToolName(unknown[1]))) {
-    return previous === 'mcp-permission' ? previous : 'mcp-unknown';
+    return previous?.kind === 'mcp-permission' ? previous : { kind: 'mcp-unknown' };
+  }
+  if (/(?:the user declined this tool call|user refused permission to run tool|tool call denied by pre-tool hook|pretooluse hook.*(?:blocked|denied))/i.test(details)) {
+    return previous ?? { kind: 'shell-permission' };
+  }
+  if (/(?:tool execution interrupted|tool use aborted)/i.test(details)) {
+    return previous ?? { kind: 'tool-interrupted' };
   }
   return null;
 }
+
+function toolFailureForDecision(
+  decision: ReturnType<typeof evaluateSessionPermission>,
+  session: AgentSession,
+  toolCall: Pick<ACP.ToolCallUpdate, 'kind' | 'title' | 'rawInput'>,
+  reason: string | undefined,
+  rejectedTitle: string | undefined,
+  operationLabel?: 'shell' | 'read' | 'write' | 'search' | 'stdin',
+): ToolFailureState | null {
+  if (decision.outcome !== 'deny') return null;
+  if (rejectedTitle || decision.reasonKind === 'restriction_rule') {
+    return { kind: 'restriction-deny', reason };
+  }
+  const command = commandPreview(toolCall);
+  if (decision.reasonKind === 'shell_routing_redirect') return { kind: 'shell-routing', command, reason };
+  if (decision.reasonKind === 'git_write_refused') return { kind: 'git-routing', command, reason };
+  if (decision.reasonKind === 'shell_file_write_refused') return { kind: 'shell-file-write', command, reason };
+  if (decision.reasonKind === 'outside_scope') return { kind: 'outside-scope', command, reason };
+  const isShell = operationLabel === 'shell' || operationLabel === 'stdin'
+    || toolCall.kind === 'execute' || toolCall.kind === 'other';
+  if (decision.reasonKind === 'policy' && session.policy === 'read-only' && isShell) {
+    return { kind: 'read-only-shell', command, reason };
+  }
+  return { kind: 'shell-permission', command, reason };
+}
+
+function recoveryInstruction(failure: ToolFailureState, session: AgentSession): string {
+  const quoted = failure.command ? ` (${JSON.stringify(failure.command)})` : '';
+  switch (failure.kind) {
+    case 'shell-routing':
+      return `Plangent's automatic tool routing refused your native shell command${quoted}. Use the permitted tool. ${COMMAND_REDIRECT_REASON} Retry any interrupted parallel read, glob or search calls.`;
+    case 'git-routing':
+      return `Plangent's automatic tool routing refused the shell Git command${quoted}. ${gitToolGuidance(session)}`;
+    case 'read-only-shell':
+      return `Plangent refused the shell command${quoted} because this session is read-only. Use native file tools (read/glob/grep), a single plain file read/listing/search command, or a single read-only Git command instead, and retry any parallel read/search calls that were interrupted.`;
+    case 'shell-file-write':
+      return `Plangent refused the shell file write${quoted}. Use your native file edit/write tool (or a single literal PowerShell Set-Content/Add-Content/New-Item with an absolute path inside a writable folder) instead.`;
+    case 'outside-scope':
+      return `Plangent refused the operation${quoted} because its target path is protected or outside the writable session folders. Skip accessing that protected/external path and continue within the project workspace.`;
+    case 'restriction-deny':
+      return `${failure.reason ?? 'The operation was denied by a Plangent restriction rule.'} Skip that operation. Do not retry it or access the refused resource through another tool.`;
+    case 'tool-interrupted':
+      return 'One or more tool calls were interrupted before completing. Retry the needed read and search operations using native file tools or a single plain read command.';
+    case 'shell-permission':
+      return 'Permission to run a shell command was denied. Skip that operation. Do not retry it or access the refused resource through another tool.';
+    case 'mcp-permission':
+      return 'Permission to call an MCP tool was denied. Skip that operation. Do not retry it or access the refused resource through another tool.';
+    case 'mcp-unknown':
+      return 'The Plangent tool name was not recognized. Use only the exact name from your available tools, checking both direct tools and lazy MCP tools under server "plangent" (for example via call_mcp_tool with ServerName "plangent"). If the required tool is truly absent, report it as unavailable.';
+  }
+}
+
 function update(id: string, notification: ACP.SessionNotification): void {
   const state = live.get(id);
   if (!state) return;
@@ -207,7 +322,13 @@ function update(id: string, notification: ACP.SessionNotification): void {
   if (isTerminalOutputDelta(event)) return;
   if (state.busy) {
     if (event.sessionUpdate === 'agent_message_chunk'
-      && (event.content.type !== 'text' || event.content.text.trim())) state.toolFailure = null;
+      && (event.content.type !== 'text' || event.content.text.trim())) {
+      state.toolFailure = null;
+      state.turnProgress += 1;
+    }
+    if ((event.sessionUpdate === 'tool_call' || event.sessionUpdate === 'tool_call_update') && event.status === 'completed') {
+      state.turnProgress += 1;
+    }
     if ((event.sessionUpdate === 'tool_call' || event.sessionUpdate === 'tool_call_update') && event.status === 'failed') {
       state.toolFailure = toolFailureFrom(JSON.stringify([event.rawOutput, event.content]), state.toolFailure) ?? state.toolFailure;
     }
@@ -403,8 +524,15 @@ export async function requestDeveloperPermission(id: string, request: ACP.Reques
     : finalDecision.reasonKind === 'policy' && session.policy === 'read-only' && ['edit', 'delete', 'move'].includes(toolCall.kind ?? '')
       ? 'File write refused by read-only session policy.'
     : undefined;
-  if (finalDecision.reasonKind === 'shell_routing_redirect' && state.busy) state.toolFailure = 'shell-routing';
-  else if (finalDecision.reasonKind === 'git_write_refused' && state.busy) state.toolFailure = 'git-routing';
+  if (finalDecision.outcome === 'deny' && state.busy) {
+    const failure = toolFailureForDecision(finalDecision, session, toolCall, denialReason, rejectedTitle);
+    if (failure) {
+      state.toolFailure = failure;
+      if (failure.kind === 'shell-routing' || failure.kind === 'git-routing') {
+        state.unexplainedRoutingRefusal = failure;
+      }
+    }
+  }
   if (finalDecision.outcome !== 'ask' && option) {
     addEvent(id, 'permission_result', { title: toolCall.title, toolCallId: toolCall.toolCallId, decision: finalDecision.outcome, ...(denialReason ? { gitReason: denialReason } : {}) });
     return { outcome: { outcome: 'selected', optionId: option.optionId }, ...(denialReason ? { _meta: { reason: denialReason } } : {}) };
@@ -430,6 +558,11 @@ export function answerPermission(id: string, permissionId: string, optionId: str
     if (state.rejectedRules.size > 100) state.rejectedRules.clear();
     state.rejectedRules.set(rule.id, { turnId: state.turnId, title: rule.title });
   }
+  if (state?.busy && selected.kind.startsWith('reject')) {
+    state.toolFailure = rule
+      ? { kind: 'restriction-deny', reason: restrictionRejectedReason(rule.title) }
+      : { kind: 'shell-permission' };
+  }
   state!.permissions.delete(permissionId);
   pending.resolve({ outcome: { outcome: 'selected', optionId } });
   addEvent(id, 'permission_result', { permissionId, optionId });
@@ -452,6 +585,7 @@ function resumeAfterPermission(id: string, state: LiveSession): void {
 export function captureGitTurn(id: string): AbortSignal {
   const state = live.get(id);
   if (!state?.busy || !state.turnId || !state.turnAbort || state.cancelled || state.stopping) throw new Error('Git turn ended');
+  markRoutingToolUse(state, 'git-routing');
   return state.turnAbort.signal;
 }
 export async function authorizeGitAction(id: string, title: string, expectedSignal: AbortSignal): Promise<AbortSignal | null> {
@@ -508,6 +642,17 @@ export function captureTurn(id: string): AbortSignal {
   if (!state?.busy || !state.turnAbort || state.cancelled || state.stopping) throw new Error('The turn has ended');
   return state.turnAbort.signal;
 }
+/** Marks that the agent called a Plangent command tool in the active turn. */
+export function noteCommandToolUse(id: string): void {
+  const state = live.get(id);
+  if (state?.busy) markRoutingToolUse(state, 'shell-routing');
+}
+
+function markRoutingToolUse(state: LiveSession, kind: 'shell-routing' | 'git-routing'): void {
+  if (state.toolFailure?.kind === kind) state.toolFailure = null;
+  if (state.unexplainedRoutingRefusal?.kind === kind) state.unexplainedRoutingRefusal = null;
+  state.turnProgress += 1;
+}
 /** Ask the developer about a shell command, through the same pending-permission channel as ACP. */
 export async function authorizeCommand(
   id: string, title: string, lifetime: { turnSignal: AbortSignal; signal: AbortSignal }, restrictionRule?: RestrictionRuleSummary,
@@ -555,8 +700,6 @@ export async function checkNativeTool(id: string, token: string | undefined, inp
   const denied = decisions.find(entry => entry.decision.outcome === 'deny');
   if (denied) {
     const { decision, operation } = denied;
-    if (decision.reasonKind === 'shell_routing_redirect' && state.busy) state.toolFailure = 'shell-routing';
-    else if (decision.reasonKind === 'git_write_refused' && state.busy) state.toolFailure = 'git-routing';
     const reason = decision.matchedRule ? `Operation denied by restriction rule «${decision.matchedRule.title}»`
       : decision.reasonKind === 'git_write_refused' ? 'Shell Git command refused. ' + gitToolGuidance(session)
       : decision.reasonKind === 'shell_file_write_refused' ? 'Shell file write refused by the session file policy. Check the absolute path and writable folders.'
@@ -567,6 +710,10 @@ export async function checkNativeTool(id: string, token: string | undefined, inp
       : decision.reasonKind === 'policy' && session.policy === 'read-only' && operation.label === 'write'
         ? 'File write refused by read-only session policy.'
       : 'Operation denied by the Plangent session policy.';
+    if (state.busy) {
+      const failure = toolFailureForDecision(decision, session, operation.toolCall, reason, undefined, operation.label);
+      if (failure) state.toolFailure = failure;
+    }
     return { allowed: false, reason };
   }
   const rememberApproval = () => {
@@ -581,18 +728,25 @@ export async function checkNativeTool(id: string, token: string | undefined, inp
   }
   const rejectedBefore = asked.decision.matchedRule
     ? rejectedRestrictionRule(id, asked.decision.matchedRule.id) : undefined;
-  if (rejectedBefore) return { allowed: false, reason: restrictionRejectedReason(rejectedBefore) };
+  if (rejectedBefore) {
+    const reason = restrictionRejectedReason(rejectedBefore);
+    if (state.busy) state.toolFailure = { kind: 'restriction-deny', reason };
+    return { allowed: false, reason };
+  }
   const allowed = await authorizeCommand(id, asked.operation.title, { turnSignal, signal }, ruleSummary(asked.decision.matchedRule));
   if (allowed) rememberApproval();
   if (!allowed) {
     const rejectedTitle = asked.decision.matchedRule
       ? rejectedRestrictionRule(id, asked.decision.matchedRule.id) : undefined;
-    return {
-      allowed: false,
-      reason: signal.aborted ? 'The native tool request was cancelled.'
-        : rejectedTitle ? restrictionRejectedReason(rejectedTitle)
-        : 'The developer did not allow this operation. Do not retry it or try to access the same resource through another tool.',
-    };
+    const reason = signal.aborted ? 'The native tool request was cancelled.'
+      : rejectedTitle ? restrictionRejectedReason(rejectedTitle)
+      : 'The developer did not allow this operation. Do not retry it or try to access the same resource through another tool.';
+    if (!signal.aborted && state.busy) {
+      state.toolFailure = rejectedTitle
+        ? { kind: 'restriction-deny', reason }
+        : { kind: 'shell-permission', reason };
+    }
+    return { allowed: false, reason };
   }
   return { allowed: true };
 }
@@ -697,7 +851,7 @@ async function boot(id: string): Promise<LiveSession> {
   state = { lease, connection, get stderr() { return lease.stderr; }, process: lease.process, busy: false, stopping: false, loading: !!session.acp_session_id,
     nativeToolToken: nativeHook?.token, nativeApproved: new Map(), rejectedRules: new Map(), nativeHookCleanup: nativeHook?.cleanup,
     acpSessionId: session.acp_session_id ?? undefined,
-    cancelled: false, gitForTurn: false, turnId: '', turnAbort: null, idleSince: Date.now(), text: '', textType: '', toolFailure: null, permissions: new Map() };
+    cancelled: false, gitForTurn: false, turnId: '', turnAbort: null, idleSince: Date.now(), text: '', textType: '', toolFailure: null, unexplainedRoutingRefusal: null, turnProgress: 0, permissions: new Map() };
   live.set(id, state);
   try {
     const initialized = await connection.initialize(APP_VERSION);
@@ -848,6 +1002,8 @@ export async function sendPrompt(id: string, content: ACP.ContentBlock[], gitFor
   state.turnId = randomUUID();
   state.turnAbort = new AbortController();
   state.toolFailure = null;
+  state.unexplainedRoutingRefusal = null;
+  state.turnProgress = 0;
   state.nativeApproved.clear();
   state.rejectedRules.clear();
   const session = getSession(id);
@@ -893,33 +1049,55 @@ export async function sendPrompt(id: string, content: ACP.ContentBlock[], gitFor
   const promptAgent = async () => {
     const sessionId = session.acp_session_id!;
     const handleToolFailure = (error: unknown) => {
-      const failure = toolFailureFrom(agentFailure(error, ''), state.toolFailure);
+      const detail = agentFailure(error, '');
+      const parsed = toolFailureFrom(detail, state.toolFailure);
+      const failure = parsed ?? (!state.cancelled && !state.stopping && state.toolFailure
+        && /(?:declined|refused|denied|interrupted|aborted|cancelled|canceled|hook)/i.test(detail)
+        ? state.toolFailure
+        : null);
       if (!failure) throw error;
       state.toolFailure = failure;
       return { stopReason: 'end_turn' as const };
     };
-    const result = await state.connection.prompt({ sessionId, prompt }).catch(handleToolFailure);
-    const failure = state.toolFailure;
-    if (!failure || result.stopReason !== 'end_turn' || state.cancelled || state.stopping || state.permissions.size) return result;
-
-    // Keep the same Plangent turn open while the adapter processes one internal follow-up.
-    const instruction = {
-      'shell-routing': 'Plangent refused the native command because of tool routing. Use the permitted tool for the operation: call the Plangent MCP tool "run_command" (on the "plangent" MCP server, not your native shell tool) if available.',
-      'git-routing': 'Plangent refused the shell Git command. ' + gitToolGuidance(session),
-      'shell-permission': 'Permission to run a shell command was denied. Skip that operation. Do not retry it or access the refused resource through another tool.',
-      'mcp-permission': 'Permission to call an MCP tool was denied. Skip that operation. Do not retry it or access the refused resource through another tool.',
-      'mcp-unknown': 'The Plangent tool name was not recognized. Use only the exact name from your available tools, checking both direct tools and lazy MCP tools under server "plangent" (for example via call_mcp_tool with ServerName "plangent"). If the required tool is truly absent, report it as unavailable.',
-    }[failure];
-    const resumed = await state.connection.prompt({ sessionId, prompt: [{ type: 'text', text:
-      `Continue the last developer request. ${instruction} Complete independent work and reply. If you cannot proceed, explain the specific blocker in your reply.`,
-    }] }).catch(handleToolFailure);
-    if (resumed.stopReason === 'end_turn' && state.toolFailure && !state.cancelled && !state.stopping) {
-      const text = state.toolFailure.startsWith('mcp-')
+    const emitSilentFailureNotice = (kind: ToolFailureKind) => {
+      const text = kind.startsWith('mcp-')
         ? 'Не удалось вызвать инструмент MCP. Агент завершил ход без ответа после ошибки.'
+        : kind === 'tool-interrupted' ? 'Вызов инструмента прервался. Агент завершил ход без ответа после попытки продолжить.'
         : 'Запуск команды был отклонён. Агент завершил ход без ответа после отказа.';
       addEvent(id, 'notice', { text });
+    };
+    const currentToolFailure = (): ToolFailureState | null => state.toolFailure ?? (
+      ['executor', 'errand', 'code-fixer'].includes(session.role) ? state.unexplainedRoutingRefusal : null
+    );
+    const canRecover = (stopReason: string) => (
+      (stopReason === 'end_turn' || stopReason === 'cancelled' || stopReason === 'refusal')
+      && !state.cancelled && !state.stopping && !state.permissions.size && getSession(id).status !== 'complete'
+    );
+    let result = await state.connection.prompt({ sessionId, prompt }).catch(handleToolFailure);
+    for (let attempt = 0; attempt < MAX_TOOL_RECOVERIES; attempt++) {
+      if (!canRecover(result.stopReason)) return result;
+      const failure = currentToolFailure();
+      if (!failure) return result;
+
+      // Keep the same Plangent turn open while the adapter processes an internal follow-up.
+      const prevProgress = state.turnProgress;
+      state.toolFailure = null;
+      if (state.unexplainedRoutingRefusal?.kind === failure.kind) state.unexplainedRoutingRefusal = null;
+      const instruction = recoveryInstruction(failure, session);
+      result = await state.connection.prompt({ sessionId, prompt: [{ type: 'text', text:
+        `Continue the last developer request. ${instruction} Complete independent work and reply. If you cannot proceed, explain the specific blocker in your reply.`,
+      }] }).catch(handleToolFailure);
+      if (!canRecover(result.stopReason)) return result;
+      if (state.turnProgress === prevProgress) {
+        emitSilentFailureNotice(currentToolFailure()?.kind ?? failure.kind);
+        return result;
+      }
     }
-    return resumed;
+    const remainingFailure = currentToolFailure();
+    if (remainingFailure && canRecover(result.stopReason)) {
+      emitSilentFailureNotice(remainingFailure.kind);
+    }
+    return result;
   };
   void promptAgent().then(result => {
     if (state.stopping) return;

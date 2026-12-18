@@ -211,6 +211,16 @@ test('Antigravity hook payloads and configuration use the same native policy gat
   assert.equal(command[0].outcome.outcome, 'ask');
   assert.equal(command[0].outcome.matchedRule?.title, 'Ask README');
 
+  // Read-only sessions allow filtered Get-ChildItem listings via PreToolUse.
+  const listReadOnly = decisions({
+    hookEventName: 'PreToolUse', cwd: root, toolCall: {
+      id: 'toolu_gci', name: 'run_command',
+      args: { CommandLine: "Get-ChildItem -Path . -Recurse -File | Where-Object { $_.FullName -notmatch 'node_modules|\\.git' } | Select-Object -First 50 -ExpandProperty FullName" },
+    },
+  }, [], 'read-only');
+  assert.equal(listReadOnly[0].operation.label, 'shell');
+  assert.equal(listReadOnly[0].outcome.outcome, 'allow');
+
   const read = decisions({
     hookEventName: 'PreToolUse', cwd: root, toolCall: { id: 'toolu_2', name: 'view_file', args: { Path: path.join(root, 'README.md') } },
   }, [rule('read_file', 'README.md', 'deny', 'Deny README')]);

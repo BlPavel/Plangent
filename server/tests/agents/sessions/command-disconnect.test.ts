@@ -68,22 +68,6 @@ test('MCP run_command waits for approval and cancels when the request closes', a
       return pending.permissionId;
     }
 
-    await t.test('matching commands ask and respect the developer response over MCP HTTP', async () => {
-      const pending = callCommand('echo restricted-command');
-      host.answerPermission(session.id, await waitForApproval(), 'allow');
-      const response = await (await pending).json() as ToolResponse;
-      const result = JSON.parse(response.result.content[0].text);
-      assert.equal(result.status, 'ok');
-      assert.equal(result.output.trim(), 'restricted-command');
-
-      const refused = callCommand('echo restricted-command');
-      host.answerPermission(session.id, await waitForApproval(), 'reject');
-      const refusal = await (await refused).json() as ToolResponse;
-      assert.equal(refusal.result.isError, true);
-      assert.match(refusal.result.content[0].text, /The developer did not allow this command/);
-      assert.equal(host.snapshot(session.id).permissions.length, 0);
-    });
-
     await t.test('disconnecting while awaiting approval clears the card without running the command', async () => {
       const controller = new AbortController();
       const pending = callCommand('echo restricted-command', controller.signal);
@@ -106,6 +90,26 @@ test('MCP run_command waits for approval and cancels when the request closes', a
       controller.abort();
       await aborted;
       await until(() => slotStatus(1).running.length === 0 && slotStatus(1).waiting.length === 0, 'slot release');
+    });
+
+    await t.test('matching commands ask and remember a rejection for the rest of the turn', async () => {
+      const pending = callCommand('echo restricted-command');
+      host.answerPermission(session.id, await waitForApproval(), 'allow');
+      const response = await (await pending).json() as ToolResponse;
+      const result = JSON.parse(response.result.content[0].text);
+      assert.equal(result.status, 'ok');
+      assert.equal(result.output.trim(), 'restricted-command');
+
+      const refused = callCommand('echo restricted-command');
+      host.answerPermission(session.id, await waitForApproval(), 'reject');
+      const refusal = await (await refused).json() as ToolResponse;
+      assert.equal(refusal.result.isError, true);
+      assert.match(refusal.result.content[0].text, /The developer did not allow this operation for the current turn/);
+
+      const repeated = await (await callCommand('echo restricted-command', AbortSignal.timeout(3000))).json() as ToolResponse;
+      assert.equal(repeated.result.isError, true);
+      assert.equal(repeated.result.content[0].text, refusal.result.content[0].text);
+      assert.equal(host.snapshot(session.id).permissions.length, 0);
     });
   } finally {
     await host.cancelSession(session.id).catch(() => {});

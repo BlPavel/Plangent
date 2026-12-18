@@ -150,12 +150,21 @@ Each turn includes shell and Git guidance based on the MCP tools available to
 the session, including ordinary chats, errands and plan execution.
 The guidance tells the agent to recover from tool selection and argument errors
 and to report blockers when an operation cannot proceed.
-If the adapter ends without a reply immediately after a native shell routing
-refusal, a recognized permission failure or an unknown Plangent tool name,
-Plangent sends one internal follow-up in the active turn. It directs the agent
-to use the permitted tool for a routing refusal, check the advertised tool name
-for a name error, or skip an operation denied by the permission check. If the
-adapter again ends silently at a tool failure, the chat displays a notice.
+If the adapter ends without a reply (including an adapter-side `cancelled` or
+`refusal` stop when the developer did not cancel) immediately after a native
+shell routing refusal, a Git routing refusal, a read-only/policy/hook denial, an
+interrupted parallel tool batch, a recognized permission failure or an unknown
+Plangent tool name, Plangent sends an internal follow-up in the active turn (up
+to four bounded recoveries per turn when the agent makes progress between
+refusals, stopping after a zero-progress retry). It directs the agent to use the
+permitted tool for a routing refusal (clarifying it was automatic routing rather
+than a developer cancellation and to re-run interrupted read/search calls),
+check the advertised tool name for a name error, or skip an operation denied by
+the permission check. For unfinished work sessions (`executor`, `errand`,
+`code-fixer`), if an adapter hid an ACP routing refusal behind a generic user-
+declined message and the agent stopped without calling the Plangent tool,
+Plangent sends one routing clarification follow-up before ending the turn. If
+the adapter again ends silently at a tool failure, the chat displays a notice.
 Cancelling the turn suppresses the follow-up.
 The adapter receives the working directory and file permissions separately.
 External references enter the prompt only through explicit `@key` mentions.
@@ -167,9 +176,11 @@ Agents run shell commands through the Plangent MCP tool `run_command`
 tool, permission evaluation refuses the agent's native `execute` calls with a
 pointer to the tool, except a single read-only `git` command and one plain file
 read, listing or search (`isPlainReadCommand`: `cat`, `Get-Content`, `ls`, `rg`
-and similar, optionally piped into pure read-only filters such as `Select-Object`
-or `head`, without operators, redirection, expansion or options that run or
-follow anything). Writable sessions can also use a single literal PowerShell
+and similar, optionally with literal PowerShell arrays and pure read-only pipe
+filters such as `Select-Object`, `Out-String`,
+validated pure `Where-Object` predicates, read-only `ForEach-Object` property
+projections or `head`, without operators, file redirection, expansion or options
+that run or follow anything). Writable sessions can also use a single literal PowerShell
 `Set-Content`, `Add-Content` or `New-Item -ItemType File` command. The target
 must use an absolute path under a writable root with an existing parent. The
 policy checks both the supplied path and the resolved parent, excludes
@@ -184,7 +195,10 @@ the single process-wide `plangent-commands` facade; the limit is the app
 setting `command_slots`, and empty means a quarter of the cores, at least two.
 The command runs through the platform shell from the requested `cwd`, with
 project/workspace environment overrides and without the developer UI token
-(`PLANGENT_UI_TOKEN`; the legacy `VITE_PLANGENT_UI_TOKEN` is also stripped). Command timeout defaults to 20
+(`PLANGENT_UI_TOKEN`; the legacy `VITE_PLANGENT_UI_TOKEN` is also stripped).
+On Windows the runner uses `cmd.exe`, so PowerShell cmdlets such as `Remove-Item`
+need an explicit `powershell.exe -NoProfile -NonInteractive -Command` invocation.
+Command timeout defaults to 20
 minutes and is at most one hour; a queued command waits up to the larger of 10
 minutes and its own timeout. The run timeout starts after the slot is acquired.
 Cancelling the turn or closing the MCP request (for example, an adapter timeout

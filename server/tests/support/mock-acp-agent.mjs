@@ -18,6 +18,7 @@ agent({ name: 'mock' })
   .onRequest('session/new', ctx => { workspaceCwd = ctx.params.cwd; mcpServers = ctx.params.mcpServers; return { sessionId: 'mock-session', modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }] }, ...reportedModes(), ...(process.argv.includes('--config-only') ? { modes: undefined } : {}) }; })
   .onRequest('session/load', async ctx => {
     workspaceCwd = ctx.params.cwd;
+    mcpServers = ctx.params.mcpServers;
     if (process.argv.includes('--session-titles')) await ctx.client.notify('session/update', {
       sessionId: ctx.params.sessionId, update: { sessionUpdate: 'session_info_update', title: 'Restored chat title' },
     });
@@ -41,6 +42,49 @@ agent({ name: 'mock' })
       if (response.outcome.optionId !== 'no') throw new Error('Expected the shell command to be refused');
       shellFailure = 'routing';
       return { stopReason: 'end_turn' };
+    }
+    if (text === 'shell-routing-cancelled-stop') {
+      const command = 'Remove-Item plangent-routing-test.txt';
+      const response = await ctx.client.request('session/request_permission', { sessionId: ctx.params.sessionId,
+        toolCall: { toolCallId: 'shell-route-rm', title: command, kind: 'execute', rawInput: { command } },
+        options: [{ optionId: 'no', kind: 'reject_once', name: 'Reject' }],
+      });
+      if (response.outcome.optionId !== 'no') throw new Error('Expected Remove-Item to be refused');
+      await ctx.client.notify('session/update', { sessionId: ctx.params.sessionId, update: {
+        sessionUpdate: 'tool_call', toolCallId: 'shell-route-rm', title: command, kind: 'execute', status: 'failed',
+        rawOutput: 'The user declined this tool call',
+      } });
+      await ctx.client.notify('session/update', { sessionId: ctx.params.sessionId, update: {
+        sessionUpdate: 'tool_call', toolCallId: 'sibling-glob', title: 'glob', kind: 'search', status: 'failed',
+        rawOutput: 'Tool execution interrupted.',
+      } });
+      shellFailure = 'routing-cancelled';
+      return { stopReason: 'cancelled' };
+    }
+    if (text === 'shell-routing-multi-stop') {
+      const response = await ctx.client.request('session/request_permission', { sessionId: ctx.params.sessionId,
+        toolCall: { toolCallId: 'shell-route-1', title: 'Remove-Item tmp.txt', kind: 'execute', rawInput: { command: 'Remove-Item tmp.txt' } },
+        options: [{ optionId: 'no', kind: 'reject_once', name: 'Reject' }],
+      });
+      if (response.outcome.optionId !== 'no') throw new Error('Expected Remove-Item to be refused');
+      shellFailure = 'routing-multi-1';
+      return { stopReason: 'cancelled' };
+    }
+    if (text === 'tool-interrupted-stop') {
+      await ctx.client.notify('session/update', { sessionId: ctx.params.sessionId, update: {
+        sessionUpdate: 'tool_call', toolCallId: 'interrupted-glob', title: 'glob', kind: 'search', status: 'failed',
+        rawOutput: 'Tool execution interrupted.',
+      } });
+      shellFailure = 'tool-interrupted';
+      return { stopReason: 'end_turn' };
+    }
+    if (text === 'read-only-hook-stop') {
+      await ctx.client.notify('session/update', { sessionId: ctx.params.sessionId, update: {
+        sessionUpdate: 'tool_call', toolCallId: 'interrupted-listing', title: 'get children', kind: 'execute', status: 'failed',
+        rawOutput: 'Tool execution interrupted. get children tool call denied by pre-tool hook: Shell command refused by read-only session policy.',
+      } });
+      shellFailure = 'read-only-hook';
+      return { stopReason: 'refusal' };
     }
     if (text === 'shell-permission-stop' || text === 'shell-permission-stop-again' || text === 'shell-permission-parallel-stop') {
       shellFailure = text;
@@ -72,10 +116,61 @@ agent({ name: 'mock' })
       const refusal = shellFailure;
       shellFailure = '';
       if (refusal === 'shell-permission-stop-again') return { stopReason: 'end_turn' };
-      const hint = refusal === 'routing' ? 'Use the permitted tool'
+      if (refusal === 'routing-multi-1') {
+        if (!text.includes('Use the permitted tool') || !text.includes('Remove-Item tmp.txt')) {
+          throw new Error('Unexpected first multi-routing recovery prompt: ' + text);
+        }
+        // Simulate making progress (completing a tool call), then hitting a second routing refusal (docker ps).
+        await ctx.client.notify('session/update', { sessionId: ctx.params.sessionId, update: {
+          sessionUpdate: 'tool_call', toolCallId: 'mcp-run-1', title: 'plangent.run_command', kind: 'other', status: 'completed',
+        } });
+        const second = await ctx.client.request('session/request_permission', { sessionId: ctx.params.sessionId,
+          toolCall: { toolCallId: 'shell-route-2', title: 'docker ps', kind: 'execute', rawInput: { command: 'docker ps' } },
+          options: [{ optionId: 'no', kind: 'reject_once', name: 'Reject' }],
+        });
+        if (second.outcome.optionId !== 'no') throw new Error('Expected docker ps to be refused');
+        shellFailure = 'routing-multi-2';
+        return { stopReason: 'cancelled' };
+      }
+      if (refusal === 'routing-multi-2') {
+        if (!text.includes('Use the permitted tool') || !text.includes('docker ps')) {
+          throw new Error('Unexpected second multi-routing recovery prompt: ' + text);
+        }
+        await ctx.client.notify('session/update', { sessionId: ctx.params.sessionId, update: {
+          sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'continued after multi routing' },
+        } });
+        return { stopReason: 'end_turn' };
+      }
+      const hint = refusal === 'routing' || refusal === 'routing-cancelled' ? 'Use the permitted tool'
+        : refusal === 'tool-interrupted' ? 'interrupted before completing'
+        : refusal === 'read-only-hook' ? 'this session is read-only'
         : refusal === 'mcp-unknown-stop' || refusal === 'mcp-unknown-bare-stop' ? 'call_mcp_tool'
         : 'Do not retry it';
-      if (!refusal || !text.includes(hint)) throw new Error('Unexpected tool recovery prompt');
+      if (!refusal || !text.includes(hint)) throw new Error('Unexpected tool recovery prompt: ' + text);
+      if (refusal === 'read-only-hook' && text.includes('run_command')) {
+        throw new Error('A read-only session must use its file tools');
+      }
+      if (refusal === 'routing-cancelled') {
+        const mcp = mcpServers.find(server => server.name === 'plangent');
+        const command = process.platform === 'win32'
+          ? 'powershell.exe -NoProfile -NonInteractive -Command "Remove-Item -LiteralPath plangent-routing-test.txt"'
+          : 'rm plangent-routing-test.txt';
+        if (process.platform === 'win32' && !text.includes('powershell.exe -NoProfile -NonInteractive -Command')) {
+          throw new Error('The routing follow-up omitted the PowerShell invocation');
+        }
+        const response = await fetch(mcp.url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream',
+            ...Object.fromEntries(mcp.headers.map(({ name, value }) => [name, value])) },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: {
+            name: 'run_command', arguments: { command, heavy: false },
+          } }),
+        });
+        const body = await response.json();
+        if (body.result?.isError || JSON.parse(body.result?.content[0].text ?? '{}').status !== 'ok') {
+          throw new Error('The routed MCP command failed: ' + JSON.stringify(body));
+        }
+      }
       await ctx.client.notify('session/update', { sessionId: ctx.params.sessionId, update: {
         sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `continued after ${refusal}` },
       } });

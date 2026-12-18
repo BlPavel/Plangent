@@ -6,7 +6,7 @@ import { getProject, readOnlyRoots } from '../../projects';
 import { isInside } from '../../shared';
 import { moduleDependencies } from '../dependencies';
 import { gitToolGuidance, restrictionRulesForProject, restrictionRejectedReason } from './permissions';
-import { captureTurn, authorizeCommand, rejectedRestrictionRule, type RestrictionRuleSummary } from './acp-host';
+import { captureTurn, noteCommandToolUse, authorizeCommand, rejectedRestrictionRule, type RestrictionRuleSummary } from './acp-host';
 import type { AgentSession } from './types';
 
 const DEFAULT_TIMEOUT_S = 1200, MAX_TIMEOUT_S = 3600, MIN_QUEUE_TIMEOUT_MS = 10 * 60_000;
@@ -90,6 +90,7 @@ export async function runSessionCommand(session: AgentSession, args: Record<stri
   if (!Number.isFinite(seconds) || seconds < 1) throw new Error('Invalid timeout_seconds');
   if (seconds > MAX_TIMEOUT_S) throw new Error(`timeout_seconds must be at most ${MAX_TIMEOUT_S}`);
   const turnSignal = captureTurn(session.id);
+  noteCommandToolUse(session.id);
   const signal = requestSignal ? AbortSignal.any([turnSignal, requestSignal]) : turnSignal;
   // Reading and editing never wait for the folder's setup (dependencies, setup command); running commands does.
   if (session.task_id) await waitForSetup(session.task_id, signal);

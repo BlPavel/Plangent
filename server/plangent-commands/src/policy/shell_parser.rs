@@ -68,7 +68,7 @@ static GREP_PAGER_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^-O|^--open-files-in-pager(?:=|$)").unwrap());
 static SHELL_WRAPPER_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)^(?:"[^"]*[\\/])?(?:(?:powershell|pwsh)(?:\.exe)?"?(?:\s+-\w+(?:\s+(?:Bypass|Unrestricted|RemoteSigned|Default))?)*\s+-c(?:ommand)?|(?:bash|sh|zsh)(?:\.exe)?"?\s+-(?:l?c|cl)|cmd(?:\.exe)?"?\s+/c)\s+([\s\S]+)$"#,
+        r#"(?i)^(?:"[^"]*[\\/])?(?:(?:powershell|pwsh)(?:\.exe)?"?(?:\s+-\w+(?:\s+(?:Bypass|Unrestricted|RemoteSigned|Default|None|Text|Hidden|Minimized|Maximized|Normal))?)*\s+-c(?:ommand)?|(?:bash|sh|zsh)(?:\.exe)?"?\s+-(?:l?c|cl)|cmd(?:\.exe)?"?\s+/c)\s+([\s\S]+)$"#,
     )
     .unwrap()
 });
@@ -79,7 +79,7 @@ static READ_UTILITY_RE: LazyLock<Regex> = LazyLock::new(|| {
         .unwrap()
 });
 static READ_PIPE_FILTER_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^(?:select-object|select|sort-object|sort|measure-object|measure|format-table|ft|format-list|fl|head|tail|uniq|wc|findstr|grep|rg|select-string|sls)$")
+    Regex::new(r"(?i)^(?:select-object|select|sort-object|sort|measure-object|measure|format-table|ft|format-list|fl|format-wide|fw|out-string|group-object|group|convertto-json|head|tail|uniq|wc|findstr|grep|rg|select-string|sls)$")
         .unwrap()
 });
 static FIRST_REJECT_RE: LazyLock<Regex> =
@@ -701,11 +701,132 @@ fn unwrap_shell_wrapper(command: &str) -> String {
     text.to_string()
 }
 
-/// Tokenizes a plain read-only command or short read-only pipeline while
-/// rejecting unquoted shell operators, redirection and variable/command
-/// expansion inside or outside quotes.
-fn parse_plain_read_stages(text: &str) -> Option<Vec<Vec<String>>> {
-    let mut stages: Vec<Vec<String>> = Vec::new();
+/// Splits a command string into raw unquoted pipeline stages on `|`.
+/// Rejects control characters, backticks, unclosed quotes and empty stages.
+fn split_plain_pipeline_raw(text: &str) -> Option<Vec<String>> {
+    let mut stages = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    for ch in text.chars() {
+        if ch.is_ascii_control() || ch == '`' {
+            return None;
+        }
+        if let Some(active) = quote {
+            if ch == active {
+                quote = None;
+            }
+            current.push(ch);
+            continue;
+        }
+        match ch {
+            '"' | '\'' => {
+                quote = Some(ch);
+                current.push(ch);
+            }
+            '|' => {
+                let stage = current.trim().to_string();
+                if stage.is_empty() {
+                    return None;
+                }
+                stages.push(stage);
+                current.clear();
+            }
+            _ => current.push(ch),
+        }
+    }
+    if quote.is_some() {
+        return None;
+    }
+    let last = current.trim().to_string();
+    if last.is_empty() {
+        return None;
+    }
+    stages.push(last);
+    Some(stages)
+}
+
+/// Parses a PowerShell literal array `@('a', 'b')` starting at `@` (index points
+/// to `@`, next char is `(`). Returns `(comma_joined_value, next_index)`.
+fn parse_powershell_literal_array(chars: &[char], start: usize) -> Option<(String, usize)> {
+    if chars.get(start) != Some(&'@') || chars.get(start + 1) != Some(&'(') {
+        return None;
+    }
+    let mut index = start + 2;
+    let mut items: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut has_item = false;
+    let mut quote: Option<char> = None;
+    while index < chars.len() {
+        let ch = chars[index];
+        if let Some(active) = quote {
+            if ch == active {
+                quote = None;
+                index += 1;
+                continue;
+            }
+            if ch == ','
+                || (active == '"'
+                    && (ch == '$' || (ch == '%' && is_cmd_percent_expansion(chars, index))))
+            {
+                return None;
+            }
+            current.push(ch);
+            index += 1;
+            continue;
+        }
+        match ch {
+            ')' => {
+                if has_item {
+                    items.push(std::mem::take(&mut current));
+                }
+                if items.is_empty() {
+                    return None;
+                }
+                return Some((items.join(","), index + 1));
+            }
+            ',' => {
+                if !has_item {
+                    return None;
+                }
+                items.push(std::mem::take(&mut current));
+                has_item = false;
+                index += 1;
+            }
+            ' ' | '\t' => {
+                index += 1;
+            }
+            '"' | '\'' => {
+                quote = Some(ch);
+                has_item = true;
+                index += 1;
+            }
+            _ => {
+                if !is_plain_read_char(ch) || ch == ',' {
+                    return None;
+                }
+                current.push(ch);
+                has_item = true;
+                index += 1;
+            }
+        }
+    }
+    None
+}
+
+fn parse_plain_read_stage_tokens(stage_text: &str) -> Option<Vec<String>> {
+    parse_plain_read_stage_tokens_inner(stage_text, false)
+}
+
+/// Tokenizes one plain read-only stage while rejecting unquoted shell
+/// operators, redirection and variable/command expansion.
+fn parse_plain_read_stage_tokens_inner(
+    stage_text: &str,
+    allow_standalone_ps_literals: bool,
+) -> Option<Vec<String>> {
+    let text = stage_text.trim();
+    if text.is_empty() {
+        return None;
+    }
     let mut tokens: Vec<String> = Vec::new();
     let mut current = String::new();
     let mut quote: Option<char> = None;
@@ -731,10 +852,15 @@ fn parse_plain_read_stages(text: &str) -> Option<Vec<Vec<String>>> {
                 index += 1;
                 continue;
             }
-            if active == '"'
-                && (ch == '$' || (ch == '%' && is_cmd_percent_expansion(&chars, index)))
-            {
-                return None;
+            if active == '"' {
+                // Allow a trailing regex end-of-line anchor `"foo$"` while
+                // rejecting any variable or subexpression expansion.
+                let is_end_anchor = ch == '$' && chars.get(index + 1) == Some(&'"');
+                if (ch == '$' && !is_end_anchor)
+                    || (ch == '%' && is_cmd_percent_expansion(&chars, index))
+                {
+                    return None;
+                }
             }
             current.push(ch);
             index += 1;
@@ -750,17 +876,20 @@ fn parse_plain_read_stages(text: &str) -> Option<Vec<Vec<String>>> {
                 push_token(&mut tokens, &mut current, &mut has_token);
                 index += 1;
             }
-            '|' => {
-                push_token(&mut tokens, &mut current, &mut has_token);
-                if tokens.is_empty() {
-                    return None;
-                }
-                stages.push(std::mem::take(&mut tokens));
-                index += 1;
+            '@' if current.is_empty() && chars.get(index + 1) == Some(&'(') => {
+                let (joined, next) = parse_powershell_literal_array(&chars, index)?;
+                current.push_str(&joined);
+                has_token = true;
+                index = next;
             }
             '$' => {
                 let remaining: String = chars[index..].iter().collect();
-                let literal = ["$true", "$false"].into_iter().find(|literal| {
+                let candidates: &[&str] = if allow_standalone_ps_literals {
+                    &["$true", "$false", "$null"]
+                } else {
+                    &["$true", "$false"]
+                };
+                let literal = candidates.iter().copied().find(|literal| {
                     let Some(prefix) = remaining.get(..literal.len()) else {
                         return false;
                     };
@@ -773,7 +902,9 @@ fn parse_plain_read_stages(text: &str) -> Option<Vec<Vec<String>>> {
                         .is_none_or(|next| next.is_whitespace() || next == '|')
                 });
                 let literal = literal?;
-                if !is_powershell_literal_switch(&current) {
+                if !((allow_standalone_ps_literals && current.is_empty())
+                    || is_powershell_literal_switch(&current))
+                {
                     return None;
                 }
                 let matched: String = chars[index..index + literal.len()].iter().collect();
@@ -834,27 +965,283 @@ fn parse_plain_read_stages(text: &str) -> Option<Vec<Vec<String>>> {
     if tokens.is_empty() {
         return None;
     }
-    stages.push(tokens);
-    Some(stages)
+    Some(tokens)
 }
 
-fn pipe_filters_are_plain(stages: &[Vec<String>]) -> bool {
-    stages.iter().all(|stage| {
-        !stage.is_empty()
-            && READ_PIPE_FILTER_RE.is_match(&stage[0])
-            && stage[1..]
-                .iter()
-                .all(|token| !PIPE_REJECT_RE.is_match(token))
+fn is_safe_powershell_ident(ident: &str) -> bool {
+    let mut chars = ident.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
+fn is_safe_pipeline_property_expr(token: &str) -> bool {
+    let token = token.strip_prefix('!').unwrap_or(token);
+    if token.eq_ignore_ascii_case("$_") || token.eq_ignore_ascii_case("$psitem") {
+        return true;
+    }
+    let Some(rest) = pipeline_property(token) else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split('.').collect();
+    !parts.is_empty() && parts.len() <= 2 && parts.iter().all(|part| is_safe_powershell_ident(part))
+}
+
+fn pipeline_property(token: &str) -> Option<&str> {
+    let (variable, property) = token.split_once('.')?;
+    (variable == "$_" || variable.eq_ignore_ascii_case("$psitem")).then_some(property)
+}
+
+fn is_safe_where_operator(token: &str) -> bool {
+    matches!(
+        token.to_ascii_lowercase().as_str(),
+        "-eq"
+            | "-ne"
+            | "-ieq"
+            | "-ine"
+            | "-ceq"
+            | "-cne"
+            | "-gt"
+            | "-ge"
+            | "-lt"
+            | "-le"
+            | "-igt"
+            | "-ige"
+            | "-ilt"
+            | "-ile"
+            | "-like"
+            | "-notlike"
+            | "-ilike"
+            | "-inotlike"
+            | "-clike"
+            | "-cnotlike"
+            | "-match"
+            | "-notmatch"
+            | "-imatch"
+            | "-inotmatch"
+            | "-cmatch"
+            | "-cnotmatch"
+            | "-contains"
+            | "-notcontains"
+            | "-in"
+            | "-notin"
+            | "-and"
+            | "-or"
+            | "-xor"
+            | "-not"
+            | "!"
+    )
+}
+
+fn is_safe_number_literal(token: &str) -> bool {
+    let body = token.strip_prefix('-').unwrap_or(token);
+    !body.is_empty() && body.chars().all(|ch| ch.is_ascii_digit() || ch == '.')
+}
+
+/// Validates a strictly pure PowerShell `Where-Object { ... }` predicate body
+/// (only `$_`/`$PSItem` property reads, pure comparison/boolean operators and
+/// quoted/numeric/boolean literals; never method calls, commands or variables).
+fn is_safe_where_scriptblock(body: &str) -> bool {
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let chars: Vec<char> = trimmed.chars().collect();
+    let mut tokens: Vec<(String, bool)> = Vec::new();
+    let mut current = String::new();
+    let mut has_token = false;
+    let mut was_quoted = false;
+    let mut quote: Option<char> = None;
+    let mut index = 0;
+    while index < chars.len() {
+        let ch = chars[index];
+        let code = ch as u32;
+        if code < 0x20 || ch == '\u{7f}' || ch == '`' {
+            return false;
+        }
+        if let Some(active) = quote {
+            if ch == active {
+                quote = None;
+                index += 1;
+                continue;
+            }
+            if active == '"' {
+                let is_end_anchor = ch == '$' && chars.get(index + 1) == Some(&'"');
+                if (ch == '$' && !is_end_anchor)
+                    || (ch == '%' && is_cmd_percent_expansion(&chars, index))
+                {
+                    return false;
+                }
+            }
+            current.push(ch);
+            index += 1;
+            continue;
+        }
+        match ch {
+            '"' | '\'' => {
+                if has_token && !was_quoted {
+                    return false;
+                }
+                quote = Some(ch);
+                has_token = true;
+                was_quoted = true;
+                index += 1;
+            }
+            ' ' | '\t' => {
+                if has_token {
+                    tokens.push((std::mem::take(&mut current), was_quoted));
+                    has_token = false;
+                    was_quoted = false;
+                }
+                index += 1;
+            }
+            ';' | '|' | '&' | '(' | ')' | '{' | '}' | '=' | '<' | '>' => return false,
+            _ => {
+                if was_quoted {
+                    return false;
+                }
+                current.push(ch);
+                has_token = true;
+                index += 1;
+            }
+        }
+    }
+    if quote.is_some() {
+        return false;
+    }
+    if has_token {
+        tokens.push((current, was_quoted));
+    }
+    if tokens.is_empty() {
+        return false;
+    }
+    tokens.iter().all(|(token, quoted)| {
+        *quoted
+            || is_safe_pipeline_property_expr(token)
+            || is_safe_where_operator(token)
+            || is_safe_number_literal(token)
+            || token.eq_ignore_ascii_case("$true")
+            || token.eq_ignore_ascii_case("$false")
+            || token.eq_ignore_ascii_case("$null")
     })
 }
 
-fn prepared_plain_read_stages(command: &str) -> Option<Vec<Vec<String>>> {
+/// Validates a strictly pure `Where-Object` / `where` / `?` pipeline stage
+/// (either a simple property comparison statement or a validated `{ ... }`
+/// predicate script block).
+fn is_safe_where_stage(stage_text: &str) -> bool {
+    let trimmed = stage_text.trim();
+    let Some((cmd, rest)) = trimmed.split_once(char::is_whitespace) else {
+        return false;
+    };
+    if !matches!(
+        cmd.to_ascii_lowercase().as_str(),
+        "where-object" | "where" | "?"
+    ) {
+        return false;
+    }
+    let rest = rest.trim();
+    let rest = rest
+        .split_once(char::is_whitespace)
+        .filter(|(option, _)| option.eq_ignore_ascii_case("-filterscript"))
+        .map_or(rest, |(_, body)| body.trim());
+    if let Some(inner) = rest.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+        return is_safe_where_scriptblock(inner);
+    }
+    // PowerShell 3+ comparison statement: `Where-Object Name -like '*.ts'`
+    let Some(tokens) = parse_plain_read_stage_tokens_inner(rest, true) else {
+        return false;
+    };
+    is_safe_where_comparison_tokens(&tokens)
+}
+
+fn is_safe_where_comparison_tokens(tokens: &[String]) -> bool {
+    let mut index = 0;
+    if tokens
+        .get(index)
+        .is_some_and(|t| t.eq_ignore_ascii_case("-property"))
+    {
+        index += 1;
+    }
+    let Some(prop) = tokens.get(index) else {
+        return false;
+    };
+    if !is_safe_powershell_ident(prop) {
+        return false;
+    }
+    index += 1;
+    match tokens.len() - index {
+        0 => true,
+        2 => is_safe_where_operator(&tokens[index]),
+        _ => false,
+    }
+}
+
+/// Validates a strictly read-only property projection in `ForEach-Object` / `%`,
+/// such as `ForEach-Object { $_.FullName }` (never arbitrary commands/methods).
+fn is_safe_foreach_property_stage(stage_text: &str) -> bool {
+    let trimmed = stage_text.trim();
+    let Some((cmd, rest)) = trimmed.split_once(char::is_whitespace) else {
+        return false;
+    };
+    if !matches!(
+        cmd.to_ascii_lowercase().as_str(),
+        "foreach-object" | "foreach" | "%"
+    ) {
+        return false;
+    }
+    let rest = rest.trim();
+    let Some(inner) = rest.strip_prefix('{').and_then(|s| s.strip_suffix('}')) else {
+        return false;
+    };
+    let Some(prop) = pipeline_property(inner.trim()) else {
+        return false;
+    };
+    matches!(
+        prop.to_ascii_lowercase().as_str(),
+        "fullname"
+            | "name"
+            | "basename"
+            | "extension"
+            | "directoryname"
+            | "length"
+            | "lastwritetime"
+            | "creationtime"
+            | "mode"
+            | "attributes"
+            | "psiscontainer"
+            | "path"
+            | "filename"
+            | "linenumber"
+            | "line"
+            | "pattern"
+    )
+}
+
+fn pipe_filters_are_plain_raw(stages: &[String]) -> bool {
+    stages.iter().all(|stage| {
+        if is_safe_where_stage(stage) || is_safe_foreach_property_stage(stage) {
+            return true;
+        }
+        parse_plain_read_stage_tokens(stage).is_some_and(|tokens| {
+            !tokens.is_empty()
+                && READ_PIPE_FILTER_RE.is_match(&tokens[0])
+                && tokens[1..]
+                    .iter()
+                    .all(|token| !PIPE_REJECT_RE.is_match(token))
+        })
+    })
+}
+
+fn prepared_plain_read_first_stage(command: &str) -> Option<Vec<String>> {
     let text = unwrap_shell_wrapper(command);
-    let stages = parse_plain_read_stages(&text)?;
-    if stages.len() > 4 {
+    let raw_stages = split_plain_pipeline_raw(&text)?;
+    if raw_stages.len() > 4 {
         return None;
     }
-    let first = stages.first()?;
+    let first = parse_plain_read_stage_tokens(&raw_stages[0])?;
     if !READ_UTILITY_RE.is_match(&first[0]) {
         return None;
     }
@@ -864,17 +1251,17 @@ fn prepared_plain_read_stages(command: &str) -> Option<Vec<Vec<String>>> {
     {
         return None;
     }
-    if !pipe_filters_are_plain(&stages[1..]) {
+    if !pipe_filters_are_plain_raw(&raw_stages[1..]) {
         return None;
     }
-    Some(stages)
+    Some(first)
 }
 
 /// One plain file-reading, listing or searching command (optionally wrapped in
 /// `powershell -Command`, `bash -lc` or `cmd /c`, and optionally piped into
 /// pure read-only filters).
 pub fn is_plain_read_command(command: &str) -> bool {
-    prepared_plain_read_stages(command).is_some()
+    prepared_plain_read_first_stage(command).is_some()
 }
 
 /// One literal Git command (optionally wrapped in a plain shell wrapper and
@@ -882,11 +1269,11 @@ pub fn is_plain_read_command(command: &str) -> bool {
 /// `head`), with quoted arguments allowed and no shell operators.
 pub fn is_plain_git_command(command: &str) -> bool {
     let text = unwrap_shell_wrapper(command);
-    parse_plain_read_stages(&text).is_some_and(|stages| {
-        stages.len() <= 4
-            && !stages[0].is_empty()
-            && PLAIN_GIT_RE.is_match(&stages[0][0])
-            && pipe_filters_are_plain(&stages[1..])
+    split_plain_pipeline_raw(&text).is_some_and(|raw_stages| {
+        raw_stages.len() <= 4
+            && parse_plain_read_stage_tokens(&raw_stages[0])
+                .is_some_and(|first| !first.is_empty() && PLAIN_GIT_RE.is_match(&first[0]))
+            && pipe_filters_are_plain_raw(&raw_stages[1..])
     })
 }
 
@@ -985,6 +1372,15 @@ fn option_takes_value(utility: &str, flag: &str) -> bool {
                 | "max-depth"
                 | "maxdepth"
                 | "filter"
+                | "exclude"
+                | "include"
+                | "attributes"
+                | "erroraction"
+                | "ea"
+                | "warningaction"
+                | "wa"
+                | "informationaction"
+                | "ia"
                 | "encoding"
                 | "delimiter"
                 | "totalcount"
@@ -997,6 +1393,9 @@ fn option_takes_value(utility: &str, flag: &str) -> bool {
                 | "lines"
                 | "replace"
                 | "count"
+                | "width"
+                | "property"
+                | "expandproperty"
         ),
     }
 }
@@ -1013,10 +1412,7 @@ fn push_path_values(value: &str, paths: &mut Vec<String>) {
 /// Extracts path arguments from a plain read-only command. Only the primary
 /// reading stage is inspected; pure pipeline filters read from the pipe.
 pub fn plain_read_paths(command: &str) -> Vec<String> {
-    let Some(stages) = prepared_plain_read_stages(command) else {
-        return Vec::new();
-    };
-    let Some(first) = stages.first() else {
+    let Some(first) = prepared_plain_read_first_stage(command) else {
         return Vec::new();
     };
     let utility = first[0].to_ascii_lowercase();
@@ -1349,6 +1745,19 @@ mod tests {
             "Select-String -Path client\\src\\**\\*, client\\tests\\* -Pattern \"proxy|AgentProxy\" -SimpleMatch:$false",
             "powershell.exe -NoProfile -Command \"Get-Content README.md\"",
             "Get-Content docs/Анализ.md",
+            "Get-ChildItem -Path . -Recurse -File | Where-Object { $_.FullName -notmatch 'node_modules|\\.git' } | Select-Object -First 50 -ExpandProperty FullName",
+            "Get-ChildItem -Recurse | Where-Object { -not $_.PSIsContainer -and $_.Extension -eq '.ts' }",
+            "Get-ChildItem -Recurse | ? { !$_.PSIsContainer }",
+            "Get-ChildItem -Path server | Where-Object Name -like '*.ts'",
+            "Get-ChildItem -Path server | Where-Object PSIsContainer -eq $false",
+            "Get-ChildItem | Where-Object Name -eq 'пример.ts'",
+            "Get-ChildItem -Recurse -File | ForEach-Object { $_.FullName } | Select-Object -First 30",
+            "Get-ChildItem -Path . -Depth 2 | Out-String -Width 200",
+            "Get-ChildItem -Path . -Recurse -ErrorAction SilentlyContinue",
+            "Get-ChildItem -Path . -Exclude @('node_modules', '.git', 'dist')",
+            "Get-ChildItem -Path . -Exclude .git,node_modules",
+            "rg -n \"export default$\" client/src",
+            "powershell.exe -NoProfile -NonInteractive -InputFormat None -Command \"Get-ChildItem -Depth 2\"",
         ] {
             assert!(is_plain_read_command(command), "{command}");
         }
@@ -1362,6 +1771,21 @@ mod tests {
             "cat a | sort -o out.txt",
             "cat a || echo hi",
             "Get-ChildItem | ForEach-Object { rm $_ }",
+            "Get-ChildItem | ForEach-Object { $_.Delete() }",
+            "Get-ChildItem | ForEach-Object Delete",
+            "Get-ChildItem | Where-Object { $_.Delete() }",
+            "Get-ChildItem | Where-Object { rm $_ }",
+            "Get-ChildItem | Where-Object { $env:SECRET -eq 'x' }",
+            "Get-ChildItem | Where-Object { $_.Name -eq $(whoami) }",
+            "Get-ChildItem | Where-Object { недопустимый }",
+            "Get-ChildItem | Where-Object недопустимый -eq 3",
+            "Get-ChildItem | ForEach-Object { недопустимый }",
+            "Get-ChildItem 2> errors.txt",
+            "Get-ChildItem 2>$null",
+            "Get-ChildItem -Path . > files.txt",
+            "ls 2>nul",
+            "ls 2>$null",
+            "Get-ChildItem -LiteralPath @('name,with-comma')",
             "rg \"$(rm -rf /)\" server",
             "cat $(rm x)",
             "cat a; rm b",
@@ -1632,6 +2056,20 @@ mod tests {
             vec!["server"]
         );
         assert_eq!(plain_read_paths("rg -F 'literal' server"), vec!["server"]);
+        assert_eq!(
+            plain_read_paths(
+                "Get-ChildItem -Path src -Exclude .git,node_modules -ErrorAction SilentlyContinue"
+            ),
+            vec!["src"]
+        );
+        assert_eq!(
+            plain_read_paths("Get-ChildItem -Path src -Exclude @('.git', 'node_modules')"),
+            vec!["src"]
+        );
+        assert_eq!(
+            plain_read_paths("Get-ChildItem -Path @('src', '.git')"),
+            vec!["src", ".git"]
+        );
     }
 
     #[test]

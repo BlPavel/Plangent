@@ -80,6 +80,7 @@ test('stdio ACP lifecycle persists coalesced messages, serializes queue, resolve
     process.env.PLANGENT_URL = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
     host.configureSessionHost({ mcp: sessionMcpConfig, terminate: killProcessTree });
     try {
+      await host.closeSession(session.id);
       const chatMcp = sessionMcpConfig(session, true)[0] as { url: string; headers: { name: string; value: string }[] };
       const call = async (headers: Record<string, string>, method: string, params = {}) => fetch(chatMcp.url, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...headers }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
       assert.equal((await call({}, 'tools/list')).status, 401);
@@ -95,6 +96,8 @@ test('stdio ACP lifecycle persists coalesced messages, serializes queue, resolve
       assert.equal(host.snapshot(session.id).permissions.length, 0);
       for (const [prompt, reply] of [
         ['shell-routing-stop', 'continued after routing'],
+        ['shell-routing-multi-stop', 'continued after multi routing'],
+        ['tool-interrupted-stop', 'continued after tool-interrupted'],
         ['shell-permission-stop', 'continued after shell-permission-stop'],
         ['shell-permission-parallel-stop', 'continued after shell-permission-parallel-stop'],
         ['mcp-unknown-stop', 'continued after mcp-unknown-stop'],
@@ -110,6 +113,33 @@ test('stdio ACP lifecycle persists coalesced messages, serializes queue, resolve
         assert.equal(events.filter(e => e.type === 'turn_end').length, 1);
         assert.equal(events.find(e => e.type === 'assistant')?.payload.text, reply);
         assert.equal(host.snapshot(session.id).permissions.length, 0);
+      }
+      const routedFile = path.join(temp, 'plangent-routing-test.txt');
+      fs.writeFileSync(routedFile, 'temporary file');
+      const beforeReroute = repository.history(session.id).length;
+      await host.sendPrompt(session.id, [{ type: 'text', text: 'shell-routing-cancelled-stop' }]);
+      await until(() => host.snapshot(session.id).permissions.length === 1);
+      assert.ok(fs.existsSync(routedFile));
+      await host.sendPrompt(session.id, [{ type: 'text', text: 'after reroute' }]);
+      assert.equal(host.snapshot(session.id).queue.length, 1);
+      host.answerPermission(session.id, host.snapshot(session.id).permissions[0].permissionId, 'allow');
+      await until(() => repository.history(session.id).slice(beforeReroute).filter(e => e.type === 'turn_end').length === 2);
+      const rerouteEvents = repository.history(session.id).slice(beforeReroute);
+      assert.deepEqual(rerouteEvents.filter(e => e.type === 'assistant').map(e => e.payload.text),
+        ['continued after routing-cancelled', 'hello world']);
+      assert.ok(!fs.existsSync(routedFile));
+      assert.equal(host.snapshot(session.id).queue.length, 0);
+
+      const readOnly = repository.createSession({ project_id: project.id, agent_id: agent.id, role: 'chat', policy: 'read-only' });
+      try {
+        await host.sendPrompt(readOnly.id, [{ type: 'text', text: 'read-only-hook-stop' }]);
+        await until(() => repository.history(readOnly.id).some(e => e.type === 'turn_end'));
+        const events = repository.history(readOnly.id);
+        assert.equal(events.filter(e => e.type === 'user').length, 1);
+        assert.equal(events.find(e => e.type === 'assistant')?.payload.text, 'continued after read-only-hook');
+        assert.equal(host.snapshot(readOnly.id).permissions.length, 0);
+      } finally {
+        await host.closeSession(readOnly.id);
       }
       await host.sendPrompt(session.id, [{ type: 'text', text: 'shell-permission-stop-again' }]);
       await until(() => repository.getSession(session.id).status === 'ready');

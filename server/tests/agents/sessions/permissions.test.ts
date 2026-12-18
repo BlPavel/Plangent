@@ -195,6 +195,10 @@ test('plain file reads use the agent own shell even when run_command is availabl
     'rg -n "node-pty|pty-manager|process-tree" server scripts package.json docs electron',
     "Get-ChildItem -LiteralPath 'D:\\projects\\my\\pul\\pul-docs' -Depth 2 -Name",
     'Get-ChildItem -Path "server" -Depth 2 | Select-Object FullName',
+    "Get-ChildItem -Path . -Recurse -File | Where-Object { $_.FullName -notmatch 'node_modules|\\.git' } | Select-Object -First 50 -ExpandProperty FullName",
+    "Get-ChildItem -Path . -Exclude @('node_modules', '.git') -ErrorAction SilentlyContinue",
+    'Get-ChildItem -Recurse -File | ForEach-Object { $_.FullName } | Select-Object -First 20',
+    'Get-ChildItem -Path server -Depth 2 | Out-String -Width 200',
     'rg -n "foo|bar" server | head -n 20',
     'Select-String -Path client\\src\\**\\*, client\\tests\\* -Pattern "proxy|AgentProxy" -SimpleMatch:$false',
     'powershell.exe -NoProfile -Command "Get-Content README.md"', ['powershell.exe', '-Command', 'Get-Content README.md']]) {
@@ -202,7 +206,7 @@ test('plain file reads use the agent own shell even when run_command is availabl
     assert.equal(run(command, 'read-only'), 'allow', String(command));
   }
   for (const command of ['cat a > b', 'cat a | sh', 'cat a | sort -o out.txt', 'cat a || echo hi',
-    'Get-ChildItem | ForEach-Object { rm $_ }', 'rg "$(rm -rf /)" server', 'cat $(rm x)', 'cat a; rm b',
+    'Get-ChildItem | ForEach-Object { rm $_ }', 'Get-ChildItem | Where-Object { $_.Delete() }', 'rg "$(rm -rf /)" server', 'cat $(rm x)', 'cat a; rm b',
     'rg --pre ./run foo', 'tail -f log', 'Get-Content a -Wait',
     'cat $HOME/.ssh/id_rsa', 'Select-String -Path a -Pattern "x" -SimpleMatch:$env:SECRET',
     'Select-String -Path a -Pattern "x" -SimpleMatch:$false; rm b',
