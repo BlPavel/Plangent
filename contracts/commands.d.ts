@@ -1,5 +1,5 @@
-/** A command discovered in the project files (package scripts, mise tasks, build manifests, …). */
-export interface DiscoveredCommand {
+/** A project launch command (package scripts, mise tasks, build manifests, …). */
+export interface LaunchCommand {
     id: string;
     name: string;
     command: string;
@@ -10,7 +10,7 @@ export interface DiscoveredCommand {
 }
 // HTTP endpoint map: full mounted paths, including the /api prefix.
 import type { Endpoint } from "./endpoint";
-export type CommandsGETResponse = DiscoveredCommand[];
+export type CommandsGETResponse = LaunchCommand[];
 export type CommandsGETQuery = {
     /** Workspace id; omitted or empty — the project's main folder. */
     "workspace"?: string;

@@ -219,6 +219,7 @@ export interface NativeCommands {
   cancelCommand(operationId: string): boolean;
   readCommandLog(queryJson: string): NativeCallResult;
   slotStatus(slotLimit: number): NativeCallResult;
+  listLaunchCommands(root: string, locale?: string): Promise<NativeCallResult>;
 }
 
 export type NativeCommandsConstructor = new () => NativeCommands;

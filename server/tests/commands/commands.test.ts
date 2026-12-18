@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
 import express from 'express';
-import { discoverCommands } from '../../core/commands';
+import { listLaunchCommands } from '../../core/commands';
 
 async function tempDir(t: { after(fn: () => unknown): void }, name: string): Promise<string> {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), `plangent-commands-${name}-`));
@@ -31,7 +31,7 @@ test('discovers package scripts with lockfile manager, monorepo packages and sta
   await fsp.writeFile(path.join(root, 'Makefile'), '.PHONY: build test\nbuild:\n\tgo build ./...\ntest:\n\tgo test ./...\n');
   await fsp.writeFile(path.join(root, 'composer.json'), JSON.stringify({ scripts: { lint: 'phpcs' } }));
 
-  const commands = await discoverCommands(root);
+  const commands = await listLaunchCommands(root);
   const find = (name: string, cwd?: string) => commands.find(command => command.name === name && command.cwd === cwd);
   assert.equal(find('dev')?.command, 'pnpm run dev');
   assert.equal(find('dev')?.source, 'package.json');
@@ -47,7 +47,7 @@ test('discovers package scripts with lockfile manager, monorepo packages and sta
   // Ignored directories and node_modules are never scanned.
   await fsp.mkdir(path.join(root, 'node_modules', 'pkg'), { recursive: true });
   await fsp.writeFile(path.join(root, 'node_modules', 'pkg', 'package.json'), JSON.stringify({ scripts: { dev: 'x' } }));
-  const again = await discoverCommands(root);
+  const again = await listLaunchCommands(root);
   assert.equal(again.some(command => command.name.startsWith('node_modules')), false);
 });
 
@@ -81,7 +81,7 @@ test('discovers mise TOML tasks, inline tasks, local overrides and file tasks', 
   await fsp.writeFile(taskFile, '#!/usr/bin/env bash\n#MISE description="Migrate database"\necho migrate\n');
   if (process.platform !== 'win32') fs.chmodSync(taskFile, 0o755);
 
-  const commands = await discoverCommands(root);
+  const commands = await listLaunchCommands(root);
   const mise = commands.filter(command => command.source === 'mise');
   const byName = (name: string) => mise.find(command => command.name === name);
   assert.equal(byName('dev')?.command, 'mise run dev');
@@ -93,6 +93,36 @@ test('discovers mise TOML tasks, inline tasks, local overrides and file tasks', 
   assert.equal(byName('only-deps')?.command, 'mise run only-deps');
   assert.equal(byName('db:migrate')?.command, 'mise run db:migrate');
   assert.equal(byName('db:migrate')?.description, 'Migrate database');
+});
+
+test('native launch-command JSON omits absent optional fields and handles a missing folder', async t => {
+  const root = await tempDir(t, 'wire');
+  await fsp.writeFile(path.join(root, 'package.json'), JSON.stringify({ scripts: { dev: 'vite' } }));
+  await fsp.writeFile(path.join(root, 'Cargo.toml'), '[package]\nname = "app"\nversion = "0.1.0"\n');
+
+  const { loadNativeAddon } = await import('../../infrastructure/native/addon');
+  const native = new (loadNativeAddon().NativeCommands)();
+  const result = await native.listLaunchCommands(root);
+  assert.equal(result.ok, true);
+  const raw = JSON.parse(result.json ?? 'null') as Record<string, unknown>[];
+  const dev = raw.find(item => item.id === 'package.json:.:dev');
+  assert.ok(dev);
+  assert.equal(dev.name, 'dev');
+  assert.equal(dev.command, 'npm run dev');
+  assert.equal(dev.source, 'package.json');
+  assert.equal(dev.description, 'vite');
+  assert.equal('cwd' in dev, false);
+  const build = raw.find(item => item.id === 'Cargo.toml:.:build');
+  assert.ok(build);
+  assert.equal('cwd' in build, false);
+  assert.equal('description' in build, false);
+  assert.equal(raw.some(item => Object.values(item).some(value => value === null)), false);
+
+  const missing = path.join(root, 'missing');
+  const nativeMissing = await native.listLaunchCommands(missing);
+  assert.equal(nativeMissing.ok, true);
+  assert.equal(nativeMissing.json, '[]');
+  assert.deepEqual(await listLaunchCommands(missing), []);
 });
 
 test('commands endpoint reads the main folder or the selected workspace', async t => {

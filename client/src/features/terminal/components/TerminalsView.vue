@@ -104,14 +104,14 @@ import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useAppStore } from '@core/stores/app'
 import TerminalPane from './TerminalPane.vue'
 
-import type { DiscoveredCommand, Terminal, TerminalShell } from '@contracts'
+import type { LaunchCommand, Terminal, TerminalShell } from '@contracts'
 type Menu = { x: number; y: number } & ({ kind: 'shells' } | { kind: 'tab'; id: string })
 
 const props = defineProps<{ projectId: string; visible: boolean; compact?: boolean; /** Workspace whose folder new terminals open in and whose terminals are listed; null — the main place. */ workspaceId?: string | null }>()
 const app = useAppStore()
 const terminals = ref<Terminal[]>([])
 const shells = ref<TerminalShell[]>([])
-const commands = ref<DiscoveredCommand[]>([])
+const commands = ref<LaunchCommand[]>([])
 const selected = ref(''), creating = ref(false), generation = ref(0), loaded = ref(false)
 const renameId = ref(''), title = ref('')
 const menu = ref<Menu | null>(null)
@@ -179,7 +179,7 @@ async function create(shell?: string) {
   } catch (e) { fail(e) } finally { creating.value = false }
 }
 
-async function runCommand(command: DiscoveredCommand) {
+async function runCommand(command: LaunchCommand) {
   menu.value = null; commandsOpen.value = false
   if (creating.value) return
   creating.value = true

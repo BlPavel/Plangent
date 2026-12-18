@@ -45,9 +45,10 @@ Core modules:
 - `execution/`: orchestrator, queue and step context.
 - `review/`: shared `kernel/` and `code/`, `plan/`, `branch/` workflows.
 - `work/`: errands, task chat, work launch and state.
-- `commands/`: auto-discovered project launch commands (package scripts, mise tasks,
-  manifests). Implemented in Node for now; it is to move into the future Rust
-  commands module while keeping the `DiscoveredCommand` contract and route.
+- `commands/`: thin facade over the Rust commands module for project launch commands.
+  `listProjectLaunchCommands` resolves the main folder or workspace through
+  `rootForWorkspace` and delegates to `listLaunchCommands` in the native adapter;
+  the `LaunchCommand` contract and the HTTP route stay unchanged.
 - `terminals/`: terminal domain lifecycle.
 
 Delivery lives in `api/http/` (including `routes/`, `typed-route.ts` and
@@ -55,9 +56,10 @@ Delivery lives in `api/http/` (including `routes/`, `typed-route.ts` and
 Infrastructure owns `db/` (connection, transactions, ordered `migrations/` and
 per-domain `repositories/`), `git/`, `code-hosts/`, `http-client/` (re-exports
 of the native helpers), `integrations/`, `settings/` and `projects/` (the
-native domain adapters), `commands/` (the native command runner and restriction
-engine adapter), `native/` (addon loading), `acp/`, `docs-sources/`, `secrets/`,
-`files/`, `agent-proxy/` and `terminal/`.
+native domain adapters), `commands/` (the native adapter for the command runner,
+restriction engine and project launch-command discovery), `native/` (addon
+loading), `acp/`, `docs-sources/`, `secrets/`, `files/`, `agent-proxy/` and
+`terminal/`.
 Integration tests live in `server/tests/<domain>/`; `tests/support/` provides
 isolated databases, Git repositories and the mock ACP agent.
 Client tests live in `client/tests/`. `scripts/` owns build/runtime setup,
@@ -113,8 +115,9 @@ transport), `models/` (data types and errors only), `services/` (business
 rules), `repositories/` (a DBMS-neutral trait; `sqlite.rs` is the only file
 with SQL) and — only in domains that make external HTTP calls — `http/`
 (transport, cookies and response rules). `plangent-commands` is not a database
-domain: it has no `plangent-platform` dependency and keeps no rules or project
-state.
+domain: it has no `plangent-platform` dependency, keeps no rules or project state,
+and splits its three independent submodules — agent restriction policy, agent
+command runner and project launch-command discovery.
 
 - `server/plangent-git/` — the Git module. It runs the Git CLI, parses output,
   serializes checkout writes and network operations, redacts diagnostics and
@@ -139,13 +142,17 @@ state.
   creating a project. Cross-domain calls (settings validation, integration
   connections, Git operations, Node docs hooks and active-task counting) go
   through traits implemented in `plangent-node`.
-- `server/plangent-commands/` — the agent commands module: pure permission and
-  filesystem-operation evaluation over effective restriction rules passed with
-  every request, shell command parsing for plain reads, read-only Git and plain
-  writes, path-aware glob/substring/regex matching, plus the heavy-slot FIFO
-  queue, command execution with timeout/cancellation and temporary full-output
-  logs. It depends locally only on `plangent-utils`; process-tree termination is
-  reached through the `ProcessTreeTerminator` trait.
+- `server/plangent-commands/` — the commands module with three independent
+  submodules: `policy/` (pure permission and filesystem-operation evaluation over
+  effective restriction rules passed with every request, shell command parsing for
+  plain reads, read-only Git and plain writes, path-aware glob/substring/regex
+  matching), `runner/` (the heavy-slot FIFO queue, command execution with
+  timeout/cancellation and temporary full-output logs) and `launch/` (stateless
+  project launch-command discovery into `LaunchCommand`: bounded BFS over project
+  folders, twelve manifest providers, `mise` config and file tasks, JS-compatible
+  key ordering, ranking and deduplication). It depends locally only on
+  `plangent-utils`; process-tree termination is reached through the
+  `ProcessTreeTerminator` trait.
 
 Each section crosses into Node.js through exactly one adapter. For Git it is
 `infrastructure/git/adapter.ts`: it loads the addon by the packaged path and
@@ -172,8 +179,11 @@ passes the synchronous Node `docs-sources` hooks per call and restores
 `IntegrationError`. For commands it is `infrastructure/commands/adapter.ts`:
 the only caller of `NativeCommands`, it converts requests and results to the
 Rust JSON contract, binds an `AbortSignal` to `cancelCommand(operationId)` and
-restores native failures with their stable `code` and `status`. The
-process-wide commands facade shares the heavy-slot queue and temporary logs
+restores native failures with their stable `code` and `status`. It also exposes
+`listLaunchCommands(root)`, which passes Node's default collation locale to
+`listLaunchCommands(root, locale)` for ordering mise file tasks and decodes
+the `LaunchCommand[]` JSON returned by the crate's `launch/` submodule.
+The process-wide commands facade shares the heavy-slot queue and temporary logs
 across sessions; process-tree termination is composed in `plangent-node` over
 `plangent-terminals`, while session policy, permission cards and approvals stay
 in Node's `core/agents/sessions/`.

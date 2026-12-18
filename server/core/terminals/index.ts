@@ -10,7 +10,7 @@ import path from 'node:path';
 import type { WebSocket } from 'ws';
 import type { RunningTerminal, Terminal, TerminalShell } from '@contracts';
 import { DomainError } from '../../models/domain-error';
-import { discoverCommands } from '../commands';
+import { listLaunchCommands } from '../commands';
 import { getProject } from '../projects';
 import { getWorkspace, rootForWorkspace, viewedWorkspaceId, workspaceEnv } from '../workspaces';
 import * as adapter from '../../infrastructure/terminal/adapter';
@@ -67,7 +67,7 @@ export async function createTerminal(input: {
   let command: string | undefined;
   let title: string | undefined;
   if (input.commandId !== undefined) {
-    const found = (await discoverCommands(cwd)).find(item => item.id === input.commandId);
+    const found = (await listLaunchCommands(cwd)).find(item => item.id === input.commandId);
     if (!found) throw new DomainError('Команда не найдена', 404);
     command = found.command;
     title = found.name;

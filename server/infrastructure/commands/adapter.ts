@@ -6,9 +6,12 @@
  * terminator are shared by every session. This adapter is the only caller of
  * that class: it converts the TypeScript request/result shapes to the JSON of
  * the Rust contract, links an `AbortSignal` to `cancelCommand(operationId)` and
- * restores native failures with their stable `code` and `status`.
+ * restores native failures with their stable `code` and `status`. Project
+ * launch-command discovery also runs in the crate and is exposed here through
+ * `listLaunchCommands`.
  */
 import { randomUUID } from 'node:crypto';
+import type { LaunchCommand } from '@contracts';
 import { loadNativeAddon } from '../native/addon';
 import type { NativeCallResult, NativeCommands, NativeError } from '../native/addon';
 
@@ -453,4 +456,9 @@ export function slotStatus(slotLimit = 0): SlotStatus {
     running: status.running.map(toSlotEntry),
     waiting: status.waiting.map(toSlotEntry),
   };
+}
+
+export async function listLaunchCommands(root: string): Promise<LaunchCommand[]> {
+  const locale = new Intl.Collator().resolvedOptions().locale;
+  return decode<LaunchCommand[]>(await native().listLaunchCommands(root, locale));
 }
