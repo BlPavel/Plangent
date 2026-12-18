@@ -1,4 +1,5 @@
 import { agent, ndJsonStream, PROTOCOL_VERSION } from '@agentclientprotocol/sdk';
+import { z } from 'zod';
 import { Readable, Writable } from 'node:stream';
 const sessions = new Map();
 let sequence = 0;
@@ -17,6 +18,21 @@ agent({ name: 'mock-shared' })
       ...(process.env.MOCK_NO_CLOSE ? {} : { sessionCapabilities: { close: {} } }),
     } };
   })
+  .onRequest('_codex/hooks/list', z.object({ cwd: z.string() }), () => {
+    let command = '';
+    let matcher = '.*';
+    try {
+      const config = JSON.parse(process.env.CODEX_CONFIG ?? '{}');
+      const entry = config.hooks?.PreToolUse?.[0];
+      matcher = entry?.matcher ?? matcher;
+      command = entry?.hooks?.[0]?.command ?? '';
+    } catch { /* no Codex hook config */ }
+    return { hooks: command ? [{
+      key: 'mock-session-hook', currentHash: 'mock-hash', eventName: 'preToolUse', source: 'sessionFlags',
+      command, matcher, enabled: true, trustStatus: 'trusted',
+    }] : [] };
+  })
+  .onRequest('_codex/hooks/trust', z.object({ cwd: z.string(), hooks: z.array(z.unknown()) }), () => ({ trusted: true }))
   .onRequest('session/new', async ctx => {
     if (ctx.params.cwd.endsWith('fail')) throw new Error('Failed new session');
     const sessionId = `session-${++sequence}`;

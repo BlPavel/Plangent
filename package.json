@@ -118,6 +118,10 @@
     ],
     "extraResources": [
       {
+        "from": "server/api/mcp/codex-restriction-hook.cjs",
+        "to": "codex-restriction-hook.cjs"
+      },
+      {
         "from": "data",
         "to": "data"
       },

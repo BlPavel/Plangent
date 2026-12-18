@@ -1,7 +1,9 @@
 import type { Agent } from '../../../models';
 import type { RestrictionRule } from '../../../infrastructure/commands/adapter';
-import { presetForAgentId } from '../catalog/presets';
 import { enforceAgentProxy } from './env';
+import { usesClaudeAdapter, type NativeToolHook } from './native-tool-hook';
+
+const CLAUDE_MEDIATED_TOOLS = ['Bash', 'PowerShell', 'Read', 'Glob', 'Grep', 'LS', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'NotebookRead'];
 
 function claudeRulePath(pattern: string): string {
   const trimmed = pattern.trim();
@@ -20,15 +22,20 @@ export function agentSessionSettings(
   agent: Pick<Agent, 'id' | 'command' | 'acp_command' | 'acp_args'> & { use_proxy?: boolean },
   env?: Record<string, string | undefined>,
   rules: RestrictionRule[] = [],
+  nativeToolHook?: Pick<NativeToolHook, 'command'>,
 ) {
-  const claude = presetForAgentId[agent.id] === 'claude'
-    || /(?:^|[/\\])claude(?:\.exe)?$/i.test(agent.command)
-    || /claude-agent-acp|claude-code-acp/.test([agent.acp_command, ...(agent.acp_args ?? [])].join(' '));
-  if (!claude) return {};
+  if (!usesClaudeAdapter(agent)) return {};
   const deny = claudeDeniedPaths(rules);
   return { _meta: { claudeCode: { options: {
     settings: { attribution: { commit: '', pr: '', sessionUrl: false }, includeCoAuthoredBy: false,
-      ...(deny.length ? { permissions: { deny } } : {}),
+      // The PreToolUse hook is the primary gate for every native tool. Keep the
+      // SDK ask rules only as a fallback when no hook was installed for this
+      // session, so an approved hook call never produces a second card.
+      permissions: { ...(nativeToolHook ? {} : { ask: [...CLAUDE_MEDIATED_TOOLS] }), ...(deny.length ? { deny } : {}) },
+      ...(nativeToolHook ? { hooks: { PreToolUse: [{
+        matcher: '.*',
+        hooks: [{ type: 'command', command: nativeToolHook.command, timeout: 600 }],
+      }] } } : {}),
       ...(agent.use_proxy && env?.HTTPS_PROXY ? { env: enforceAgentProxy({}, env.HTTPS_PROXY) } : {}) },
     allowDangerouslySkipPermissions: false,
   } } } };

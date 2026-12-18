@@ -5,7 +5,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import type { McpServer } from '@agentclientprotocol/sdk';
-import { getSession, addEvent, history, isRestrictionChat } from '../../core/agents';
+import { getSession, addEvent, history, isRestrictionChat, checkNativeTool, checkNativeToolByRequest } from '../../core/agents';
 import { interviewBlocksTool } from '../../core/library';
 import { getProject } from '../../core/projects';
 import type { AgentSession } from '../../core/agents';
@@ -59,6 +59,30 @@ export async function callTool(id: string, name: string, args: Record<string, un
   }
 }
 export const mcpRouter = Router();
+mcpRouter.post('/native-tool', async (req, res) => {
+  const token = /^Bearer ([0-9a-f]{64})$/i.exec(req.get('authorization') ?? '')?.[1];
+  const requestAbort = new AbortController();
+  res.once('close', () => { if (!res.writableEnded) requestAbort.abort(); });
+  try {
+    const decision = await checkNativeToolByRequest(token, req.body, requestAbort.signal);
+    if (decision) res.json(decision);
+    else res.status(401).json({ error: 'Unauthorized' });
+  } catch {
+    res.json({ allowed: false, reason: 'Plangent could not verify an active turn for the operation.' });
+  }
+});
+mcpRouter.post('/native-tool/:sessionId', async (req, res) => {
+  const token = /^Bearer ([0-9a-f]{64})$/i.exec(req.get('authorization') ?? '')?.[1];
+  const requestAbort = new AbortController();
+  res.once('close', () => { if (!res.writableEnded) requestAbort.abort(); });
+  try {
+    const decision = await checkNativeTool(req.params.sessionId, token, req.body, requestAbort.signal);
+    if (decision) res.json(decision);
+    else res.status(401).json({ error: 'Unauthorized' });
+  } catch {
+    res.json({ allowed: false, reason: 'Plangent could not verify an active turn for the operation.' });
+  }
+});
 mcpRouter.post('/', async (req, res) => {
   const token = req.headers.authorization?.replace(/^Bearer /, '') ?? '';
   const id = tokens.get(token);

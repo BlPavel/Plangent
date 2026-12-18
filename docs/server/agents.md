@@ -164,38 +164,6 @@ accompany the first message and are resent when conversation context is restored
 
 Agents run shell commands through the Plangent MCP tool `run_command`
 (`sessions/shell-commands.ts`), not their own shell. Once a session has the
-<<<<<<< HEAD
-tool, `permissionDecision` refuses the agent's native `execute` calls with a pointer
-to the tool, except a single read-only `git` command and one plain file read, listing
-or search (`isPlainReadCommand`: `cat`, `Get-Content`, `ls`, `rg` and similar, without
-operators, redirection, expansion or options that run or follow anything).
-Writable sessions can also use a single literal PowerShell `Set-Content`,
-`Add-Content` or `New-Item -ItemType File` command. The target must use an
-absolute path under a writable root with an existing parent. The policy checks
-both the supplied path and the resolved parent, excludes protected project
-directories, and rejects existing links as file targets. The ask policy still
-requires approval. Agents
-without a native read tool read files that way, in any policy. The tool applies
-the session policy like a native command: dangerous commands and every policy
-except `allow-all` ask the developer, read-only refuses. The folder must lie
-inside the session's folders. The agent marks a command `heavy` (default) or
-light. Heavy commands take one of a limited number of slots shared by all
-sessions (`infrastructure/terminal/command-slots.ts`, first come first served,
-in memory). The limit is the app setting `command_slots`; empty means a quarter
-of the cores, at least two. Command timeout defaults to 20 minutes and is at
-most one hour; a queued command waits up to the larger of 10 minutes and its
-own timeout. The run timeout starts after the slot is acquired. Cancelling the
-turn or closing the MCP request (for example, an adapter timeout or disconnect)
-cancels the command and releases its slot. Output is cleaned and shortened
-(`output-trim.ts` keeps the start and the end); the full log stays in a
-temporary file for `command_output`. Queue timeout, run timeout and
-cancellation are separate result statuses, not exit codes. File reads and edits use the
-agent's native file tools under the session's file permissions; command redirection does
-not require a read-only sandbox and does not put file operations in the command queue.
-ACP `terminal` is not used: the Claude and Codex adapters never call it.
-The stdio MCP bridge (`api/mcp/stdio-proxy.cjs`) uses `node:http(s)` without a
-request timeout, so long commands are limited only by `run_command` itself.
-=======
 tool, permission evaluation refuses the agent's native `execute` calls with a
 pointer to the tool, except a single read-only `git` command and one plain file
 read, listing or search (`isPlainReadCommand`: `cat`, `Get-Content`, `ls`, `rg`
@@ -239,6 +207,10 @@ paths, `FolderScope`, role and read-only policy), then restriction rules, then
 the native `execute` redirect to `run_command`, then the session policy.
 Restriction rules win over automatic allows: matching `deny` rules refuse
 immediately, and matching `ask` rules ask the developer even in `allow-all`.
+When the developer rejects an `ask` restriction, matching operations for the
+same rule are refused for the rest of the current turn without another
+approval card, with a denial reason that tells the agent not to retry or switch
+tools.
 Commands are matched by case-insensitive substring or regular expression; file
 rules are glob masks resolved against the session root and the actual command
 `cwd`, with existing path ancestors resolved through links so symlinks and
@@ -292,25 +264,42 @@ effective rules, and serves the same physical target for reads (including
 `line`/`limit`) and writes; swapping a symlink while approval is pending cannot
 redirect an approved operation to another file. `ask` shows the same developer
 approval card and `deny` returns an access-denied error.
-`sessions/session-settings.ts` (`agentSessionSettings`) additionally forwards
-`deny` file rules
-(`read_file` → `Read(...)`, `write_file` → `Edit(...)`) as Claude SDK
-`permissions.deny` entries in `session/new` and `session/load` `_meta` for the
-`claude-agent-acp` adapter family; other adapters receive `{}`.
+Native harness tools that can run without an ACP approval callback are gated
+by a shared local `PreToolUse` endpoint (`POST /mcp/native-tool`, bearer token
+scoped to the server process; `codex-restriction-hook.cjs`). The endpoint
+resolves the Plangent chat from the harness session id (or an explicit
+`/mcp/native-tool/:sessionId` route for single-session harnesses), maps the
+tool call with `native-tool-policy.ts` to the same shell/read/write/search/edit
+shape as ACP requests, evaluates the current effective rules, waits for a
+developer approval on `ask`, and blocks on `deny` or any failed check.
+`native-tool-hook.ts` installs that gate per harness:
 
-The built-in adapter operations remain in effect only where the adapter honors
-ACP: permission-gated tool calls through `session/request_permission`,
-filesystem callbacks through `clientCapabilities.fs`, and, for
-`claude-agent-acp`, the forwarded Claude SDK permission deny rules. An adapter
-operation that reads or modifies files directly without calling
-`session/request_permission` or `fs/*` is outside Plangent's interception
-boundary and is not controlled by restriction rules. The opt-in Claude smoke
-test `PLANGENT_RESTRICTION_CLI_TESTS=1` (with the adapter installed under
-`data/adapters/`) verifies that a `deny` rule on `.env` physically blocks the
-built-in `Read` tool on the SDK side: it requires a `Read` tool-call attempt and
-a failed tool result from Claude's own permission rule (`permission-rule`),
-not merely a refusal text or a Plangent ACP denial.
->>>>>>> v-1.6.0-1
+- Claude Code, DeepSeek, GLM and Kimi (the `claude-agent-acp` family) receive
+  a `PreToolUse` hook in programmatic settings and forwarded file deny rules in
+  `permissions.deny`. Hook-approved calls are recognized by the ACP permission
+  path so the developer is asked once. Purpose-built sessions without a hook
+  keep SDK `permissions.ask` fallback rules for built-in reads, searches,
+  writes and shell tools.
+- Codex receives a `CODEX_CONFIG` `PreToolUse` hook covering shell commands,
+  patches, `view_image`, `write_stdin` and other tools; Plangent verifies and
+  trusts its generated hook through `_codex/hooks/list` and
+  `_codex/hooks/trust` before opening the session and blocks if it cannot.
+- Qwen Code receives the same hook through a session-local system settings
+  file (`QWEN_CODE_SYSTEM_SETTINGS_PATH`).
+- Antigravity receives a session-local `config/hooks.json` through its
+  `--gemini-dir` launch copy, preserving the user's settings and hooks.
+- OpenCode receives a session-local `OPENCODE_CONFIG_CONTENT` permission
+  ruleset that asks for every tool action, routing its native tools through
+  ACP permission requests.
+
+Other adapters and tools rely on permission requests or filesystem callbacks
+before accessing local files; an adapter operation that bypasses both ACP and
+any supported harness hook is outside Plangent's interception boundary. The
+opt-in Claude smoke test `PLANGENT_RESTRICTION_CLI_TESTS=1` (with the adapter
+installed under `data/adapters/`) verifies that a `deny` rule on `.env`
+physically blocks the built-in `Read` tool on the SDK side: it requires a
+`Read` tool-call attempt and a failed tool result from Claude's own permission
+rule (`permission-rule`), not merely a refusal text or a Plangent ACP denial.
 
 New-session pickers leave the mode automatic unless the developer explicitly selects one.
 An empty mode is not a saved preference: the server selects a compatible mode from the

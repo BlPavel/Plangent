@@ -2,6 +2,17 @@ import type * as ACP from '@agentclientprotocol/sdk';
 import { Readable, Writable } from 'stream';
 import type { startAdapter } from './process';
 
+interface CodexHook {
+  key: string;
+  currentHash: string;
+  eventName: 'preToolUse' | string;
+  source: string;
+  matcher?: string;
+  command?: string;
+  enabled: boolean;
+  trustStatus: string;
+}
+
 const loadSdk = new Function('return import("@agentclientprotocol/sdk")') as () => Promise<typeof ACP>;
 export interface AdapterCallbacks {
   update: (event: ACP.SessionNotification) => void;
@@ -33,6 +44,9 @@ export async function connectAdapter(child: ReturnType<typeof startAdapter>, cal
     closed: connection.closed,
     close: () => connection.close(),
     initialize: (version: string) => connection.agent.request('initialize', { protocolVersion: sdk.PROTOCOL_VERSION, clientInfo: { name: 'Plangent', version }, clientCapabilities }),
+    listCodexHooks: (cwd: string) => connection.agent.request('_codex/hooks/list', { cwd }) as Promise<{ hooks: CodexHook[] }>,
+    trustCodexHooks: (cwd: string, hooks: Pick<CodexHook, 'key' | 'currentHash'>[]) =>
+      connection.agent.request('_codex/hooks/trust', { cwd, hooks }) as Promise<{ trusted: boolean }>,
     newSession: (params: ACP.NewSessionRequest) => connection.agent.request('session/new', params),
     loadSession: (params: ACP.LoadSessionRequest) => connection.agent.request('session/load', params),
     closeSession: (params: { sessionId: string }) => connection.agent.request('session/close', params),

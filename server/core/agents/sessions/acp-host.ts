@@ -26,9 +26,14 @@ import { addEvent, getSession, listSessions, history, toolCallPayload, updateSes
 import { isGlobalRestrictionChat, isRestrictionChat } from './restriction-proposals';
 import { getAcpOptions, saveAcpOptions, type AcpOptions } from '../catalog/acp-options';
 import { enqueue, queuedPrompts, editQueued } from './prompt-queue';
-import { evaluateSessionPermission, evaluateSessionFsOperation, restrictionRulesForProject, commandToolAvailable, commandBriefing, gitToolGuidance, isKnownApplicationToolName, isPlangentApplicationCall, COMMAND_REDIRECT_REASON, type FolderScope } from './permissions';
+import { evaluateSessionPermission, evaluateSessionFsOperation, restrictionRulesForProject, commandToolAvailable, commandBriefing, gitToolGuidance, isKnownApplicationToolName, isPlangentApplicationCall, COMMAND_REDIRECT_REASON, restrictionRejectedReason, type FolderScope } from './permissions';
 import { resolvedAgentEnv } from './env';
 import { agentSessionSettings } from './session-settings';
+import {
+  configureCodexHook, configureClaudeHook, configureQwenHook, configureOpenCodePermissions, configureAntigravityHook, ensureCodexHook,
+  usesCodexAdapter, usesClaudeAdapter, usesQwenAdapter, usesOpenCodeAdapter, usesAntigravityAdapter, type NativeToolHook,
+} from './native-tool-hook';
+import { describeNativeTool } from './native-tool-policy';
 import { isBypassMode, selectSessionMode } from './session-modes';
 import { APP_VERSION } from '../../shared';
 import { resolveAdapter } from '../catalog/adapter-install';
@@ -54,6 +59,14 @@ interface LiveSession {
   stderr: string;
   process: ReturnType<typeof startAdapter>;
   busy: boolean;
+  nativeToolToken?: string;
+  /** Native hook calls already approved in the current turn, keyed by harness tool-use id. */
+  nativeApproved: Map<string, { turnId: string; at: number }>;
+  /** Ask restrictions the developer rejected in the current turn. */
+  rejectedRules: Map<string, { turnId: string; title: string }>;
+  nativeHookCleanup?: () => void;
+  /** ACP session id reported by the adapter (the id native hooks send as session_id). */
+  acpSessionId?: string;
   stopping: boolean;
   loading: boolean;
   cancelled: boolean;
@@ -70,6 +83,7 @@ interface LiveSession {
   }>;
 }
 const live = new Map<string, LiveSession>();
+const acpSessionIds = new Map<string, string>();
 const starting = new Map<string, Promise<LiveSession>>();
 const stoppingProcesses = new Map<string, Promise<void>>();
 const changingProxy = new Set<string>();
@@ -87,9 +101,9 @@ const launchCommand = (agent: Agent) => {
   return launch;
 };
 const launchKey = (agent: Agent) => { try { return JSON.stringify(launchCommand(agent)); } catch { return ''; } };
-async function adapterCommand(agent: Agent, env: Record<string, string | undefined>): Promise<{ command: string; args: string[] }> {
+async function adapterCommand(agent: Agent, env: Record<string, string | undefined>, extraArgs: string[] = []): Promise<{ command: string; args: string[] }> {
   const { command, args } = launchCommand(agent);
-  const resolved = await resolveAdapter(command, args, env);
+  const resolved = await resolveAdapter(command, [...args, ...extraArgs], env);
   // npx fallbacks and native CLIs both fail late with ENOENT; report the installable reason before spawning.
   if (!isCommandAvailable(resolved.command, env)) throw new AgentCliMissingError(resolved.command, agentInstallPlan(agent));
   return resolved;
@@ -304,9 +318,13 @@ async function authorizeFileOperation(
     throw new Error(decision.matchedRule ? `ACP filesystem access denied: ${decision.matchedRule.title}` : 'ACP filesystem access denied');
   }
   if (decision.outcome === 'ask') {
+    const rejectedBefore = decision.matchedRule ? rejectedRestrictionRule(id, decision.matchedRule.id) : undefined;
+    if (rejectedBefore) throw new Error(restrictionRejectedReason(rejectedBefore));
     const allowed = await askAllowReject(id, state, session, title, ruleSummary(decision.matchedRule));
     if (!allowed || state.cancelled || state.stopping) {
-      throw new Error(decision.matchedRule ? `ACP filesystem access denied: ${decision.matchedRule.title}` : 'ACP filesystem access denied');
+      const rejectedTitle = decision.matchedRule ? rejectedRestrictionRule(id, decision.matchedRule.id) : undefined;
+      throw new Error(rejectedTitle ? `ACP filesystem access denied: ${restrictionRejectedReason(rejectedTitle)}`
+        : decision.matchedRule ? `ACP filesystem access denied: ${decision.matchedRule.title}` : 'ACP filesystem access denied');
     }
   }
   return target;
@@ -339,31 +357,45 @@ export async function requestDeveloperPermission(id: string, request: ACP.Reques
   const announced = toolCallPayload(id, request.toolCall.toolCallId);
   const toolCall = { ...(announced as Partial<ACP.ToolCallUpdate> | undefined), ...Object.fromEntries(Object.entries(request.toolCall).filter(([, v]) => v != null)) } as ACP.ToolCallUpdate;
   const redirect = session.policy !== 'read-only' && commandToolAvailable(session);
-  const decision: ReturnType<typeof evaluateSessionPermission> = isGlobalRestrictionChat(session)
+  const evaluated: ReturnType<typeof evaluateSessionPermission> = isGlobalRestrictionChat(session)
     ? { outcome: isPlangentApplicationCall(toolCall) ? 'allow' : 'deny', reasonKind: 'policy', matchedRule: null }
     : evaluateSessionPermission(session.policy, { ...request, toolCall },
       restrictionRulesForProject(session.project_id), await sessionScope(session), session.role, redirect);
-  const option = request.options.find(o => o.kind === (decision.outcome === 'allow' ? 'allow_once' : 'reject_once'));
-  const denialReason = decision.outcome !== 'deny' ? undefined
+  const approval = toolCall.toolCallId ? state.nativeApproved.get(toolCall.toolCallId) : undefined;
+  const hookApproved = approval?.turnId === state.turnId && state.turnId !== '';
+  if (hookApproved && toolCall.toolCallId) state.nativeApproved.delete(toolCall.toolCallId);
+  // The PreToolUse hook already asked the developer and enforced current rules
+  // for this exact tool call; do not show a duplicate approval card.
+  const decision: ReturnType<typeof evaluateSessionPermission> = evaluated.outcome === 'ask' && hookApproved
+    ? { outcome: 'allow', reasonKind: 'policy', matchedRule: null }
+    : evaluated;
+  const rejectedTitle = decision.outcome === 'ask' && decision.matchedRule
+    ? rejectedRestrictionRule(id, decision.matchedRule.id) : undefined;
+  const finalDecision: ReturnType<typeof evaluateSessionPermission> = rejectedTitle
+    ? { ...decision, outcome: 'deny' }
+    : decision;
+  const option = request.options.find(o => o.kind === (finalDecision.outcome === 'allow' ? 'allow_once' : 'reject_once'));
+  const denialReason = finalDecision.outcome !== 'deny' ? undefined
+    : rejectedTitle ? restrictionRejectedReason(rejectedTitle)
     : isGlobalRestrictionChat(session) ? 'Global restriction chats use conversation context only. Call propose_restriction_rule to draft a rule.'
-    : decision.reasonKind === 'git_write_refused' ? 'Shell Git command refused. ' + gitToolGuidance(session)
-    : decision.reasonKind === 'shell_file_write_refused' ? 'Shell file write refused by the session file policy. Check the absolute path and writable folders.'
-    : decision.reasonKind === 'shell_routing_redirect' ? COMMAND_REDIRECT_REASON
-    : decision.reasonKind === 'restriction_rule' && decision.matchedRule ? `Operation denied by restriction rule «${decision.matchedRule.title}»`
-    : decision.reasonKind === 'policy' && session.policy === 'read-only' && (toolCall.kind === 'execute' || toolCall.kind === 'other')
+    : finalDecision.reasonKind === 'git_write_refused' ? 'Shell Git command refused. ' + gitToolGuidance(session)
+    : finalDecision.reasonKind === 'shell_file_write_refused' ? 'Shell file write refused by the session file policy. Check the absolute path and writable folders.'
+    : finalDecision.reasonKind === 'shell_routing_redirect' ? COMMAND_REDIRECT_REASON
+    : finalDecision.reasonKind === 'restriction_rule' && finalDecision.matchedRule ? `Operation denied by restriction rule «${finalDecision.matchedRule.title}»`
+    : finalDecision.reasonKind === 'policy' && session.policy === 'read-only' && (toolCall.kind === 'execute' || toolCall.kind === 'other')
       ? 'Shell command refused by read-only session policy. Use native file tools, a single plain file read/listing/search command, or a single read-only Git command.'
     : undefined;
   if (denialReason === COMMAND_REDIRECT_REASON && state.busy) state.toolFailure = 'shell-routing';
-  if (decision.outcome !== 'ask' && option) {
-    addEvent(id, 'permission_result', { title: toolCall.title, toolCallId: toolCall.toolCallId, decision: decision.outcome, ...(denialReason ? { gitReason: denialReason } : {}) });
+  if (finalDecision.outcome !== 'ask' && option) {
+    addEvent(id, 'permission_result', { title: toolCall.title, toolCallId: toolCall.toolCallId, decision: finalDecision.outcome, ...(denialReason ? { gitReason: denialReason } : {}) });
     return { outcome: { outcome: 'selected', optionId: option.optionId }, ...(denialReason ? { _meta: { reason: denialReason } } : {}) };
   }
-  if (decision.outcome === 'deny') {
+  if (finalDecision.outcome === 'deny') {
     if (denialReason) addEvent(id, 'permission_result', { title: toolCall.title, toolCallId: toolCall.toolCallId, decision: 'deny', gitReason: denialReason });
     return { outcome: { outcome: 'cancelled' }, ...(denialReason ? { _meta: { reason: denialReason } } : {}) };
   }
   const permissionId = randomUUID();
-  const restrictionRule = ruleSummary(decision.matchedRule);
+  const restrictionRule = ruleSummary(finalDecision.matchedRule);
   const pendingRequest = { ...request, toolCall, ...(restrictionRule ? { restrictionRule } : {}) };
   addEvent(id, 'permission', { permissionId, ...pendingRequest });
   updateSession(id, { status: 'waiting', reason: toolCall.title ?? 'Запрос разрешения' });
@@ -372,11 +404,25 @@ export async function requestDeveloperPermission(id: string, request: ACP.Reques
 export function answerPermission(id: string, permissionId: string, optionId: string): void {
   const state = live.get(id);
   const pending = state?.permissions.get(permissionId);
-  if (!pending || !pending.request.options.some(o => o.optionId === optionId)) throw new Error('Запрос разрешения устарел');
+  const selected = pending?.request.options.find(o => o.optionId === optionId);
+  if (!pending || !selected) throw new Error('Запрос разрешения устарел');
+  const rule = pending.request.restrictionRule;
+  if (state?.turnId && rule?.action === 'ask' && selected.kind.startsWith('reject')) {
+    if (state.rejectedRules.size > 100) state.rejectedRules.clear();
+    state.rejectedRules.set(rule.id, { turnId: state.turnId, title: rule.title });
+  }
   state!.permissions.delete(permissionId);
   pending.resolve({ outcome: { outcome: 'selected', optionId } });
   addEvent(id, 'permission_result', { permissionId, optionId });
   resumeAfterPermission(id, state!);
+}
+
+/** The title of an ask restriction the developer rejected in the running turn, if any. */
+export function rejectedRestrictionRule(id: string, ruleId: string | undefined): string | undefined {
+  const state = live.get(id);
+  if (!state || !ruleId || !state.turnId) return undefined;
+  const rejected = state.rejectedRules.get(ruleId);
+  return rejected?.turnId === state.turnId ? rejected.title : undefined;
 }
 function resumeAfterPermission(id: string, state: LiveSession): void {
   if (state.permissions.size) return;
@@ -453,6 +499,94 @@ export async function authorizeCommand(
   const allowed = await askAllowReject(id, state, getSession(id), title, restrictionRule, signal);
   return allowed && !state.cancelled && !state.stopping && state.turnAbort?.signal === turnSignal && !signal.aborted;
 }
+
+/** Native harnesses call this before a shell command, file operation or patch, including auto-approved ones. */
+export async function checkNativeTool(id: string, token: string | undefined, input: unknown, requestSignal: AbortSignal) {
+  const state = live.get(id);
+  if (!token || !state?.nativeToolToken || token !== state.nativeToolToken) return null;
+  const turnSignal = captureTurn(id);
+  const signal = AbortSignal.any([turnSignal, requestSignal]);
+  const session = getSession(id);
+  const descriptor = describeNativeTool(input);
+  const isApplicationTool = /^mcp[_.]+plangent[_.]/i.test(descriptor.toolName)
+    || (!!descriptor.toolName && isPlangentApplicationCall({
+      toolCallId: descriptor.toolCallId ?? 'native-tool', kind: 'other', title: descriptor.toolName, rawInput: descriptor.rawInput,
+    }));
+  // Plangent's own MCP tools enforce the session policy in callTool().
+  if (isApplicationTool) return { allowed: true };
+  if (isGlobalRestrictionChat(session)) return { allowed: false, reason: 'Global restriction chats use conversation context only.' };
+  if (descriptor.error) return { allowed: false, reason: descriptor.error };
+  if (!descriptor.cwd || !path.isAbsolute(descriptor.cwd)) {
+    return { allowed: false, reason: 'Plangent could not identify the native operation or its working folder.' };
+  }
+  if (!descriptor.operations.length) return { allowed: true };
+  const toolCallId = descriptor.toolCallId ?? randomUUID();
+  const scope = await sessionScope(session);
+  const rules = restrictionRulesForProject(session.project_id);
+  const redirect = session.policy !== 'read-only' && commandToolAvailable(session);
+  const decisions = descriptor.operations.map(operation => {
+    const toolCall = { ...operation.toolCall, toolCallId };
+    return {
+      operation,
+      decision: evaluateSessionPermission(session.policy, { toolCall }, rules, scope, session.role,
+        operation.redirectCommands && redirect, descriptor.cwd),
+    };
+  });
+  if (signal.aborted) return { allowed: false, reason: 'The native tool request was cancelled.' };
+  const denied = decisions.find(entry => entry.decision.outcome === 'deny');
+  if (denied) {
+    const { decision, operation } = denied;
+    const reason = decision.matchedRule ? `Operation denied by restriction rule «${decision.matchedRule.title}»`
+      : decision.reasonKind === 'git_write_refused' ? 'Shell Git command refused. ' + gitToolGuidance(session)
+      : decision.reasonKind === 'shell_file_write_refused' ? 'Shell file write refused by the session file policy. Check the absolute path and writable folders.'
+      : decision.reasonKind === 'shell_routing_redirect' ? COMMAND_REDIRECT_REASON
+      : decision.reasonKind === 'policy' && session.policy === 'read-only' && (operation.label === 'shell' || operation.label === 'stdin')
+        ? 'Shell command refused by read-only session policy. Use native file tools, a single plain file read/listing/search command, or a single read-only Git command.'
+      : 'Operation denied by the Plangent session policy.';
+    return { allowed: false, reason };
+  }
+  const rememberApproval = () => {
+    if (!state.turnId || !descriptor.approvalIds.length) return;
+    if (state.nativeApproved.size > 400) state.nativeApproved.clear();
+    for (const approvalId of descriptor.approvalIds) state.nativeApproved.set(approvalId, { turnId: state.turnId, at: Date.now() });
+  };
+  const asked = decisions.find(entry => entry.decision.outcome === 'ask');
+  if (!asked) {
+    rememberApproval();
+    return { allowed: true };
+  }
+  const rejectedBefore = asked.decision.matchedRule
+    ? rejectedRestrictionRule(id, asked.decision.matchedRule.id) : undefined;
+  if (rejectedBefore) return { allowed: false, reason: restrictionRejectedReason(rejectedBefore) };
+  const allowed = await authorizeCommand(id, asked.operation.title, { turnSignal, signal }, ruleSummary(asked.decision.matchedRule));
+  if (allowed) rememberApproval();
+  if (!allowed) {
+    const rejectedTitle = asked.decision.matchedRule
+      ? rejectedRestrictionRule(id, asked.decision.matchedRule.id) : undefined;
+    return {
+      allowed: false,
+      reason: signal.aborted ? 'The native tool request was cancelled.'
+        : rejectedTitle ? restrictionRejectedReason(rejectedTitle)
+        : 'The developer did not allow this operation. Do not retry it or try to access the same resource through another tool.',
+    };
+  }
+  return { allowed: true };
+}
+
+/** Resolves a shared-process native hook call by the harness session id in its payload. */
+export async function checkNativeToolByRequest(token: string | undefined, input: unknown, requestSignal: AbortSignal) {
+  const envelope = input && typeof input === 'object' && !Array.isArray(input)
+    ? input as Record<string, unknown> : undefined;
+  const harnessSessionId = envelope
+    ? [envelope.session_id, envelope.sessionId, envelope.conversationId, envelope.conversation_id, envelope.threadId, envelope.thread_id]
+      .find((value): value is string => typeof value === 'string' && value.length > 0)
+    : undefined;
+  const id = harnessSessionId ? acpSessionIds.get(harnessSessionId) : undefined;
+  return id ? checkNativeTool(id, token, input, requestSignal) : null;
+}
+
+/** Backward-compatible name for the native tool gate used by Codex ACP. */
+export const checkCodexNativeTool = checkNativeTool;
 export async function startSession(id: string): Promise<LiveSession> {
   if (!getAgent(getSession(id).agent_id)) throw new Error('Агент удалён или не найден. Выберите другого агента.');
   if (changingProxy.has(getSession(id).agent_id)) throw new Error('Настройки прокси агента изменяются. Повторите запрос.');
@@ -479,12 +613,25 @@ async function boot(id: string): Promise<LiveSession> {
     : await moduleDependencies.workspaces.rootForSession(session);
   updateSession(id, { status: 'starting', reason: '' });
   let command: string, args: string[], env: NodeJS.ProcessEnv;
+  let codexHook: NativeToolHook | undefined;
+  let nativeHook: NativeToolHook | undefined;
+  let extraArgs: string[] = [];
   try {
     env = globalRestrictions ? await resolvedAgentEnv(agent)
       : await resolvedAgentEnv(agent, project.config.extra_env, moduleDependencies.workspaces.envForSession(session));
-    ({ command, args } = await adapterCommand(agent, env));
+    if (usesCodexAdapter(agent)) codexHook = nativeHook = configureCodexHook(env, id);
+    else if (usesClaudeAdapter(agent)) nativeHook = configureClaudeHook(env, id);
+    else if (usesQwenAdapter(agent)) nativeHook = configureQwenHook(env, id);
+    else if (usesOpenCodeAdapter(agent)) configureOpenCodePermissions(env);
+    else if (usesAntigravityAdapter(agent)) nativeHook = configureAntigravityHook(env, id);
+    extraArgs = nativeHook?.args ?? [];
+    ({ command, args } = await adapterCommand(agent, env, extraArgs));
   }
-  catch (error) { updateSession(id, { status: 'error', reason: String(error) }); throw error; }
+  catch (error) {
+    nativeHook?.cleanup?.();
+    updateSession(id, { status: 'error', reason: String(error) });
+    throw error;
+  }
   // The project folder reaches the agent through session/new. Starting the process there would make npx
   // honor the project's .npmrc (e.g. a corporate registry) when it resolves the adapter itself.
   let state: LiveSession | undefined;
@@ -495,6 +642,11 @@ async function boot(id: string): Promise<LiveSession> {
     flush(id, state);
     for (const pending of state.permissions.values()) pending.resolve({ outcome: { outcome: 'cancelled' } });
     state.permissions.clear();
+    state.nativeApproved.clear();
+    state.rejectedRules.clear();
+    state.nativeHookCleanup?.();
+    state.nativeHookCleanup = undefined;
+    if (state.acpSessionId && acpSessionIds.get(state.acpSessionId) === id) acpSessionIds.delete(state.acpSessionId);
     live.delete(id);
     const stopped = state.lease.release().finally(() => {
       if (stoppingProcesses.get(id) === stopped) stoppingProcesses.delete(id);
@@ -505,24 +657,33 @@ async function boot(id: string): Promise<LiveSession> {
     sessionSignals.emit('error-state', id, reason);
   };
   const launch = launchCommand(agent);
-  const lease = await adapterPool.acquire({ command, args, env, version: APP_VERSION,
-    shared: supportsSharedProcess(launch.command, launch.args) }, {
-    update: event => update(id, event), permission: request => requestDeveloperPermission(id, request), failed,
-    readTextFile: request => readTextFileForSession(id, request),
-    writeTextFile: request => writeTextFileForSession(id, request),
-  });
+  let lease: AdapterLease;
+  try {
+    lease = await adapterPool.acquire({ command, args, env, version: APP_VERSION,
+      shared: supportsSharedProcess(launch.command, launch.args) }, {
+      update: event => update(id, event), permission: request => requestDeveloperPermission(id, request), failed,
+      readTextFile: request => readTextFileForSession(id, request),
+      writeTextFile: request => writeTextFileForSession(id, request),
+    });
+  } catch (error) {
+    nativeHook?.cleanup?.();
+    throw error;
+  }
   const connection = lease.connection;
   state = { lease, connection, get stderr() { return lease.stderr; }, process: lease.process, busy: false, stopping: false, loading: !!session.acp_session_id,
+    nativeToolToken: nativeHook?.token, nativeApproved: new Map(), rejectedRules: new Map(), nativeHookCleanup: nativeHook?.cleanup,
+    acpSessionId: session.acp_session_id ?? undefined,
     cancelled: false, gitForTurn: false, turnId: '', turnAbort: null, idleSince: Date.now(), text: '', textType: '', toolFailure: null, permissions: new Map() };
   live.set(id, state);
   try {
     const initialized = await connection.initialize(APP_VERSION);
+    if (codexHook) await ensureCodexHook(connection, sessionRoot, codexHook.command);
     updateSession(id, { metadata: { ...session.metadata, ...initialized } });
     const mcpServers = mcpConfig(session, !!initialized.agentCapabilities?.mcpCapabilities?.http);
     let response: ACP.NewSessionResponse | ACP.LoadSessionResponse;
     // A group works in its service folder; its projects live elsewhere and join the session's scope.
     const extra = globalRestrictions ? [] : (await moduleDependencies.workspaces.writableRootsForSession(session)).slice(1);
-    const where = { cwd: sessionRoot, mcpServers, ...agentSessionSettings(agent, env, globalRestrictions ? [] : restrictionRulesForProject(session.project_id)),
+    const where = { cwd: sessionRoot, mcpServers, ...agentSessionSettings(agent, env, globalRestrictions ? [] : restrictionRulesForProject(session.project_id), nativeHook),
       ...(extra.length && initialized.agentCapabilities?.sessionCapabilities?.additionalDirectories ? { additionalDirectories: extra } : {}) };
     if (session.acp_session_id && initialized.agentCapabilities?.loadSession) {
       try {
@@ -547,7 +708,10 @@ async function boot(id: string): Promise<LiveSession> {
       saveAcpOptions(agent.id, response, launchKey(agent), initialized);
     }
     state.loading = false;
-    updateSession(id, { acp_session_id: 'sessionId' in response ? String(response.sessionId) : session.acp_session_id,
+    const acpSessionId = 'sessionId' in response ? String(response.sessionId) : session.acp_session_id ?? undefined;
+    state.acpSessionId = acpSessionId;
+    if (acpSessionId) acpSessionIds.set(acpSessionId, id);
+    updateSession(id, { acp_session_id: acpSessionId ?? null,
       metadata: { ...getSession(id).metadata, ...response }, status: 'ready' });
     const modes = availableModeIds(getSession(id).metadata);
     // 'discuss' is chosen before the agent's own mode list is known; map it onto its plan/read-only mode.
@@ -660,6 +824,8 @@ export async function sendPrompt(id: string, content: ACP.ContentBlock[], gitFor
   state.turnId = randomUUID();
   state.turnAbort = new AbortController();
   state.toolFailure = null;
+  state.nativeApproved.clear();
+  state.rejectedRules.clear();
   const session = getSession(id);
   const text = content.filter(c => c.type === 'text').map(c => (c as ACP.TextContent).text).join('\n');
   updateSession(id, { status: 'thinking', reason: '', ...(session.title === 'Новый чат' && !['manual', 'custom', 'agent'].includes(String(session.metadata.titleSource)) ? { title: text.slice(0, 60) || 'Вложение' } : {}) });
@@ -750,6 +916,8 @@ export async function sendPrompt(id: string, content: ACP.ContentBlock[], gitFor
     state.turnId = '';
     state.turnAbort?.abort();
     state.turnAbort = null;
+    state.nativeApproved.clear();
+    state.rejectedRules.clear();
     for (const [permissionId, pending] of state.permissions) {
       pending.resolve({ outcome: { outcome: 'cancelled' } });
       addEvent(id, 'permission_result', { permissionId, cancelled: true });
@@ -792,6 +960,8 @@ export async function cancelSession(id: string): Promise<void> {
     return;
   }
   state.cancelled = true;
+  state.nativeApproved.clear();
+  state.rejectedRules.clear();
   state.turnAbort?.abort();
   for (const [permissionId, pending] of state.permissions) {
     pending.resolve({ outcome: { outcome: 'cancelled' } });
@@ -808,6 +978,9 @@ export async function closeSession(id: string): Promise<void> {
   state.stopping = true;
   const cancelled = cancelSession(id).catch(() => {});
   flush(id, state);
+  state.nativeHookCleanup?.();
+  state.nativeHookCleanup = undefined;
+  if (state.acpSessionId && acpSessionIds.get(state.acpSessionId) === id) acpSessionIds.delete(state.acpSessionId);
   live.delete(id);
   const stopped = cancelled.then(() => state.lease.release()).finally(() => {
     if (stoppingProcesses.get(id) === stopped) stoppingProcesses.delete(id);
@@ -855,6 +1028,9 @@ export async function deleteAgent(agentId: string): Promise<boolean> {
 export function stopIdleSessions(now = Date.now()): void {
   const stop = (id: string, state: LiveSession) => {
     state.stopping = true;
+    state.nativeHookCleanup?.();
+    state.nativeHookCleanup = undefined;
+    if (state.acpSessionId && acpSessionIds.get(state.acpSessionId) === id) acpSessionIds.delete(state.acpSessionId);
     live.delete(id);
     const stopped = state.lease.release()
       .catch(error => console.error('[agents] idle stop failed:', error))

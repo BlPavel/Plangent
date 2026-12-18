@@ -38,5 +38,17 @@ test('only Claude adapters receive file deny rules as SDK permission denies', ()
 
   const other = { id: 'custom', command: 'node', acp_command: process.execPath, acp_args: ['mock-agent.mjs'] };
   assert.deepEqual(agentSessionSettings(other, {}, rules), {});
-  assert.equal(agentSessionSettings(claude, {}, [rules[2]])._meta!.claudeCode.options.settings.permissions, undefined);
+  const permissions = agentSessionSettings(claude, {}, [rules[2]])._meta!.claudeCode.options.settings.permissions;
+  assert.equal(permissions.deny, undefined);
+  for (const name of ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash', 'PowerShell']) assert.ok(permissions.ask?.includes(name), name);
+
+  const hooked = agentSessionSettings(claude, {}, rules, { command: 'node "hook.cjs"' })._meta!.claudeCode.options.settings as {
+    permissions?: { ask?: string[]; deny?: string[] };
+    hooks?: { PreToolUse?: { matcher: string; hooks: { type: string; command: string; timeout: number }[] }[] };
+  };
+  assert.equal(hooked.permissions?.ask, undefined, 'the hook is the single approval gate when installed');
+  assert.deepEqual(hooked.permissions?.deny, ['Read(./.env)', 'Edit(./migrations/**)']);
+  assert.equal(hooked.hooks?.PreToolUse?.length, 1);
+  assert.equal(hooked.hooks?.PreToolUse?.[0].matcher, '.*');
+  assert.deepEqual(hooked.hooks?.PreToolUse?.[0].hooks, [{ type: 'command', command: 'node "hook.cjs"', timeout: 600 }]);
 });

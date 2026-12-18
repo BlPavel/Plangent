@@ -210,6 +210,13 @@ test('agent sessions enforce plangent-commands restrictions across permissions, 
       host.answerPermission(sessionId, readPending.permissionId, 'reject');
       await readRejected;
 
+      const afterRejectEvents = permissionEvents().length;
+      await assert.rejects(api.runSessionCommand(repository.getSession(sessionId),
+        { command: `node -e "require('fs').readFileSync('../.env')"`, cwd: 'server' }, new AbortController().signal),
+        /Operation denied by restriction rule «Shell read env».*did not allow/);
+      assert.equal(permissionEvents().length, afterRejectEvents, 'a rejected ask rule must not ask again in the same turn');
+      assert.equal(host.snapshot(sessionId).permissions.length, 0);
+
       const writeCall = api.runSessionCommand(repository.getSession(sessionId),
         { command: 'echo changed >> migrations/001.sql', cwd: 'server' }, new AbortController().signal);
       const writeRejected = assert.rejects(writeCall, /did not allow/);

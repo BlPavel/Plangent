@@ -5,8 +5,8 @@ import { readSetting } from '../../settings';
 import { getProject, readOnlyRoots } from '../../projects';
 import { isInside } from '../../shared';
 import { moduleDependencies } from '../dependencies';
-import { gitToolGuidance, restrictionRulesForProject } from './permissions';
-import { captureTurn, authorizeCommand, type RestrictionRuleSummary } from './acp-host';
+import { gitToolGuidance, restrictionRulesForProject, restrictionRejectedReason } from './permissions';
+import { captureTurn, authorizeCommand, rejectedRestrictionRule, type RestrictionRuleSummary } from './acp-host';
 import type { AgentSession } from './types';
 
 const DEFAULT_TIMEOUT_S = 1200, MAX_TIMEOUT_S = 3600, MIN_QUEUE_TIMEOUT_MS = 10 * 60_000;
@@ -47,9 +47,15 @@ async function authorize(
     if (decision.matchedRule) throw new Error(`Command denied by restriction rule «${decision.matchedRule.title}»`);
     throw new Error(session.policy === 'read-only' ? 'Commands are not allowed in a read-only session' : 'The command is not allowed in this session');
   }
+  const rejectedBefore = decision.matchedRule ? rejectedRestrictionRule(session.id, decision.matchedRule.id) : undefined;
+  if (rejectedBefore) throw new Error(restrictionRejectedReason(rejectedBefore));
   const allowed = await authorizeCommand(session.id, 'Команда: ' + command.slice(0, 300), lifetime, ruleSummary(decision));
   if (lifetime.signal.aborted) throw new Error('The command request was cancelled while awaiting approval');
-  if (!allowed) throw new Error('The developer did not allow this command');
+  if (!allowed) {
+    const rejectedTitle = decision.matchedRule ? rejectedRestrictionRule(session.id, decision.matchedRule.id) : undefined;
+    throw new Error(rejectedTitle ? restrictionRejectedReason(rejectedTitle)
+      : 'The developer did not allow this command. Do not retry it or try to access the same resource through another tool.');
+  }
 }
 
 /** Command environment with project/workspace overrides and without developer UI tokens. */

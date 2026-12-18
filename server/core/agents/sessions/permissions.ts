@@ -34,6 +34,11 @@ const NATIVE_READ_GUIDANCE = 'Use native file tools or a single plain shell comm
 const READ_ONLY_SHELL_GUIDANCE = 'This session is read-only: other shell commands (such as gh, curl, scripts, or build/test tools) are not permitted and will be denied.';
 const MCP_TOOL_GUIDANCE = 'Plangent tools are provided by the "plangent" MCP server. Call them directly when exposed by your adapter, or via call_mcp_tool (with ServerName "plangent" and ToolName "<tool>") when your adapter exposes MCP tools as lazy.';
 export const COMMAND_REDIRECT_REASON = NATIVE_READ_GUIDANCE + " For simple native shell writes use Set-Content or Add-Content with -LiteralPath and -Value, or New-Item -Path with -ItemType File and optional -Value. Use a single command, an absolute path and single-quoted literals. Use native editing tools for other file changes when supported. Run tests, builds, linters and type checks through Plangent run_command with heavy: true, and pass a larger timeout_seconds for long suites or builds. Use run_command for other shell commands. If native execution was refused because of routing, continue through the appropriate permitted tool.";
+
+/** Denial shown after the developer rejects a restriction rule in the current turn. */
+export function restrictionRejectedReason(title: string): string {
+  return `Operation denied by restriction rule «${title}». The developer did not allow this operation for the current turn; do not retry it or try to access the same resource through another tool.`;
+}
 export function gitToolGuidance(session: AgentSession): string {
   return toolAvailable(session, 'git_action')
     ? 'Use Plangent git_action for Git changes and publishing. If an action is cancelled, stop that operation and report it.'
