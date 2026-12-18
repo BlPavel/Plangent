@@ -1,22 +1,29 @@
-//! Command policy and restriction rules engine for Plangent.
+//! Command policy, agent command execution and project launch-command
+//! discovery for Plangent.
 //!
 //! Level 1 crate that depends locally only on `plangent-utils`. It owns no
 //! database state: effective restriction rules are passed with every request
 //! and decisions are pure functions of the request, session policy and rules.
+//! The crate has three independent submodules: `policy` evaluates restriction
+//! rules for agent calls, `runner` executes agent commands through the shared
+//! heavy-slot queue and temporary logs, and `launch` discovers project launch
+//! commands from project manifests without keeping state between calls.
 
 #![forbid(unsafe_code)]
 
 pub mod api;
+pub mod launch;
 pub mod models;
 pub mod policy;
 pub mod runner;
 
 pub use api::Commands;
+pub use launch::list_launch_commands;
 pub use models::{
     CommandCancellation, CommandLogQuery, CommandLogSlice, CommandRequest, CommandResult,
     CommandsError, CommandsResult, DecisionOutcome, DecisionReasonKind, EvaluateFsRequest,
-    EvaluatePermissionRequest, EvaluationDecision, FolderScope, FsOperationKind, MatchedRuleInfo,
-    PermissionPolicy, ProcessTreeTerminator, RestrictionAction, RestrictionKind,
+    EvaluatePermissionRequest, EvaluationDecision, FolderScope, FsOperationKind, LaunchCommand,
+    MatchedRuleInfo, PermissionPolicy, ProcessTreeTerminator, RestrictionAction, RestrictionKind,
     RestrictionMatchMode, RestrictionRule, SlotEntry, SlotStatus, ToolCallContext,
 };
 pub use policy::{

@@ -291,6 +291,28 @@ pub struct CommandResult {
     pub omitted_lines: usize,
 }
 
+/// Project launch command found in project files (package.json scripts,
+/// mise tasks, Makefile targets, builder manifests and other supported
+/// ecosystems).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LaunchCommand {
+    /// Stable identifier: `"{source}:{cwd_or_dot}:{key}"`.
+    pub id: String,
+    /// Display name (`"dev"` at the root or `"{rel}: {name}"` in a subfolder).
+    pub name: String,
+    /// Ready-to-run shell command.
+    pub command: String,
+    /// Command source (manifest file name or `"mise"`).
+    pub source: String,
+    /// Working folder in POSIX format relative to `root`; omitted from JSON
+    /// for the project root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    /// Optional task description; omitted from JSON when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
 /// Query for a slice of a finished command's full log.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommandLogQuery {
@@ -444,5 +466,40 @@ mod tests {
         assert!(request.rules.is_empty());
         assert_eq!(request.cwd, None);
         assert_eq!(request.tool_call.raw_input["command"], "cat .env");
+    }
+
+    #[test]
+    fn launch_command_serializes_without_null_optional_fields() {
+        let minimal = LaunchCommand {
+            id: "package.json:.:dev".to_string(),
+            name: "dev".to_string(),
+            command: "npm run dev".to_string(),
+            source: "package.json".to_string(),
+            cwd: None,
+            description: None,
+        };
+        let json = serde_json::to_string(&minimal).unwrap();
+        assert_eq!(
+            json,
+            r#"{"id":"package.json:.:dev","name":"dev","command":"npm run dev","source":"package.json"}"#
+        );
+        let restored: LaunchCommand = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored, minimal);
+
+        let nested = LaunchCommand {
+            id: "package.json:packages/web:dev".to_string(),
+            name: "packages/web: dev".to_string(),
+            command: "pnpm run dev".to_string(),
+            source: "package.json".to_string(),
+            cwd: Some("packages/web".to_string()),
+            description: Some("nuxt dev".to_string()),
+        };
+        let json = serde_json::to_string(&nested).unwrap();
+        assert_eq!(
+            json,
+            r#"{"id":"package.json:packages/web:dev","name":"packages/web: dev","command":"pnpm run dev","source":"package.json","cwd":"packages/web","description":"nuxt dev"}"#
+        );
+        let restored: LaunchCommand = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored, nested);
     }
 }

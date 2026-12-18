@@ -208,7 +208,8 @@ fn is_access_denied(error: &io::Error) -> bool {
     false
 }
 
-fn normalize_lexically(path: &Path) -> PathBuf {
+/// Collapses dot and parent components of a rooted path without querying the filesystem.
+pub fn normalize_lexically(path: &Path) -> PathBuf {
     let mut result = PathBuf::new();
     for component in path.components() {
         match component {

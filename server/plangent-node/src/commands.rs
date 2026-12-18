@@ -10,6 +10,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::path::Path;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -18,7 +19,7 @@ use napi::bindgen_prelude::{AsyncBlock, AsyncBlockBuilder};
 use napi::Env;
 use plangent_commands::{
     CommandCancellation, CommandLogQuery, CommandRequest, Commands, CommandsError,
-    EvaluateFsRequest, EvaluatePermissionRequest,
+    EvaluateFsRequest, EvaluatePermissionRequest, LaunchCommand,
 };
 use tokio::sync::Notify;
 
@@ -120,6 +121,25 @@ fn decode<T: serde::de::DeserializeOwned>(json: &str) -> Result<T, CommandsError
 
 fn resolved(env: &Env, result: NativeCallResult) -> napi::Result<AsyncBlock<NativeCallResult>> {
     AsyncBlockBuilder::new(async move { Ok(result) }).build(env)
+}
+
+fn launch_commands_result(
+    outcome: Result<Vec<LaunchCommand>, tokio::task::JoinError>,
+) -> NativeCallResult {
+    match outcome {
+        Ok(commands) => NativeCallResult::commands_json(&commands),
+        Err(error) => NativeCallResult::commands_error(CommandsError::Io {
+            message: format!("Could not discover launch commands: {error}"),
+        }),
+    }
+}
+
+async fn run_list_launch_commands(root: String, locale: Option<String>) -> NativeCallResult {
+    let outcome = tokio::task::spawn_blocking(move || {
+        Commands::list_launch_commands_with_locale(Path::new(&root), locale.as_deref())
+    })
+    .await;
+    launch_commands_result(outcome)
 }
 
 /// The commands section of the addon.
@@ -231,13 +251,34 @@ impl CommandsModule {
                 .slot_status(usize::try_from(slot_limit).unwrap_or(usize::MAX)),
         )
     }
+
+    /// Asynchronously discovers project launch commands in `root` on the
+    /// Tokio blocking pool, returning a `NativeCallResult` with a JSON array.
+    #[napi]
+    pub fn list_launch_commands(
+        &self,
+        env: Env,
+        root: String,
+        locale: Option<String>,
+    ) -> napi::Result<AsyncBlock<NativeCallResult>> {
+        AsyncBlockBuilder::new(async move { Ok(run_list_launch_commands(root, locale).await) })
+            .build(&env)
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use plangent_commands::LaunchCommand;
     use serde_json::Value;
 
     use super::*;
+
+    fn block_on<F: std::future::Future>(future: F) -> F::Output {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime");
+        runtime.block_on(future)
+    }
 
     #[test]
     fn cancellation_registry_tracks_independent_tokens() {
@@ -311,5 +352,73 @@ mod tests {
         assert_eq!(value["limit"], 2);
         assert_eq!(value["running"], serde_json::json!([]));
         assert_eq!(value["waiting"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn list_launch_commands_serializes_array_without_null_fields() {
+        let directory = tempfile::tempdir().expect("temp directory");
+        std::fs::write(
+            directory.path().join("package.json"),
+            r#"{"scripts":{"dev":"vite"}}"#,
+        )
+        .expect("write package.json");
+        let root = directory.path().to_string_lossy().into_owned();
+
+        let result = block_on(run_list_launch_commands(root, None));
+
+        assert!(
+            result.ok,
+            "discovery failed: {:?}",
+            result.error.map(|error| error.message)
+        );
+        assert!(result.error.is_none());
+        let json = result.json.expect("commands json");
+        let value: Value = serde_json::from_str(&json).expect("json");
+        let commands = value.as_array().expect("command array");
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0]["id"], "package.json:.:dev");
+        assert_eq!(commands[0]["name"], "dev");
+        assert_eq!(commands[0]["command"], "npm run dev");
+        assert_eq!(commands[0]["source"], "package.json");
+        assert_eq!(commands[0]["description"], "vite");
+        assert!(commands[0].get("cwd").is_none());
+        assert!(commands[0]
+            .as_object()
+            .expect("command object")
+            .values()
+            .all(|value| !value.is_null()));
+    }
+
+    #[test]
+    fn list_launch_commands_returns_empty_array_for_missing_root() {
+        let directory = tempfile::tempdir().expect("temp directory");
+        let missing = directory.path().join("missing");
+
+        let result = block_on(run_list_launch_commands(
+            missing.to_string_lossy().into_owned(),
+            None,
+        ));
+
+        assert!(result.ok);
+        assert!(result.error.is_none());
+        assert_eq!(result.json.as_deref(), Some("[]"));
+    }
+
+    #[test]
+    fn list_launch_commands_maps_blocking_failures_to_io_error() {
+        let outcome = block_on(async {
+            let handle =
+                tokio::task::spawn(async { std::future::pending::<Vec<LaunchCommand>>().await });
+            handle.abort();
+            handle.await
+        });
+
+        let result = launch_commands_result(outcome);
+
+        assert!(!result.ok);
+        assert!(result.json.is_none());
+        let error = result.error.expect("io error");
+        assert_eq!(error.code, "io");
+        assert_eq!(error.status, 500);
     }
 }

@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::models::{
     CommandLogQuery, CommandLogSlice, CommandRequest, CommandResult, CommandsResult,
-    EvaluateFsRequest, EvaluatePermissionRequest, EvaluationDecision, ProcessTreeTerminator,
-    SlotStatus,
+    EvaluateFsRequest, EvaluatePermissionRequest, EvaluationDecision, LaunchCommand,
+    ProcessTreeTerminator, SlotStatus,
 };
 use crate::policy;
 use crate::runner::executor::execute;
@@ -51,6 +51,26 @@ impl Commands {
     /// Automatic heavy slot limit for the current machine (`max(2, cores / 4)`).
     pub fn auto_slot_limit() -> usize {
         auto_slot_limit()
+    }
+
+    /// Returns the project launch commands found in `root` (the main project
+    /// folder or a task workspace working folder).
+    ///
+    /// Does not use the shared `Commands` state and requires no database.
+    /// Performs a bounded synchronous BFS (`MAX_DEPTH = 2`,
+    /// `MAX_DIRECTORIES = 60`, `MAX_COMMANDS = 120`), skips unreadable
+    /// directories and malformed manifests, and returns an empty vector when
+    /// `root` does not exist.
+    pub fn list_launch_commands(root: &std::path::Path) -> Vec<LaunchCommand> {
+        crate::launch::list_launch_commands(root)
+    }
+
+    /// Uses the caller's collation locale for mise file-task precedence.
+    pub fn list_launch_commands_with_locale(
+        root: &std::path::Path,
+        locale: Option<&str>,
+    ) -> Vec<LaunchCommand> {
+        crate::launch::list_launch_commands_with_locale(root, locale)
     }
 
     /// Evaluates an ACP/MCP permission call with the session policy and rules.
@@ -635,5 +655,24 @@ mod tests {
             "{reported_cwd} vs {}",
             directory.path().display()
         );
+    }
+
+    #[test]
+    fn list_launch_commands_delegates_to_launch_discovery() {
+        let directory = tempfile::tempdir().unwrap();
+        assert!(Commands::list_launch_commands(&directory.path().join("missing")).is_empty());
+        std::fs::write(
+            directory.path().join("package.json"),
+            r#"{"scripts":{"dev":"vite"}}"#,
+        )
+        .unwrap();
+        let commands = Commands::list_launch_commands(directory.path());
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].id, "package.json:.:dev");
+        assert_eq!(commands[0].name, "dev");
+        assert_eq!(commands[0].command, "npm run dev");
+        assert_eq!(commands[0].source, "package.json");
+        assert_eq!(commands[0].cwd, None);
+        assert_eq!(commands[0].description.as_deref(), Some("vite"));
     }
 }

@@ -2012,6 +2012,9 @@ name = "plangent-commands"
 version = "0.1.0"
 dependencies = [
  "globset",
+ "icu_collator",
+ "icu_locale_core",
+ "indexmap",
  "plangent-utils",
  "regex",
  "serde",
