@@ -108,6 +108,7 @@ test('material author MCP: own type only, ready architecture for QA, stale saves
       const prompt = buildPrompt({ projectName: project.name, taskKey: task.key, purpose, planContent: 'PLAN SECRET', taskDescription: 'DESC' });
       assert.match(prompt, /get_material/);
       assert.match(prompt, /submit_material/);
+      assert.match(prompt, /call_mcp_tool/);
       assert.ok(!/PLAN SECRET|DESC|Context and boundaries|Plangent protocol/.test(prompt));
     }
   } finally {

@@ -271,16 +271,32 @@ fn is_remote_name(name: &str) -> bool {
 
 /// Shell input only: edited prose and diffs are not executable commands.
 /// Unknown Git subcommands, including aliases, are refused conservatively.
+/// When an explicit shell command field is present (`command`, `CommandLine`,
+/// etc.), display metadata (`title`, `toolSummary`, `description`) is excluded
+/// so prose like "Recent git history" is not parsed as a shell Git invocation.
 pub fn shell_git_decision(tool: &ToolCallContext) -> ShellGitDecision {
     let kind = tool.kind.as_deref().unwrap_or("other");
     if kind != "execute" && kind != "other" {
         return ShellGitDecision::None;
     }
     let mut strings = Vec::new();
-    if let Some(title) = &tool.title {
-        strings.push(title.clone());
+    if let Some(command) =
+        shell_command_input(&tool.raw_input).filter(|command| !command.trim().is_empty())
+    {
+        strings.push(command);
+        if let Some(record) = tool.raw_input.as_object() {
+            for (key, value) in record {
+                if !BENIGN_SHELL_META_KEYS.contains(&key.as_str()) {
+                    collect_strings(value, &mut strings);
+                }
+            }
+        }
+    } else {
+        if let Some(title) = &tool.title {
+            strings.push(title.clone());
+        }
+        collect_strings(&tool.raw_input, &mut strings);
     }
-    collect_strings(&tool.raw_input, &mut strings);
     shell_git_decision_strings(&strings)
 }
 
@@ -290,7 +306,7 @@ pub fn shell_git_decision_for_command(command: &str) -> ShellGitDecision {
 }
 
 fn is_plain_read_char(ch: char) -> bool {
-    ch.is_ascii_alphanumeric()
+    ch.is_alphanumeric()
         || ch == '_'
         || matches!(
             ch,
@@ -914,6 +930,7 @@ mod tests {
             "rg -n \"foo|bar\" server | head -n 20",
             "Select-String -Path client\\src\\**\\*, client\\tests\\* -Pattern \"proxy|AgentProxy\" -SimpleMatch:$false",
             "powershell.exe -NoProfile -Command \"Get-Content README.md\"",
+            "Get-Content docs/Анализ.md",
         ] {
             assert!(is_plain_read_command(command), "{command}");
         }
@@ -1052,6 +1069,54 @@ mod tests {
         assert_eq!(
             shell_git_decision(&tool("execute", Some("git status"), Value::Null)),
             ShellGitDecision::Allow
+        );
+        // Display metadata such as toolSummary/title/description must not be parsed as shell commands
+        // when an explicit command field is present.
+        assert_eq!(
+            shell_git_decision(&tool(
+                "execute",
+                Some("Recent git history"),
+                json!({
+                    "CommandLine": "git log -n 25 --oneline",
+                    "WaitMsBeforeAsync": 5000,
+                    "toolSummary": "Recent git history"
+                })
+            )),
+            ShellGitDecision::Allow
+        );
+        assert_eq!(
+            shell_git_decision(&tool(
+                "execute",
+                Some("List git repository"),
+                json!({
+                    "CommandLine": "Get-ChildItem src",
+                    "WaitMsBeforeAsync": 5000,
+                    "toolSummary": "List git repository"
+                })
+            )),
+            ShellGitDecision::None
+        );
+        assert_eq!(
+            shell_git_decision(&tool(
+                "execute",
+                Some("Inspect git repo"),
+                json!({
+                    "command": "git status",
+                    "description": "Inspect git repo"
+                })
+            )),
+            ShellGitDecision::Allow
+        );
+        assert_eq!(
+            shell_git_decision(&tool(
+                "execute",
+                Some("Run"),
+                json!({
+                    "command": "echo hi",
+                    "extra": "git push"
+                })
+            )),
+            ShellGitDecision::Deny
         );
     }
 

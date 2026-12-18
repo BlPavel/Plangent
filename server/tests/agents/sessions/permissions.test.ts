@@ -5,7 +5,7 @@ import { isPlangentToolCall } from '../../../api/mcp/plangent-tools';
 configureApplicationTools(isPlangentToolCall);
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { permissionDecision, type RestrictionRule } from '../../../core/agents/sessions/permissions';
+import { commandBriefing, permissionDecision, type RestrictionRule } from '../../../core/agents/sessions/permissions';
 import type { RequestPermissionRequest } from '@agentclientprotocol/sdk';
 const request = (kind: string, title: string): RequestPermissionRequest => ({ sessionId: 's', options: [], toolCall: { toolCallId: 't', kind: kind as 'execute', title } });
 const rule = (
@@ -202,10 +202,24 @@ test('CommandLine rawInput (Antigravity) supports plain reads, read-only git and
   assert.equal(permissionDecision('allow-all', agyCall('Get-ChildItem -Path "server" -Depth 2 | Select-Object FullName'), undefined, scope, 'chat', true), 'allow');
   assert.equal(permissionDecision('allow-all', agyCall('rg -n "foo|bar" server'), undefined, scope, 'chat', true), 'allow');
   assert.equal(permissionDecision('ask', agyCall('git status', 'Git status check'), undefined, scope, 'chat', true), 'allow');
+  assert.equal(permissionDecision('read-only', agyCall('git log -n 25 --oneline', 'Recent git history'), undefined, scope, 'analyst', false), 'allow');
+  assert.equal(permissionDecision('read-only', agyCall("Get-ChildItem -LiteralPath 'D:\\projects\\my\\pul\\pul-docs' -Depth 2 -Name", 'List git repository'), undefined, scope, 'analyst', false), 'allow');
+  assert.equal(permissionDecision('read-only', agyCall('git remote -v', 'Inspect git remotes'), undefined, scope, 'analyst', false), 'allow');
+  assert.equal(permissionDecision('read-only', agyCall('gh issue list --repo owner/repo --state all --limit 50', 'List GitHub issues'), undefined, scope, 'analyst', false), 'deny');
   assert.equal(permissionDecision('ask', agyCall('git grep -n "core/settings" server/', 'Search settings'), undefined, scope, 'chat', true), 'allow');
   assert.equal(permissionDecision('ask', agyCall('git grep -n "foo|bar" server/', 'Search files'), undefined, scope, 'chat', true), 'allow');
   assert.equal(permissionDecision('ask', agyCall('Select-String -Path client\\src\\**\\*, client\\tests\\* -Pattern "proxy|AgentProxy" -SimpleMatch:$false', 'Search proxy'), undefined, scope, 'chat', true), 'allow');
   assert.equal(permissionDecision('allow-edits', agyCall(`Set-Content -LiteralPath '${file}' -Value 'ok'`), undefined, scope, 'chat', true), 'allow');
   assert.equal(permissionDecision('allow-all', agyCall('npm test', 'Run tests'), undefined, scope, 'chat', true), 'deny');
   assert.equal(permissionDecision('allow-all', agyCall('git grep -n foo | sh', 'Search'), undefined, scope, 'chat', true), 'deny');
+});
+
+test('commandBriefing explains read-only shell limits and lazy Plangent MCP invocation', () => {
+  const readOnly = commandBriefing({ policy: 'read-only' } as Parameters<typeof commandBriefing>[0]);
+  assert.match(readOnly, /This session is read-only/);
+  assert.match(readOnly, /call_mcp_tool/);
+  assert.match(readOnly, /"plangent" MCP server/);
+  const writable = commandBriefing({ policy: 'allow-all' } as Parameters<typeof commandBriefing>[0]);
+  assert.doesNotMatch(writable, /This session is read-only/);
+  assert.match(writable, /call_mcp_tool/);
 });

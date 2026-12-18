@@ -96,7 +96,9 @@ test('stdio ACP lifecycle persists coalesced messages, serializes queue, resolve
       for (const [prompt, reply] of [
         ['shell-routing-stop', 'continued after routing'],
         ['shell-permission-stop', 'continued after shell-permission-stop'],
+        ['shell-permission-parallel-stop', 'continued after shell-permission-parallel-stop'],
         ['mcp-unknown-stop', 'continued after mcp-unknown-stop'],
+        ['mcp-unknown-bare-stop', 'continued after mcp-unknown-bare-stop'],
         ['mcp-permission-stop', 'continued after mcp-permission-stop'],
         ['mcp-permission-error', 'continued after mcp-permission-error'],
       ]) {

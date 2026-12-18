@@ -42,17 +42,24 @@ agent({ name: 'mock' })
       shellFailure = 'routing';
       return { stopReason: 'end_turn' };
     }
-    if (text === 'shell-permission-stop' || text === 'shell-permission-stop-again') {
+    if (text === 'shell-permission-stop' || text === 'shell-permission-stop-again' || text === 'shell-permission-parallel-stop') {
       shellFailure = text;
       await ctx.client.notify('session/update', { sessionId: ctx.params.sessionId, update: {
         sessionUpdate: 'tool_call', toolCallId: 'shell-denial', title: 'List files', kind: 'execute', status: 'failed',
-        rawOutput: 'permission check failed for unsandboxed command: user denied permission to run command',
+        rawOutput: 'permission check failed for unsandboxed "gh issue list": user denied permission to run command',
       } });
+      if (text === 'shell-permission-parallel-stop') {
+        await ctx.client.notify('session/update', { sessionId: ctx.params.sessionId, update: {
+          sessionUpdate: 'tool_call', toolCallId: 'sibling-call', title: 'Read README', kind: 'read', status: 'completed',
+        } });
+      }
       return { stopReason: 'end_turn' };
     }
-    if (text === 'mcp-unknown-stop' || text === 'mcp-permission-stop' || text === 'mcp-permission-error') {
+    if (text === 'mcp-unknown-stop' || text === 'mcp-unknown-bare-stop' || text === 'mcp-permission-stop' || text === 'mcp-permission-error') {
       shellFailure = text;
-      const unknownTool = 'unknown tool: "mcp_plangent_get_material" — check spelling';
+      const unknownTool = text === 'mcp-unknown-bare-stop'
+        ? 'unknown tool: "get_material" — check spelling'
+        : 'unknown tool: "mcp_plangent_get_material" — check spelling';
       const permissionDenial = 'permission check failed for mcp "plangent/get_material": user denied permission for mcp(plangent/get_material)';
       if (text === 'mcp-permission-error') throw new Error(permissionDenial);
       await ctx.client.notify('session/update', { sessionId: ctx.params.sessionId, update: {
@@ -66,7 +73,7 @@ agent({ name: 'mock' })
       shellFailure = '';
       if (refusal === 'shell-permission-stop-again') return { stopReason: 'end_turn' };
       const hint = refusal === 'routing' ? 'Use the permitted tool'
-        : refusal === 'mcp-unknown-stop' ? 'Use only the exact name from your available tools'
+        : refusal === 'mcp-unknown-stop' || refusal === 'mcp-unknown-bare-stop' ? 'call_mcp_tool'
         : 'Do not retry it';
       if (!refusal || !text.includes(hint)) throw new Error('Unexpected tool recovery prompt');
       await ctx.client.notify('session/update', { sessionId: ctx.params.sessionId, update: {

@@ -15,7 +15,7 @@ import { configureApplicationTools, configureSessionToolAvailability } from '../
 import { APP_VERSION } from '../../core/shared';
 import { isPlangentToolCall } from './plangent-tools';
 
-configureApplicationTools(isPlangentToolCall);
+configureApplicationTools(isPlangentToolCall, name => name in tools);
 configureSessionToolAvailability((session, tool) => allowed(session).includes(tool));
 const tokens = new Map<string, string>();
 export function sessionMcpConfig(session: AgentSession, http: boolean): McpServer[] {

@@ -25,7 +25,7 @@ import { broadcast } from '../../shared';
 import { addEvent, getSession, listSessions, history, toolCallPayload, updateSession, updateAgentTitle } from './sessions';
 import { getAcpOptions, saveAcpOptions, type AcpOptions } from '../catalog/acp-options';
 import { enqueue, queuedPrompts, editQueued } from './prompt-queue';
-import { evaluateSessionPermission, evaluateSessionFsOperation, restrictionRulesForProject, commandToolAvailable, commandBriefing, gitToolGuidance, COMMAND_REDIRECT_REASON, type FolderScope } from './permissions';
+import { evaluateSessionPermission, evaluateSessionFsOperation, restrictionRulesForProject, commandToolAvailable, commandBriefing, gitToolGuidance, isKnownApplicationToolName, COMMAND_REDIRECT_REASON, type FolderScope } from './permissions';
 import { resolvedAgentEnv } from './env';
 import { agentSessionSettings } from './session-settings';
 import { isBypassMode, selectSessionMode } from './session-modes';
@@ -166,7 +166,8 @@ function toolFailureFrom(details: string, previous: ToolFailure | null): ToolFai
     && details.includes('user denied permission to run command')) return 'shell-permission';
   if (/permission check failed for mcp/i.test(details)
     && /user denied permission/i.test(details)) return 'mcp-permission';
-  if (/unknown tool:\s*(?:\\?["'])?mcp_+plangent_+\w+/i.test(details)) {
+  const unknown = /unknown tool:\s*(?:\\?["'])?([a-z0-9_.-]+)/i.exec(details);
+  if (unknown && (/^mcp_+plangent_+\w+$/i.test(unknown[1]) || isKnownApplicationToolName(unknown[1]))) {
     return previous === 'mcp-permission' ? previous : 'mcp-unknown';
   }
   return null;
@@ -186,8 +187,8 @@ function update(id: string, notification: ACP.SessionNotification): void {
   // broadcasting each one turns a single command into thousands of session events.
   if (isTerminalOutputDelta(event)) return;
   if (state.busy) {
-    if (event.sessionUpdate === 'tool_call' || (event.sessionUpdate === 'agent_message_chunk'
-      && (event.content.type !== 'text' || event.content.text.trim()))) state.toolFailure = null;
+    if (event.sessionUpdate === 'agent_message_chunk'
+      && (event.content.type !== 'text' || event.content.text.trim())) state.toolFailure = null;
     if ((event.sessionUpdate === 'tool_call' || event.sessionUpdate === 'tool_call_update') && event.status === 'failed') {
       state.toolFailure = toolFailureFrom(JSON.stringify([event.rawOutput, event.content]), state.toolFailure) ?? state.toolFailure;
     }
@@ -341,6 +342,8 @@ export async function requestDeveloperPermission(id: string, request: ACP.Reques
     : decision.reasonKind === 'shell_file_write_refused' ? 'Shell file write refused by the session file policy. Check the absolute path and writable folders.'
     : decision.reasonKind === 'shell_routing_redirect' ? COMMAND_REDIRECT_REASON
     : decision.reasonKind === 'restriction_rule' && decision.matchedRule ? `Operation denied by restriction rule «${decision.matchedRule.title}»`
+    : decision.reasonKind === 'policy' && session.policy === 'read-only' && (toolCall.kind === 'execute' || toolCall.kind === 'other')
+      ? 'Shell command refused by read-only session policy. Use native file tools, a single plain file read/listing/search command, or a single read-only Git command.'
     : undefined;
   if (denialReason === COMMAND_REDIRECT_REASON && state.busy) state.toolFailure = 'shell-routing';
   if (decision.outcome !== 'ask' && option) {
@@ -669,7 +672,7 @@ export async function sendPrompt(id: string, content: ACP.ContentBlock[], gitFor
       'shell-routing': 'Plangent refused the native command because of tool routing. Use the permitted tool for the operation if available.',
       'shell-permission': 'Permission to run a shell command was denied. Skip that operation. Do not retry it or access the refused resource through another tool.',
       'mcp-permission': 'Permission to call an MCP tool was denied. Skip that operation. Do not retry it or access the refused resource through another tool.',
-      'mcp-unknown': 'The Plangent tool name was not recognized. Use only the exact name from your available tools. If the required tool is absent, report it as unavailable.',
+      'mcp-unknown': 'The Plangent tool name was not recognized. Use only the exact name from your available tools, checking both direct tools and lazy MCP tools under server "plangent" (for example via call_mcp_tool with ServerName "plangent"). If the required tool is truly absent, report it as unavailable.',
     }[failure];
     const resumed = await state.connection.prompt({ sessionId, prompt: [{ type: 'text', text:
       `Continue the last developer request. ${instruction} Complete independent work and reply. If you cannot proceed, explain the specific blocker in your reply.`,
