@@ -25,6 +25,8 @@ and its `settingsEndpoints` wrappers). Project and group settings reuse
 the global screen edits global rules, while a project shows inherited rules with
 exclude/restore and detach-to-project actions. Chat permission cards display the
 triggered rule title from `permission.restrictionRule` when the server includes it.
+The restrictions page opens the existing librarian panel for proposals and
+shares its rule fields between manual edits and proposal review.
 
 New-session mode selection in `features/agent-chat` starts at <Автоматически>.
 Only an explicit mode pick is sent as a preference; an empty mode lets the server

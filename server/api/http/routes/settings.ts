@@ -15,6 +15,8 @@ import type { RestrictionRuleOverrides } from '../../../core/settings';
 import { agentProxySettings, saveAgentProxy, checkAgentProxy } from '../../../core/settings';
 import { localOrigin } from '../local-origin';
 import { developerAuth } from '../developer-auth';
+import { resolveRestrictionProposal } from '../../../core/agents';
+import { DomainError } from '../../../models/domain-error';
 
 export const settingsRouter = Router();
 const settingsRouterRoutes = typedRoutes(settingsRouter, '/api/settings');
@@ -66,6 +68,14 @@ settingsRouterRoutes.json('POST /api/settings/restrictions', (req, res) => {
   try {
     res.json(createRestrictionRule(req.body));
   } catch (error) {
+    sendSettingsError(res, error);
+  }
+});
+settingsRouterRoutes.json('POST /api/settings/restrictions/proposals/:sessionId/:seq', (req, res) => {
+  try {
+    res.json(resolveRestrictionProposal(req.params.sessionId, Number(req.params.seq), req.body));
+  } catch (error) {
+    if (error instanceof DomainError) { res.status(error.status).json({ error: error.message }); return; }
     sendSettingsError(res, error);
   }
 });

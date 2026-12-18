@@ -12,3 +12,4 @@ export { configureApplicationTools, configureSessionToolAvailability } from './s
 export { runSessionCommand, readSessionCommandOutput } from './sessions/shell-commands';
 export { CHAT_IDLE_MS, COMPLETED_WORK_IDLE_MS } from './sessions/idle-policy';
 export { configureDependencies as configureAgentsDependencies } from './dependencies';
+export { isRestrictionChat, buildRestrictionProposal, resolveRestrictionProposal } from './sessions/restriction-proposals';

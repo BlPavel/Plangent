@@ -113,6 +113,9 @@
     "get_instruction_text",
     "propose_library_change"
   ],
+  "restriction-librarian": [
+    "propose_restriction_rule"
+  ],
   "planner": [
     "get_interview_guide",
     "get_plan",

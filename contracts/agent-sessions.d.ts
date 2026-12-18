@@ -1,4 +1,4 @@
-import type { RestrictionAction, RestrictionKind } from "./settings";
+import type { RestrictionAction, RestrictionKind, RestrictionProposal, RestrictionProposalResolution } from "./settings";
 export interface ChatSession {
     id: string;
     project_id: string;
@@ -54,6 +54,8 @@ export interface ChatPayload {
     note?: string;
     /** propose_library_change: the proposal the card shows. */
     proposal_id?: string;
+    restrictionProposal?: RestrictionProposal;
+    restrictionResolution?: RestrictionProposalResolution;
     /** The user message also carried Plangent's hidden briefing. */
     briefing?: boolean;
     permissionId?: string;
@@ -341,6 +343,7 @@ export type AgentSessionsGETIdResponse = {
             [key: string]: unknown;
         };
         "permissionId": string;
+        "restrictionRule"?: ChatPayload["restrictionRule"];
     })[];
 };
 export type AgentSessionsGETIdFindingsResponse = ({
@@ -513,6 +516,7 @@ export type AgentSessionsPOSTIdActionResponse = C.AgentSession | {
             [key: string]: unknown;
         };
         "permissionId": string;
+        "restrictionRule"?: ChatPayload["restrictionRule"];
     })[];
 };
 export type AgentSessionsPOSTIdActionBody = {

@@ -124,7 +124,7 @@
         <ChatComposer
           v-if="!noComposer"
           ref="composer"
-          :project-id="snap.session.project_id"
+          :project-id="noProjectContext ? '' : snap.session.project_id"
           :workspace-id="workspaceId"
           :draft-key="`session:${sessionId}`"
           :commands="commands"
@@ -181,7 +181,7 @@ import { mergeCommands, type ChatCommand } from '../utils/commands'
 import { useChatStore, statusLabel, statusTone, type ChatEvent} from '../stores/sessions'
 
 // `cards`: event types the host feature renders itself through the `card` slot (e.g. library proposals).
-const props = defineProps<{ sessionId: string; workspaceId?: string | null; initialContent?: ContentBlock[]; /** Git actions are allowed for the initial message. */ initialGit?: boolean; cards?: string[]; /** Messages are written elsewhere (e.g. a batch of review questions): no input field. */ noComposer?: boolean; /** The host awaits the first request: no head, the prompt is centered until the conversation starts. */ start?: boolean }>()
+const props = defineProps<{ sessionId: string; workspaceId?: string | null; initialContent?: ContentBlock[]; /** Git actions are allowed for the initial message. */ initialGit?: boolean; cards?: string[]; noProjectContext?: boolean; /** Messages are written elsewhere (e.g. a batch of review questions): no input field. */ noComposer?: boolean; /** The host awaits the first request: no head, the prompt is centered until the conversation starts. */ start?: boolean }>()
 defineEmits<{ session: [id: string] }>()
 defineExpose({ setText: (text: string) => composer.value?.setText(text) })
 const store = useChatStore()
@@ -270,6 +270,9 @@ const committedRows = computed(() => {
         const row: Row = { ...event, payload: { ...event.payload } }
         list.push(row); operations.set(event.payload.operationId, row)
       }
+    } else if (event.type === 'restriction_proposal_resolved') {
+      // The proposal card reflects the decision; it has no separate chat row.
+      continue
     } else if (event.type === 'plan') {
       const old = list.findIndex(e => e.type === 'plan'); if (old >= 0) list.splice(old, 1)
       list.push(event)
@@ -320,6 +323,7 @@ function withMentions(text: string) {
   return text.split(/((?:^|(?<=\s))@\S+)/).filter(Boolean).map(part => ({ text: part, mention: part.startsWith('@') }))
 }
 const briefingLabel = computed(() => {
+  if (props.noProjectContext) return 'контекст чата'
   const session = snap.value?.session
   if (session?.task_id) return 'контекст задачи'
   switch (projects.byId(session?.project_id)?.kind) {

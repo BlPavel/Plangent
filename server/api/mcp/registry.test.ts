@@ -10,12 +10,13 @@ test('module registry preserves every pre-refactoring role tool list and order',
     const registered = (Object.keys(tools) as PlangentTool[]).filter(name => profile in tools[name].roles)
       .sort((a, b) => tools[a].roles[profile] - tools[b].roles[profile]);
     assert.deepEqual(registered, expected, profile);
-    if (profile === 'committer-full') continue;
+    if (profile === 'committer-full' || profile === 'restriction-librarian') continue;
     const session = { role: profile.replace('-readonly', ''), policy: profile === 'executor-readonly' ? 'read-only' : 'allow-all',
       metadata: profile === 'branch-review' ? { branch_review: true } : {} } as AgentSession;
     assert.deepEqual(allowed(session), expected.filter(name => name !== 'git_action'), profile);
   }
   assert.deepEqual(allowed({ role: 'task-reviewer', metadata: { branch_review: true } } as unknown as AgentSession), snapshot['task-reviewer']);
+  assert.deepEqual(allowed({ role: 'librarian', metadata: { library_section: 'restrictions' } } as unknown as AgentSession), snapshot['restriction-librarian']);
 });
 
 test('tool requirements and events remain owned by their module', () => {

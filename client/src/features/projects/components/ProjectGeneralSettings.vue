@@ -22,15 +22,6 @@
           :placeholder="isProject ? 'Необязательно' : 'Микрофронтенды личного кабинета, общий shell'"
           :hint="isProject ? 'Показывается агентам соседних проектов рядом с @ключом.' : 'Попадает в README рабочей папки группы.'"
         />
-        <FormField
-          v-if="isProject"
-          v-model="form.dangerous_commands"
-          label="Опасные команды"
-          type="textarea"
-          :rows="3"
-          placeholder="git push --force&#10;git reset --hard&#10;rm -rf&#10;git clean -fd"
-          hint="По одной команде на строку. Даже в режиме «без вопросов» такая команда переведёт сессию в «ждёт вас»."
-        />
       </section>
 
       <section v-if="section === 'hosting' && isProject" class="block">
@@ -74,7 +65,7 @@ const groupAgent = computed(() => {
   const id = projectsStore.byId(props.project.group_id)?.default_agent_id
   return id ? agentsStore.agents.find(a => a.id === id)?.name ?? null : null
 })
-const form = ref({ name: '', key: '', repo_path: '', group_id: '', description: '', default_agent_id: '', dangerous_commands: '' })
+const form = ref({ name: '', key: '', repo_path: '', group_id: '', description: '', default_agent_id: '' })
 const cloneUrl = ref(''), hostPath = ref(''), connectionId = ref('')
 const connections = ref<{ id: string; name: string; organization_id: string | null }[]>([]), organizations = ref<{ id: string; name: string }[]>([])
 /** «Компания - название»; a connection without a company is just its name. */
@@ -89,7 +80,7 @@ const suggestedKey = computed(() => form.value.name.toLowerCase().replace(/[^a-z
 function fill(p: Project) {
   form.value = {
     name: p.name, key: p.key ?? '', repo_path: p.kind === 'group' ? '' : p.repo_path, group_id: p.group_id ?? '',
-    description: p.description, default_agent_id: p.default_agent_id ?? '', dangerous_commands: (p.config.dangerous_commands ?? []).join('\n'),
+    description: p.description, default_agent_id: p.default_agent_id ?? '',
   }
   cloneUrl.value = p.clone_url ?? ''; hostPath.value = p.host_project_path ?? ''; connectionId.value = p.connection_id ?? ''
 }
@@ -106,10 +97,6 @@ function payload() {
     name: f.name.trim(),
     description: f.description.trim(),
     default_agent_id: f.default_agent_id || null,
-    config: {
-      ...props.project.config,
-      ...(isProject.value ? { dangerous_commands: f.dangerous_commands.split('\n').map(s => s.trim()).filter(Boolean) } : {}),
-    },
   }
 }
 // Typing saves after a pause; a pending save is flushed when another project opens or the tab closes.

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import { migrate } from '../../infrastructure/db/schema';
+import { addRestrictionRules } from '../../infrastructure/db/migrations/022-restriction-rules';
 
 function openDatabase(): Database.Database {
   const db = new Database(':memory:');
@@ -28,14 +29,16 @@ function assertEmptyRestrictionRulesTable(db: Database.Database): void {
   assert.equal((db.prepare('SELECT count(*) AS count FROM restriction_rules').get() as { count: number }).count, 0);
 }
 
-test('restriction_rules migration creates an empty table on fresh and existing databases and is idempotent', () => {
+test('restriction_rules migration creates an empty table on a fresh database', () => {
   const fresh = openDatabase();
   try {
     migrate(fresh);
     migrate(fresh);
     assertEmptyRestrictionRulesTable(fresh);
   } finally { fresh.close(); }
+});
 
+test('legacy project commands become confirmation rules exactly once', () => {
   const existing = openDatabase();
   try {
     existing.exec(`CREATE TABLE projects (
@@ -44,12 +47,27 @@ test('restriction_rules migration creates an empty table on fresh and existing d
       hide_from_git INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT (datetime('now')),
       kind TEXT NOT NULL DEFAULT 'project', key TEXT, group_id TEXT, icon TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT ''
     );
-    INSERT INTO projects (id,name,repo_path,config) VALUES ('legacy','Legacy','/legacy','{"dangerous_commands":["rm -rf /"]}');`);
+    INSERT INTO projects (id,name,repo_path,config) VALUES
+      ('legacy','Legacy','/legacy','{"dangerous_commands":[" rm -rf / ","RM -RF /","git push --force","",null],"other":true}');`);
+    addRestrictionRules(existing);
+    existing.exec(`INSERT INTO restriction_rules
+      (id, scope, target_id, kind, pattern, match_mode, action, enabled, title, created_at, updated_at)
+      VALUES ('existing', 'project', 'legacy', 'command', 'GIT PUSH --FORCE', 'substring', 'deny', 0, 'Existing rule', '2026-01-01', '2026-01-01')`);
+
     migrate(existing);
     migrate(existing);
-    assertEmptyRestrictionRulesTable(existing);
+    assert.deepEqual(existing.prepare(`
+      SELECT scope, target_id, kind, match_mode, pattern, action, enabled, title FROM restriction_rules ORDER BY pattern
+    `).all(), [
+      { scope: 'project', target_id: 'legacy', kind: 'command', match_mode: 'substring', pattern: 'GIT PUSH --FORCE', action: 'deny', enabled: 0, title: 'Existing rule' },
+      { scope: 'project', target_id: 'legacy', kind: 'command', match_mode: 'substring', pattern: 'rm -rf /', action: 'ask', enabled: 1, title: 'rm -rf /' },
+    ]);
     assert.deepEqual(existing.prepare('SELECT config FROM projects WHERE id=?').get('legacy'),
-      { config: '{"dangerous_commands":["rm -rf /"]}' });
+      { config: '{"other":true}' });
+
+    existing.prepare("DELETE FROM restriction_rules WHERE action='ask'").run();
+    migrate(existing);
+    assert.deepEqual(existing.prepare('SELECT id FROM restriction_rules').all(), [{ id: 'existing' }]);
   } finally { existing.close(); }
 });
 

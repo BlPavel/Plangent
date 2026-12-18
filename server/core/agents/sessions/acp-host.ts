@@ -23,9 +23,10 @@ import { readOnlyRoots, mentionedReferences } from '../../projects';
 import type { rootForSession, writableRootsForSession, assertTaskWorkspaceReady } from '../../workspaces';
 import { broadcast } from '../../shared';
 import { addEvent, getSession, listSessions, history, toolCallPayload, updateSession, updateAgentTitle } from './sessions';
+import { isGlobalRestrictionChat, isRestrictionChat } from './restriction-proposals';
 import { getAcpOptions, saveAcpOptions, type AcpOptions } from '../catalog/acp-options';
 import { enqueue, queuedPrompts, editQueued } from './prompt-queue';
-import { evaluateSessionPermission, evaluateSessionFsOperation, restrictionRulesForProject, commandToolAvailable, commandBriefing, gitToolGuidance, isKnownApplicationToolName, COMMAND_REDIRECT_REASON, type FolderScope } from './permissions';
+import { evaluateSessionPermission, evaluateSessionFsOperation, restrictionRulesForProject, commandToolAvailable, commandBriefing, gitToolGuidance, isKnownApplicationToolName, isPlangentApplicationCall, COMMAND_REDIRECT_REASON, type FolderScope } from './permissions';
 import { resolvedAgentEnv } from './env';
 import { agentSessionSettings } from './session-settings';
 import { isBypassMode, selectSessionMode } from './session-modes';
@@ -63,12 +64,16 @@ interface LiveSession {
   text: string;
   textType: string;
   toolFailure: ToolFailure | null;
-  permissions: Map<string, { request: ACP.RequestPermissionRequest; resolve: (response: ACP.RequestPermissionResponse) => void }>;
+  permissions: Map<string, {
+    request: ACP.RequestPermissionRequest & { restrictionRule?: RestrictionRuleSummary };
+    resolve: (response: ACP.RequestPermissionResponse) => void;
+  }>;
 }
 const live = new Map<string, LiveSession>();
 const starting = new Map<string, Promise<LiveSession>>();
 const stoppingProcesses = new Map<string, Promise<void>>();
 const changingProxy = new Set<string>();
+let globalRestrictionRoot: Promise<string> | undefined;
 export const sessionSignals = new EventEmitter();
 let mcpConfig: (session: AgentSession, http: boolean) => ACP.McpServer[] = () => [];
 const terminate = stopAdapter;
@@ -280,7 +285,7 @@ async function authorizeFileOperation(
   title: string,
 ): Promise<string> {
   const state = live.get(id);
-  if (!state || state.cancelled || state.stopping) throw new Error('ACP filesystem access denied');
+  if (!state || state.cancelled || state.stopping || isGlobalRestrictionChat(session)) throw new Error('ACP filesystem access denied');
   const scope = await sessionScope(session);
   const rules = restrictionRulesForProject(session.project_id);
   const base = scope?.root ?? scope?.writable[0] ?? await moduleDependencies.workspaces.rootForSession(session);
@@ -334,10 +339,13 @@ export async function requestDeveloperPermission(id: string, request: ACP.Reques
   const announced = toolCallPayload(id, request.toolCall.toolCallId);
   const toolCall = { ...(announced as Partial<ACP.ToolCallUpdate> | undefined), ...Object.fromEntries(Object.entries(request.toolCall).filter(([, v]) => v != null)) } as ACP.ToolCallUpdate;
   const redirect = session.policy !== 'read-only' && commandToolAvailable(session);
-  const decision = evaluateSessionPermission(session.policy, { ...request, toolCall },
-    restrictionRulesForProject(session.project_id), await sessionScope(session), session.role, redirect);
+  const decision: ReturnType<typeof evaluateSessionPermission> = isGlobalRestrictionChat(session)
+    ? { outcome: isPlangentApplicationCall(toolCall) ? 'allow' : 'deny', reasonKind: 'policy', matchedRule: null }
+    : evaluateSessionPermission(session.policy, { ...request, toolCall },
+      restrictionRulesForProject(session.project_id), await sessionScope(session), session.role, redirect);
   const option = request.options.find(o => o.kind === (decision.outcome === 'allow' ? 'allow_once' : 'reject_once'));
   const denialReason = decision.outcome !== 'deny' ? undefined
+    : isGlobalRestrictionChat(session) ? 'Global restriction chats use conversation context only. Call propose_restriction_rule to draft a rule.'
     : decision.reasonKind === 'git_write_refused' ? 'Shell Git command refused. ' + gitToolGuidance(session)
     : decision.reasonKind === 'shell_file_write_refused' ? 'Shell file write refused by the session file policy. Check the absolute path and writable folders.'
     : decision.reasonKind === 'shell_routing_redirect' ? COMMAND_REDIRECT_REASON
@@ -356,9 +364,10 @@ export async function requestDeveloperPermission(id: string, request: ACP.Reques
   }
   const permissionId = randomUUID();
   const restrictionRule = ruleSummary(decision.matchedRule);
-  addEvent(id, 'permission', { permissionId, ...request, toolCall, ...(restrictionRule ? { restrictionRule } : {}) });
+  const pendingRequest = { ...request, toolCall, ...(restrictionRule ? { restrictionRule } : {}) };
+  addEvent(id, 'permission', { permissionId, ...pendingRequest });
   updateSession(id, { status: 'waiting', reason: toolCall.title ?? 'Запрос разрешения' });
-  return new Promise(resolve => state.permissions.set(permissionId, { request: { ...request, toolCall }, resolve }));
+  return new Promise(resolve => state.permissions.set(permissionId, { request: pendingRequest, resolve }));
 }
 export function answerPermission(id: string, permissionId: string, optionId: string): void {
   const state = live.get(id);
@@ -367,10 +376,12 @@ export function answerPermission(id: string, permissionId: string, optionId: str
   state!.permissions.delete(permissionId);
   pending.resolve({ outcome: { outcome: 'selected', optionId } });
   addEvent(id, 'permission_result', { permissionId, optionId });
-  if (!state!.permissions.size) {
-    updateSession(id, { status: state!.busy ? 'thinking' : 'ready', reason: '' });
-    if (state!.busy) sessionSignals.emit('thinking', id);
-  }
+  resumeAfterPermission(id, state!);
+}
+function resumeAfterPermission(id: string, state: LiveSession): void {
+  if (state.permissions.size) return;
+  updateSession(id, { status: state.busy ? 'thinking' : 'ready', reason: '' });
+  if (state.busy) sessionSignals.emit('thinking', id);
 }
 /** Capture the current turn before preparing a Git action. */
 export function captureGitTurn(id: string): AbortSignal {
@@ -393,20 +404,38 @@ export async function authorizeGitAction(id: string, title: string, expectedSign
   const allowed = await askAllowReject(id, state, session, title);
   return allowed && !state.cancelled && !state.stopping && state.busy && state.turnId === turnId ? signal : null;
 }
-async function askAllowReject(id: string, state: LiveSession, session: AgentSession, title: string, restrictionRule?: RestrictionRuleSummary): Promise<boolean> {
+async function askAllowReject(id: string, state: LiveSession, session: AgentSession, title: string, restrictionRule?: RestrictionRuleSummary, signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted) return false;
   const permissionId = randomUUID();
-  const request: ACP.RequestPermissionRequest = {
+  const request = {
     sessionId: session.acp_session_id ?? id,
     toolCall: { toolCallId: permissionId, title, kind: 'other' },
     options: [
       { optionId: 'allow', kind: 'allow_once', name: 'Разрешить' },
       { optionId: 'reject', kind: 'reject_once', name: 'Отклонить' },
     ],
+    ...(restrictionRule ? { restrictionRule } : {}),
+  } satisfies ACP.RequestPermissionRequest & { restrictionRule?: RestrictionRuleSummary };
+  const cancel = () => {
+    const pending = state.permissions.get(permissionId);
+    if (!pending) return;
+    state.permissions.delete(permissionId);
+    pending.resolve({ outcome: { outcome: 'cancelled' } });
+    addEvent(id, 'permission_result', { permissionId, cancelled: true });
+    if (state.busy && !state.cancelled && !state.stopping) resumeAfterPermission(id, state);
   };
-  addEvent(id, 'permission', { permissionId, ...request, ...(restrictionRule ? { restrictionRule } : {}) });
-  updateSession(id, { status: 'waiting', reason: title });
-  const response = await new Promise<ACP.RequestPermissionResponse>(resolve => state.permissions.set(permissionId, { request, resolve }));
-  return response.outcome.outcome === 'selected' && response.outcome.optionId === 'allow';
+  try {
+    const response = await new Promise<ACP.RequestPermissionResponse>(resolve => {
+      state.permissions.set(permissionId, { request, resolve });
+      signal?.addEventListener('abort', cancel, { once: true });
+      addEvent(id, 'permission', { permissionId, ...request });
+      updateSession(id, { status: 'waiting', reason: title });
+    });
+    return response.outcome.outcome === 'selected' && response.outcome.optionId === 'allow';
+  } finally {
+    signal?.removeEventListener('abort', cancel);
+    state.permissions.delete(permissionId);
+  }
 }
 /** The abort signal of the running turn: it fires when the developer cancels or the session stops. */
 export function captureTurn(id: string): AbortSignal {
@@ -415,11 +444,14 @@ export function captureTurn(id: string): AbortSignal {
   return state.turnAbort.signal;
 }
 /** Ask the developer about a shell command, through the same pending-permission channel as ACP. */
-export async function authorizeCommand(id: string, title: string, signal: AbortSignal, restrictionRule?: RestrictionRuleSummary): Promise<boolean> {
+export async function authorizeCommand(
+  id: string, title: string, lifetime: { turnSignal: AbortSignal; signal: AbortSignal }, restrictionRule?: RestrictionRuleSummary,
+): Promise<boolean> {
   const state = live.get(id);
-  if (!state || state.cancelled || state.stopping || state.turnAbort?.signal !== signal) return false;
-  const allowed = await askAllowReject(id, state, getSession(id), title, restrictionRule);
-  return allowed && !state.cancelled && !state.stopping && state.turnAbort?.signal === signal && !signal.aborted;
+  const { turnSignal, signal } = lifetime;
+  if (!state || state.cancelled || state.stopping || state.turnAbort?.signal !== turnSignal || signal.aborted) return false;
+  const allowed = await askAllowReject(id, state, getSession(id), title, restrictionRule, signal);
+  return allowed && !state.cancelled && !state.stopping && state.turnAbort?.signal === turnSignal && !signal.aborted;
 }
 export async function startSession(id: string): Promise<LiveSession> {
   if (!getAgent(getSession(id).agent_id)) throw new Error('Агент удалён или не найден. Выберите другого агента.');
@@ -438,11 +470,18 @@ async function boot(id: string): Promise<LiveSession> {
   const project = getProject(session.project_id);
   if (!agent || !project) throw new Error('Агент или проект не найден');
   if (session.task_id && !session.metadata.mr_private) moduleDependencies.workspaces.assertTaskWorkspaceReady(session.task_id);
-  const sessionRoot = await moduleDependencies.workspaces.rootForSession(session);
+  const globalRestrictions = isGlobalRestrictionChat(session);
+  const sessionRoot = globalRestrictions
+    ? await (globalRestrictionRoot ??= fs.promises.mkdtemp(path.join(os.tmpdir(), 'plangent-restrictions-')).catch(error => {
+      globalRestrictionRoot = undefined;
+      throw error;
+    }))
+    : await moduleDependencies.workspaces.rootForSession(session);
   updateSession(id, { status: 'starting', reason: '' });
   let command: string, args: string[], env: NodeJS.ProcessEnv;
   try {
-    env = await resolvedAgentEnv(agent, project.config.extra_env, moduleDependencies.workspaces.envForSession(session));
+    env = globalRestrictions ? await resolvedAgentEnv(agent)
+      : await resolvedAgentEnv(agent, project.config.extra_env, moduleDependencies.workspaces.envForSession(session));
     ({ command, args } = await adapterCommand(agent, env));
   }
   catch (error) { updateSession(id, { status: 'error', reason: String(error) }); throw error; }
@@ -482,8 +521,8 @@ async function boot(id: string): Promise<LiveSession> {
     const mcpServers = mcpConfig(session, !!initialized.agentCapabilities?.mcpCapabilities?.http);
     let response: ACP.NewSessionResponse | ACP.LoadSessionResponse;
     // A group works in its service folder; its projects live elsewhere and join the session's scope.
-    const extra = (await moduleDependencies.workspaces.writableRootsForSession(session)).slice(1);
-    const where = { cwd: sessionRoot, mcpServers, ...agentSessionSettings(agent, env, restrictionRulesForProject(session.project_id)),
+    const extra = globalRestrictions ? [] : (await moduleDependencies.workspaces.writableRootsForSession(session)).slice(1);
+    const where = { cwd: sessionRoot, mcpServers, ...agentSessionSettings(agent, env, globalRestrictions ? [] : restrictionRulesForProject(session.project_id)),
       ...(extra.length && initialized.agentCapabilities?.sessionCapabilities?.additionalDirectories ? { additionalDirectories: extra } : {}) };
     if (session.acp_session_id && initialized.agentCapabilities?.loadSession) {
       try {
@@ -633,17 +672,23 @@ export async function sendPrompt(id: string, content: ACP.ContentBlock[], gitFor
   const authoredSections = task ? moduleDependencies.preparation.listAnalysisSections(task.id).filter(section => section.author === 'developer') : [];
   const referenceRequest = [text, task?.title, task?.description,
     ...authoredSections.flatMap(section => [section.title, section.description])].filter(Boolean).join('\n');
-  const references = project ? mentionedReferences(project, referenceRequest) : '';
-  const roleBriefing = session.role === 'code-fixer' ? buildCodeFixerBriefing(session.project_id)
+  const globalRestrictions = isGlobalRestrictionChat(session);
+  const restrictions = isRestrictionChat(session);
+  const references = project && !globalRestrictions ? mentionedReferences(project, referenceRequest) : '';
+  const roleBriefing = restrictions ? 'Help the developer draft agent restrictions. Call propose_restriction_rule once per distinct rule. Explain what the pattern matches and clarify ambiguous scope. Use substring or regex for command text, glob for file paths, ask for confirmation and deny for a block. Drafts require the developer to apply them in the UI.'
+    : session.role === 'code-fixer' ? buildCodeFixerBriefing(session.project_id)
     : session.role === 'librarian' ? moduleDependencies.preparation.buildLibrarianPrompt(project?.name ?? session.project_id) + (session.metadata.library_scope === 'global' ? '\nThis chat was opened from global settings. Read and propose GLOBAL library items only. The project is provided for code context; do not edit project or group instructions.' : '') : '';
   const briefing = roleBriefing || (typeof session.metadata.briefing === 'string' ? session.metadata.briefing : '');
   const withBriefing = briefing && (!session.metadata.briefed || session.metadata.needsContext);
-  const sectionBriefing = session.role === 'librarian' ? librarianSectionBriefing(session.metadata) : '';
+  const sectionBriefing = restrictions
+    ? globalRestrictions ? 'Draft global rules using the conversation only. This chat has no project files or shell access.'
+      : 'Use read-only project context when it helps identify real paths and commands. Never run the operations the developer wants to restrict.'
+    : session.role === 'librarian' ? librarianSectionBriefing(session.metadata) : '';
   const completedWorkBriefing = (session.role === 'errand' && (session.metadata.work_done || session.metadata.auto_review_turn)
     || session.role === 'executor' && session.metadata.step_completed)
     ? 'The assigned work has already been completed. You may read and edit files, answer questions and address follow-up requests or review remarks. Do not call complete_step again; finish with an ordinary reply.' : '';
   const prompt: ACP.ContentBlock[] = [
-    { type: 'text', text: commandBriefing(session) },
+    ...(globalRestrictions ? [] : [{ type: 'text' as const, text: commandBriefing(session) }]),
     ...(withBriefing ? [{ type: 'text' as const, text: briefing }] : []),
     ...(completedWorkBriefing ? [{ type: 'text' as const, text: completedWorkBriefing }] : []),
     ...(sectionBriefing ? [{ type: 'text' as const, text: sectionBriefing }] : []),
@@ -774,6 +819,9 @@ export async function shutdownSessions(): Promise<void> {
   await Promise.allSettled(starting.values());
   await Promise.all([...live.keys()].map(closeSession));
   await Promise.all(stoppingProcesses.values());
+  const root = await globalRestrictionRoot?.catch(() => undefined);
+  globalRestrictionRoot = undefined;
+  if (root) await fs.promises.rmdir(root).catch(() => {});
 }
 /** Route switches apply to existing chats before their next turn. Never interrupt an active turn. */
 export async function prepareAgentProxyChange(agentId: string): Promise<() => void> {

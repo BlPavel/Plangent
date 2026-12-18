@@ -26,6 +26,7 @@ export function configureApplicationTools(
   if (recognizeName) isApplicationToolName = recognizeName;
 }
 export const isKnownApplicationToolName = (name: string) => isApplicationToolName(name);
+export const isPlangentApplicationCall = (tool: ToolCall) => isApplicationToolCall(tool);
 let toolAvailable: (session: AgentSession, tool: 'run_command' | 'git_action') => boolean = () => false;
 export function configureSessionToolAvailability(available: typeof toolAvailable): void { toolAvailable = available; }
 export const commandToolAvailable = (session: AgentSession) => toolAvailable(session, 'run_command');

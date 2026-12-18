@@ -47,6 +47,7 @@ function setup(initial = {}) {
   const settingsEndpoints = {
     getRestrictions: async input => {
       calls.push({ method: 'getRestrictions', input: plain(input) })
+      if (initial.failGet) throw Object.assign(new Error(initial.failGet), { status: 403 })
       return clone(entries)
     },
     postRestrictions: async input => {
@@ -100,6 +101,7 @@ function setup(initial = {}) {
   const load = loader({
     '../api': { settingsEndpoints },
     '@core/stores/app': { useAppStore: () => app },
+    '@features/library': { libraryAgentKey: Symbol('library-agent') },
   }, { ResizeObserver: global.ResizeObserver })
   const Component = load('client/src/features/settings/components/RestrictionsManager.vue').default
   return { calls, app, settingsEndpoints, Component, load }
@@ -172,6 +174,7 @@ test('restriction manager loads rules and creates a new rule with ask by default
 
     await clickButton('+ Добавить')
     assert.match(document.body.textContent, /Добавить правило/)
+    assert.equal(document.body.querySelectorAll('[role="switch"]').length, 1, 'only the saved rule has a switch')
     await type(fieldControl(document.body, 'Название'), 'Опасные команды')
     await type(fieldControl(document.body, 'Шаблон'), 'rm -rf')
     await clickButton('Сохранить')
@@ -190,7 +193,33 @@ test('restriction manager loads rules and creates a new rule with ask by default
       description: '',
     })
     assert.match(view.root.textContent, /Опасные команды/)
+    const createdCard = cardFor('Опасные команды')
+    assert.ok(createdCard.querySelector('[role="switch"][aria-label="Активность правила «Опасные команды»"]'))
+    assert.match(createdCard.textContent, /Включено/)
     assert.doesNotMatch(document.body.textContent, /Добавить правило/)
+  } finally {
+    view.unmount()
+  }
+})
+
+test('restriction manager changes activation from the list and preserves it when editing', async () => {
+  const ctx = setup({ entries: [{ origin: 'global', rule: ruleRecord({ id: 'command' }) }] })
+  const view = mountRestrictions(ctx, { scope: 'global' })
+  try {
+    await flush()
+    const ruleSwitch = () => cardFor('Правило').querySelector('[role="switch"]')
+    ruleSwitch().checked = false
+    ruleSwitch().dispatchEvent(new window.Event('change', { bubbles: true }))
+    await flush()
+    assert.equal(ctx.calls.find(call => call.method === 'putRestrictionsById').input.body.enabled, false)
+    assert.match(cardFor('Правило').textContent, /Выключено/)
+
+    await click(actionButton(cardFor('Правило'), 'edit'))
+    assert.equal(document.body.querySelectorAll('[role="switch"]').length, 1)
+    await type(fieldControl(document.body, 'Название'), 'Изменённое правило')
+    await clickButton('Сохранить')
+    assert.equal(ctx.calls.filter(call => call.method === 'putRestrictionsById').at(-1).input.body.enabled, false)
+    assert.match(cardFor('Изменённое правило').textContent, /Выключено/)
   } finally {
     view.unmount()
   }
@@ -212,6 +241,25 @@ test('restriction manager shows a server 400 validation error and keeps the form
     assert.match(document.body.textContent, /Добавить правило/, 'the modal stays open')
     assert.equal(fieldControl(document.body, 'Название').value, 'Битый шаблон')
     assert.equal(fieldControl(document.body, 'Шаблон').value, '[')
+  } finally {
+    view.unmount()
+  }
+})
+
+test('restriction manager explains a missing developer token and reloads once access is available', async () => {
+  const state = { failGet: 'Developer token required' }
+  const ctx = setup(state)
+  const view = mountRestrictions(ctx, { scope: 'global' })
+  try {
+    await flush()
+    assert.match(view.root.querySelector('[role="alert"]').textContent, /откройте настройки в приложении Plangent/)
+    assert.doesNotMatch(view.root.textContent, /Developer token required|Правил пока нет|Добавить/)
+
+    state.failGet = ''
+    await clickButton('Повторить', view.root)
+    assert.equal(view.root.querySelector('[role="alert"]'), null)
+    assert.match(view.root.textContent, /Правил пока нет/)
+    assert.equal(button('+ Добавить', view.root).disabled, false)
   } finally {
     view.unmount()
   }
@@ -268,6 +316,40 @@ test('restriction manager excludes, restores and detaches inherited rules for a 
     })
     assert.match(cardFor('Локальный секрет').textContent, /Проект/)
     assert.equal(actionButton(cardFor('Глобальный секрет'), 'exclude').textContent.trim(), 'Вернуть')
+  } finally {
+    view.unmount()
+  }
+})
+
+test('an agent proposal opens the usual restriction fields before applying an edited draft', async () => {
+  const calls = []
+  const load = loader({
+    '@features/agent-chat': { useChatStore: () => ({ snapshots: {} }) },
+    '../api': { settingsEndpoints: { postRestrictionsProposals: async input => {
+      calls.push(plain(input))
+      return { proposalSeq: 2, status: 'applied', ruleId: 'readme' }
+    } } },
+  }, { ResizeObserver: global.ResizeObserver })
+  const Component = load('client/src/features/settings/components/RestrictionProposalCard.vue').default
+  const proposal = {
+    scope: 'project', targetId: 'plangent', targetName: 'Plangent', explanation: 'Ограничить чтение README',
+    rule: { title: 'README', kind: 'read_file', match_mode: 'glob', pattern: 'README.md', action: 'deny', description: '' },
+  }
+  const view = mountRestrictions({ Component }, { proposal, sessionId: 'librarian', seq: 2 })
+  try {
+    assert.match(view.root.textContent, /Проект «Plangent»/)
+    assert.equal(calls.length, 0)
+    await clickButton('Проверить и применить')
+    assert.equal(calls.length, 0)
+    const pattern = fieldControl(document.body, 'Шаблон')
+    assert.equal(pattern.value, 'README.md')
+    await type(pattern, 'docs/README.md')
+    await clickButton('Применить')
+    assert.deepEqual(calls, [{
+      params: { sessionId: 'librarian', seq: '2' },
+      body: { action: 'apply', rule: { ...proposal.rule, pattern: 'docs/README.md' } },
+    }])
+    assert.match(view.root.textContent, /Применено/)
   } finally {
     view.unmount()
   }

@@ -143,7 +143,7 @@
       <CodeFixerInstructionEditor scope="global" :type="LIBRARY_SECTIONS.global['queue-orchestrator'].types[0]" />
     </div>
 
-    <div v-if="tab === 'restrictions'" class="tab-body"><RestrictionsManager scope="global" /></div>
+    <div v-if="tab === 'restrictions'" class="tab-body"><RestrictionsManager ref="restrictions" scope="global" /></div>
 
     <div v-if="tab === 'commands'" class="tab-body"><CommandSlots /></div>
 
@@ -153,7 +153,11 @@
     </div>
 
     <template v-if="agentOpen && agentProject" #panel>
-      <LibrarianPanel :key="tab" library-scope="global" :section="tab" :project-id="agentProject.id" :default-agent-id="projectsStore.agentFor(agentProject)" :request="agentRequest" @close="agentOpen = false" />
+      <RestrictionsAgentPanel
+        v-if="tab === 'restrictions'" :key="agentProject.id" library-scope="global" :project-id="agentProject.id"
+        :request="agentRequest" @applied="restrictions?.reload()" @close="agentOpen = false"
+      />
+      <LibrarianPanel v-else :key="tab" library-scope="global" :section="tab" :project-id="agentProject.id" :default-agent-id="projectsStore.agentFor(agentProject)" :request="agentRequest" @close="agentOpen = false" />
     </template>
     </AppSettingsLayout>
     <!-- Agent create/edit modal -->
@@ -262,6 +266,7 @@ import ImprovementNotes from '../components/ImprovementNotes.vue'
 import GlobalGitAgent from '../components/GlobalGitAgent.vue'
 import CommandSlots from '../components/CommandSlots.vue'
 import RestrictionsManager from '../components/RestrictionsManager.vue'
+import RestrictionsAgentPanel from '../components/RestrictionsAgentPanel.vue'
 
 const appStore = useAppStore()
 const projectsStore = useProjectsStore()
@@ -274,14 +279,18 @@ const route = useRoute()
 // «Изменить с агентом» in the instructions and skills: the librarian chat opens beside the page.
 // The agent needs a project to read code in, so it works in the open one (or the first one).
 const agentOpen = ref(false)
+const restrictions = ref<InstanceType<typeof RestrictionsManager> | null>(null)
 const agentRequest = ref<{ text: string; at: number } | null>(null)
 const agentProject = computed(() => {
   const current = appStore.currentProject
   return current && current.kind !== 'source' ? current : projectsStore.workProjects[0] ?? null
 })
-provide(libraryAgentKey, { open: text => {
-  if (!agentProject.value) { appStore.toast('Для работы с агентом нужен проект: агент читает его код', 'error'); return }
-  agentRequest.value = { text, at: Date.now() }
+provide(libraryAgentKey, { open: (text, section) => {
+  if (!agentProject.value) {
+    appStore.toast(section === 'restrictions' ? 'Добавьте проект, чтобы открыть чат с агентом' : 'Для работы с агентом нужен проект: агент читает его код', 'error')
+    return
+  }
+  agentRequest.value = text ? { text, at: Date.now() } : null
   agentOpen.value = true
 } })
 
@@ -304,7 +313,7 @@ const description = computed(() => ({
   'code-fixer': 'Действует во всех проектах, если проект или группа не переопределили её в своих настройках → «Инструкции».',
   'commit-rules': 'Действуют во всех проектах, если проект или группа не переопределили их в своих настройках → «Git» → «Коммиты».',
   'plan-template': 'Применяется ко всем проектам, если проект не переопределил шаблон в своих инструкциях.',
-  restrictions: 'Правила ограничивают действия агентов: запрашивают подтверждение разработчика или запрещают команды, чтение и запись файлов. Проект и группа наследуют глобальные правила и могут исключить или изменить их у себя.',
+  restrictions: 'Глобальные правила действуют во всех проектах. Для команд, чтения и записи файлов можно требовать подтверждение или запретить действие. Исключения задаются в настройках проекта.',
   commands: 'Агенты запускают команды через Plangent. Здесь ограничивается, сколько тяжёлых команд (тесты, сборка, линтеры) выполняется одновременно на этом компьютере.',
   'plan-review': 'Общие проверки плана действуют во всех проектах всегда. Свои требования проекта или группы пишутся скиллами в их настройках → «Ревью» → «План».',
 } as Partial<Record<Tab, string>>)[tab.value])

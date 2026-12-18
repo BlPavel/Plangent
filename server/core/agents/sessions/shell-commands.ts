@@ -29,7 +29,9 @@ function ruleSummary(decision: { matchedRule: { id: string; title: string; kind:
 }
 
 /** Same rules as the agent's own shell: refused, allowed or asked of the developer by the session policy. */
-async function authorize(session: AgentSession, command: string, root: string, cwd: string, signal: AbortSignal): Promise<void> {
+async function authorize(
+  session: AgentSession, command: string, root: string, cwd: string, lifetime: Parameters<typeof authorizeCommand>[2],
+): Promise<void> {
   const decision = evaluatePermission({
     policy: session.policy,
     toolCall: { kind: 'execute', title: 'Shell command', rawInput: { command } },
@@ -45,7 +47,9 @@ async function authorize(session: AgentSession, command: string, root: string, c
     if (decision.matchedRule) throw new Error(`Command denied by restriction rule «${decision.matchedRule.title}»`);
     throw new Error(session.policy === 'read-only' ? 'Commands are not allowed in a read-only session' : 'The command is not allowed in this session');
   }
-  if (!await authorizeCommand(session.id, 'Команда: ' + command.slice(0, 300), signal, ruleSummary(decision))) throw new Error('The developer did not allow this command');
+  const allowed = await authorizeCommand(session.id, 'Команда: ' + command.slice(0, 300), lifetime, ruleSummary(decision));
+  if (lifetime.signal.aborted) throw new Error('The command request was cancelled while awaiting approval');
+  if (!allowed) throw new Error('The developer did not allow this command');
 }
 
 /** Command environment with project/workspace overrides and without developer UI tokens. */
@@ -84,7 +88,7 @@ export async function runSessionCommand(session: AgentSession, args: Record<stri
   // Reading and editing never wait for the folder's setup (dependencies, setup command); running commands does.
   if (session.task_id) await waitForSetup(session.task_id, signal);
   const { root, cwd } = await commandFolder(session, args.cwd);
-  await authorize(session, command, root, cwd, signal);
+  await authorize(session, command, root, cwd, { turnSignal, signal });
   const slotLimit = Number(readSetting('command_slots').value) || 0;
   const timeoutMs = seconds * 1000;
   const result = await runCommand({ owner: session.id, command, cwd, heavy: args.heavy !== false, signal,

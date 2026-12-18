@@ -47,7 +47,9 @@ agent({ name: 'mock-shared' })
     if (!session) throw new Error('Session closed');
     const text = ctx.params.prompt
       .map(block => block.text ?? '')
-      .filter(block => !block.startsWith('Use native file tools or a single plain shell command for file reads'))
+      .filter(block => !block.startsWith('Use native file tools or a single plain shell command for file reads')
+        && !block.startsWith('Draft global rules using the conversation only.')
+        && !block.startsWith('Help the developer draft agent restrictions.'))
       .join('');
     if (text === 'crash') { process.exit(7); }
     session.cancelled = false;

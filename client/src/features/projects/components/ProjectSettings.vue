@@ -37,11 +37,16 @@
         <CommitSettings :project-id="project.id" />
         <CodeFixerInstructionEditor scope="project" :type="LIBRARY_SECTIONS.project.commits.types[0]" :project-id="project.id" />
       </template>
-      <RestrictionsManager v-else-if="page === 'restrictions'" :scope="isProject ? 'project' : 'group'" :target-id="project.id" />
+      <RestrictionsManager v-else-if="page === 'restrictions'" ref="restrictions" :key="project.id" :scope="isProject ? 'project' : 'group'" :target-id="project.id" />
     </div>
 
-    <template v-if="agentOpen && libraryPage" #panel>
-      <LibrarianPanel :key="agentSection" :section="agentSection" :project-id="project.id" :default-agent-id="projectsStore.agentFor(project)" :request="agentRequest" @close="agentOpen = false" />
+    <template v-if="agentOpen && (libraryPage || page === 'restrictions')" #panel>
+      <RestrictionsAgentPanel
+        v-if="page === 'restrictions'" :key="project.id" :project-id="project.id"
+        :default-agent-id="projectsStore.agentFor(project)" :request="agentRequest"
+        @applied="restrictions?.reload()" @close="agentOpen = false"
+      />
+      <LibrarianPanel v-else :key="agentSection" :section="agentSection" :project-id="project.id" :default-agent-id="projectsStore.agentFor(project)" :request="agentRequest" @close="agentOpen = false" />
     </template>
   </AppSettingsLayout>
 </template>
@@ -55,7 +60,7 @@ import { computed, provide, ref, watch } from 'vue'
 import type { Project } from '@contracts'
 import { AppButton, AppNavTree, AppPageHeader, AppSettingsLayout, navTreePage, type NavTreeItem } from '@shared/ui'
 import { CodeFixerInstructionEditor, CommitSettings, InstructionGuideEditor, LibrarianPanel, PlanTemplateEditor, SkillsManager, libraryAgentKey, pageTitledKey } from '@features/library'
-import { RestrictionsManager } from '@features/settings'
+import { RestrictionsAgentPanel, RestrictionsManager } from '@features/settings'
 import { librarySection, LIBRARY_SECTIONS } from '../../../../../common/library-registry'
 import { useProjectsStore } from '../stores/projects'
 import ProjectGeneralSettings from './ProjectGeneralSettings.vue'
@@ -74,22 +79,19 @@ watch(() => props.requested?.at, () => { if (props.requested) page.value = props
 const nav = computed<NavTreeItem[]>(() => [
   { id: 'general', label: 'Основное', page: 'general' },
   {
+    id: 'workspace', label: 'Рабочее место',
+    children: [{ page: 'workspace-files', label: 'Файлы' }, { page: 'workspace-setup', label: 'Подготовка' }],
+  },
+  { id: 'restrictions', label: 'Ограничения', page: 'restrictions' },
+  {
     id: 'git', label: 'Git',
     children: [
       { page: 'git-agents', label: 'Агенты' },
       ...(isProject.value ? [{ page: 'hosting', label: 'Хостинг кода' }] : []),
       { page: 'branches', label: 'Ветки' },
-      { page: 'commits', label: 'Коммиты' },
       { page: 'mr', label: 'Merge request' },
+      { page: 'commits', label: 'Коммиты' },
     ],
-  },
-  {
-    id: 'workspace', label: 'Рабочее место',
-    children: [{ page: 'workspace-files', label: 'Файлы' }, { page: 'workspace-setup', label: 'Подготовка' }],
-  },
-  {
-    id: 'templates', label: 'Шаблоны',
-    children: [{ page: 'plan-template', label: 'План' }, { page: 'architecture-template', label: 'Архитектура' }, { page: 'qa-template', label: 'QA' }],
   },
   {
     id: 'instructions', label: 'Инструкции',
@@ -97,11 +99,14 @@ const nav = computed<NavTreeItem[]>(() => [
     children: (['items', 'guide', 'fixer'] as const).map(id => ({ page: id, label: id === 'guide' ? LIBRARY_SECTIONS.global['instruction-guide'].title : LIBRARY_SECTIONS.project[id].title })),
   },
   {
+    id: 'templates', label: 'Шаблоны',
+    children: [{ page: 'plan-template', label: 'План' }, { page: 'architecture-template', label: 'Архитектура' }, { page: 'qa-template', label: 'QA' }],
+  },
+  {
     id: 'review', label: 'Ревью',
     children: [{ page: 'review-agent', label: 'Агенты' }, { page: 'mr-review', label: LIBRARY_SECTIONS.project['mr-review'].title }, { page: 'plan-review', label: 'План' }, { page: 'architecture-review', label: 'Архитектура' }, { page: 'qa-review', label: 'QA' }],
   },
   { id: 'queue-orchestrator', label: LIBRARY_SECTIONS.project['queue-orchestrator'].title, page: 'queue-orchestrator' },
-  { id: 'restrictions', label: 'Ограничения', page: 'restrictions' },
 ])
 const header = computed(() => navTreePage(nav.value, page.value))
 // The templates and the review instructions are texts: the nearest level applies, like in the global settings.
@@ -121,7 +126,9 @@ const description = computed(() => ({
   branches: inherits.value,
   mr: inherits.value,
   commits: inherits.value,
-  restrictions: inherits.value,
+  restrictions: isProject.value
+    ? 'Правила проекта действуют вместе с глобальными правилами и правилами группы. Унаследованные правила можно исключить или изменить для этого проекта.'
+    : 'Правила группы дополняют глобальные и действуют во всех её проектах.',
   guide: inherits.value,
   fixer: inherits.value,
   'plan-template': inherits.value,
@@ -136,11 +143,12 @@ const description = computed(() => ({
 // «Написать с агентом» in the lists and editors: the librarian chat of this page opens beside it.
 const libraryPage = computed(() => !!librarySection('project', page.value))
 const agentOpen = ref(false)
+const restrictions = ref<InstanceType<typeof RestrictionsManager> | null>(null)
 const agentRequest = ref<{ text: string; at: number } | null>(null)
 const agentTarget = ref<string>()
 const agentSection = computed(() => agentTarget.value ?? page.value)
 watch(page, () => { agentRequest.value = null; agentTarget.value = undefined })
-provide(libraryAgentKey, { open: (text, section) => { agentTarget.value = section; agentRequest.value = { text, at: Date.now() }; agentOpen.value = true } })
+provide(libraryAgentKey, { open: (text, section) => { agentTarget.value = section; agentRequest.value = text ? { text, at: Date.now() } : null; agentOpen.value = true } })
 // Every editor below sits under the page header, so they skip their own title.
 provide(pageTitledKey, true)
 </script>

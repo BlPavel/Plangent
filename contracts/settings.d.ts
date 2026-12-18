@@ -57,6 +57,20 @@ export interface RestrictionRuleInput {
     title: string;
     description: string;
 }
+export type RestrictionDraft = Omit<RestrictionRuleInput, 'scope' | 'target_id' | 'enabled'>;
+export interface RestrictionProposal {
+    rule: RestrictionDraft;
+    scope: RestrictionScope;
+    targetId: string | null;
+    targetName: string | null;
+    explanation: string;
+}
+export type RestrictionProposalDecision = { action: 'apply'; rule: RestrictionDraft } | { action: 'reject' };
+export interface RestrictionProposalResolution {
+    proposalSeq: number;
+    status: 'applied' | 'rejected';
+    ruleId?: string;
+}
 export interface RestrictionRuleOverrides {
     kind?: RestrictionKind;
     pattern?: string;
@@ -91,6 +105,7 @@ export interface SettingsEndpoints {
     "POST /api/settings/agent-proxy/check": Endpoint<"POST /api/settings/agent-proxy/check", never, AgentProxyCheck, Record<string, never>, "json", never>;
     "GET /api/settings/restrictions": Endpoint<"GET /api/settings/restrictions", never, ResolvedRestrictionRule[], { scope: RestrictionScope; targetId?: string }, "json", never>;
     "POST /api/settings/restrictions": Endpoint<"POST /api/settings/restrictions", RestrictionRuleInput, RestrictionRuleRecord, Record<string, never>, "json", never>;
+    "POST /api/settings/restrictions/proposals/:sessionId/:seq": Endpoint<"POST /api/settings/restrictions/proposals/:sessionId/:seq", RestrictionProposalDecision, RestrictionProposalResolution, Record<string, never>, "json", never>;
     "PUT /api/settings/restrictions/:id": Endpoint<"PUT /api/settings/restrictions/:id", RestrictionRuleInput, RestrictionRuleRecord, Record<string, never>, "json", never>;
     "DELETE /api/settings/restrictions/:id": Endpoint<"DELETE /api/settings/restrictions/:id", never, { ok: true }, Record<string, never>, "json", never>;
     "POST /api/settings/restrictions/:id/exclude": Endpoint<"POST /api/settings/restrictions/:id/exclude", { projectId: string; excluded: boolean }, RestrictionRuleRecord, Record<string, never>, "json", never>;

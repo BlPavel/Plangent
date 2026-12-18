@@ -11,8 +11,11 @@ Ordered files live in `infrastructure/db/migrations/`; the runner is in
 `001-schema.ts`. Preserve upgrades from existing databases and cover renamed
 tables, removed legacy data and retained relationships. Node owns the
 production migrations even for domains whose SQL lives in Rust; for example
-`022-restriction-rules.ts` creates the empty `restriction_rules` table without
-migrating legacy `projects.config.dangerous_commands` data.
+`022-restriction-rules.ts` creates the `restriction_rules` table.
+`023-migrate-dangerous-commands.ts` converts legacy project command patterns
+to project-level confirmation rules and removes the migrated config field in
+one transaction. Existing project rules with the same command substring take
+precedence.
 
 SQL belongs in the repository of the domain that owns the table. For domains
 still implemented in TypeScript it lives in

@@ -257,20 +257,26 @@ settings API and UI: `global`, `group` and `project`, inherited
 a project copy. Each rule has a `command`, `read_file` or `write_file` kind, a
 pattern, `substring`/`regex` (commands) or `glob` (files) match mode, an `ask`
 or `deny` action, an enabled flag and a title. `plangent-settings` validates,
-stores and resolves them in the `restriction_rules` table; the Node-owned
-migration creates the table empty without migrating old project settings. The
+stores and resolves them in the `restriction_rules` table. A Node-owned
+migration moves legacy project command patterns into project confirmation rules. The
 HTTP routes `/api/settings/restrictions*` are guarded by `localOrigin` plus the
 per-process `developerAuth`: the request must carry the
 `X-Plangent-Developer-Token` header matching the server's `PLANGENT_UI_TOKEN`
 (supplied by Electron or generated for the process). The Electron renderer
 receives the token through the preload developer IPC channel
-(`getDeveloperToken`); in browser development it is passed through the URL
+(`getDeveloperToken`). In `npm run electron:dev`, the launcher supplies the
+same token to the backend and the Electron main process. In browser development,
+the developer supplies the configured server token through the URL
 fragment `#plangent-developer-token=<token>` (or kept in tab `sessionStorage`),
 which is never sent to Vite or the API. `client/vite.config.ts` sets
 `envPrefix: []`, so `VITE_*` values such as a developer token never appear in
 resources served by the unauthenticated local Vite server. There are no MCP
-tools for reading or changing restriction rules, and the developer token is
-removed from agent environments and shell commands. A matching rule's title is
+tools for reading or changing saved restriction rules. The restriction librarian
+can record proposals in its chat, with the scope fixed by the originating
+settings page. The developer can edit a proposal and apply or reject it through
+the token-protected settings API. Global restriction chats use a temporary
+working folder without project files, references or project environment. The
+developer token is removed from agent environments and shell commands. A matching rule's title is
 shown in the approval card and denial reason; the rule pattern is never sent to
 the agent or included in the permission event. Rules take effect for open
 sessions on the next operation without a restart.

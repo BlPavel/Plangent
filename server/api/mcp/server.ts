@@ -5,7 +5,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import type { McpServer } from '@agentclientprotocol/sdk';
-import { getSession, addEvent, history } from '../../core/agents';
+import { getSession, addEvent, history, isRestrictionChat } from '../../core/agents';
 import { interviewBlocksTool } from '../../core/library';
 import { getProject } from '../../core/projects';
 import type { AgentSession } from '../../core/agents';
@@ -33,7 +33,8 @@ function finishScenario(session: AgentSession) {
 }
 
 export function allowed(session: AgentSession): PlangentTool[] {
-  const profile = session.role === 'task-reviewer' ? session.role : session.metadata.branch_review ? 'branch-review'
+  const profile = isRestrictionChat(session) ? 'restriction-librarian'
+    : session.role === 'task-reviewer' ? session.role : session.metadata.branch_review ? 'branch-review'
     : session.role === 'executor' && session.policy === 'read-only' ? 'executor-readonly'
     : session.role === 'committer' && finishScenario(session) === 'full' ? 'committer-full' : session.role;
   return (Object.keys(tools) as PlangentTool[]).filter(name => profile in tools[name].roles && (name !== 'git_action' || !!session.project_id && !session.metadata.mr_private && getProject(session.project_id)?.kind === 'project')

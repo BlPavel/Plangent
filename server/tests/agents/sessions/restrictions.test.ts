@@ -199,7 +199,8 @@ test('agent sessions enforce plangent-commands restrictions across permissions, 
       await host.sendPrompt(sessionId, [{ type: 'text', text: 'hold' }]);
       await until(() => repository.getSession(sessionId).status === 'thinking');
 
-      const readCall = api.runSessionCommand(repository.getSession(sessionId), { command: `node -e "require('fs').readFileSync('../.env')"`, cwd: 'server' });
+      const readCall = api.runSessionCommand(repository.getSession(sessionId),
+        { command: `node -e "require('fs').readFileSync('../.env')"`, cwd: 'server' }, new AbortController().signal);
       const readRejected = assert.rejects(readCall, /did not allow/);
       await until(() => host.snapshot(sessionId).permissions.length === 1);
       const readPending = host.snapshot(sessionId).permissions[0];
@@ -209,7 +210,8 @@ test('agent sessions enforce plangent-commands restrictions across permissions, 
       host.answerPermission(sessionId, readPending.permissionId, 'reject');
       await readRejected;
 
-      const writeCall = api.runSessionCommand(repository.getSession(sessionId), { command: 'echo changed >> migrations/001.sql', cwd: 'server' });
+      const writeCall = api.runSessionCommand(repository.getSession(sessionId),
+        { command: 'echo changed >> migrations/001.sql', cwd: 'server' }, new AbortController().signal);
       const writeRejected = assert.rejects(writeCall, /did not allow/);
       await until(() => host.snapshot(sessionId).permissions.length === 1);
       const writePending = host.snapshot(sessionId).permissions[0];
@@ -240,6 +242,33 @@ test('agent sessions enforce plangent-commands restrictions across permissions, 
       assert.ok(log.text.includes(envResult.output.trim().split('\n')[0]));
       await host.cancelSession(sessionId);
       await waitTurnEnd(holdEnds);
+    });
+
+    await t.test('a global restriction chat starts outside the project and cannot read project files', async () => {
+      const global = api.createAgentSession({
+        project_id: project.id, agent_id: agent.id, role: 'librarian', policy: 'read-only',
+        metadata: { library_section: 'restrictions', library_scope: 'global' },
+      });
+      async function reply(text: string) {
+        const turns = repository.history(global.id).filter(event => event.type === 'turn_end').length;
+        await host.sendPrompt(global.id, [{ type: 'text', text }]);
+        await until(() => repository.history(global.id).filter(event => event.type === 'turn_end').length > turns
+          && repository.getSession(global.id).status === 'ready');
+        const message = repository.history(global.id).filter(event => event.type === 'assistant').at(-1);
+        return JSON.parse(String(message?.payload.text).replace(/^early:session-\d+/, ''));
+      }
+      try {
+        await host.startSession(global.id);
+        const context = await reply('draft a rule');
+        assert.notEqual(context.cwd, repoRoot);
+        assert.match(path.basename(context.cwd), /^plangent-restrictions-/);
+        const read = await reply('fs:read:' + JSON.stringify({ path: envPath }));
+        assert.equal(read.ok, false);
+        assert.match(String(read.error), /ACP filesystem access denied/);
+        assert.equal(host.snapshot(global.id).permissions.length, 0);
+      } finally {
+        await host.closeSession(global.id);
+      }
     });
 
     await t.test('claude-agent-acp built-in Read is physically blocked by forwarded deny rules', { skip: !cliSmokeEnabled, timeout: 120000 }, async smoke => {
