@@ -35,10 +35,30 @@ const state = computed(() => {
   const s = props.call.status
   return props.call.gitReason ? 'done' : s === 'failed' ? 'failed' : s === 'completed' ? 'done' : 'running'
 })
-/** The server sends one reason field for two refusals: a shell command that has to go through run_command, and a shell Git change. */
-const deniedText = computed(() => String(props.call.gitReason).includes('run_command')
-  ? 'Команда отклонена: агент должен запускать команды через инструмент Plangent run_command, а не свой shell.'
-  : 'Команда Git отклонена. Для изменений используйте инструмент Plangent git_action.')
+/** Translates server denial reasons attached via `permission_result.gitReason` without mislabeling non-Git refusals. */
+const deniedText = computed(() => {
+  const reason = String(props.call.gitReason ?? '')
+  if (reason.includes('run_command')) {
+    return 'Команда отклонена: агент должен запускать команды через инструмент Plangent run_command, а не свой shell.'
+  }
+  if (reason.includes('Shell Git command refused') || reason.includes('git_action')) {
+    return 'Команда Git отклонена. Для изменений используйте инструмент Plangent git_action.'
+  }
+  const ruleMatch = /Operation denied by restriction rule «([^»]+)»/.exec(reason)
+  if (ruleMatch) {
+    return `Операция отклонена правилом ограничений «${ruleMatch[1]}».`
+  }
+  if (reason.includes('Shell file write refused')) {
+    return 'Запись файла через shell отклонена политикой сессии.'
+  }
+  if (reason.includes('read-only session policy')) {
+    return 'Операция отклонена: сессия работает в режиме только для чтения.'
+  }
+  if (reason.includes('target path is protected') || reason.includes('outside the writable')) {
+    return 'Операция отклонена: путь защищён или находится вне доступных каталогов сессии.'
+  }
+  return reason
+})
 const output = computed(() => {
   const raw = props.call.rawOutput
   if (raw == null || raw === '') return ''

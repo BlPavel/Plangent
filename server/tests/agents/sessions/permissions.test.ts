@@ -22,10 +22,32 @@ test('read-only rejects writes and commands even when disguised as read tools', 
 });
 
 test('additional git inspection forms do not allow writes', () => {
-  for (const command of ['branch -a', 'branch --show-current', 'tag --list', 'remote -v', 'remote show origin', 'remote get-url origin', 'stash list', 'stash show', 'worktree list', 'config --get user.name', 'config --list', 'reflog show', 'rev-parse HEAD', 'ls-files', 'merge-base HEAD main'])
+  for (const command of ['branch -a', 'branch --show-current', 'branch --sort=-committerdate', 'tag', 'tag --list', 'tag --sort=-creatordate', 'tag -l v1.*', 'remote -v', 'remote show origin', 'remote get-url origin', 'stash list', 'stash show', 'worktree list', 'config --get user.name', 'config --list', 'reflog show', 'rev-parse HEAD', 'ls-files', 'merge-base HEAD main'])
     assert.equal(permissionDecision('allow-all', request('execute', `git ${command}`)), 'allow', command);
-  for (const command of ['branch new', 'branch -D main', 'tag new', 'remote add origin url', 'stash drop', 'worktree add dir', 'config user.name value', 'reflog expire --all', 'grep -O pattern', 'diff --textconv', 'cat-file --filters HEAD:file'])
+  for (const command of ['branch new', 'branch -D main', 'tag new', 'tag -d v1.0', 'tag -a v1.0 -m msg', 'remote add origin url', 'stash drop', 'worktree add dir', 'config user.name value', 'reflog expire --all', 'grep -O pattern', 'diff --textconv', 'cat-file --filters HEAD:file'])
     assert.equal(permissionDecision('allow-all', request('execute', `git ${command}`)), 'deny', command);
+});
+
+test('read-only git with adapter workdir metadata, pipes and plain reads of exported skills are allowed', () => {
+  const scope = { writable: [path.resolve('repo')] };
+  const call = (rawInput: Record<string, unknown>): RequestPermissionRequest =>
+    ({ sessionId: 's', options: [], toolCall: { toolCallId: 't', kind: 'execute', title: 'Shell', rawInput } });
+
+  for (const rawInput of [
+    { command: "git -C D:\\projects\\Plangent log -8 --oneline --decorate --date=short --pretty='%h %ad %s'", workdir: 'D:\\projects\\Plangent', description: 'Recent log' },
+    { command: 'git -C D:\\projects\\Plangent tag --sort=-creatordate | Select-Object -First 5', cwd: 'D:\\projects\\Plangent' },
+    { command: 'git log -5 --pretty="%h %ad %s"', directory: 'D:\\projects\\Plangent' },
+    { command: 'git show HEAD~1:README.md', workdir: 'D:\\projects\\Plangent' },
+    { command: 'git grep -n "\\.agents|\\.codex" server/', workdir: 'D:\\projects\\Plangent' },
+    { command: "rg -n 'Команда Git отклонена' client server" },
+    { command: "Get-Content -LiteralPath 'D:/projects/repo/.agents/skills/lib-architecture/SKILL.md' -Encoding utf8" },
+    { command: 'cat .codex/skills/lib-architecture/SKILL.md' },
+  ]) {
+    assert.equal(permissionDecision('allow-all', call(rawInput), [], scope, 'chat', true), 'allow', JSON.stringify(rawInput));
+    assert.equal(permissionDecision('read-only', call(rawInput), [], scope, 'analyst', false), 'allow', JSON.stringify(rawInput));
+  }
+  assert.equal(permissionDecision('allow-all', call({ command: 'cat .git/config' }), [], scope, 'chat', true), 'deny');
+  assert.equal(permissionDecision('allow-all', call({ command: 'cat .aws/credentials' }), [], scope, 'chat', true), 'deny');
 });
 test('restriction rules stop automatic approval while deny wins over ask', () => {
   for (const command of ['rm -rf test', 'Remove-Item foo -Recurse']) {

@@ -178,7 +178,7 @@ function flush(id: string, state: LiveSession): void {
   if (state.text) addEvent(id, state.textType, { text: state.text });
   state.text = '';
 }
-type ToolFailure = 'shell-routing' | 'shell-permission' | 'mcp-permission' | 'mcp-unknown';
+type ToolFailure = 'shell-routing' | 'git-routing' | 'shell-permission' | 'mcp-permission' | 'mcp-unknown';
 
 function toolFailureFrom(details: string, previous: ToolFailure | null): ToolFailure | null {
   if (details.includes('permission check failed for unsandboxed')
@@ -349,6 +349,19 @@ async function writeTextFileForSession(id: string, request: ACP.WriteTextFileReq
   return {};
 }
 
+function rawInputWorkingDir(rawInput: unknown, root: string | undefined): string | undefined {
+  if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) return undefined;
+  const record = rawInput as Record<string, unknown>;
+  for (const key of ['workdir', 'WorkingDir', 'working_directory', 'working_dir', 'workingDirectory', 'WorkingDirectory', 'cwd', 'Cwd', 'directory', 'Directory']) {
+    const value = record[key];
+    if (typeof value === 'string' && value.trim()) {
+      const trimmed = value.trim();
+      return path.isAbsolute(trimmed) || !root ? trimmed : path.resolve(root, trimmed);
+    }
+  }
+  return undefined;
+}
+
 export async function requestDeveloperPermission(id: string, request: ACP.RequestPermissionRequest): Promise<ACP.RequestPermissionResponse> {
   const session = getSession(id);
   const state = live.get(id)!;
@@ -357,10 +370,12 @@ export async function requestDeveloperPermission(id: string, request: ACP.Reques
   const announced = toolCallPayload(id, request.toolCall.toolCallId);
   const toolCall = { ...(announced as Partial<ACP.ToolCallUpdate> | undefined), ...Object.fromEntries(Object.entries(request.toolCall).filter(([, v]) => v != null)) } as ACP.ToolCallUpdate;
   const redirect = session.policy !== 'read-only' && commandToolAvailable(session);
+  const scope = isGlobalRestrictionChat(session) ? undefined : await sessionScope(session);
+  const toolCwd = rawInputWorkingDir(toolCall.rawInput, scope?.root ?? undefined);
   const evaluated: ReturnType<typeof evaluateSessionPermission> = isGlobalRestrictionChat(session)
     ? { outcome: isPlangentApplicationCall(toolCall) ? 'allow' : 'deny', reasonKind: 'policy', matchedRule: null }
     : evaluateSessionPermission(session.policy, { ...request, toolCall },
-      restrictionRulesForProject(session.project_id), await sessionScope(session), session.role, redirect);
+      restrictionRulesForProject(session.project_id), scope, session.role, redirect, toolCwd);
   const approval = toolCall.toolCallId ? state.nativeApproved.get(toolCall.toolCallId) : undefined;
   const hookApproved = approval?.turnId === state.turnId && state.turnId !== '';
   if (hookApproved && toolCall.toolCallId) state.nativeApproved.delete(toolCall.toolCallId);
@@ -382,10 +397,14 @@ export async function requestDeveloperPermission(id: string, request: ACP.Reques
     : finalDecision.reasonKind === 'shell_file_write_refused' ? 'Shell file write refused by the session file policy. Check the absolute path and writable folders.'
     : finalDecision.reasonKind === 'shell_routing_redirect' ? COMMAND_REDIRECT_REASON
     : finalDecision.reasonKind === 'restriction_rule' && finalDecision.matchedRule ? `Operation denied by restriction rule «${finalDecision.matchedRule.title}»`
+    : finalDecision.reasonKind === 'outside_scope' ? 'Operation refused: target path is protected or outside the writable session folders.'
     : finalDecision.reasonKind === 'policy' && session.policy === 'read-only' && (toolCall.kind === 'execute' || toolCall.kind === 'other')
       ? 'Shell command refused by read-only session policy. Use native file tools, a single plain file read/listing/search command, or a single read-only Git command.'
+    : finalDecision.reasonKind === 'policy' && session.policy === 'read-only' && ['edit', 'delete', 'move'].includes(toolCall.kind ?? '')
+      ? 'File write refused by read-only session policy.'
     : undefined;
-  if (denialReason === COMMAND_REDIRECT_REASON && state.busy) state.toolFailure = 'shell-routing';
+  if (finalDecision.reasonKind === 'shell_routing_redirect' && state.busy) state.toolFailure = 'shell-routing';
+  else if (finalDecision.reasonKind === 'git_write_refused' && state.busy) state.toolFailure = 'git-routing';
   if (finalDecision.outcome !== 'ask' && option) {
     addEvent(id, 'permission_result', { title: toolCall.title, toolCallId: toolCall.toolCallId, decision: finalDecision.outcome, ...(denialReason ? { gitReason: denialReason } : {}) });
     return { outcome: { outcome: 'selected', optionId: option.optionId }, ...(denialReason ? { _meta: { reason: denialReason } } : {}) };
@@ -536,12 +555,17 @@ export async function checkNativeTool(id: string, token: string | undefined, inp
   const denied = decisions.find(entry => entry.decision.outcome === 'deny');
   if (denied) {
     const { decision, operation } = denied;
+    if (decision.reasonKind === 'shell_routing_redirect' && state.busy) state.toolFailure = 'shell-routing';
+    else if (decision.reasonKind === 'git_write_refused' && state.busy) state.toolFailure = 'git-routing';
     const reason = decision.matchedRule ? `Operation denied by restriction rule «${decision.matchedRule.title}»`
       : decision.reasonKind === 'git_write_refused' ? 'Shell Git command refused. ' + gitToolGuidance(session)
       : decision.reasonKind === 'shell_file_write_refused' ? 'Shell file write refused by the session file policy. Check the absolute path and writable folders.'
       : decision.reasonKind === 'shell_routing_redirect' ? COMMAND_REDIRECT_REASON
+      : decision.reasonKind === 'outside_scope' ? 'Operation refused: target path is protected or outside the writable session folders.'
       : decision.reasonKind === 'policy' && session.policy === 'read-only' && (operation.label === 'shell' || operation.label === 'stdin')
         ? 'Shell command refused by read-only session policy. Use native file tools, a single plain file read/listing/search command, or a single read-only Git command.'
+      : decision.reasonKind === 'policy' && session.policy === 'read-only' && operation.label === 'write'
+        ? 'File write refused by read-only session policy.'
       : 'Operation denied by the Plangent session policy.';
     return { allowed: false, reason };
   }
@@ -880,7 +904,8 @@ export async function sendPrompt(id: string, content: ACP.ContentBlock[], gitFor
 
     // Keep the same Plangent turn open while the adapter processes one internal follow-up.
     const instruction = {
-      'shell-routing': 'Plangent refused the native command because of tool routing. Use the permitted tool for the operation if available.',
+      'shell-routing': 'Plangent refused the native command because of tool routing. Use the permitted tool for the operation: call the Plangent MCP tool "run_command" (on the "plangent" MCP server, not your native shell tool) if available.',
+      'git-routing': 'Plangent refused the shell Git command. ' + gitToolGuidance(session),
       'shell-permission': 'Permission to run a shell command was denied. Skip that operation. Do not retry it or access the refused resource through another tool.',
       'mcp-permission': 'Permission to call an MCP tool was denied. Skip that operation. Do not retry it or access the refused resource through another tool.',
       'mcp-unknown': 'The Plangent tool name was not recognized. Use only the exact name from your available tools, checking both direct tools and lazy MCP tools under server "plangent" (for example via call_mcp_tool with ServerName "plangent"). If the required tool is truly absent, report it as unavailable.',

@@ -23,8 +23,8 @@ use crate::models::{
 };
 use crate::policy::matcher::{
     absolute_path, command_matches, directory_path_candidates, file_rule_intersects_directories,
-    file_rule_matches, is_inside, is_protected_path, normalize_lexically, path_candidates,
-    physical_path, resolve_path,
+    file_rule_matches, is_inside, is_protected_path, is_read_protected_path, normalize_lexically,
+    path_candidates, physical_path, resolve_path,
 };
 use crate::policy::shell_parser::{
     extract_command_paths, has_only_safe_shell_keys, is_plain_git_command, is_plain_read_command,
@@ -126,64 +126,104 @@ fn touched_paths(tool: &ToolCallContext) -> Vec<String> {
         .collect()
 }
 
-fn collect_raw_input_paths(value: &Value, key: Option<&str>, output: &mut Vec<String>) {
+fn is_replacement_key(key_lower: &str) -> bool {
+    matches!(
+        key_lower,
+        "replacement"
+            | "replacement_content"
+            | "replacementcontent"
+            | "new_string"
+            | "newstring"
+            | "new_text"
+            | "newtext"
+            | "new_content"
+            | "newcontent"
+    )
+}
+
+fn collect_raw_input_paths(
+    value: &Value,
+    key: Option<&str>,
+    has_replacement_sibling: bool,
+    output: &mut Vec<String>,
+) {
     match value {
         Value::String(text) => {
+            let trimmed = text.trim();
+            if trimmed.is_empty() || trimmed.contains(['\n', '\r']) {
+                return;
+            }
             let key_lower = key.map(str::to_lowercase).unwrap_or_default();
+            // In edit payloads such as Antigravity `edit_file` ({ Path, Target, Replacement }
+            // or Edits: [{ Target, Replacement }]), `Target` is code text to replace, not a path.
+            if key_lower == "target" && has_replacement_sibling {
+                return;
+            }
             let key_is_path = key_lower.contains("path")
                 || matches!(
                     key_lower.as_str(),
                     "file" | "files" | "dir" | "directory" | "target" | "folder"
                 );
-            let skip = matches!(
-                key_lower.as_str(),
-                "command"
-                    | "commandline"
-                    | "cmd"
-                    | "content"
-                    | "contents"
-                    | "text"
-                    | "oldtext"
-                    | "newtext"
-                    | "old_string"
-                    | "new_string"
-                    | "oldstring"
-                    | "newstring"
-                    | "old_text"
-                    | "new_text"
-                    | "patch"
-                    | "diff"
-                    | "pattern"
-                    | "query"
-                    | "prompt"
-                    | "description"
-                    | "title"
-                    | "summary"
-                    | "glob"
-                    | "include"
-                    | "exclude"
-                    | "filter"
-                    | "regex"
-                    | "regexp"
-            );
-            let trimmed = text.trim();
-            if !trimmed.is_empty()
-                && (key_is_path
-                    || (!skip
-                        && !trimmed.chars().any(char::is_whitespace)
-                        && looks_like_path(trimmed)))
+            let skip = is_replacement_key(&key_lower)
+                || matches!(
+                    key_lower.as_str(),
+                    "command"
+                        | "commandline"
+                        | "cmd"
+                        | "content"
+                        | "contents"
+                        | "text"
+                        | "oldtext"
+                        | "old_string"
+                        | "oldstring"
+                        | "old_text"
+                        | "old_content"
+                        | "oldcontent"
+                        | "target_content"
+                        | "targetcontent"
+                        | "patch"
+                        | "diff"
+                        | "pattern"
+                        | "query"
+                        | "prompt"
+                        | "description"
+                        | "instruction"
+                        | "explanation"
+                        | "message"
+                        | "title"
+                        | "summary"
+                        | "value"
+                        | "body"
+                        | "code"
+                        | "glob"
+                        | "include"
+                        | "exclude"
+                        | "filter"
+                        | "regex"
+                        | "regexp"
+                );
+            if key_is_path
+                || (!skip && !trimmed.chars().any(char::is_whitespace) && looks_like_path(trimmed))
             {
                 output.push(trimmed.to_string());
             }
         }
         Value::Array(items) => {
             for item in items {
-                collect_raw_input_paths(item, key, output);
+                collect_raw_input_paths(item, key, false, output);
             }
         }
         Value::Object(map) => {
+            let object_has_replacement = map
+                .keys()
+                .any(|entry_key| is_replacement_key(&entry_key.to_lowercase()));
             for (entry_key, entry_value) in map {
-                collect_raw_input_paths(entry_value, Some(entry_key), output);
+                collect_raw_input_paths(
+                    entry_value,
+                    Some(entry_key),
+                    object_has_replacement,
+                    output,
+                );
             }
         }
         _ => {}
@@ -192,7 +232,7 @@ fn collect_raw_input_paths(value: &Value, key: Option<&str>, output: &mut Vec<St
 
 fn raw_input_paths(raw_input: &Value) -> Vec<String> {
     let mut paths = Vec::new();
-    collect_raw_input_paths(raw_input, None, &mut paths);
+    collect_raw_input_paths(raw_input, None, false, &mut paths);
     paths
 }
 
@@ -494,6 +534,11 @@ fn path_is_protected(raw: &str, base: &Path) -> bool {
     is_protected_path(&target) || is_protected_path(&physical_path(&target))
 }
 
+fn path_is_read_protected(raw: &str, base: &Path) -> bool {
+    let target = resolve_path(base, raw);
+    is_read_protected_path(&target) || is_read_protected_path(&physical_path(&target))
+}
+
 /// Evaluates an ACP/MCP permission call with the session policy and the
 /// project's effective restriction rules.
 pub fn evaluate_permission(req: &EvaluatePermissionRequest) -> CommandsResult<EvaluationDecision> {
@@ -564,18 +609,22 @@ pub fn evaluate_permission(req: &EvaluatePermissionRequest) -> CommandsResult<Ev
 
     if is_execute || (kind == "other" && raw_command.is_some()) {
         if let Some(command) = raw_command.as_deref() {
-            let paths = if is_plain_read_command(command) {
-                plain_read_paths(command)
-            } else if plain_file_write_path(command).is_some() {
-                Vec::new()
-            } else {
-                extract_command_paths(command)
-            };
-            if paths
-                .iter()
-                .any(|path| path_is_protected(path, &shell_base))
-            {
-                return Ok(deny_outside());
+            if is_plain_read_command(command) {
+                let paths = plain_read_paths(command);
+                if paths
+                    .iter()
+                    .any(|path| path_is_read_protected(path, &shell_base))
+                {
+                    return Ok(deny_outside());
+                }
+            } else if !git_auto_allow && plain_file_write_path(command).is_none() {
+                let paths = extract_command_paths(command);
+                if paths
+                    .iter()
+                    .any(|path| path_is_protected(path, &shell_base))
+                {
+                    return Ok(deny_outside());
+                }
             }
         }
     }
@@ -1425,6 +1474,77 @@ mod tests {
             evaluate_permission(&native_plain_read).unwrap().outcome,
             DecisionOutcome::Allow
         );
+
+        // OpenCode / Codex / Claude / Qwen / Antigravity include benign cwd/workdir/metadata
+        // keys alongside read-only Git commands, which must still auto-allow.
+        for raw_input in [
+            json!({
+                "command": "git -C D:\\projects\\Plangent log -8 --oneline --decorate --date=short --pretty='%h %ad %s'",
+                "workdir": "D:\\projects\\Plangent",
+                "description": "Recent commits"
+            }),
+            json!({
+                "command": "git -C D:\\projects\\Plangent tag --sort=-creatordate | Select-Object -First 5",
+                "cwd": "D:\\projects\\Plangent"
+            }),
+            json!({
+                "command": "git grep -n \"\\.agents|\\.codex\" server/",
+                "directory": "D:\\projects\\Plangent"
+            }),
+        ] {
+            let mut request = permission_request(
+                PermissionPolicy::AllowAll,
+                ToolCallContext {
+                    kind: Some("execute".to_string()),
+                    title: Some("Git inspect".to_string()),
+                    raw_input,
+                    locations: Vec::new(),
+                    diff_paths: Vec::new(),
+                },
+                Vec::new(),
+            );
+            request.redirect_commands = true;
+            assert_eq!(
+                evaluate_permission(&request).unwrap().outcome,
+                DecisionOutcome::Allow
+            );
+        }
+
+        // Reading exported skills under `.agents` / `.codex` via shell plain reads is allowed
+        // (matching native file reads), while writes and `.git`/`.aws` shell reads remain blocked.
+        for command in [
+            "Get-Content -LiteralPath 'D:/projects/repo/.agents/skills/lib-architecture/SKILL.md' -Encoding utf8",
+            "cat .codex/skills/lib-architecture/SKILL.md",
+            "rg --files --encoding utf-8 'D:/projects/repo/.agents/skills'",
+        ] {
+            let mut request =
+                permission_request(PermissionPolicy::AllowAll, execute_tool(command), Vec::new());
+            request.redirect_commands = true;
+            assert_eq!(
+                evaluate_permission(&request).unwrap().outcome,
+                DecisionOutcome::Allow,
+                "{command}"
+            );
+        }
+        for command in [
+            "cat .git/config",
+            "cat .aws/credentials",
+            "rm -rf .agents/skills/lib-architecture",
+            "echo x > .codex/config.toml",
+        ] {
+            let request = permission_request(
+                PermissionPolicy::AllowAll,
+                execute_tool(command),
+                Vec::new(),
+            );
+            let decision = evaluate_permission(&request).unwrap();
+            assert_eq!(decision.outcome, DecisionOutcome::Deny, "{command}");
+            assert_eq!(
+                decision.reason_kind,
+                DecisionReasonKind::OutsideScope,
+                "{command}"
+            );
+        }
     }
 
     #[test]
@@ -1924,6 +2044,73 @@ mod tests {
         let decision = evaluate_permission(&request).unwrap();
         assert_eq!(decision.outcome, DecisionOutcome::Ask);
         assert_eq!(decision.reason_kind, DecisionReasonKind::OutsideScope);
+
+        // Antigravity `edit_file` carries code snippets under `Target` / `Replacement`
+        // and `Edits: [{ Target, Replacement }]`. Those code blocks must not be treated
+        // as target write paths (even when they start with `///`, `/**`, contain `../`
+        // imports, or mention `.git`/`.env`).
+        let inside_file = root.join("src/a.ts").to_string_lossy().to_string();
+        for raw_input in [
+            json!({
+                "Path": inside_file,
+                "Target": "/// Doc comment\nfn old() {}",
+                "Replacement": "/// New comment\nfn updated() {}"
+            }),
+            json!({
+                "Path": inside_file,
+                "Edits": [
+                    {
+                        "Target": "/** JSDoc */\nimport x from '../../../models';",
+                        "Replacement": "../outside/file.ts"
+                    },
+                    {
+                        "Target": ".git/config",
+                        "Replacement": ""
+                    }
+                ]
+            }),
+        ] {
+            for policy in [PermissionPolicy::AllowAll, PermissionPolicy::AllowEdits] {
+                let mut edit_request = permission_request(
+                    policy,
+                    ToolCallContext {
+                        kind: Some("edit".to_string()),
+                        title: Some("Изменение файлов".to_string()),
+                        raw_input: raw_input.clone(),
+                        locations: vec![inside_file.clone()],
+                        diff_paths: Vec::new(),
+                    },
+                    vec![write_rule("env", ".env", RestrictionAction::Deny)],
+                );
+                edit_request.scope = Some(scope(&[root]));
+                let decision = evaluate_permission(&edit_request).unwrap();
+                assert_eq!(
+                    decision.outcome,
+                    DecisionOutcome::Allow,
+                    "{policy:?}: {raw_input}"
+                );
+            }
+        }
+
+        // A `target` key without a replacement sibling (e.g. move/copy) still checks scope.
+        let mut move_request = permission_request(
+            PermissionPolicy::AllowAll,
+            ToolCallContext {
+                kind: Some("move".to_string()),
+                title: Some("Move file".to_string()),
+                raw_input: json!({
+                    "source": inside_file,
+                    "target": root.parent().unwrap().join("outside.ts").to_string_lossy()
+                }),
+                locations: Vec::new(),
+                diff_paths: Vec::new(),
+            },
+            Vec::new(),
+        );
+        move_request.scope = Some(scope(&[root]));
+        let move_decision = evaluate_permission(&move_request).unwrap();
+        assert_eq!(move_decision.outcome, DecisionOutcome::Ask);
+        assert_eq!(move_decision.reason_kind, DecisionReasonKind::OutsideScope);
     }
 
     #[test]

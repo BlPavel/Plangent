@@ -48,6 +48,21 @@ test('Codex native shell commands evaluate file and command rules with the actua
   }, [rule('read_file', 'docs/secret.txt', 'ask', 'Docs secret')]);
   assert.equal(subdir[0].outcome.outcome, 'ask');
   assert.equal(subdir[0].outcome.matchedRule?.title, 'Docs secret');
+
+  // Codex reads exported skills under .agents / .codex via shell utilities.
+  const skillRead = decisions({
+    hook_event_name: 'PreToolUse', cwd: root, tool_name: 'exec_command',
+    tool_input: { cmd: `Get-Content -LiteralPath '${path.join(root, '.agents', 'skills', 'lib-architecture', 'SKILL.md')}' -Encoding utf8` },
+  }, []);
+  assert.equal(skillRead[0].outcome.outcome, 'allow');
+
+  // rg --files still enforces read_file rules on its directory target.
+  const rgFiles = decisions({
+    hook_event_name: 'PreToolUse', cwd: root, tool_name: 'exec_command',
+    tool_input: { cmd: `rg --files --encoding utf-8 -g '*outlook*' '${path.join(root, 'secrets')}'` },
+  }, [rule('read_file', 'secrets/**', 'ask', 'Ask secrets')]);
+  assert.equal(rgFiles[0].outcome.outcome, 'ask');
+  assert.equal(rgFiles[0].outcome.matchedRule?.title, 'Ask secrets');
 });
 
 test('Codex view_image, apply_patch and write_stdin are covered by file restrictions', () => {
@@ -201,6 +216,19 @@ test('Antigravity hook payloads and configuration use the same native policy gat
   }, [rule('read_file', 'README.md', 'deny', 'Deny README')]);
   assert.equal(read[0].operation.label, 'read');
   assert.equal(read[0].outcome.outcome, 'deny');
+
+  // Antigravity edit_file sends code snippets in Target / Replacement / Edits;
+  // those must never be mistaken for outside-scope file paths under allow-all/allow-edits.
+  for (const args of [
+    { Path: path.join(root, 'src', 'app.ts'), Target: '/** Header */\nconst a = 1;', Replacement: '/** Header */\nconst a = 2;' },
+    { Path: path.join(root, 'src', 'app.ts'), Edits: [{ Target: '/// Doc\nimport x from "../../../outside";', Replacement: '../other.ts' }] },
+  ]) {
+    const edit = decisions({
+      hookEventName: 'PreToolUse', cwd: root, toolCall: { id: 'toolu_edit', name: 'edit_file', args },
+    }, [], 'allow-all');
+    assert.equal(edit[0].operation.label, 'write');
+    assert.equal(edit[0].outcome.outcome, 'allow', JSON.stringify(args));
+  }
 
   const agy = configureAntigravityHook({}, 'session-agy');
   assert.ok(agy.args && agy.args[0] === '--gemini-dir');

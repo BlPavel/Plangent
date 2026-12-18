@@ -40,9 +40,15 @@ const PATCH_KEYS = ['input', 'Input', 'patch', 'Patch', 'patchText', 'patch_text
 const COMMAND_KEYS = ['command', 'cmd', 'CommandLine', 'commandLine', 'shell_command', 'shellCommand'];
 const SKIP_PATH_KEYS = new Set([
   'command', 'cmd', 'commandline', 'content', 'contents', 'text', 'old_string', 'new_string',
-  'oldtext', 'newtext', 'old_text', 'new_text', 'patch', 'diff', 'pattern', 'query', 'prompt',
+  'oldtext', 'newtext', 'old_text', 'new_text', 'old_content', 'oldcontent', 'new_content', 'newcontent',
+  'target_content', 'targetcontent', 'replacement', 'replacement_content', 'replacementcontent',
+  'patch', 'diff', 'pattern', 'query', 'prompt', 'instruction',
   'description', 'title', 'summary', 'glob', 'include', 'exclude', 'filter', 'regex', 'regexp',
-  'chars', 'message', 'plan', 'objective', 'explanation',
+  'chars', 'message', 'plan', 'objective', 'explanation', 'value', 'body', 'code',
+]);
+const REPLACEMENT_KEYS = new Set([
+  'replacement', 'replacement_content', 'replacementcontent',
+  'new_string', 'newstring', 'new_text', 'newtext', 'new_content', 'newcontent',
 ]);
 
 function recordOf(value: unknown): Record<string, unknown> | undefined {
@@ -89,7 +95,10 @@ function resolveWorkingDir(input: Record<string, unknown>, payload: unknown): st
 }
 
 function pathStrings(value: unknown): string[] {
-  if (typeof value === 'string') return value.trim() ? [value.trim()] : [];
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed && !/[\r\n]/.test(trimmed) ? [trimmed] : [];
+  }
   if (Array.isArray(value)) return value.flatMap(pathStrings);
   return [];
 }
@@ -111,10 +120,12 @@ function genericPaths(value: unknown, depth = 0): string[] {
   if (Array.isArray(value)) return value.flatMap(item => genericPaths(item, depth + 1));
   const record = recordOf(value);
   if (!record) return [];
+  const hasReplacementSibling = Object.keys(record).some(key => REPLACEMENT_KEYS.has(key.toLowerCase()));
   const result: string[] = [];
   for (const [key, entry] of Object.entries(record)) {
     const lower = key.toLowerCase();
     if (SKIP_PATH_KEYS.has(lower)) continue;
+    if (lower === 'target' && hasReplacementSibling) continue;
     const pathKey = lower.includes('path')
       || ['file', 'files', 'dir', 'directory', 'folder', 'target', 'source', 'destination', 'locations', 'location'].includes(lower);
     if (pathKey) {

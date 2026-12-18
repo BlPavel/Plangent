@@ -167,7 +167,8 @@ Agents run shell commands through the Plangent MCP tool `run_command`
 tool, permission evaluation refuses the agent's native `execute` calls with a
 pointer to the tool, except a single read-only `git` command and one plain file
 read, listing or search (`isPlainReadCommand`: `cat`, `Get-Content`, `ls`, `rg`
-and similar, without operators, redirection, expansion or options that run or
+and similar, optionally piped into pure read-only filters such as `Select-Object`
+or `head`, without operators, redirection, expansion or options that run or
 follow anything). Writable sessions can also use a single literal PowerShell
 `Set-Content`, `Add-Content` or `New-Item -ItemType File` command. The target
 must use an absolute path under a writable root with an existing parent. The
@@ -203,7 +204,9 @@ Permission and filesystem checks are pure functions of the native
 effective rules for every operation; confirmations, approval cards and the
 `AbortSignal` binding remain in Node.js. The native evaluator applies system
 invariants (no writing Git in shell, protected `.git`/`.agents`/`.codex`/`.aws`
-paths, `FolderScope`, role and read-only policy), then restriction rules, then
+paths for writes and arbitrary shell commands — while plain reads still allow
+reading exported skills under `.agents`/`.codex` like native reads — `FolderScope`,
+role and read-only policy), then restriction rules, then
 the native `execute` redirect to `run_command`, then the session policy.
 Restriction rules win over automatic allows: matching `deny` rules refuse
 immediately, and matching `ask` rules ask the developer even in `allow-all`.

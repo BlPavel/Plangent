@@ -23,21 +23,38 @@ pub enum ShellGitDecision {
 }
 
 const SHELL_COMMAND_KEYS: [&str; 4] = ["command", "CommandLine", "commandLine", "cmd"];
-const BENIGN_SHELL_META_KEYS: [&str; 10] = [
+const BENIGN_SHELL_META_KEYS: [&str; 29] = [
     "command",
     "CommandLine",
     "commandLine",
     "cmd",
+    "cwd",
+    "Cwd",
+    "workdir",
+    "working_dir",
+    "workingDir",
+    "WorkingDir",
+    "working_directory",
+    "workingDirectory",
+    "WorkingDirectory",
+    "directory",
+    "Directory",
     "WaitMsBeforeAsync",
     "NotificationTimeoutSeconds",
     "IsDaemon",
     "toolSummary",
     "description",
     "timeout",
+    "timeout_ms",
+    "timeoutMs",
+    "yield_time_ms",
+    "max_output_tokens",
+    "run_in_background",
+    "is_background",
+    "isBackground",
+    "parsed_cmd",
 ];
 
-static GIT_TOKEN_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#""[^"\n]*"|'[^'\n]*'|[^\s;&|()]+"#).unwrap());
 static GIT_EXECUTABLE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)(?:^|[/\\])git(?:\.exe)?$").unwrap());
 static GIT_OPTION_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -51,7 +68,7 @@ static GREP_PAGER_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^-O|^--open-files-in-pager(?:=|$)").unwrap());
 static SHELL_WRAPPER_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)^(?:"[^"]*[\\/])?(?:powershell|pwsh)(?:\.exe)?"?(?:\s+-\w+(?:\s+(?:Bypass|Unrestricted|RemoteSigned|Default))?)*\s+-c(?:ommand)?\s+([\s\S]+)$"#,
+        r#"(?i)^(?:"[^"]*[\\/])?(?:(?:powershell|pwsh)(?:\.exe)?"?(?:\s+-\w+(?:\s+(?:Bypass|Unrestricted|RemoteSigned|Default))?)*\s+-c(?:ommand)?|(?:bash|sh|zsh)(?:\.exe)?"?\s+-(?:l?c|cl)|cmd(?:\.exe)?"?\s+/c)\s+([\s\S]+)$"#,
     )
     .unwrap()
 });
@@ -66,9 +83,10 @@ static READ_PIPE_FILTER_RE: LazyLock<Regex> = LazyLock::new(|| {
         .unwrap()
 });
 static FIRST_REJECT_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)^(?:--pre(?:-glob)?(?:=|$)|--follow$|-f$|-wait$)").unwrap());
+    LazyLock::new(|| Regex::new(r"^(?:(?i:--pre(?:-glob)?(?:=|$)|--follow$|-wait$)|-f$)").unwrap());
 static PIPE_REJECT_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^(?:--pre(?:-glob)?(?:=|$)|--follow$|-f$|-wait$|-o$|--output(?:=|$))").unwrap()
+    Regex::new(r"^(?:(?i:--pre(?:-glob)?(?:=|$)|--follow$|-wait$|--output(?:=|$))|-f$|-o$)")
+        .unwrap()
 });
 static PLAIN_GIT_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^git(?:\.exe)?$").unwrap());
@@ -132,35 +150,351 @@ fn collect_strings(value: &Value, output: &mut Vec<String>) {
     }
 }
 
-fn strip_once_quotes(token: &str) -> &str {
-    let token = token
-        .strip_prefix('"')
-        .or_else(|| token.strip_prefix('\''))
-        .unwrap_or(token);
-    token
-        .strip_suffix('"')
-        .or_else(|| token.strip_suffix('\''))
-        .unwrap_or(token)
-}
-
 fn is_git_executable(token: &str) -> bool {
     GIT_EXECUTABLE_RE.is_match(token)
 }
 
-fn git_tokens(text: &str) -> Vec<String> {
-    let mut tokens = Vec::new();
-    for matched in GIT_TOKEN_RE.find_iter(text) {
-        let stripped = strip_once_quotes(matched.as_str());
-        if stripped.chars().any(char::is_whitespace) && !is_git_executable(stripped) {
-            tokens.extend(stripped.split_whitespace().map(str::to_string));
-        } else {
-            tokens.push(stripped.to_string());
-        }
-    }
-    tokens
+struct GitSegmentToken {
+    text: String,
+    quoted: bool,
 }
 
-fn shell_git_decision_strings(strings: &[String]) -> ShellGitDecision {
+/// Splits a shell string into command segments on unquoted shell separators
+/// (`;`, `|`, `&`, `\n`, `(`, `)`), preserving quoted arguments as single
+/// tokens so paths with spaces and pipe filters stay separated cleanly.
+fn split_git_segments(text: &str) -> Vec<Vec<GitSegmentToken>> {
+    let mut segments: Vec<Vec<GitSegmentToken>> = Vec::new();
+    let mut current_segment: Vec<GitSegmentToken> = Vec::new();
+    let mut current = String::new();
+    let mut has_token = false;
+    let mut was_quoted = false;
+    let mut quote: Option<char> = None;
+
+    let flush_token = |segment: &mut Vec<GitSegmentToken>,
+                       current: &mut String,
+                       has_token: &mut bool,
+                       was_quoted: &mut bool| {
+        if *has_token {
+            segment.push(GitSegmentToken {
+                text: std::mem::take(current),
+                quoted: *was_quoted,
+            });
+            *has_token = false;
+            *was_quoted = false;
+        }
+    };
+
+    for ch in text.chars() {
+        if let Some(active) = quote {
+            if ch == active {
+                quote = None;
+            } else if ch == '\n' {
+                quote = None;
+                flush_token(
+                    &mut current_segment,
+                    &mut current,
+                    &mut has_token,
+                    &mut was_quoted,
+                );
+                if !current_segment.is_empty() {
+                    segments.push(std::mem::take(&mut current_segment));
+                }
+            } else {
+                current.push(ch);
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => {
+                quote = Some(ch);
+                has_token = true;
+                was_quoted = true;
+            }
+            ' ' | '\t' | '\r' => {
+                flush_token(
+                    &mut current_segment,
+                    &mut current,
+                    &mut has_token,
+                    &mut was_quoted,
+                );
+            }
+            ';' | '|' | '&' | '(' | ')' | '\n' => {
+                flush_token(
+                    &mut current_segment,
+                    &mut current,
+                    &mut has_token,
+                    &mut was_quoted,
+                );
+                if !current_segment.is_empty() {
+                    segments.push(std::mem::take(&mut current_segment));
+                }
+            }
+            _ => {
+                current.push(ch);
+                has_token = true;
+            }
+        }
+    }
+    flush_token(
+        &mut current_segment,
+        &mut current,
+        &mut has_token,
+        &mut was_quoted,
+    );
+    if !current_segment.is_empty() {
+        segments.push(current_segment);
+    }
+    segments
+}
+
+fn is_safe_git_tag_args(args: &[&str]) -> bool {
+    let mut list_mode = false;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index];
+        if arg == "--" {
+            return list_mode;
+        }
+        if matches!(arg, "-l" | "--list") {
+            list_mode = true;
+            index += 1;
+            continue;
+        }
+        if matches!(
+            arg,
+            "-n" | "--no-color"
+                | "--color"
+                | "--merged"
+                | "--no-merged"
+                | "--contains"
+                | "--no-contains"
+                | "--points-at"
+                | "--column"
+                | "--no-column"
+                | "-i"
+                | "--ignore-case"
+                | "--omit-empty"
+        ) {
+            index += 1;
+            continue;
+        }
+        if arg
+            .strip_prefix("-n")
+            .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|ch| ch.is_ascii_digit()))
+        {
+            index += 1;
+            continue;
+        }
+        if arg.starts_with("--sort=")
+            || arg.starts_with("--format=")
+            || arg.starts_with("--color=")
+            || arg.starts_with("--column=")
+            || arg.starts_with("--merged=")
+            || arg.starts_with("--no-merged=")
+            || arg.starts_with("--contains=")
+            || arg.starts_with("--no-contains=")
+            || arg.starts_with("--points-at=")
+        {
+            index += 1;
+            continue;
+        }
+        if matches!(
+            arg,
+            "--sort"
+                | "--format"
+                | "--merged"
+                | "--no-merged"
+                | "--contains"
+                | "--no-contains"
+                | "--points-at"
+        ) {
+            if index + 1 >= args.len() {
+                return false;
+            }
+            index += 2;
+            continue;
+        }
+        if arg.starts_with('-') {
+            return false;
+        }
+        if !list_mode {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+fn is_safe_git_branch_args(args: &[&str]) -> bool {
+    let mut list_mode = false;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index];
+        if arg == "--" {
+            return list_mode;
+        }
+        if arg == "--list" {
+            list_mode = true;
+            index += 1;
+            continue;
+        }
+        if matches!(
+            arg,
+            "-a" | "-r"
+                | "-v"
+                | "-vv"
+                | "--all"
+                | "--remotes"
+                | "--verbose"
+                | "--show-current"
+                | "--no-color"
+                | "--color"
+                | "--merged"
+                | "--no-merged"
+                | "--contains"
+                | "--no-contains"
+                | "--points-at"
+                | "-i"
+                | "--ignore-case"
+                | "--abbrev"
+                | "--no-abbrev"
+                | "--column"
+                | "--no-column"
+        ) {
+            index += 1;
+            continue;
+        }
+        if arg.starts_with("--sort=")
+            || arg.starts_with("--format=")
+            || arg.starts_with("--color=")
+            || arg.starts_with("--abbrev=")
+            || arg.starts_with("--column=")
+            || arg.starts_with("--merged=")
+            || arg.starts_with("--no-merged=")
+            || arg.starts_with("--contains=")
+            || arg.starts_with("--no-contains=")
+            || arg.starts_with("--points-at=")
+        {
+            index += 1;
+            continue;
+        }
+        if matches!(
+            arg,
+            "--sort"
+                | "--format"
+                | "--merged"
+                | "--no-merged"
+                | "--contains"
+                | "--no-contains"
+                | "--points-at"
+        ) {
+            if index + 1 >= args.len() {
+                return false;
+            }
+            index += 2;
+            continue;
+        }
+        if arg.starts_with('-') {
+            return false;
+        }
+        if !list_mode {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+fn is_safe_git_remote_args(args: &[&str]) -> bool {
+    if args.iter().all(|arg| matches!(*arg, "-v" | "--verbose")) {
+        return true;
+    }
+    match args {
+        ["show", name] if is_remote_name(name) => true,
+        ["show", "-n", name] if is_remote_name(name) => true,
+        ["get-url", name] if is_remote_name(name) => true,
+        ["get-url", flag, name] if matches!(*flag, "--all" | "--push") && is_remote_name(name) => {
+            true
+        }
+        _ => false,
+    }
+}
+
+fn is_safe_git_stash_args(args: &[&str]) -> bool {
+    let Some(first) = args.first().copied() else {
+        return false;
+    };
+    matches!(first, "list" | "show")
+}
+
+fn is_safe_git_worktree_args(args: &[&str]) -> bool {
+    let Some(first) = args.first().copied() else {
+        return false;
+    };
+    first == "list"
+        && args[1..]
+            .iter()
+            .all(|arg| matches!(*arg, "--porcelain" | "-v" | "--verbose" | "-z"))
+}
+
+fn is_safe_git_reflog_args(args: &[&str]) -> bool {
+    match args.first().copied() {
+        None => true,
+        Some("show") => true,
+        Some(other) if other.starts_with('-') => true,
+        _ => false,
+    }
+}
+
+fn is_safe_git_config_args(args: &[&str]) -> bool {
+    let mut saw_read_action = false;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index];
+        if matches!(
+            arg,
+            "--local"
+                | "--global"
+                | "--system"
+                | "--worktree"
+                | "--show-origin"
+                | "--show-scope"
+                | "--name-only"
+                | "--null"
+                | "-z"
+                | "--includes"
+                | "--no-includes"
+        ) {
+            index += 1;
+            continue;
+        }
+        if matches!(arg, "-l" | "--list") {
+            saw_read_action = true;
+            index += 1;
+            continue;
+        }
+        if matches!(arg, "--get" | "--get-all" | "--get-regexp") {
+            if index + 1 >= args.len() || args[index + 1].starts_with('-') {
+                return false;
+            }
+            saw_read_action = true;
+            index += 2;
+            continue;
+        }
+        return false;
+    }
+    saw_read_action
+}
+
+fn inspect_git_in_text(text: &str, found: &mut bool, depth: u8) -> bool {
+    if depth > 4 {
+        return false;
+    }
+    // A verified plain read utility (e.g. `rg -n 'Команда Git отклонена' src`)
+    // cannot invoke git; do not inspect its search patterns as git commands.
+    if is_plain_read_command(text) {
+        return true;
+    }
     let read_only_commands = [
         "status",
         "diff",
@@ -180,75 +514,82 @@ fn shell_git_decision_strings(strings: &[String]) -> ShellGitDecision {
         "for-each-ref",
         "show-ref",
     ];
+    for segment in split_git_segments(text) {
+        for index in 0..segment.len() {
+            if is_git_executable(&segment[index].text) {
+                *found = true;
+                let mut next = index + 1;
+                while segment
+                    .get(next)
+                    .is_some_and(|token| token.text.starts_with('-'))
+                {
+                    let option = &segment[next].text;
+                    next += 1;
+                    if ["-C", "--git-dir", "--work-tree", "--namespace"].contains(&option.as_str())
+                    {
+                        next += 1;
+                    } else if !GIT_OPTION_RE.is_match(option) {
+                        return false;
+                    }
+                }
+                let command = segment
+                    .get(next)
+                    .map(|token| token.text.as_str())
+                    .unwrap_or("");
+                let rest = if next + 1 < segment.len() {
+                    &segment[next + 1..]
+                } else {
+                    &[][..]
+                };
+                let args: Vec<&str> = rest.iter().map(|token| token.text.as_str()).collect();
+                if !read_only_commands.contains(&command) {
+                    let safe = match command {
+                        "branch" => is_safe_git_branch_args(&args),
+                        "tag" => is_safe_git_tag_args(&args),
+                        "remote" => is_safe_git_remote_args(&args),
+                        "stash" => is_safe_git_stash_args(&args),
+                        "worktree" => is_safe_git_worktree_args(&args),
+                        "reflog" => is_safe_git_reflog_args(&args),
+                        "config" => is_safe_git_config_args(&args),
+                        _ => false,
+                    };
+                    if !safe {
+                        return false;
+                    }
+                }
+                if args.iter().any(|token| GIT_OUTPUT_FLAG_RE.is_match(token)) {
+                    return false;
+                }
+                if command == "grep" && args.iter().any(|token| GREP_PAGER_RE.is_match(token)) {
+                    return false;
+                }
+                // Guard against nested command substitution inside git arguments,
+                // while ignoring literal patterns like `git grep 'git commit'`.
+                for token in rest {
+                    if (token.text.contains("$(") || token.text.contains('`'))
+                        && !inspect_git_in_text(&token.text, found, depth + 1)
+                    {
+                        return false;
+                    }
+                }
+                break;
+            }
+            if segment[index].quoted
+                && segment[index].text.chars().any(char::is_whitespace)
+                && !inspect_git_in_text(&segment[index].text, found, depth + 1)
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn shell_git_decision_strings(strings: &[String]) -> ShellGitDecision {
     let mut found = false;
     for text in strings {
-        let tokens = git_tokens(text);
-        for index in 0..tokens.len() {
-            if !is_git_executable(&tokens[index]) {
-                continue;
-            }
-            found = true;
-            let mut next = index + 1;
-            while tokens.get(next).is_some_and(|token| token.starts_with('-')) {
-                let option = &tokens[next];
-                next += 1;
-                if ["-C", "--git-dir", "--work-tree", "--namespace"].contains(&option.as_str()) {
-                    next += 1;
-                } else if !GIT_OPTION_RE.is_match(option) {
-                    return ShellGitDecision::Deny;
-                }
-            }
-            let command = tokens.get(next).cloned().unwrap_or_default();
-            let args = if next + 1 < tokens.len() {
-                &tokens[next + 1..]
-            } else {
-                &[][..]
-            };
-            if !read_only_commands.contains(&command.as_str()) {
-                let flags_only =
-                    |allowed: &[&str]| args.iter().all(|arg| allowed.contains(&arg.as_str()));
-                let safe = match command.as_str() {
-                    "branch" => flags_only(&[
-                        "-a",
-                        "-r",
-                        "-v",
-                        "-vv",
-                        "--all",
-                        "--remotes",
-                        "--list",
-                        "--verbose",
-                        "--show-current",
-                        "--no-color",
-                    ]),
-                    "tag" => flags_only(&["-l", "--list", "-n", "--no-color"]),
-                    "remote" => {
-                        flags_only(&["-v", "--verbose"])
-                            || (args.len() == 2
-                                && ["show", "get-url"].contains(&args[0].as_str())
-                                && is_remote_name(&args[1]))
-                    }
-                    "stash" => args.len() == 1 && ["list", "show"].contains(&args[0].as_str()),
-                    "worktree" => args.len() == 1 && args[0] == "list",
-                    "reflog" => args.is_empty() || (args.len() == 1 && args[0] == "show"),
-                    "config" => {
-                        (args.len() == 1 && args[0] == "--list")
-                            || (args.len() == 2 && args[0] == "--get" && !args[1].starts_with('-'))
-                    }
-                    _ => false,
-                };
-                if !safe {
-                    return ShellGitDecision::Deny;
-                }
-            }
-            if tokens[next + 1..]
-                .iter()
-                .any(|token| GIT_OUTPUT_FLAG_RE.is_match(token))
-            {
-                return ShellGitDecision::Deny;
-            }
-            if command == "grep" && args.iter().any(|token| GREP_PAGER_RE.is_match(token)) {
-                return ShellGitDecision::Deny;
-            }
+        if !inspect_git_in_text(text, &mut found, 0) {
+            return ShellGitDecision::Deny;
         }
     }
     if found {
@@ -329,6 +670,37 @@ fn is_powershell_literal_switch(current: &str) -> bool {
         && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
 }
 
+/// Whether `chars[index]` (`%`) begins a Windows `cmd.exe` environment or batch
+/// variable expansion (`%VAR%` or `%~...`), as opposed to a Git format
+/// specifier such as `%h` or `%ad`.
+fn is_cmd_percent_expansion(chars: &[char], index: usize) -> bool {
+    let Some(&next) = chars.get(index + 1) else {
+        return false;
+    };
+    if next == '~' {
+        return true;
+    }
+    let mut cursor = index + 1;
+    while cursor < chars.len() && (chars[cursor].is_ascii_alphanumeric() || chars[cursor] == '_') {
+        cursor += 1;
+    }
+    cursor > index + 1 && chars.get(cursor) == Some(&'%')
+}
+
+fn unwrap_shell_wrapper(command: &str) -> String {
+    let text = command.trim();
+    if let Some(captures) = SHELL_WRAPPER_RE.captures(text) {
+        if let Some(wrapped) = captures.get(1).map(|m| m.as_str().trim()) {
+            return if QUOTED_WHOLE_RE.is_match(wrapped) {
+                wrapped[1..wrapped.len() - 1].to_string()
+            } else {
+                wrapped.to_string()
+            };
+        }
+    }
+    text.to_string()
+}
+
 /// Tokenizes a plain read-only command or short read-only pipeline while
 /// rejecting unquoted shell operators, redirection and variable/command
 /// expansion inside or outside quotes.
@@ -359,7 +731,9 @@ fn parse_plain_read_stages(text: &str) -> Option<Vec<Vec<String>>> {
                 index += 1;
                 continue;
             }
-            if active == '"' && (ch == '$' || ch == '%') {
+            if active == '"'
+                && (ch == '$' || (ch == '%' && is_cmd_percent_expansion(&chars, index)))
+            {
                 return None;
             }
             current.push(ch);
@@ -407,6 +781,42 @@ fn parse_plain_read_stages(text: &str) -> Option<Vec<Vec<String>>> {
                 has_token = true;
                 index += literal.len();
             }
+            '~' | '^' => {
+                // Allow Git revision suffixes (`HEAD~1`, `HEAD^`) without allowing
+                // leading tilde home expansion (`~/...`).
+                if current.is_empty() {
+                    return None;
+                }
+                current.push(ch);
+                has_token = true;
+                index += 1;
+            }
+            '%' => {
+                if is_cmd_percent_expansion(&chars, index) {
+                    return None;
+                }
+                current.push(ch);
+                has_token = true;
+                index += 1;
+            }
+            '{' if current.ends_with('@') => {
+                // Allow Git reflog/upstream syntax like `stash@{0}` or `@{u}`
+                // without permitting PowerShell script blocks.
+                let mut end = index + 1;
+                while end < chars.len()
+                    && (chars[end].is_ascii_alphanumeric() || matches!(chars[end], '_' | '-' | '.'))
+                {
+                    end += 1;
+                }
+                if end == index + 1 || chars.get(end) != Some(&'}') {
+                    return None;
+                }
+                for &part in &chars[index..=end] {
+                    current.push(part);
+                }
+                has_token = true;
+                index = end + 1;
+            }
             _ => {
                 if !is_plain_read_char(ch) {
                     return None;
@@ -428,16 +838,18 @@ fn parse_plain_read_stages(text: &str) -> Option<Vec<Vec<String>>> {
     Some(stages)
 }
 
+fn pipe_filters_are_plain(stages: &[Vec<String>]) -> bool {
+    stages.iter().all(|stage| {
+        !stage.is_empty()
+            && READ_PIPE_FILTER_RE.is_match(&stage[0])
+            && stage[1..]
+                .iter()
+                .all(|token| !PIPE_REJECT_RE.is_match(token))
+    })
+}
+
 fn prepared_plain_read_stages(command: &str) -> Option<Vec<Vec<String>>> {
-    let mut text = command.trim().to_string();
-    if let Some(captures) = SHELL_WRAPPER_RE.captures(&text) {
-        let wrapped = captures.get(1)?.as_str().trim();
-        text = if QUOTED_WHOLE_RE.is_match(wrapped) {
-            wrapped[1..wrapped.len() - 1].to_string()
-        } else {
-            wrapped.to_string()
-        };
-    }
+    let text = unwrap_shell_wrapper(command);
     let stages = parse_plain_read_stages(&text)?;
     if stages.len() > 4 {
         return None;
@@ -452,30 +864,29 @@ fn prepared_plain_read_stages(command: &str) -> Option<Vec<Vec<String>>> {
     {
         return None;
     }
-    let pipes_ok = stages[1..].iter().all(|stage| {
-        !stage.is_empty()
-            && READ_PIPE_FILTER_RE.is_match(&stage[0])
-            && stage[1..]
-                .iter()
-                .all(|token| !PIPE_REJECT_RE.is_match(token))
-    });
-    if !pipes_ok {
+    if !pipe_filters_are_plain(&stages[1..]) {
         return None;
     }
     Some(stages)
 }
 
 /// One plain file-reading, listing or searching command (optionally wrapped in
-/// `powershell -Command`, and optionally piped into pure read-only filters).
+/// `powershell -Command`, `bash -lc` or `cmd /c`, and optionally piped into
+/// pure read-only filters).
 pub fn is_plain_read_command(command: &str) -> bool {
     prepared_plain_read_stages(command).is_some()
 }
 
-/// One literal Git command, with quoted arguments allowed and no shell
-/// operators or pipelines.
+/// One literal Git command (optionally wrapped in a plain shell wrapper and
+/// optionally piped into pure read-only filters such as `Select-Object` or
+/// `head`), with quoted arguments allowed and no shell operators.
 pub fn is_plain_git_command(command: &str) -> bool {
-    parse_plain_read_stages(command).is_some_and(|stages| {
-        stages.len() == 1 && !stages[0].is_empty() && PLAIN_GIT_RE.is_match(&stages[0][0])
+    let text = unwrap_shell_wrapper(command);
+    parse_plain_read_stages(&text).is_some_and(|stages| {
+        stages.len() <= 4
+            && !stages[0].is_empty()
+            && PLAIN_GIT_RE.is_match(&stages[0][0])
+            && pipe_filters_are_plain(&stages[1..])
     })
 }
 
@@ -542,8 +953,12 @@ fn option_takes_value(utility: &str, flag: &str) -> bool {
                     | "max-count"
                     | "g"
                     | "glob"
+                    | "iglob"
                     | "type"
                     | "t"
+                    | "type-not"
+                    | "encoding"
+                    | "engine"
                     | "color"
                     | "colour"
                     | "include"
@@ -552,6 +967,8 @@ fn option_takes_value(utility: &str, flag: &str) -> bool {
                     | "exclude-from"
                     | "ignore-file"
                     | "max-columns"
+                    | "max-depth"
+                    | "max-filesize"
                     | "threads"
                     | "sort"
                     | "sortr"
@@ -559,8 +976,8 @@ fn option_takes_value(utility: &str, flag: &str) -> bool {
                     | "label"
                     | "pre"
                     | "pre-glob"
-            ) || matches!(flag, "-A" | "-B" | "-C")
-                || matches!(flag, "-E" | "-F" | "-G" | "-P")
+            ) || matches!(flag, "-A" | "-B" | "-C" | "-T" | "-j" | "-r")
+                || (utility == "rg" && flag == "-E")
         }
         _ => matches!(
             name,
@@ -606,7 +1023,8 @@ pub fn plain_read_paths(command: &str) -> Vec<String> {
     let pattern_first = matches!(
         utility.as_str(),
         "rg" | "grep" | "findstr" | "select-string" | "sls"
-    );
+    ) && !(utility == "rg"
+        && first[1..].iter().any(|token| token == "--files"));
     let mut paths = Vec::new();
     let mut index = 1;
     let mut saw_pattern_option = false;
@@ -965,11 +1383,34 @@ mod tests {
 
     #[test]
     fn recognizes_plain_git_commands() {
-        assert!(is_plain_git_command("git status"));
-        assert!(is_plain_git_command("git.exe diff HEAD"));
-        assert!(!is_plain_git_command("git status | cat"));
-        assert!(!is_plain_git_command("git status && echo hi"));
-        assert!(!is_plain_git_command("echo git status"));
+        for command in [
+            "git status",
+            "git.exe diff HEAD",
+            "git -C D:\\projects\\Plangent log -8 --oneline --decorate --date=short --pretty='%h %ad %s'",
+            "git log -5 --pretty=\"%h %ad %s\"",
+            "git log -5 --pretty=%h",
+            "git -C D:\\projects\\Plangent tag --sort=-creatordate | Select-Object -First 5",
+            "git log --oneline | head -n 10",
+            "git show HEAD~1:README.md",
+            "git diff HEAD^..HEAD",
+            "git stash show stash@{0}",
+            "powershell.exe -NoProfile -Command \"git status\"",
+            "bash -lc \"git status\"",
+            "cmd /c git status",
+        ] {
+            assert!(is_plain_git_command(command), "{command}");
+        }
+        for command in [
+            "git status | cat",
+            "git status | sh",
+            "git status && echo hi",
+            "echo git status",
+            "git log --pretty=\"%SECRET%\"",
+            "git status -- ~/secret",
+            "git log | ForEach-Object { rm $_ }",
+        ] {
+            assert!(!is_plain_git_command(command), "{command}");
+        }
     }
 
     #[test]
@@ -1014,14 +1455,27 @@ mod tests {
             "git branch -a",
             "git branch --show-current",
             "git tag --list",
+            "git tag",
+            "git tag --sort=-creatordate",
+            "git tag -l 'v1.*'",
+            "git -C D:\\projects\\Plangent tag --sort=-creatordate | Select-Object -First 5",
+            "git -C D:\\projects\\Plangent log -8 --oneline --decorate --date=short --pretty='%h %ad %s'",
+            "git branch -a | head -n 5",
+            "git branch --sort=-committerdate",
+            "git branch --list 'feat/*'",
+            "git grep 'git commit' server/",
+            "git -C \"some repo\" status",
             "git remote -v",
             "git remote show origin",
             "git remote get-url origin",
             "git stash list",
             "git stash show",
+            "git stash show -p stash@{0}",
             "git worktree list",
+            "git worktree list --porcelain",
             "git config --get user.name",
             "git config --list",
+            "git config --list | grep user",
             "git reflog show",
             "git rev-parse HEAD",
             "git ls-files",
@@ -1044,6 +1498,8 @@ mod tests {
             "git branch new",
             "git branch -D main",
             "git tag new",
+            "git tag -d v1.0",
+            "git tag -a v1.0 -m msg",
             "git remote add origin url",
             "git stash drop",
             "git worktree add dir",
@@ -1054,7 +1510,8 @@ mod tests {
             "git cat-file --filters HEAD:file",
             "powershell -Command \"git commit -m x\"",
             "git status && git commit -m x",
-            "git -C \"some repo\" status",
+            "git -C \"some repo\" commit -m x",
+            "git log \"$(git commit -m x)\"",
         ] {
             assert_eq!(
                 shell_git_decision(&tool("execute", None, json!({ "command": command }))),
@@ -1062,6 +1519,24 @@ mod tests {
                 "{command}"
             );
         }
+        // Plain read utilities searching for text containing the word "git"/"Git"
+        // must not be treated as Git invocations.
+        assert_eq!(
+            shell_git_decision(&tool(
+                "execute",
+                None,
+                json!({ "command": "rg -n 'Команда Git отклонена' client server" })
+            )),
+            ShellGitDecision::None
+        );
+        assert_eq!(
+            shell_git_decision(&tool(
+                "execute",
+                None,
+                json!({ "command": "grep -n \"git commit\" server/README.md" })
+            )),
+            ShellGitDecision::None
+        );
         assert_eq!(
             shell_git_decision(&tool("edit", None, json!({ "command": "git commit" }))),
             ShellGitDecision::None
@@ -1146,6 +1621,17 @@ mod tests {
             plain_read_paths("cat README.md | head -n 5"),
             vec!["README.md"]
         );
+        assert_eq!(
+            plain_read_paths(
+                "rg --files --encoding utf-8 -g '*outlook*' 'D:/projects/mango-talker-web'"
+            ),
+            vec!["D:/projects/mango-talker-web"]
+        );
+        assert_eq!(
+            plain_read_paths("rg -n --encoding utf-8 -g '!*.spec.ts' '.agents|foo' server"),
+            vec!["server"]
+        );
+        assert_eq!(plain_read_paths("rg -F 'literal' server"), vec!["server"]);
     }
 
     #[test]

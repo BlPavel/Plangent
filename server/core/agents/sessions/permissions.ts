@@ -30,10 +30,12 @@ export const isPlangentApplicationCall = (tool: ToolCall) => isApplicationToolCa
 let toolAvailable: (session: AgentSession, tool: 'run_command' | 'git_action') => boolean = () => false;
 export function configureSessionToolAvailability(available: typeof toolAvailable): void { toolAvailable = available; }
 export const commandToolAvailable = (session: AgentSession) => toolAvailable(session, 'run_command');
-const NATIVE_READ_GUIDANCE = 'Use native file tools or a single plain shell command for file reads, listings and searches. A single read-only Git command such as git status or git diff may also use the native shell.';
+const NATIVE_READ_GUIDANCE = 'Use native file tools or a single plain shell command for file reads, listings and searches. A single read-only Git command such as git status, git diff, git log or git tag --list (optionally piped into a read-only filter) may also use the native shell.';
+const NATIVE_WRITE_GUIDANCE = 'For simple native shell writes use Set-Content or Add-Content with -LiteralPath and -Value, or New-Item -Path with -ItemType File and optional -Value (single command, absolute path, single-quoted literals). Use native editing tools for other file changes when supported.';
+const PLANGENT_RUN_COMMAND_GUIDANCE = 'For ALL other shell commands (tests, builds, linters, type checks, scripts, package managers and CLIs), call the Plangent MCP tool "run_command" (from the "plangent" MCP server, not your native shell tool): pass heavy: true for tests, builds, linters and type checks (with a larger timeout_seconds for long suites or builds), or heavy: false for quick commands. If native execution was refused because of routing, retry the command through the Plangent MCP tool "run_command".';
 const READ_ONLY_SHELL_GUIDANCE = 'This session is read-only: other shell commands (such as gh, curl, scripts, or build/test tools) are not permitted and will be denied.';
 const MCP_TOOL_GUIDANCE = 'Plangent tools are provided by the "plangent" MCP server. Call them directly when exposed by your adapter, or via call_mcp_tool (with ServerName "plangent" and ToolName "<tool>") when your adapter exposes MCP tools as lazy.';
-export const COMMAND_REDIRECT_REASON = NATIVE_READ_GUIDANCE + " For simple native shell writes use Set-Content or Add-Content with -LiteralPath and -Value, or New-Item -Path with -ItemType File and optional -Value. Use a single command, an absolute path and single-quoted literals. Use native editing tools for other file changes when supported. Run tests, builds, linters and type checks through Plangent run_command with heavy: true, and pass a larger timeout_seconds for long suites or builds. Use run_command for other shell commands. If native execution was refused because of routing, continue through the appropriate permitted tool.";
+export const COMMAND_REDIRECT_REASON = 'Native shell command refused by Plangent routing: call the Plangent MCP tool "run_command" (on the "plangent" MCP server, not your native shell tool) for this command instead. Pass heavy: true for tests, builds, linters and type checks (with a larger timeout_seconds for long runs), or heavy: false for quick commands. Native shell is limited to plain file reads/listings/searches, read-only Git commands, and single literal PowerShell file writes.';
 
 /** Denial shown after the developer rejects a restriction rule in the current turn. */
 export function restrictionRejectedReason(title: string): string {
@@ -41,18 +43,18 @@ export function restrictionRejectedReason(title: string): string {
 }
 export function gitToolGuidance(session: AgentSession): string {
   return toolAvailable(session, 'git_action')
-    ? 'Use Plangent git_action for Git changes and publishing. If an action is cancelled, stop that operation and report it.'
+    ? 'Use Plangent MCP tool "git_action" (on the "plangent" MCP server) for Git changes and publishing. If an action is cancelled, stop that operation and report it.'
     : 'Plangent git_action is unavailable in this session. Leave repository changes to the developer or the applicable Plangent workflow.';
 }
 export function commandBriefing(session: AgentSession): string {
   const commands = session.policy !== 'read-only' && commandToolAvailable(session)
-    ? COMMAND_REDIRECT_REASON
+    ? `${NATIVE_READ_GUIDANCE}\n${NATIVE_WRITE_GUIDANCE}\n${PLANGENT_RUN_COMMAND_GUIDANCE}`
     : session.policy === 'read-only'
       ? `${NATIVE_READ_GUIDANCE} ${READ_ONLY_SHELL_GUIDANCE}`
       : NATIVE_READ_GUIDANCE;
   return [
     commands,
-    'Keep independent file reads, listings and searches in separate calls. Avoid pipelines, nested shell commands and command separators for these operations.',
+    'Keep independent file reads, listings and searches in separate calls. Avoid nested shell commands and command separators for these operations.',
     'Never use shell commands for Git changes.',
     gitToolGuidance(session),
     MCP_TOOL_GUIDANCE,

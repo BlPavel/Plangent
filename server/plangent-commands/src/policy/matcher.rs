@@ -152,6 +152,16 @@ pub fn is_protected_path(path: &Path) -> bool {
     })
 }
 
+/// Whether a path has a segment that even plain read-only shell commands must
+/// not read directly (`.git` metadata and `.aws` credentials). `.agents` and
+/// `.codex` stay readable so agents can load exported skills and instructions
+/// via shell read utilities, matching native file reads.
+pub fn is_read_protected_path(path: &Path) -> bool {
+    let text = path.to_string_lossy().replace('\\', "/");
+    text.split('/')
+        .any(|segment| matches!(segment.to_lowercase().as_str(), ".git" | ".aws"))
+}
+
 /// Builds every candidate string a glob rule can match for `target`: the
 /// normalized absolute path, its physical path, and paths relative to the
 /// workspace root and the actual command cwd (both lexical and physical).
