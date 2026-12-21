@@ -11,7 +11,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 test('material author MCP: own type only, ready architecture for QA, stale saves rejected, briefing is a pointer', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'plangent-material-author-'));
   process.env.PLANGENT_DATA_DIR = root;
-  const { initializeAgentPresets } = await import('../../../core-services').then(() => import('../../../core/agents/catalog/seed'));
+  const { initializeAgentPresets } = await import('../../../core-services').then(() => import('../../../core/settings'));
   initializeAgentPresets();
   const { createProject } = await import('../../../core-services').then(() => import('../../../core/projects'));
   const { createTask } = await import('../../../core-services').then(() => import('../../../core/tasks'));

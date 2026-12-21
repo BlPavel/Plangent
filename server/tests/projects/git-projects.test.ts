@@ -39,7 +39,7 @@ test('git settings: per-field provenance, false/empty overrides, regex validatio
 test('project storage, clone conflicts/cleanup, busy guards and HTTP commit validation', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'plangent-git-projects-'));
   process.env.PLANGENT_DATA_DIR = path.join(root, 'data');
-  const { initializeAgentPresets } = await import('../../core-services').then(() => import('../../core/agents/catalog/seed'));
+  const { initializeAgentPresets } = await import('../../core-services').then(() => import('../../core/settings'));
   initializeAgentPresets();
   const { getDb, migrate, closeDb } = await import('../../infrastructure/db/schema');
   const { createProject, createProjectFromFolder, updateProject, getProject, ExistingCloneError, inspectProjectGit } = await import('../../core-services').then(() => import('../../core/projects/index'));

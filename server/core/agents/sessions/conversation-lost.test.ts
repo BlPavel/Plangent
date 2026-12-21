@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 test('a conversation the agent never saved starts afresh; other failures are reported', async () => {
-  const { conversationLost } = await import('../../../core-services').then(() => import('./acp-host'));
+  const { conversationLost } = await import('../../../core-services').then(() => import('./host'));
   const rpc = (message: string, code: number, data?: unknown) => Object.assign(new Error(message), { name: 'RequestError', code, data });
   assert.equal(conversationLost(rpc('Resource not found', -32002)), true);
   assert.equal(conversationLost(rpc('Internal error', -32603, { details: 'Resource not found: session' })), true);

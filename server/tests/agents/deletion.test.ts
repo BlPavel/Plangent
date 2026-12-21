@@ -6,9 +6,9 @@ import path from 'node:path';
 import { once } from 'node:events';
 import express from 'express';
 import { agentsRouter } from '../../api/http/routes/agents';
-import { createAgent, getAgent, listAgents } from '../../core/agents/catalog';
+import { createAgent, getAgent, listAgents } from '../../core/agents';
 import { createSession, getSession, history, initSessions } from '../../core/agents/sessions/sessions';
-import { answerPermission, sendPrompt, shutdownSessions, snapshot, startSession, switchAgent } from '../../core/agents/sessions/acp-host';
+import { answerPermission, sendPrompt, shutdownSessions, snapshot, startSession, switchAgent } from '../../core/agents/sessions/host';
 import { closeDb, DATA_DIR, getDb } from '../../infrastructure/db/schema';
 import { createProject } from '../../core/projects';
 
@@ -49,7 +49,17 @@ test('deletion refuses active work, closes idle sessions and preserves chats for
     await new Promise(resolve => setTimeout(resolve, 20));
   }
 
+  const db = getDb();
+  db.exec(`CREATE TRIGGER fail_agent_cleanup BEFORE UPDATE OF default_agent_id ON projects
+    BEGIN SELECT RAISE(ABORT, 'cleanup interrupted'); END`);
+  try {
+    assert.equal((await fetch(url, { method: 'DELETE' })).status, 500);
+    assert.equal(getAgent(agent.id), null);
+  } finally {
+    db.exec('DROP TRIGGER fail_agent_cleanup');
+  }
   assert.equal((await fetch(url, { method: 'DELETE' })).status, 204);
+  assert.deepEqual(db.prepare('SELECT default_agent_id FROM projects WHERE id = ?').get(project.id), { default_agent_id: null });
   assert.equal((await fetch(url)).status, 404);
   assert.equal((await fetch(url, { method: 'DELETE' })).status, 404);
   assert.ok(!listAgents().some(item => item.id === agent.id));

@@ -3,8 +3,8 @@
 //! `SettingsError` mirrors the Node error shapes so the `plangent-node` bridge
 //! and the TypeScript adapter can restore the exact public error classes:
 //! `validation` becomes `Error`/`ProjectError`, `not_found` a 404,
-//! `agent_not_configured` a `DomainError`, `vault_unavailable` a
-//! `SecretVaultError` and `internal` an HTTP 500.
+//! `agent_not_configured` a `DomainError`, `conflict` a 409 `DomainError`,
+//! `vault_unavailable` a `SecretVaultError` and `internal` an HTTP 500.
 
 use plangent_platform::db::DbError;
 use plangent_platform::secrets::SecretVaultError;
@@ -35,6 +35,13 @@ pub enum SettingsError {
         /// Human-readable description.
         message: String,
     },
+    /// The operation conflicts with active agent runtime work (HTTP 409,
+    /// `conflict`).
+    #[error("{message}")]
+    Conflict {
+        /// Human-readable description.
+        message: String,
+    },
     /// Secret storage is unavailable or the ciphertext cannot be decrypted
     /// (HTTP 503, `vault_unavailable`).
     #[error("{message}")]
@@ -57,6 +64,7 @@ impl SettingsError {
             Self::Validation { .. } => "validation",
             Self::NotFound { .. } => "not_found",
             Self::AgentNotConfigured { .. } => "agent_not_configured",
+            Self::Conflict { .. } => "conflict",
             Self::VaultUnavailable { .. } => "vault_unavailable",
             Self::Internal { .. } => "internal",
         }
@@ -67,6 +75,7 @@ impl SettingsError {
         match self {
             Self::Validation { .. } | Self::AgentNotConfigured { .. } => 400,
             Self::NotFound { .. } => 404,
+            Self::Conflict { .. } => 409,
             Self::VaultUnavailable { .. } => 503,
             Self::Internal { .. } => 500,
         }
@@ -118,6 +127,13 @@ mod tests {
                 400,
             ),
             (
+                SettingsError::Conflict {
+                    message: "busy".into(),
+                },
+                "conflict",
+                409,
+            ),
+            (
                 SettingsError::VaultUnavailable {
                     message: "vault".into(),
                 },
@@ -141,6 +157,7 @@ mod tests {
                     "validation" => "bad",
                     "not_found" => "gone",
                     "agent_not_configured" => "none",
+                    "conflict" => "busy",
                     "vault_unavailable" => "vault",
                     _ => "boom",
                 }

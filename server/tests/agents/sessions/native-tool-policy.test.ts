@@ -1,12 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import path from 'node:path';
 import { describeNativeTool } from '../../../core/agents/sessions/native-tool-policy';
-import {
-  configureAntigravityHook, configureClaudeHook, configureCodexHook, configureOpenCodePermissions, configureQwenHook,
-  usesAntigravityAdapter, usesClaudeAdapter, usesCodexAdapter, usesOpenCodeAdapter, usesQwenAdapter,
-} from '../../../core/agents/sessions/native-tool-hook';
 import { evaluateSessionPermission, type RestrictionRule } from '../../../core/agents/sessions/permissions';
 
 const root = path.resolve('repo');
@@ -137,73 +132,7 @@ test('Claude native tools use the same policy evaluation and ignore harmless too
   assert.equal(unknownRead[0].outcome.outcome, 'ask');
 });
 
-test('hook configuration detects harnesses and installs one session-scoped native gate', () => {
-  assert.equal(usesClaudeAdapter({ id: 'a', command: 'claude.cmd', acp_command: 'npx', acp_args: [] }), true);
-  assert.equal(usesClaudeAdapter({ id: 'a', command: '', acp_command: 'npx', acp_args: ['--yes', '@agentclientprotocol/claude-agent-acp@0.108.0'] }), true);
-  assert.equal(usesClaudeAdapter({ id: 'a', command: 'codex', acp_command: 'npx', acp_args: [] }), false);
-  assert.equal(usesCodexAdapter({ id: 'a', command: 'codex.ps1', acp_command: 'npx', acp_args: [] }), true);
-  assert.equal(usesCodexAdapter({ id: 'a', command: '', acp_command: 'npx', acp_args: ['--yes', '@agentclientprotocol/codex-acp@2.15.0'] }), true);
-
-  const codexEnv: NodeJS.ProcessEnv = { CODEX_CONFIG: JSON.stringify({ model: 'x', features: { other: true } }) };
-  const codex = configureCodexHook(codexEnv, 'session-1');
-  assert.match(codex.token, /^[0-9a-f]{64}$/);
-  assert.match(codex.command, /codex-restriction-hook\.cjs/);
-  assert.match(String(codexEnv.PLANGENT_NATIVE_TOOL_URL), /\/mcp\/native-tool$/);
-  assert.equal(codexEnv.PLANGENT_NATIVE_TOOL_TOKEN, codex.token);
-  const config = JSON.parse(String(codexEnv.CODEX_CONFIG));
-  assert.equal(config.features.other, true);
-  assert.equal(config.features.hooks, true);
-  assert.equal(config.hooks.PreToolUse.length, 1);
-  assert.equal(config.hooks.PreToolUse[0].matcher, '.*');
-  assert.equal(config.hooks.PreToolUse[0].hooks[0].command, codex.command);
-
-  const claudeEnv: NodeJS.ProcessEnv = {};
-  const claude = configureClaudeHook(claudeEnv, 'session-2');
-  assert.match(claude.token, /^[0-9a-f]{64}$/);
-  assert.equal(claude.token, codex.token, 'shared adapter processes need the same hook environment');
-  assert.equal(claudeEnv.PLANGENT_NATIVE_TOOL_TOKEN, claude.token);
-  assert.match(String(claudeEnv.PLANGENT_NATIVE_TOOL_URL), /\/mcp\/native-tool$/);
-});
-
-test('Qwen and OpenCode presets route their native tools through the Plangent policy', () => {
-  assert.equal(usesQwenAdapter({ id: 'q', command: 'qwen', acp_command: 'C:\\Program Files\\nodejs\\qwen.cmd', acp_args: ['--acp'] }), true);
-  assert.equal(usesQwenAdapter({ id: 'q', command: '', acp_command: 'node', acp_args: ['@qwen-code/qwen-code/cli.js'] }), true);
-  assert.equal(usesOpenCodeAdapter({ id: 'o', command: 'opencode', acp_command: 'opencode', acp_args: ['acp'] }), true);
-  assert.equal(usesOpenCodeAdapter({ id: 'o', command: 'npx', acp_command: 'npx', acp_args: ['--yes', '@opencode/cli@2.5.1', 'acp'] }), true);
-  assert.equal(usesOpenCodeAdapter({ id: 'c', command: 'claude', acp_command: 'npx', acp_args: [] }), false);
-
-  const qwenEnv: NodeJS.ProcessEnv = { QWEN_CODE_SYSTEM_SETTINGS_PATH: path.join(root, 'missing-qwen-settings.json') };
-  const qwen = configureQwenHook(qwenEnv, 'session-q');
-  const settingsPath = String(qwenEnv.QWEN_CODE_SYSTEM_SETTINGS_PATH);
-  assert.notEqual(settingsPath, path.join(root, 'missing-qwen-settings.json'));
-  const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
-  assert.equal(settings.disableAllHooks, false);
-  assert.equal(settings.hooks.PreToolUse.length, 1);
-  assert.equal(settings.hooks.PreToolUse[0].matcher, '.*');
-  assert.equal(settings.hooks.PreToolUse[0].hooks[0].command, qwen.command);
-  assert.equal(settings.hooks.PreToolUse[0].hooks[0].env.PLANGENT_NATIVE_TOOL_TOKEN, qwen.token);
-  qwen.cleanup?.();
-  assert.equal(fs.existsSync(settingsPath), false);
-
-  const openCodeEnv: NodeJS.ProcessEnv = { OPENCODE_CONFIG_CONTENT: JSON.stringify({
-    model: 'p/m',
-    permissions: [{ action: 'read', resource: '*.env', effect: 'deny' }],
-    agents: { explore: { description: 'custom' } },
-  }) };
-  configureOpenCodePermissions(openCodeEnv);
-  const config = JSON.parse(String(openCodeEnv.OPENCODE_CONFIG_CONTENT));
-  assert.equal(config.model, 'p/m');
-  assert.deepEqual(config.permissions.at(-1), { action: '*', resource: '*', effect: 'ask' });
-  assert.deepEqual(config.permissions[0], { action: 'read', resource: '*.env', effect: 'deny' });
-  assert.equal(config.agents.explore.description, 'custom');
-  assert.deepEqual(config.agents.explore.permissions.at(-1), { action: '*', resource: '*', effect: 'ask' });
-  assert.deepEqual(config.agents.build.permissions.at(-1), { action: '*', resource: '*', effect: 'ask' });
-});
-
-test('Antigravity hook payloads and configuration use the same native policy gate', () => {
-  assert.equal(usesAntigravityAdapter({ id: 'a', command: 'agy', acp_command: 'C:\\Users\\x\\agy.exe', acp_args: ['acp', '--process-per-session'] }), true);
-  assert.equal(usesAntigravityAdapter({ id: 'q', command: 'qwen', acp_command: 'qwen', acp_args: ['--acp'] }), false);
-
+test('Antigravity hook payloads use the native policy gate', () => {
   const command = decisions({
     hookEventName: 'PreToolUse', cwd: root, toolCall: { id: 'toolu_1', name: 'run_command', args: { CommandLine: `Get-Content -LiteralPath '${path.join(root, 'README.md')}' -TotalCount 5` } },
   }, [rule('read_file', 'README.md', 'ask', 'Ask README')]);
@@ -239,13 +168,4 @@ test('Antigravity hook payloads and configuration use the same native policy gat
     assert.equal(edit[0].operation.label, 'write');
     assert.equal(edit[0].outcome.outcome, 'allow', JSON.stringify(args));
   }
-
-  const agy = configureAntigravityHook({}, 'session-agy');
-  assert.ok(agy.args && agy.args[0] === '--gemini-dir');
-  const rootDir = String(agy.args[1]);
-  const hooks = JSON.parse(fs.readFileSync(path.join(rootDir, 'config', 'hooks.json'), 'utf8'));
-  assert.equal(hooks['plangent-restrictions'].enabled, true);
-  assert.equal(hooks['plangent-restrictions'].PreToolUse[0].hooks[0].command, agy.command);
-  agy.cleanup?.();
-  assert.equal(fs.existsSync(rootDir), false);
 });

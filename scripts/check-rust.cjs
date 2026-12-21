@@ -41,13 +41,17 @@ function auditDependencies() {
   run(['--locked', '--config', 'deny.toml', 'check', 'advisories', 'sources'], { executable });
 }
 
-// Dependency levels of the Rust workspace: level 0 — the platform crate with
-// no local dependencies; level 1 — domain crates that may depend only on the
-// platform (domain ↔ domain links are forbidden); level 2 — the Node-API
-// bridge that may depend on the platform and the domains.
+// Dependency levels of the Rust workspace: level 0 — foundation crates with no
+// local dependencies; level 1 — domain crates that may depend only on level 0
+// (domain ↔ domain links are forbidden); level 2 — reserved for Rust
+// orchestrators that may depend on levels 0 and 1 (level 2 ↔ level 2 links are
+// forbidden by default); level 3 — the Node-API bridge that may depend on all
+// lower levels. Every local dependency must target a strictly lower level.
 const DEPENDENCY_LEVELS = {
   'plangent-platform': 0,
   'plangent-utils': 0,
+  'plangent-agent-instructions': 1,
+  'plangent-agents': 1,
   'plangent-commands': 1,
   'plangent-files': 1,
   'plangent-git': 1,
@@ -55,30 +59,38 @@ const DEPENDENCY_LEVELS = {
   'plangent-projects': 1,
   'plangent-settings': 1,
   'plangent-terminals': 1,
-  'plangent-node': 2,
+  'plangent-node': 3,
 };
 
-function checkLocalDependencies(packages) {
+// Level 2 ↔ Level 2 links are forbidden unless listed explicitly here as
+// `from->to`. Level 1 ↔ Level 1 and other same-level links have no exceptions.
+const SAME_LEVEL_EXCEPTIONS = new Set();
+
+// `levels` can be overridden by tests to exercise reserved levels that have no
+// workspace crates yet.
+function checkLocalDependencies(packages, levels = DEPENDENCY_LEVELS, sameLevelExceptions = SAME_LEVEL_EXCEPTIONS) {
   for (const pkg of packages) {
-    if (!(pkg.name in DEPENDENCY_LEVELS)) {
+    if (!(pkg.name in levels)) {
       throw new Error(`Unknown Rust package ${pkg.name}: add it to DEPENDENCY_LEVELS in scripts/check-rust.cjs.`);
     }
   }
 
-  for (const [name, level] of Object.entries(DEPENDENCY_LEVELS)) {
+  for (const [name, level] of Object.entries(levels)) {
     const pkg = packages.find(candidate => candidate.name === name);
     if (!pkg) throw new Error(`Missing ${name} in the Rust workspace.`);
 
     // Local dependencies of any kind (normal, dev, build, optional, target).
     for (const dependency of pkg.dependencies.filter(candidate => candidate.path)) {
-      const dependencyLevel = DEPENDENCY_LEVELS[dependency.name];
-      if (dependencyLevel !== undefined && dependencyLevel < level) continue;
+      const dependencyLevel = levels[dependency.name];
+      const explicitlyAllowed = dependencyLevel === level && level === 2
+        && sameLevelExceptions.has(`${name}->${dependency.name}`);
+      if (dependencyLevel !== undefined && (dependencyLevel < level || explicitlyAllowed)) continue;
 
       const kind = dependency.kind ?? 'normal';
       const target = dependencyLevel === undefined
         ? `${dependency.name} (unknown level)`
         : `${dependency.name} (level ${dependencyLevel})`;
-      const allowed = Object.keys(DEPENDENCY_LEVELS).filter(key => DEPENDENCY_LEVELS[key] < level);
+      const allowed = Object.keys(levels).filter(key => levels[key] < level);
       throw new Error(
         `Dependency level violation: ${name} (level ${level}) cannot depend on ${target}, kind ${kind}. ` +
         `Allowed local dependencies: ${allowed.length ? allowed.join(', ') : 'none'}.`,
@@ -115,9 +127,13 @@ function main(args) {
   }
 }
 
-try {
-  main(process.argv.slice(2));
-} catch (error) {
-  console.error(error.message);
-  process.exitCode = 1;
+if (require.main === module) {
+  try {
+    main(process.argv.slice(2));
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
 }
+
+module.exports = { checkLocalDependencies, DEPENDENCY_LEVELS };

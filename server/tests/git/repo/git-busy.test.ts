@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 test('active agent sessions allow user Git actions', async () => {
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'plangent-git-busy-'));
   process.env.PLANGENT_DATA_DIR = path.join(folder, 'data');
-  const { initializeAgentPresets } = await import('../../../core-services').then(() => import('../../../core/agents/catalog/seed'));
+  const { initializeAgentPresets } = await import('../../../core-services').then(() => import('../../../core/settings'));
   initializeAgentPresets();
   const { getDb } = await import('../../../infrastructure/db/schema');
   const { createProject } = await import('../../../core-services').then(() => import('../../../core/projects'));

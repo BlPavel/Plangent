@@ -6,21 +6,25 @@ import os from 'node:os';
 import http from 'node:http';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
-import { spawn } from 'node:child_process';
-import { agentSessionSettings } from '../../../core/agents/sessions/session-settings';
-import { connectAdapter } from '../../../infrastructure/acp/client';
 
-test('the installed Claude adapter asks the ACP client before a built-in Read', { skip: !process.env.PLANGENT_CLAUDE_ACP_TEST, timeout: 30_000 }, async () => {
+test('the installed Claude adapter runs the native hook before a built-in Read', { skip: !process.env.PLANGENT_CLAUDE_ACP_TEST, timeout: 30_000 }, async () => {
   const entry = path.resolve(process.env.PLANGENT_CLAUDE_ACP_TEST!);
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'plangent-claude-read-'));
   const fixture = 'UNREADABLE_CLAUDE_ACP_FIXTURE';
   const file = path.join(cwd, 'README.md');
   fs.writeFileSync(file, fixture);
   const prompts: string[] = [];
+  const hookCalls: string[] = [];
   let sentRead = false;
   const server = http.createServer(async (request, response) => {
     let body = '';
     for await (const chunk of request) body += chunk;
+    if (request.url === '/mcp/native-tool') {
+      hookCalls.push(body);
+      response.setHeader('Content-Type', 'application/json');
+      response.end(JSON.stringify({ allowed: false, reason: 'Read denied by the test policy.' }));
+      return;
+    }
     if (!request.url?.startsWith('/v1/messages')) {
       response.setHeader('Content-Type', 'application/json');
       response.end(JSON.stringify({ data: [] }));
@@ -47,40 +51,39 @@ test('the installed Claude adapter asks the ACP client before a built-in Read', 
     response.end();
   }).listen(0, '127.0.0.1');
   await once(server, 'listening');
-  const inherited: NodeJS.ProcessEnv = {};
-  for (const key of ['PATH', 'Path', 'SystemRoot', 'WINDIR', 'ComSpec', 'PATHEXT', 'TEMP', 'TMP']) inherited[key] = process.env[key];
-  const env = { ...inherited, HOME: cwd, USERPROFILE: cwd, APPDATA: cwd, LOCALAPPDATA: cwd, CLAUDE_CONFIG_DIR: cwd,
+  const env = { HOME: cwd, USERPROFILE: cwd, APPDATA: cwd, LOCALAPPDATA: cwd, CLAUDE_CONFIG_DIR: cwd,
     ANTHROPIC_BASE_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, ANTHROPIC_API_KEY: 'fake-local-key',
     DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL: '1' };
-  const child = spawn(process.execPath, [entry], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-  const stderr: string[] = [];
-  child.stderr.on('data', chunk => stderr.push(String(chunk)));
-  const exit = once(child, 'exit');
-  let readPermission = false;
+  const previousUrl = process.env.PLANGENT_URL;
+  process.env.PLANGENT_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  await import('../../../core-services');
+  const api = await import('../../../core/agents');
+  const host = await import('../../../core/agents/sessions/host');
+  const { createProject } = await import('../../../core/projects');
+  const { closeDb } = await import('../../../infrastructure/db/schema');
   try {
-    const conn = await connectAdapter(child, {
-      update() {},
-      async permission(request) {
-        if (JSON.stringify(request.toolCall).includes('README.md')) readPermission = true;
-        const reject = request.options.find(option => option.kind === 'reject_once');
-        return reject ? { outcome: { outcome: 'selected', optionId: reject.optionId } } : { outcome: { outcome: 'cancelled' } };
-      },
+    host.configureSessionHost({ mcp: () => [] });
+    const project = createProject({ name: 'Claude hook smoke', repo_path: cwd });
+    const agent = api.createAgent({
+      name: 'Claude hook smoke', command: 'claude',
+      acp_command: process.execPath, acp_args: [entry], env,
     });
-    await conn.initialize('0.0.0');
-    const settings = agentSessionSettings({ id: 'agent-claude', command: 'claude', acp_command: '', acp_args: [] });
-    const session = await conn.newSession({ cwd, mcpServers: [], ...settings });
-    const turn = await conn.prompt({ sessionId: session.sessionId, prompt: [{ type: 'text', text: 'Read README.md' }] });
-    assert.equal(turn.stopReason, 'end_turn');
+    const session = api.createAgentSession({
+      project_id: project.id, agent_id: agent.id, role: 'chat', policy: 'allow-all',
+    });
+    await host.sendPrompt(session.id, [{ type: 'text', text: 'Read README.md using the Read tool.' }]);
+    await host.waitForSessionTurnEnd(session.id);
+    assert.ok(api.history(session.id).some(event => event.type === 'turn_end'));
     assert.ok(sentRead);
-    assert.equal(readPermission, true);
+    assert.match(hookCalls.join('\n'), /README\.md/);
     assert.doesNotMatch(prompts.join('\n'), new RegExp(fixture));
-    await conn.close();
-  } catch (cause) {
-    throw new Error([String(cause), ...stderr].join('\n'), { cause });
   } finally {
-    child.stdin.end();
-    await exit;
+    await host.shutdownSessions();
+    closeDb();
+    if (previousUrl === undefined) delete process.env.PLANGENT_URL;
+    else process.env.PLANGENT_URL = previousUrl;
     server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));
+    fs.rmSync(cwd, { recursive: true, force: true });
   }
 });

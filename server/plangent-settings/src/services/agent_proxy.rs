@@ -15,7 +15,7 @@ use x509_parser::pem::parse_x509_pem;
 use crate::models::{
     AgentProxySettings, ProxyConnection, SavedAgentProxy, SettingsError, SettingsResult,
 };
-use crate::repositories::SettingsRepository;
+use crate::repositories::{AgentRuntimeGuard, SettingsRepository};
 
 /// Key of the proxy row in `app_settings`.
 pub const AGENT_PROXY_KEY: &str = "agent-proxy";
@@ -196,9 +196,13 @@ fn read_string<'a>(object: &'a Map<String, Value>, key: &str) -> Option<&'a str>
 }
 
 /// Validates input, encrypts the password and stores the proxy settings.
+///
+/// After the row is written, notifies the runtime guard synchronously so the
+/// proxy gateway closes tunnels using the previous upstream configuration.
 pub fn save_agent_proxy(
     repo: &dyn SettingsRepository,
     vault: &dyn SecretVault,
+    guard: &dyn AgentRuntimeGuard,
     input: &Value,
 ) -> SettingsResult<SavedAgentProxy> {
     let object = match input {
@@ -281,6 +285,7 @@ pub fn save_agent_proxy(
         message: error.to_string(),
     })?;
     repo.write(AGENT_PROXY_KEY, &encoded)?;
+    guard.on_proxy_config_changed(upstream.clone())?;
     Ok(SavedAgentProxy {
         settings: value.public(),
         connection: upstream,
@@ -290,7 +295,8 @@ pub fn save_agent_proxy(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::memory_repository;
+    use crate::repositories::NoopAgentRuntimeGuard;
+    use crate::test_support::{memory_repository, MockAgentRuntimeGuard};
     use plangent_platform::secrets::InMemoryVault;
     use serde_json::json;
 
@@ -320,7 +326,45 @@ XfycR3haZYOrDjdoDzHUO8veGe+X/4u8q6R5
         vault: &dyn SecretVault,
         value: Value,
     ) -> SettingsResult<SavedAgentProxy> {
-        save_agent_proxy(repo, vault, &value)
+        save_agent_proxy(repo, vault, &NoopAgentRuntimeGuard, &value)
+    }
+
+    #[test]
+    fn notifies_the_runtime_guard_when_proxy_is_saved_and_cleared() {
+        let repo = memory_repository();
+        let vault = InMemoryVault::new();
+        let guard = MockAgentRuntimeGuard::new();
+        let saved = save_agent_proxy(
+            repo.as_ref(),
+            &vault,
+            &guard,
+            &json!({
+                "url": "http://proxy.example:3128",
+                "username": "alice",
+                "password": "secret",
+            }),
+        )
+        .expect("save");
+        let calls = guard.proxy_calls();
+        assert_eq!(calls.len(), 1);
+        let connection = calls[0].as_ref().expect("configured connection");
+        assert_eq!(connection.url, "http://proxy.example:3128");
+        assert_eq!(connection.username, "alice");
+        assert_eq!(connection.password, "secret");
+        assert_eq!(saved.connection.as_ref(), Some(connection));
+
+        let cleared =
+            save_agent_proxy(repo.as_ref(), &vault, &guard, &json!({ "url": "" })).expect("clear");
+        assert_eq!(cleared.connection, None);
+        let calls = guard.proxy_calls();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[1], None);
+
+        // Rejected input never reaches the guard.
+        assert!(
+            save_agent_proxy(repo.as_ref(), &vault, &guard, &json!({ "url": "invalid" })).is_err()
+        );
+        assert_eq!(guard.proxy_calls().len(), 2);
     }
 
     #[test]

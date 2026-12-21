@@ -3,7 +3,7 @@ import * as records from '../../infrastructure/db/repositories/execution/deviati
 import { runDeviationsTransaction } from '../../infrastructure/db/repositories/execution/deviations';
 import { broadcast } from '../shared';
 import { DomainError } from '../../models/domain-error';
-import { completeAgentWork, publishWorkCompletion } from '../agents';
+import { completeAgentWork, getSession, publishWorkCompletion } from '../agents';
 import type { AgentSession } from '../agents';
 import { getLatestPlan } from '../preparation';
 import type { DeviationSource, DeviationStatus, TaskDeviation } from '../../models';
@@ -104,21 +104,41 @@ export function recordTaskDeviations(input: DeviationRecordInput & { items: Devi
  */
 export function completeStepWithDeviations(session: AgentSession, summary: string, deviations?: DeviationInput[]): boolean {
   const items = deviations === undefined ? [] : validateItems(deviations);
-  const completed = runDeviationsTransaction(() => completeAgentWork(session.id, summary, () => {
-    if (!items.length) return;
+  const current = getSession(session.id);
+  if (current.status === 'complete' || current.metadata.step_completed
+    || current.role === 'errand' && (current.metadata.work_done || current.metadata.auto_review_turn)) return false;
+  let inserted: TaskDeviation[] = [];
+  if (items.length) {
     const taskId = session.task_id;
     if (!taskId) throw new DomainError('Task not found', 404);
-    insertValidatedItems({
+    // Session storage lives in the Rust runtime with its own SQLite connection,
+    // so save deviations first and compensate them if completion itself fails.
+    inserted = runDeviationsTransaction(() => insertValidatedItems({
       taskId,
       stepIds: session.step_ids ?? [],
       planVersion: getLatestPlan(taskId)?.version ?? null,
       source: 'executor',
       stepSessionId: session.id,
-    }, items);
-  }, { silent: true }));
-  if (completed) publishWorkCompletion(session.id, summary);
-  if (completed && items.length && session.task_id) publishDeviations(session.task_id);
-  return completed;
+    }, items));
+  }
+  let completed = false;
+  try {
+    completed = completeAgentWork(session.id, summary, undefined, { silent: true });
+  } catch (error) {
+    if (inserted.length) {
+      try { records.deleteDeviations(inserted.map(item => item.id)); } catch { /* keep the original failure */ }
+    }
+    throw error;
+  }
+  if (!completed) {
+    if (inserted.length) {
+      try { records.deleteDeviations(inserted.map(item => item.id)); } catch { /* already completed */ }
+    }
+    return false;
+  }
+  publishWorkCompletion(session.id, summary);
+  if (items.length && session.task_id) publishDeviations(session.task_id);
+  return true;
 }
 
 export function acknowledgeDeviation(taskId: string, deviationId: string): TaskDeviation {

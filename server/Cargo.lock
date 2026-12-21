@@ -2008,6 +2008,41 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
+name = "plangent-agent-instructions"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "plangent-utils",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "plangent-agents"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "plangent-platform",
+ "plangent-utils",
+ "rusqlite",
+ "rustls",
+ "rustls-native-certs",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "plangent-commands"
 version = "0.1.0"
 dependencies = [
@@ -2083,6 +2118,8 @@ dependencies = [
  "napi",
  "napi-build",
  "napi-derive",
+ "plangent-agent-instructions",
+ "plangent-agents",
  "plangent-commands",
  "plangent-files",
  "plangent-git",
@@ -2135,6 +2172,7 @@ dependencies = [
 name = "plangent-settings"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "base64 0.22.1",
  "globset",
  "percent-encoding",
@@ -2144,7 +2182,9 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
+ "tokio",
  "url",
  "uuid",
  "x509-parser",

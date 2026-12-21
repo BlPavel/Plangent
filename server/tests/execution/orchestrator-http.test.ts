@@ -21,11 +21,10 @@ test('queue orchestrator HTTP endpoints: config, reorchestration and deviation j
   const { Orchestrator, getOrchestrator, QueueSupervisor } = execution;
   const { sessionMcpConfig, mcpRouter } = await import('../../api/mcp/server');
   const { orchestratorRouter } = await import('../../api/http/routes/orchestrator');
-  const { killProcessTree } = await import('../../infrastructure/terminal/adapter');
   const { saveTaskBaseCommit } = await import('../../infrastructure/db/repositories/git/tasks');
   agents.initSessions();
   execution.initQueues();
-  agents.configureSessionHost({ mcp: sessionMcpConfig, terminate: killProcessTree });
+  agents.configureSessionHost({ mcp: sessionMcpConfig });
 
   const mockAgentPath = path.resolve('server/tests/support/mock-acp-agent.mjs');
   const orchestratorAgent = agents.createAgent({

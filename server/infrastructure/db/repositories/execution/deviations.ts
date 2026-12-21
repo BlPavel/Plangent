@@ -59,6 +59,15 @@ export function insertDeviations(rows: DeviationInsert[]): DeviationRow[] {
   });
 }
 
+/** Delete rows by id, used to compensate a failed completion after a separate deviation save. */
+export function deleteDeviations(ids: string[]): void {
+  if (!ids.length) return;
+  runDeviationsTransaction(() => {
+    const remove = getDb().prepare('DELETE FROM task_deviations WHERE id=?');
+    for (const id of ids) remove.run(id);
+  });
+}
+
 /** Move open records to another status; already closed records keep their status. */
 export function updateOpenDeviationsStatus(ids: string[], status: string): number {
   if (!ids.length) return 0;

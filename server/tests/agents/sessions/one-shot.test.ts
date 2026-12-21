@@ -9,15 +9,14 @@ test('commit generation stays separate from user chats', async () => {
   process.env.PLANGENT_DATA_DIR = path.join(root, 'data');
   const { getDb } = await import('../../../infrastructure/db/schema');
   const sessions = await import('../../../core-services').then(() => import('../../../core/agents/sessions/sessions'));
-  const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/acp-host'));
+  const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/host'));
   const { oneShot } = await import('../../../core-services').then(() => import('../../../core/agents/sessions/one-shot'));
-  const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents/catalog'));
+  const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents'));
   const { createProject } = await import('../../../core-services').then(() => import('../../../core/projects'));
   const { createTask } = await import('../../../core-services').then(() => import('../../../core/tasks'));
   const { insertWorkspace, updateWorkspace } = await import('../../../core-services').then(() => import('../../../core/workspaces/store'));
-  const { killProcessTree } = await import('../../../infrastructure/terminal/adapter');
   sessions.initSessions();
-  host.configureSessionHost({ mcp: () => [], terminate: killProcessTree });
+  host.configureSessionHost({ mcp: () => [] });
   const agent = createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath,
     acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs')] });
   const project = createProject({ name: 'Test', repo_path: root });

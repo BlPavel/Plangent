@@ -1,21 +1,28 @@
 //! Business rules of the settings domain.
 //!
 //! Each module owns one area: general `app_settings`, hierarchical Git
-//! settings, agent selection by role and the agent-proxy configuration. The
-//! modules know nothing about the transport layer and receive the storage,
-//! vault and project slice through the traits of [`crate::repositories`].
+//! settings, the agent catalog and presets, agent selection by role and the
+//! agent-proxy configuration. The modules know nothing about the transport
+//! layer and receive the storage, vault and project slice through the traits
+//! of [`crate::repositories`].
 
+pub mod agent_presets;
 pub mod agent_proxy;
 pub mod agent_selection;
+pub mod agents;
 pub mod app_settings;
 pub mod git_settings;
 pub mod restrictions;
 
+pub use self::agent_presets::{agent_presets, initialize_agent_presets, preset_for_agent_id};
 pub use self::agent_proxy::{
     agent_proxy_connection, agent_proxy_settings, save_agent_proxy, AGENT_PROXY_KEY,
 };
 pub use self::agent_selection::{
     conflict_agent, fixer_agent, git_agent, orchestrator_agent, resolve_agent_choice, review_agent,
+};
+pub use self::agents::{
+    create_agent, delete_agent, get_agent, list_agents, list_all_agents, update_agent,
 };
 pub use self::app_settings::{
     read_setting, require_known_key, write_setting, AGENT_CLI_INSTALL_KEY, COMMAND_SLOTS_KEY,

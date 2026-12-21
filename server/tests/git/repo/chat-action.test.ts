@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { getDb } from '../../../infrastructure/db/schema';
-import { initializeAgentPresets } from '../../../core/agents/catalog/seed';
+import { initializeAgentPresets } from '../../../core/settings';
 import { createProject } from '../../../core/projects';
 import { initSessions, createSession } from '../../../core/agents/sessions/sessions';
 import { prepareChatGitAction } from '../../../core/git/repo/chat-action';

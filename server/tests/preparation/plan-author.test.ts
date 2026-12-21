@@ -7,7 +7,7 @@ import path from 'node:path';
 test('plan author survives materialization, startup and completion; manual saves clear the session', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'plangent-plan-author-'));
   process.env.PLANGENT_DATA_DIR = root;
-  const { initializeAgentPresets } = await import('../../core-services').then(() => import('../../core/agents/catalog/seed'));
+  const { initializeAgentPresets } = await import('../../core-services').then(() => import('../../core/settings'));
   initializeAgentPresets();
   const { getDb } = await import('../../infrastructure/db/schema');
   const { createProject } = await import('../../core-services').then(() => import('../../core/projects'));

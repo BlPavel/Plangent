@@ -1,5 +1,6 @@
 //! Data types, defaults and errors of the settings domain.
 
+mod agent;
 mod agent_choice;
 mod agent_proxy;
 mod app_setting;
@@ -7,6 +8,11 @@ mod error;
 mod git_settings;
 mod restrictions;
 
+pub(crate) use self::agent::duplicate_agent_name_error;
+pub use self::agent::{
+    preset_id_for_seeded_agent, seeded_agent_id_for_preset, AgentInput, AgentPatch, AgentPreset,
+    AgentRecord, LayoutProfile, LayoutSlot, MainLayout,
+};
 pub use self::agent_choice::{AgentChoice, AgentChoiceInput, AgentPurpose, ExplicitAgentOverride};
 pub use self::agent_proxy::{AgentProxySettings, ProxyConnection, SavedAgentProxy};
 pub use self::app_setting::AppSetting;

@@ -18,7 +18,7 @@ test('MR review: list with approvals, open from origin, remarks on diff lines, p
   const agent = await import('../../../core-services').then(() => import('../../../core/review/branch/brief'));
   const { createSession, initSessions } = await import('../../../core-services').then(() => import('../../../core/agents/sessions/sessions'));
   initSessions();
-  const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents/catalog'));
+  const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents'));
   const { allowed } = await import('../../../core-services').then(() => import('../../../api/mcp/server'));
   const origin = await fs.mkdtemp(path.join(os.tmpdir(), 'plangent-mr-origin-'));
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'plangent-mr-repo-'));
@@ -97,7 +97,7 @@ test('MR review: list with approvals, open from origin, remarks on diff lines, p
   mr.diff_refs = { ...mr.diff_refs, head_sha: head };
 
   // The review agent drafts remarks and the overview through its own tools only.
-  const mock = createAgent({ name: 'Mock', command: process.execPath });
+  const mock = createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath });
   const session = createSession({ project_id: 'p1', agent_id: mock.id, role: 'chat', policy: 'read-only', metadata: { mr_private: true, branch_review: id } });
   assert.deepEqual(allowed(session), ['get_review_brief', 'get_branch_questions', 'reply_branch_question', 'set_review_overview', 'add_review_remark', 'revise_review_remark']);
   await assert.rejects(agentRemark(session, { text: 'x', path: 'a.txt', line: 15 }), /not in the diff/);

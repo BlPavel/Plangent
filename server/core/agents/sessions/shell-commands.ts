@@ -6,7 +6,7 @@ import { getProject, readOnlyRoots } from '../../projects';
 import { isInside } from '../../shared';
 import { moduleDependencies } from '../dependencies';
 import { gitToolGuidance, restrictionRulesForProject, restrictionRejectedReason } from './permissions';
-import { captureTurn, noteCommandToolUse, authorizeCommand, rejectedRestrictionRule, type RestrictionRuleSummary } from './acp-host';
+import { captureTurn, noteCommandToolUse, authorizeCommand, rejectedRestrictionRule, type RestrictionRuleSummary } from './host';
 import type { AgentSession } from './types';
 
 const DEFAULT_TIMEOUT_S = 1200, MAX_TIMEOUT_S = 3600, MIN_QUEUE_TIMEOUT_MS = 10 * 60_000;
