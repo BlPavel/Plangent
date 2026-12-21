@@ -1,8 +1,19 @@
 import type { AgentSession, RestrictionDraft, RestrictionProposal, RestrictionProposalResolution } from '@contracts';
-import { DomainError } from '../../../models/domain-error';
-import { getProject } from '../../projects';
-import { createRestrictionRule, listRestrictionRules } from '../../settings';
-import { addEvent, getSession, history } from './sessions';
+import { DomainError } from '../../models/domain-error';
+import { createRestrictionRule, listRestrictionRules } from '../../infrastructure/settings/adapter';
+
+interface SettingsDependencies {
+  getProject(id: string): { id: string; name: string; kind: string } | null | undefined;
+  getSession(id: string): AgentSession;
+  history(id: string): { seq: number; type: string; payload: Record<string, unknown> }[];
+  addEvent(id: string, type: string, payload: Record<string, unknown>): unknown;
+}
+
+export const moduleDependencies = {} as SettingsDependencies;
+
+export function configureSettingsDependencies(dependencies: SettingsDependencies): void {
+  Object.assign(moduleDependencies, dependencies);
+}
 
 export function isRestrictionChat(session: AgentSession): boolean {
   return session.role === 'librarian' && session.metadata.library_section === 'restrictions';
@@ -32,18 +43,18 @@ export function buildRestrictionProposal(session: AgentSession, input: unknown, 
   if (isGlobalRestrictionChat(session)) {
     return { rule, scope: 'global', targetId: null, targetName: null, explanation: explanation.trim() };
   }
-  const target = getProject(session.project_id);
+  const target = moduleDependencies.getProject(session.project_id);
   if (!target || target.kind === 'source') throw new DomainError('Проект или группа не найдены', 404);
-  return { rule, scope: target.kind, targetId: target.id, targetName: target.name, explanation: explanation.trim() };
+  return { rule, scope: target.kind as 'project' | 'group', targetId: target.id, targetName: target.name, explanation: explanation.trim() };
 }
 
 export function resolveRestrictionProposal(sessionId: string, seq: number, input: unknown): RestrictionProposalResolution {
   if (!Number.isSafeInteger(seq) || seq < 1) throw new DomainError('Предложение не найдено', 404);
   let session: AgentSession;
-  try { session = getSession(sessionId); }
+  try { session = moduleDependencies.getSession(sessionId); }
   catch { throw new DomainError('Чат не найден', 404); }
   if (!isRestrictionChat(session)) throw new DomainError('Предложение не найдено', 404);
-  const events = history(sessionId);
+  const events = moduleDependencies.history(sessionId);
   const proposal = events.find(event => event.seq === seq && event.type === 'propose_restriction_rule')?.payload.restrictionProposal as RestrictionProposal | undefined;
   if (!proposal) throw new DomainError('Предложение не найдено', 404);
   const { action, rule } = (input ?? {}) as { action?: unknown; rule?: unknown };
@@ -67,6 +78,6 @@ export function resolveRestrictionProposal(sessionId: string, seq: number, input
       && rule.pattern === fields.pattern && rule.action === fields.action);
     result.ruleId = existing?.rule.id ?? createRestrictionRule({ ...fields, scope, target_id: targetId, enabled: true }).id;
   }
-  addEvent(sessionId, 'restriction_proposal_resolved', { restrictionResolution: result });
+  moduleDependencies.addEvent(sessionId, 'restriction_proposal_resolved', { restrictionResolution: result });
   return result;
 }

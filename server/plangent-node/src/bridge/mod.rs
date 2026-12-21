@@ -9,6 +9,8 @@ use std::time::Duration;
 use napi::bindgen_prelude::{Buffer, Unknown};
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi::{Result, Status};
+use plangent_agent_instructions::AgentInstructionsError;
+use plangent_agents::{AgentsError, AgentsResult};
 use plangent_commands::{CommandsError, CommandsResult};
 use plangent_files::{ContentSearchEvent, FilesError, FilesResult, ReadBytesOutcome};
 use plangent_git::{GitContext, GitError, IndexStages};
@@ -192,6 +194,56 @@ impl From<SettingsError> for NativeError {
         let code = error.code();
         let status = u32::from(error.status());
         let message = error.to_string();
+        Self {
+            code: code.to_owned(),
+            message,
+            output: None,
+            status,
+            details: None,
+        }
+    }
+}
+
+/// An agents failure that crossed the Node boundary.
+///
+/// `code` and `status` follow [`AgentsError::code`] and
+/// [`AgentsError::status`]. A missing CLI keeps its `command` and optional
+/// npm `install` specification in `details` so the adapter can restore
+/// `AgentCliMissingError` with the installation offer.
+impl From<AgentsError> for NativeError {
+    fn from(error: AgentsError) -> Self {
+        let code = error.code();
+        let status = u32::from(error.status());
+        let message = error.to_string();
+        let details = match &error {
+            AgentsError::CliMissing {
+                command, install, ..
+            } => detail(serde_json::json!({
+                "command": command,
+                "install": install,
+            })),
+            _ => None,
+        };
+        Self {
+            code: code.to_owned(),
+            message,
+            output: None,
+            status,
+            details,
+        }
+    }
+}
+
+/// An agent-instructions failure that crossed the Node boundary.
+impl From<AgentInstructionsError> for NativeError {
+    fn from(error: AgentInstructionsError) -> Self {
+        let message = error.to_string();
+        let (code, status) = match &error {
+            AgentInstructionsError::Validation { .. } => ("validation", 400),
+            AgentInstructionsError::Conflict { .. } => ("conflict", 409),
+            AgentInstructionsError::Io { .. } => ("io", 500),
+            AgentInstructionsError::Git { .. } => ("git", 500),
+        };
         Self {
             code: code.to_owned(),
             message,
@@ -468,6 +520,40 @@ impl NativeCallResult {
     }
 
     pub fn settings_error(error: SettingsError) -> Self {
+        Self {
+            ok: false,
+            error: Some(error.into()),
+            json: None,
+            bytes: None,
+        }
+    }
+
+    /// Encodes an agents result as a successful JSON payload or a typed error.
+    pub fn agents<T: serde::Serialize>(result: AgentsResult<T>) -> Self {
+        match result {
+            Ok(value) => Self::agents_json(&value),
+            Err(error) => Self::agents_error(error),
+        }
+    }
+
+    /// Encodes an infallible agents value as a successful JSON payload.
+    pub fn agents_json<T: serde::Serialize>(value: &T) -> Self {
+        match serde_json::to_string(value) {
+            Ok(json) => Self {
+                ok: true,
+                error: None,
+                json: Some(json),
+                bytes: None,
+            },
+            Err(error) => Self::failure(
+                "internal",
+                format!("Could not serialize the agents result: {error}"),
+                500,
+            ),
+        }
+    }
+
+    pub fn agents_error(error: AgentsError) -> Self {
         Self {
             ok: false,
             error: Some(error.into()),
@@ -1288,6 +1374,13 @@ mod tests {
                 400,
             ),
             (
+                SettingsError::Conflict {
+                    message: "busy".into(),
+                },
+                "conflict",
+                409,
+            ),
+            (
                 SettingsError::VaultUnavailable {
                     message: "vault".into(),
                 },
@@ -1311,6 +1404,139 @@ mod tests {
             assert_eq!(mapped.output, None);
             assert_eq!(mapped.details, None);
         }
+    }
+
+    #[test]
+    fn maps_every_agents_error_to_its_code_and_status() {
+        let cases = [
+            (AgentsError::validation("bad"), "validation", 400, "bad"),
+            (AgentsError::not_found("gone"), "not_found", 404, "gone"),
+            (AgentsError::conflict("busy"), "conflict", 409, "busy"),
+            (
+                AgentsError::Proxy {
+                    message: "no route".into(),
+                },
+                "proxy",
+                502,
+                "no route",
+            ),
+            (
+                AgentsError::Acp {
+                    message: "transport failed".into(),
+                },
+                "acp",
+                502,
+                "transport failed",
+            ),
+            (AgentsError::Cancelled, "cancelled", 499, "cancelled"),
+            (
+                AgentsError::Internal {
+                    message: "boom".into(),
+                },
+                "internal",
+                500,
+                "boom",
+            ),
+        ];
+        for (error, code, status, message) in cases {
+            let mapped: NativeError = error.into();
+            assert_eq!(mapped.code, code);
+            assert_eq!(mapped.status, status);
+            assert_eq!(mapped.message, message);
+            assert_eq!(mapped.output, None);
+            assert_eq!(mapped.details, None);
+        }
+    }
+
+    #[test]
+    fn maps_missing_agent_cli_with_command_and_install_details() {
+        let install = plangent_agents::AgentInstallSpec {
+            package: "@openai/codex@latest".into(),
+            command: "codex".into(),
+            bin: "codex".into(),
+        };
+        let error = AgentsError::cli_missing("codex", Some(install));
+        let expected_message = error.to_string();
+        let mapped: NativeError = error.into();
+        assert_eq!(mapped.code, "agent_cli_missing");
+        assert_eq!(mapped.status, 400);
+        assert_eq!(mapped.message, expected_message);
+        let details: serde_json::Value =
+            serde_json::from_str(mapped.details.as_deref().expect("details")).expect("JSON");
+        assert_eq!(details["command"], serde_json::json!("codex"));
+        assert_eq!(
+            details["install"],
+            serde_json::json!({
+                "package": "@openai/codex@latest",
+                "command": "codex",
+                "bin": "codex",
+            })
+        );
+
+        let manual: NativeError = AgentsError::cli_missing("custom", None).into();
+        assert_eq!(manual.code, "agent_cli_missing");
+        let details: serde_json::Value =
+            serde_json::from_str(manual.details.as_deref().expect("details")).expect("JSON");
+        assert_eq!(details["command"], serde_json::json!("custom"));
+        assert_eq!(details["install"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn maps_every_agent_instructions_error_to_its_code_and_status() {
+        let cases = [
+            (
+                AgentInstructionsError::Validation {
+                    message: "bad".into(),
+                },
+                "validation",
+                400,
+            ),
+            (
+                AgentInstructionsError::Conflict {
+                    message: "changed".into(),
+                },
+                "conflict",
+                409,
+            ),
+            (
+                AgentInstructionsError::Io {
+                    message: "disk".into(),
+                },
+                "io",
+                500,
+            ),
+            (
+                AgentInstructionsError::Git {
+                    message: "git".into(),
+                },
+                "git",
+                500,
+            ),
+        ];
+        for (error, code, status) in cases {
+            let message = error.to_string();
+            let mapped: NativeError = error.into();
+            assert_eq!(mapped.code, code);
+            assert_eq!(mapped.status, status);
+            assert_eq!(mapped.message, message);
+            assert_eq!(mapped.output, None);
+            assert_eq!(mapped.details, None);
+        }
+    }
+
+    #[test]
+    fn encodes_agents_results_as_json_values_or_typed_errors() {
+        let ok = NativeCallResult::agents(Ok(serde_json::json!({ "id": "session-1" })));
+        assert!(ok.ok);
+        assert_eq!(ok.json.as_deref(), Some("{\"id\":\"session-1\"}"));
+        assert!(ok.error.is_none());
+
+        let failed = NativeCallResult::agents_error(AgentsError::conflict("busy"));
+        assert!(!failed.ok);
+        assert!(failed.json.is_none());
+        let error = failed.error.expect("the typed error");
+        assert_eq!(error.code, "conflict");
+        assert_eq!(error.status, 409);
     }
 
     #[test]

@@ -15,13 +15,12 @@ test('shared chat lifecycle isolates permissions, idle release, close during a t
   fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({ bin: 'index.cjs' }));
   fs.writeFileSync(path.join(pkg, 'index.cjs'), `import(${JSON.stringify(pathToFileURL(path.resolve('server/tests/support/mock-shared-acp-agent.mjs')).href)});`);
   const api = await import('../../../core-services').then(() => import('../../../core/agents'));
-  const host = await import('../../../core/agents/sessions/acp-host');
+  const host = await import('../../../core/agents/sessions/host');
   const { getDb } = await import('../../../infrastructure/db/schema');
   const { createProject } = await import('../../../core/projects');
-  const { killProcessTree } = await import('../../../infrastructure/terminal/adapter');
   api.initSessions();
   host.configureSessionHost({ mcp: session => [{ type: 'http', name: 'plangent', url: 'http://localhost/mcp',
-    headers: [{ name: 'Authorization', value: session.id }] }], terminate: killProcessTree });
+    headers: [{ name: 'Authorization', value: session.id }] }] });
   const agent = api.createAgent({ name: 'Shared mock', command: 'codex', acp_command: 'npx',
     acp_args: ['--yes', '@agentclientprotocol/codex-acp@2.7.0'] });
   const project = createProject({ name: 'Shared', repo_path: root });
@@ -50,13 +49,20 @@ test('shared chat lifecycle isolates permissions, idle release, close during a t
     host.answerPermission(second.id, host.snapshot(second.id).permissions[0].permissionId, 'no');
     await until(() => api.getSession(second.id).status === 'ready');
     await host.sendPrompt(first.id, [{ type: 'text', text: 'hold' }]);
+    await host.sendPrompt(second.id, [{ type: 'text', text: 'permission' }]);
+    await until(() => host.snapshot(second.id).permissions.length === 1);
+    const siblingPermission = host.snapshot(second.id).permissions[0].permissionId;
     await host.closeSession(first.id);
     assert.equal(host.snapshot(first.id).streaming, null);
+    assert.equal((await host.startSession(second.id)).process.pid, b.process.pid);
+    assert.equal(host.snapshot(second.id).permissions[0]?.permissionId, siblingPermission);
+    host.answerPermission(second.id, siblingPermission, 'yes');
+    await until(() => api.getSession(second.id).status === 'ready');
     await host.sendPrompt(second.id, [{ type: 'text', text: 'survived' }]);
     await until(() => api.getSession(second.id).status === 'ready');
     assert.match(text(second.id), /survived/);
     await host.closeSession(second.id);
-    assert.notEqual(b.process.exitCode, null);
+    assert.equal(api.sessionLive(second.id), false);
     const restarted = await host.startSession(first.id);
     assert.notEqual(restarted.process.pid, b.process.pid);
     await host.sendPrompt(first.id, [{ type: 'text', text: 'continued' }]);

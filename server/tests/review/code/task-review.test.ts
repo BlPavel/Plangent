@@ -15,10 +15,9 @@ test('task reviews share queue lifecycle, survive reload, publish drafts and kee
   const { getDb, migrate } = await import('../../../infrastructure/db/schema');
   const { createProject } = await import('../../../core-services').then(() => import('../../../core/projects'));
   const { createTask, getTask } = await import('../../../core-services').then(() => import('../../../core/tasks'));
-  const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents/catalog'));
+  const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents'));
   const sessions = await import('../../../core-services').then(() => import('../../../core/agents/sessions/sessions'));
-  const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/acp-host'));
-  const { killProcessTree } = await import('../../../infrastructure/terminal/adapter');
+  const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/host'));
   const { Orchestrator, getOrchestrator } = await import('../../../core-services').then(() => import('../../../core/execution/orchestrator'));
   const queues = await import('../../../core-services').then(() => import('../../../core/execution/queue'));
   const { createPlan, getLatestPlan } = await import('../../../core-services').then(() => import('../../../core/preparation/plans'));
@@ -26,7 +25,7 @@ test('task reviews share queue lifecycle, survive reload, publish drafts and kee
   const { allowed, mcpRouter, sessionMcpConfig } = await import('../../../core-services').then(() => import('../../../api/mcp/server'));
   const { reviews } = await import('../../../core-services').then(() => import('../../../core/review/code/reviews'));
   sessions.initSessions(); queues.initQueues();
-  host.configureSessionHost({ mcp: () => [], terminate: killProcessTree });
+  host.configureSessionHost({ mcp: () => [] });
   const agent = createAgent({ name: 'Mock review', command: process.execPath, acp_command: process.execPath,
     acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs'), '--hold-task-review', '--inspect-workspace'] });
   const project = createProject({ name: 'Task reviews', repo_path: repo });

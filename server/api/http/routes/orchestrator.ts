@@ -8,7 +8,7 @@ import { listSessions, updateSession } from '../../../core/agents';
 import { closeSession } from '../../../core/agents';
 import { getTask, updateTask } from '../../../core/tasks';
 import { getProject } from '../../../core/projects';
-import { getAgent } from '../../../core/agents/catalog';
+import { getAgent } from '../../../core/settings';
 import { Orchestrator, getOrchestrator } from '../../../core/execution/orchestrator';
 import { getQueue, saveQueue, replaceStages, repeatReview, isFrozen, blockedQueues, activeQueues, StageInput } from '../../../core/execution/queue';
 import { deletePlanFile, materializePlanFile } from '../../../core/preparation/plan-file';

@@ -1,14 +1,20 @@
 # Server agents
 
-`core/agents/catalog/` owns presets, installation, limits and ACP options.
-`core/agents/sessions/` owns state, prompt queues, modes and permissions.
-Consumers import the public `core/agents` API.
+Agent persistence and processes live in Rust: `plangent-settings` owns the
+agent catalog, presets and proxy settings; `plangent-agents` owns session
+storage, the ACP adapter pool and transport, the proxy gateway, CLI/install
+management and subscription limits. Node keeps thin adapters
+(`infrastructure/settings/adapter.ts`, `infrastructure/agents/adapter.ts`),
+the role/briefing/permission host in `core/agents/sessions/host.ts` and the
+public `core/settings` and `core/agents` facades. Consumers import those
+facades, not the native addon directly.
 
 Deleting an agent soft-deletes its catalog record (`deleted_at`) and clears
 project defaults and cached ACP options. Deleted agents are excluded from reads,
 selection and new launches, including old chats. Existing sessions and events
 remain; session metadata keeps `deletedAgentName` for history labels. Switching
 the chat to an available agent clears that label and retains the conversation.
+If cleanup fails after soft-deletion, retrying deletion resumes the cleanup.
 The internal deleted name is suffixed with its id to allow a replacement with
 the same display name. Built-in agents are not reseeded over deleted records.
 Deletion locks launches/probes, refuses active turns, loading sessions, queued
@@ -22,14 +28,15 @@ with the configured secret vault and never returned by the settings API. The
 address accepts HTTP, HTTPS, SOCKS5 and SOCKS5h; an optional PEM CA augments trust
 for the HTTPS connection to the proxy. TLS verification remains enabled.
 
-`infrastructure/agent-proxy/` runs an authenticated loopback HTTP/CONNECT gateway.
-It dials only the configured upstream, with no direct fallback. SOCKS5 resolves
-provider hostnames remotely. Adapters receive only temporary local credentials;
-corporate credentials stay in the server. The gateway supports streaming and
-CONNECT tunnels, including TLS/WebSocket traffic. Saving proxy settings closes
-existing tunnels; clearing the address blocks selected agents.
+`plangent-agents/src/proxy/` runs an authenticated loopback HTTP/CONNECT gateway
+through the same Node facade. It dials only the configured upstream, with no
+direct fallback. SOCKS5 resolves provider hostnames remotely. Adapters receive
+only temporary local credentials; corporate credentials stay in the server. The
+gateway supports streaming and CONNECT tunnels, including TLS/WebSocket traffic.
+Saving proxy settings closes existing tunnels; clearing the address blocks
+selected agents.
 
-`resolvedAgentEnv` applies this route after host, agent, project and workspace
+`resolvedAgentEnv` in `plangent-agents` applies this route after host, agent, project and workspace
 environment layers, replacing both cases of proxy variables and inherited
 `NO_PROXY` exceptions. Only loopback bypasses the proxy for Plangent MCP. Claude
 also receives these values in programmatic settings, above user/project settings.
@@ -135,9 +142,10 @@ An active membership with Kimi Code benefits is required. Reference:
 
 Use `selectAgent` and the settings resolver for agent choice.
 `createAgentSession` translates mode/config preferences; `runAgentWork`
-starts or prompts a session and records delivery failures. Register
-`waitForAgentTurn` before launch and dispose its listeners. Use the shared
-one-shot helper instead of creating another adapter launcher.
+starts or prompts a session through the Rust `Agents` facade and records
+delivery failures. Register `waitForAgentTurn` before launch and dispose its
+listeners. Use the shared one-shot helper instead of creating another adapter
+launcher.
 
 Roles select instructions and [MCP](mcp.md) tools; read-only policy restricts
 writes. Session permissions check shell/file access. Agents may read Git state,
@@ -257,16 +265,16 @@ the agent or included in the permission event. Rules take effect for open
 sessions on the next operation without a restart.
 
 ACP filesystem access is intercepted through the standard `clientCapabilities.fs`
-handshake: `infrastructure/acp/client.ts` advertises `fs.readTextFile` and
-`fs.writeTextFile` when callbacks are supplied and handles
-`fs/read_text_file` / `fs/write_text_file`, and `pool.ts` routes both by ACP
-session id to the owning chat or rejects an unknown or released session with
-an access-denied error. `acp-host.ts` resolves the requested link chain once, evaluates that physical
-target with `evaluateFsOperation` against the session scope and current
-effective rules, and serves the same physical target for reads (including
-`line`/`limit`) and writes; swapping a symlink while approval is pending cannot
-redirect an approved operation to another file. `ask` shows the same developer
-approval card and `deny` returns an access-denied error.
+handshake: the Rust ACP transport in `plangent-agents` advertises
+`fs.readTextFile` and `fs.writeTextFile` when callbacks are supplied and handles
+`fs/read_text_file` / `fs/write_text_file`; its adapter pool routes both by ACP
+session id to the owning chat or rejects an unknown or released session with an
+access-denied error. `core/agents/sessions/host.ts` resolves the requested link
+chain once, evaluates that physical target with `evaluateFsOperation` against
+the session scope and current effective rules, and serves the same physical
+target for reads (including `line`/`limit`) and writes; swapping a symlink while
+approval is pending cannot redirect an approved operation to another file. `ask`
+shows the same developer approval card and `deny` returns an access-denied error.
 Native harness tools that can run without an ACP approval callback are gated
 by a shared local `PreToolUse` endpoint (`POST /mcp/native-tool`, bearer token
 scoped to the server process; `codex-restriction-hook.cjs`). The endpoint
@@ -316,15 +324,16 @@ An errand's chat can change its agent (`POST /api/agent-sessions/:id/agent`,
 the options the old agent reported are cleared, and the new agent starts at once;
 the conversation goes to it with the next message through `needsContext`.
 
-`infrastructure/acp/` owns adapter processes, protocol transport, probes and
-shutdown. `pool.ts` shares a process for compatible pinned Codex ACP 2.x (from
-2.1.1) and Claude ACP 0.x (from 0.85.1) launches, including provider presets
-using Claude ACP. Sharing additionally requires advertised `session/close`
-support. Custom launchers and other adapters remain isolated. The compatibility
-key includes the resolved command, arguments, client version and the complete
-effective environment (including project/workspace overrides and credentials),
-hashed in memory. Models, modes, directories, MCP tokens and permissions remain
-session-scoped. Options probes still use a short-lived isolated process.
+`plangent-agents` owns adapter processes, protocol transport, probes, shutdown
+and the compatibility-keyed process pool. The pool shares a process for
+compatible pinned Codex ACP 2.x (from 2.1.1) and Claude ACP 0.x (from 0.85.1)
+launches, including provider presets using Claude ACP. Sharing additionally
+requires advertised `session/close` support. Custom launchers and other adapters
+remain isolated. The compatibility key includes the resolved command, arguments,
+client version and the complete effective environment (including
+project/workspace overrides and credentials), hashed in memory. Models, modes,
+directories, MCP tokens and permissions remain session-scoped. Options probes
+still use a short-lived isolated process.
 
 The pool initializes once, routes notifications, permissions and filesystem
 requests (`fs/read_text_file`, `fs/write_text_file`) by ACP session id, and
@@ -351,8 +360,9 @@ Other idle sessions use five minutes. Active turns and pending permissions
 must finish before shutdown. Non-resumable adapters are stopped too; a later
 message starts a new conversation when session loading is unavailable.
 
-`completeAgentWork` and `markAgentWorkFinished` record completed work for this
-policy. Idle-policy and session tests run through `npm test`.
+`completeAgentWork` and `markAgentWorkFinished` (`core/work/completion.ts`)
+record completed work for this policy. Idle-policy and session tests run through
+`npm test`.
 
 `complete_step` records completion once. Repeated calls after completed work have no
 side effects and emit no completion card. Follow-up turns receive a reminder to

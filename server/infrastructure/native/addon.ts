@@ -3,7 +3,8 @@
  *
  * The addon exports one constructor per Rust module section (`Git`,
  * `Terminals`, `Integrations`, `Files`, `NativeCommands`) plus the shared
- * `NativeRuntime` and the domain handles `NativeSettings` and `NativeProjects`.
+ * `NativeRuntime` and the domain handles `NativeSettings`, `NativeProjects`,
+ * `NativeAgents` and `NativeAgentInstructions`.
  * Every adapter loads it through this module, so the file is looked up and
  * cached once per process. Requests are typed objects
  * encoded as JSON; failures cross the boundary as `NativeError` values of
@@ -169,6 +170,15 @@ export interface NativeSettings {
   readSetting(key: string): NativeCallResult;
   writeSetting(key: string, value: string): NativeCallResult;
 
+  agentPresets(): NativeCallResult;
+  initializeAgentPresets(): NativeCallResult;
+  listAgents(activeOnly: boolean): NativeCallResult;
+  listAllAgents(): NativeCallResult;
+  getAgent(id: string): NativeCallResult;
+  createAgent(inputJson: string): NativeCallResult;
+  updateAgent(id: string, patchJson: string): Promise<NativeCallResult>;
+  deleteAgent(id: string): Promise<NativeCallResult>;
+
   globalGitSettings(): NativeCallResult;
   saveGlobalGitSettings(valueJson: string): NativeCallResult;
   effectiveGitSettings(projectId: string): NativeCallResult;
@@ -209,6 +219,96 @@ export interface NativeSettings {
 }
 
 export type NativeSettingsConstructor = new () => NativeSettings;
+
+/**
+ * Host callbacks installed by `NativeAgents.configureHostCallbacks`.
+ *
+ * Every callback receives one JSON payload string:
+ * - `onSessionEvent`: `{ sessionId, event }` (`event` is `SessionEventRecord`);
+ * - `onSessionUpdated`: `{ session }` (`session` is `AgentSessionRecord`);
+ * - `onTurnSignal`: `{ sessionId, signal }` (`signal` is `TurnSignal`);
+ * - `onStreamDelta`: `{ sessionId, kind, text }`;
+ * - `onQueueChanged`: `{ sessionId }`;
+ * - `authorizePermission`: `{ sessionId, request }` (`request` is
+ *   `PermissionAuthRequest`); resolves to `PermissionAuthResponse` JSON;
+ * - `authorizeFs`: `{ sessionId, request }` (`request` is `FsAuthRequest`);
+ *   resolves to `FsAuthDecision` JSON (`"Allow"` or
+ *   `{"Deny":{"reason":...}}`);
+ * - `prepareQueuedPrompt`: `{ sessionId, content }`; resolves to a
+ *   `TurnLaunchContext` JSON object or `null`.
+ */
+export interface NativeAgentHostCallbacks {
+  onSessionEvent(payloadJson: string): void;
+  onSessionUpdated(payloadJson: string): void;
+  onTurnSignal(payloadJson: string): boolean;
+  onStreamDelta(payloadJson: string): void;
+  onQueueChanged(payloadJson: string): void;
+  authorizePermission(payloadJson: string): Promise<string>;
+  authorizeFs(payloadJson: string): Promise<string>;
+  followUp(payloadJson: string): Promise<string>;
+  prepareQueuedPrompt(payloadJson: string): Promise<string>;
+}
+
+/** Agents section of the addon: the Rust `NativeAgents` class. */
+export interface NativeAgents {
+  initSessions(): NativeCallResult;
+  configureHostCallbacks(callbacks: NativeAgentHostCallbacks): NativeCallResult;
+  shutdown(): Promise<NativeCallResult>;
+  startSession(sessionId: string, contextJson: string): Promise<NativeCallResult>;
+  sessionLive(sessionId: string): boolean;
+  stopIdleSessions(nowMs?: number | null): Promise<NativeCallResult>;
+
+  createSession(inputJson: string): NativeCallResult;
+  getSession(id: string): NativeCallResult;
+  listSessions(projectId?: string | null): NativeCallResult;
+  listTaskSessions(projectId: string, taskId: string): NativeCallResult;
+  updateSession(id: string, patchJson: string, notify: boolean): NativeCallResult;
+  deleteSession(id: string): Promise<NativeCallResult>;
+  addEvent(sessionId: string, eventType: string, payloadJson: string): NativeCallResult;
+  history(sessionId: string): NativeCallResult;
+  toolCallPayload(sessionId: string, toolCallId: string): NativeCallResult;
+  queuedPrompts(sessionId: string): NativeCallResult;
+  enqueuePrompt(sessionId: string, content: string): NativeCallResult;
+  editQueuedPrompt(
+    sessionId: string,
+    promptId: string,
+    content?: string | null,
+  ): NativeCallResult;
+
+  runTurn(sessionId: string, contextJson: string): Promise<NativeCallResult>;
+  cancelSession(sessionId: string): Promise<NativeCallResult>;
+  closeSession(sessionId: string): Promise<NativeCallResult>;
+  setModel(sessionId: string, model: string): Promise<NativeCallResult>;
+  setMode(sessionId: string, mode: string): Promise<NativeCallResult>;
+  setConfig(sessionId: string, key: string, value: string): Promise<NativeCallResult>;
+  switchAgent(sessionId: string, agentId: string): Promise<NativeCallResult>;
+  sessionTurnActive(sessionId: string): boolean;
+  sessionStreaming(sessionId: string): NativeCallResult;
+  resolveSessionByAcpId(acpSessionId: string): string | null;
+  probeAgentOptions(
+    agentId: string,
+    refresh: boolean,
+    clientVersion: string,
+  ): Promise<NativeCallResult>;
+  cachedAgentOptions(agentId: string): NativeCallResult;
+  runOneShot(requestJson: string): Promise<NativeCallResult>;
+  describeNativeTool(harness: string, toolName: string, inputJson: string): NativeCallResult;
+
+  localProxyUrl(): Promise<NativeCallResult>;
+  checkAgentProxy(): Promise<NativeCallResult>;
+  resolvedAgentEnv(agentId: string, extraEnvJson: string): Promise<NativeCallResult>;
+
+  cliStatus(agentId: string): Promise<NativeCallResult>;
+  installAgentCli(agentId: string): Promise<NativeCallResult>;
+  updateAgentCli(agentId: string): Promise<NativeCallResult>;
+  agentLimits(
+    agentId: string,
+    force: boolean,
+    clientVersion: string,
+  ): Promise<NativeCallResult>;
+}
+
+export type NativeAgentsConstructor = new () => NativeAgents;
 
 /** Commands section of the addon: the Rust `NativeCommands` class. */
 export interface NativeCommands {
@@ -262,6 +362,41 @@ export interface NativeProjects {
 }
 
 export type NativeProjectsConstructor = new () => NativeProjects;
+
+/** Agent instructions section of the addon: the Rust `NativeAgentInstructions` class. */
+export interface NativeAgentInstructions {
+  syncItemsFiles(itemsJson: string, activeAgentsJson: string): NativeCallResult;
+  unsyncItemFiles(
+    itemJson: string,
+    activeAgentsJson: string,
+    onlyRootsJson: string,
+  ): NativeCallResult;
+  rollbackFiles(entriesJson: string): NativeCallResult;
+  syncAll(
+    itemsJson: string,
+    allAgentsJson: string,
+    projectsJson: string,
+  ): Promise<NativeCallResult>;
+  syncExcludes(
+    projectsJson: string,
+    activeAgentsJson: string,
+  ): Promise<NativeCallResult>;
+  syncWorkspace(
+    root: string,
+    itemsJson: string,
+    activeAgentsJson: string,
+  ): NativeCallResult;
+  removeAgentFiles(agentJson: string, projectRootsJson: string): NativeCallResult;
+  prepareWorkspaceOverlay(
+    projectRepoPath: string,
+    worktreeRoot: string,
+    itemsJson: string,
+    activeAgentsJson: string,
+  ): NativeCallResult;
+  restoreWorkspaceOverlay(worktreeRoot: string): NativeCallResult;
+}
+
+export type NativeAgentInstructionsConstructor = new () => NativeAgentInstructions;
 
 /** Integrations section of the addon: the Rust `Integrations` class. */
 export interface NativeIntegrations {
@@ -327,6 +462,8 @@ export interface NativeAddonBinding<GitConstructor extends new () => unknown = n
   NativeRuntime: NativeRuntimeConstructor;
   NativeSettings: NativeSettingsConstructor;
   NativeProjects: NativeProjectsConstructor;
+  NativeAgents: NativeAgentsConstructor;
+  NativeAgentInstructions: NativeAgentInstructionsConstructor;
 }
 
 // ---------------------------------------------------------------------------

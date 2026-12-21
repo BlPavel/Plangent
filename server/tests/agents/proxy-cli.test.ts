@@ -7,7 +7,6 @@ import http from 'node:http';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { AgentProxyBridge } from '../../infrastructure/agent-proxy/bridge';
 import { enforceAgentProxy } from '../../core/agents/sessions/env';
 
 // Opt-in because these binaries are installed by the app, not project dependencies.
@@ -54,18 +53,20 @@ for (const name of ['codex', 'claude'] as const) {
     });
     upstream.listen(0, '127.0.0.1'); await once(upstream, 'listening');
     const proxyPort = (upstream.address() as net.AddressInfo).port;
-    const gateway = new AgentProxyBridge();
+    const { configureSecretVault, InMemoryVault } = await import('../../infrastructure/secrets');
+    configureSecretVault(new InMemoryVault());
+    const { saveAgentProxy, agentProxyUrl, shutdownAgentProxy } = await import('../../core/settings');
     t.after(async () => {
-      await gateway.close(); for (const socket of sockets) socket.destroy();
+      await shutdownAgentProxy(); for (const socket of sockets) socket.destroy();
       await Promise.all([origin, upstream].map(server => new Promise<void>(resolve => server.close(() => resolve()))));
     });
     const inherited: NodeJS.ProcessEnv = {};
     for (const key of ['PATH', 'Path', 'SystemRoot', 'SYSTEMROOT', 'WINDIR', 'ComSpec', 'PATHEXT', 'TEMP', 'TMP']) inherited[key] = process.env[key];
-    const env = enforceAgentProxy({ ...inherited, HOME: root, USERPROFILE: root, APPDATA: root, LOCALAPPDATA: root,
+    const baseEnv: NodeJS.ProcessEnv = { ...inherited, HOME: root, USERPROFILE: root, APPDATA: root, LOCALAPPDATA: root,
       CODEX_HOME: root, CLAUDE_CONFIG_DIR: root, ANTHROPIC_API_KEY: 'sk-ant-proxy-smoke-not-a-real-key',
       PROXY_TEST_API_KEY: 'proxy-smoke-not-a-real-key', ANTHROPIC_BASE_URL: `http://127.0.0.2:${targetPort}`,
       CLAUDE_CODE_MAX_RETRIES: '0', DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL: '1',
-    }, await gateway.url());
+    };
     const args = name === 'codex' ? ['exec', '--skip-git-repo-check', '--ephemeral', '--json',
       '-c', 'model_provider="proxy_test"', '-c', 'model_providers.proxy_test.name="Proxy smoke"',
       '-c', `model_providers.proxy_test.base_url="http://127.0.0.2:${targetPort}/v1"`,
@@ -75,15 +76,16 @@ for (const name of ['codex', 'claude'] as const) {
       '-c', 'features.responses_websockets=false', '-m', 'proxy-smoke', 'ping']
       : ['--print', '--no-session-persistence', '--setting-sources', '', '--strict-mcp-config', '--tools', '',
         '--model', 'claude-sonnet-4-6', '--max-turns', '1', '--output-format', 'json', 'ping'];
-    async function run(): Promise<string> {
+    async function run(env: NodeJS.ProcessEnv): Promise<string> {
       const child = spawn(bin, [...launcher, ...args], { cwd: root, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       let output = ''; child.stdout.on('data', chunk => output = (output + chunk).slice(-8000)); child.stderr.on('data', chunk => output = (output + chunk).slice(-8000));
       const timer = setTimeout(() => child.kill(), 20000);
       try { await once(child, 'close'); } finally { clearTimeout(timer); }
       return output;
     }
-    gateway.configure({ url: `http://127.0.0.1:${proxyPort}`, username: '', password: '' });
-    const positive = await run();
+    saveAgentProxy({ url: `http://127.0.0.1:${proxyPort}` });
+    const positiveEnv = enforceAgentProxy({ ...baseEnv }, await agentProxyUrl());
+    const positive = await run(positiveEnv);
     assert.ok(requests > 0 && connects > 0, `${folder}: runtime never reached the fake API through the gateway: ${positive}`);
     assert.equal(direct, 0, positive);
     const before = requests;
@@ -94,8 +96,9 @@ for (const name of ['codex', 'claude'] as const) {
     unavailable.listen(0, '127.0.0.1'); await once(unavailable, 'listening');
     t.after(() => new Promise<void>(resolve => unavailable.close(() => resolve())));
     const offlinePort = (unavailable.address() as net.AddressInfo).port;
-    gateway.configure({ url: `http://127.0.0.1:${offlinePort}`, username: '', password: '' });
-    const negative = await run();
+    saveAgentProxy({ url: `http://127.0.0.1:${offlinePort}` });
+    const negativeEnv = enforceAgentProxy({ ...baseEnv }, await agentProxyUrl());
+    const negative = await run(negativeEnv);
     assert.ok(failedAttempts > 0, `${folder}: no upstream attempt observed: ${negative}`);
     assert.equal(requests, before, `${folder}: offline proxy allowed a direct API request: ${negative}`);
     assert.equal(direct, 0);

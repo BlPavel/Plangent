@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import type { RequestPermissionRequest } from '@agentclientprotocol/sdk';
+import type { RequestPermissionRequest } from '../../../models/acp';
 
 test('developer merge/rebase: detection, blocked writes, agent tools, edit scope and closing', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'plangent-conflicts-'));
@@ -13,8 +13,8 @@ test('developer merge/rebase: detection, blocked writes, agent tools, edit scope
   process.env.PLANGENT_DATA_DIR = path.join(root, 'data');
   const { getDb } = await import('../../../infrastructure/db/schema');
   const sessions = await import('../../../core-services').then(() => import('../../../core/agents/sessions/sessions'));
-  const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/acp-host'));
-  const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents/catalog'));
+  const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/host'));
+  const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents'));
   const { createProject, updateProject } = await import('../../../core-services').then(() => import('../../../core/projects'));
   const { permissionDecision } = await import('../../../core-services').then(() => import('../../../core/agents/sessions/permissions'));
   const { allowed } = await import('../../../core-services').then(() => import('../../../api/mcp/server'));
@@ -22,9 +22,8 @@ test('developer merge/rebase: detection, blocked writes, agent tools, edit scope
   const { commit, switchBranch, stage, assertNoGitOperation, GitOperationError } = await import('../../../core-services').then(() => import('../../../core/git/repo/git-write'));
   const { defaultGitSettings } = await import('../../../core-services').then(() => import('../../../core/settings/git-settings'));
   const conflicts = await import('../../../core-services').then(() => import('../../../core/git/conflicts/index'));
-  const { killProcessTree } = await import('../../../infrastructure/terminal/adapter');
   sessions.initSessions();
-  host.configureSessionHost({ mcp: () => [], terminate: killProcessTree });
+  host.configureSessionHost({ mcp: () => [] });
   const agent = createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath, acp_args: [mock] });
   const project = createProject({ name: 'Project', repo_path: path.join(root, 'project') });
   const repo = project.repo_path;

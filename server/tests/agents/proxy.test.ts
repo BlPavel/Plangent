@@ -6,9 +6,8 @@ import { getDb, closeDb } from '../../infrastructure/db/schema';
 import { configureSecretVault, InMemoryVault, SafeStorageVault, SecretVaultError } from '../../infrastructure/secrets';
 import { agentProxyConnection } from '../../infrastructure/settings/adapter';
 import { settingsRouter } from '../../api/http/routes/settings';
-import { agentProxySettings, saveAgentProxy, shutdownAgentProxy } from '../../core/settings';
+import { agentProxySettings, saveAgentProxy, shutdownAgentProxy, createAgent, getAgent, updateAgent } from '../../core/settings';
 import { resolvedAgentEnv } from '../../core/agents/sessions/env';
-import { createAgent, getAgent, updateAgent } from '../../infrastructure/db/repositories/agents/catalog';
 import { addAgentProxy } from '../../infrastructure/db/migrations/016-agent-proxy';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -50,9 +49,9 @@ test('proxy settings encrypt credentials, keep API responses private, validate o
   assert.equal(agentProxySettings().hasPassword, true);
   assert.equal((await fetch(base, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: 'http://proxy.company:8080', username: 'employee', password: '' }) })).status, 200);
   assert.equal(agentProxySettings().hasPassword, false);
-  const agent = createAgent({ name: 'Proxy test' });
+  const agent = createAgent({ name: 'Proxy test', acp_command: 'node' });
   assert.equal(agent.use_proxy, false);
-  updateAgent(agent.id, { use_proxy: true });
+  await updateAgent(agent.id, { use_proxy: true });
   assert.equal(getAgent(agent.id)!.use_proxy, true);
   addAgentProxy(getDb()); // Migration is repeatable and retains the choice.
   assert.equal(getAgent(agent.id)!.use_proxy, true);
@@ -95,7 +94,7 @@ test('proxy passwords round-trip through the external desktop vault and survive 
 
 test('missing proxy records a session error and route changes hold off new launches until saved', async t => {
   await import('../../core-services');
-  const host = await import('../../core/agents/sessions/acp-host');
+  const host = await import('../../core/agents/sessions/host');
   const sessions = await import('../../core/agents/sessions/sessions');
   sessions.initSessions();
   const { createProject } = await import('../../core/projects');
@@ -108,11 +107,7 @@ test('missing proxy records a session error and route changes hold off new launc
   saveAgentProxy({ url: '' });
   await assert.rejects(host.startSession(session.id), /прокси/i);
   assert.equal(sessions.getSession(session.id).status, 'error');
-  const release = await host.prepareAgentProxyChange(agent.id);
-  try {
-    await assert.rejects(host.startSession(session.id), /изменяются/i);
-    updateAgent(agent.id, { use_proxy: false });
-  } finally { release(); }
+  await updateAgent(agent.id, { use_proxy: false });
   await host.startSession(session.id);
   assert.equal(sessions.getSession(session.id).status, 'ready');
 });

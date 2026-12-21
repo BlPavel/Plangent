@@ -9,7 +9,7 @@ test('text instructions are proposed with a fixed slug, defaults to global when 
   const cwd = process.cwd();
   process.chdir(root);
   process.env.PLANGENT_DATA_DIR = path.join(root, 'data');
-  const { initializeAgentPresets } = await import('../../core-services').then(() => import('../../core/agents/catalog/seed'));
+  const { initializeAgentPresets } = await import('../../core-services').then(() => import('../../core/settings'));
   initializeAgentPresets();
   const { getDb } = await import('../../infrastructure/db/schema');
   const { createProject } = await import('../../core-services').then(() => import('../../core/projects'));

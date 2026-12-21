@@ -6,7 +6,7 @@ configureApplicationTools(isPlangentToolCall);
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { commandBriefing, permissionDecision, type RestrictionRule } from '../../../core/agents/sessions/permissions';
-import type { RequestPermissionRequest } from '@agentclientprotocol/sdk';
+import type { RequestPermissionRequest } from '../../../models/acp';
 const request = (kind: string, title: string): RequestPermissionRequest => ({ sessionId: 's', options: [], toolCall: { toolCallId: 't', kind: kind as 'execute', title } });
 const rule = (
   kind: RestrictionRule['kind'],

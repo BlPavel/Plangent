@@ -22,12 +22,11 @@ test('complete_step stores executor deviations atomically and the orchestrator r
   const { isPlangentToolCall } = await import('../../api/mcp/plangent-tools');
   const { agentSessionsRouter } = await import('../../api/http/routes/agent-sessions');
   const { idleTimeout, COMPLETED_WORK_IDLE_MS, CHAT_IDLE_MS } = await import('../../core/agents/sessions/idle-policy');
-  const { killProcessTree } = await import('../../infrastructure/terminal/adapter');
   agents.initSessions();
-  agents.configureSessionHost({ mcp: () => [], terminate: killProcessTree });
+  agents.configureSessionHost({ mcp: () => [] });
   let server: ReturnType<ReturnType<typeof express>['listen']> | undefined;
   try {
-    const agent = agents.createAgent({ name: 'Worker' });
+    const agent = agents.createAgent({ name: 'Worker', acp_command: 'node' });
     const replacement = agents.createAgent({
       name: 'Orchestrator replacement', command: process.execPath,
       acp_command: process.execPath, acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs')],
@@ -63,6 +62,19 @@ test('complete_step stores executor deviations atomically and the orchestrator r
     assert.equal(agents.history(executor.id).filter(event => event.type === 'complete_step').length, 0);
     assert.deepEqual(deviations.listTaskDeviations(task.id), []);
     db.exec('DROP TRIGGER fail_deviation_insert');
+
+    // A failed completion status write must not leave step_completed behind, so the step stays retryable.
+    db.exec("CREATE TRIGGER fail_completion_status BEFORE UPDATE OF status ON agent_sessions WHEN NEW.status = 'complete' BEGIN SELECT RAISE(ABORT, 'completion status failed'); END");
+    const completionFailed = await callTool(executor.id, 'complete_step', {
+      summary: 'done', deviations: [{ summary: 'Retry deviation', reason: 'Must not remain' }],
+    });
+    assert.equal(completionFailed.isError, true);
+    assert.match(completionFailed.content[0].text, /completion status failed/);
+    assert.equal(agents.getSession(executor.id).status, 'thinking');
+    assert.equal(agents.getSession(executor.id).metadata.step_completed, undefined);
+    assert.equal(agents.history(executor.id).filter(event => event.type === 'complete_step').length, 0);
+    assert.deepEqual(deviations.listTaskDeviations(task.id), []);
+    db.exec('DROP TRIGGER fail_completion_status');
 
     const saved = await callTool(executor.id, 'complete_step', {
       summary: 'done', deviations: [{ summary: '  Skip flaky test  ', reason: '  Unrelated to task  ' }],

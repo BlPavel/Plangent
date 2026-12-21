@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 test('analysis persistence, task files, disk sync and write policy', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'plangent-analysis-'));
   process.env.PLANGENT_DATA_DIR = root;
-  const { initializeAgentPresets } = await import('../../core-services').then(() => import('../../core/agents/catalog/seed'));
+  const { initializeAgentPresets } = await import('../../core-services').then(() => import('../../core/settings'));
   initializeAgentPresets();
   const { getDb } = await import('../../infrastructure/db/schema');
   const { createProject } = await import('../../core-services').then(() => import('../../core/projects'));

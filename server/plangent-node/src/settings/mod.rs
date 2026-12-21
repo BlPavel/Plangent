@@ -12,9 +12,9 @@
 
 use napi::Env;
 use plangent_settings::models::{
-    AgentChoice, AgentChoiceInput, AgentProxySettings, AgentPurpose, ExplicitAgentOverride,
-    PartialGitSettings, ProxyConnection, RestrictionRuleInput, RestrictionRuleOverrides,
-    RestrictionScope, SavedAgentProxy, SettingsError,
+    AgentChoice, AgentChoiceInput, AgentInput, AgentPatch, AgentProxySettings, AgentPurpose,
+    ExplicitAgentOverride, PartialGitSettings, ProxyConnection, RestrictionRuleInput,
+    RestrictionRuleOverrides, RestrictionScope, SavedAgentProxy, SettingsError,
 };
 use plangent_settings::Settings;
 use serde::{Deserialize, Serialize};
@@ -220,11 +220,77 @@ fn decode_explicit(json: Option<String>) -> Result<Option<ExplicitAgentOverride>
     Ok(Some(parsed.into()))
 }
 
+fn decode_agent_input(json: &str) -> Result<AgentInput, SettingsError> {
+    serde_json::from_str(json).map_err(|error| validation(error.to_string()))
+}
+
+fn decode_agent_patch(json: &str) -> Result<AgentPatch, SettingsError> {
+    serde_json::from_str(json).map_err(|error| validation(error.to_string()))
+}
+
 #[napi]
 impl SettingsModule {
     #[napi(constructor)]
     pub fn new() -> Self {
         Self
+    }
+
+    // Agent catalog and presets ---------------------------------------------
+
+    #[napi]
+    pub fn agent_presets(&self) -> NativeCallResult {
+        NativeCallResult::settings_json(&Settings::agent_presets())
+    }
+
+    #[napi]
+    pub fn initialize_agent_presets(&self) -> NativeCallResult {
+        call(|settings| settings.initialize_agent_presets().map(|()| Value::Null))
+    }
+
+    #[napi]
+    pub fn list_agents(&self, active_only: bool) -> NativeCallResult {
+        call(move |settings| settings.list_agents(active_only))
+    }
+
+    #[napi]
+    pub fn list_all_agents(&self) -> NativeCallResult {
+        call(|settings| settings.list_all_agents())
+    }
+
+    #[napi]
+    pub fn get_agent(&self, id: String) -> NativeCallResult {
+        call(move |settings| settings.get_agent(&id))
+    }
+
+    #[napi]
+    pub fn create_agent(&self, input_json: String) -> NativeCallResult {
+        let input = match decode_agent_input(&input_json) {
+            Ok(input) => input,
+            Err(error) => return NativeCallResult::settings_error(error),
+        };
+        call(move |settings| settings.create_agent(input))
+    }
+
+    #[napi]
+    pub async fn update_agent(&self, id: String, patch_json: String) -> NativeCallResult {
+        let patch = match decode_agent_patch(&patch_json) {
+            Ok(patch) => patch,
+            Err(error) => return NativeCallResult::settings_error(error),
+        };
+        let Some(runtime) = current_runtime() else {
+            return settings_failure();
+        };
+        let settings = runtime.settings();
+        NativeCallResult::settings(settings.update_agent(&id, patch).await)
+    }
+
+    #[napi]
+    pub async fn delete_agent(&self, id: String) -> NativeCallResult {
+        let Some(runtime) = current_runtime() else {
+            return settings_failure();
+        };
+        let settings = runtime.settings();
+        NativeCallResult::settings(settings.delete_agent(&id).await)
     }
 
     // General app settings --------------------------------------------------

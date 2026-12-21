@@ -1,14 +1,11 @@
 import './core-services';
-import { shutdownAgentProxy } from './core/settings';
-import { initializeAgentPresets } from './core/agents/catalog/seed';
+import { initializeAgentPresets } from './core/settings';
 import { recoverWorkspaces } from './core/workspaces/recovery';
 import { initWorkEvents } from './core/work/events';
-import { initSessions } from './core/agents/sessions/sessions';
 import { initTaskFiles } from './core/tasks/task-files-startup';
 import { initQueues } from './core/execution/queue';
-import { configureSessionHost, shutdownSessions } from './core/agents/sessions/acp-host';
+import { configureSessionHost } from './core/agents/sessions/host';
 import { sessionMcpConfig } from './api/mcp/server';
-import { killProcessTree } from './infrastructure/terminal/adapter';
 import { shutdownTerminals } from './core/terminals';
 import { shutdownFiles } from './core/files';
 import { createApp } from './api/http/server';
@@ -17,7 +14,7 @@ import { configureSecretVault, DevFileVault, SecretVault } from './infrastructur
 import { resetInterruptedDocsSyncs } from './core/projects/sources';
 import { syncAll } from './core/library/syncer';
 import { migratePlanReviewInstructionLevels } from './core/library/plan-review-instruction';
-import { agentCliPath } from './infrastructure/acp/cli-install';
+import { agentCliPath, initSessions, shutdown as shutdownAgents } from './infrastructure/agents/adapter';
 
 process.on('uncaughtException', (err) => {
   console.error('[uncaughtException]', err.message);
@@ -35,13 +32,13 @@ export async function startServer(port = DEFAULT_PORT, vault?: SecretVault): Pro
   configureSecretVault(vault ?? new DevFileVault(DATA_DIR));
   getDb();
   initializeAgentPresets();
-  resetInterruptedDocsSyncs();
   initSessions();
+  resetInterruptedDocsSyncs();
   initQueues();
   await initTaskFiles();
   await recoverWorkspaces();
   initWorkEvents();
-  configureSessionHost({ mcp: sessionMcpConfig, terminate: killProcessTree });
+  configureSessionHost({ mcp: sessionMcpConfig });
   // `core-services` already supplies `closeTerminals` to the workspaces module.
   migratePlanReviewInstructionLevels();
 
@@ -72,9 +69,9 @@ export async function startServer(port = DEFAULT_PORT, vault?: SecretVault): Pro
 }
 
 export async function shutdown(): Promise<void> {
-  await shutdownAgentProxy();
+  await shutdownAgents().catch(() => {});
   shutdownFiles();
-  await Promise.all([shutdownSessions(), shutdownTerminals()]);
+  await Promise.all([shutdownTerminals()]);
 }
 process.once('SIGTERM', () => { void shutdown().finally(() => process.exit()); });
 process.once('SIGINT', () => { void shutdown().finally(() => process.exit()); });

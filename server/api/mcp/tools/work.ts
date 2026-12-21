@@ -1,4 +1,4 @@
-import { requestAgentHelp } from '../../../core/agents';
+import { requestAgentHelp } from '../../../core/work';
 import type { AgentSession } from '../../../core/agents';
 import { completeStepWithDeviations } from '../../../core/execution';
 import type { DeviationInput } from '../../../core/execution';

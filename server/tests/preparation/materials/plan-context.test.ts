@@ -11,7 +11,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 test('planner and executors get ready architecture and QA through MCP, links are validated', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'plangent-plan-context-'));
   process.env.PLANGENT_DATA_DIR = root;
-  const { initializeAgentPresets } = await import('../../../core-services').then(() => import('../../../core/agents/catalog/seed'));
+  const { initializeAgentPresets } = await import('../../../core-services').then(() => import('../../../core/settings'));
   initializeAgentPresets();
   const { getDb } = await import('../../../infrastructure/db/schema');
   const { createProject } = await import('../../../core-services').then(() => import('../../../core/projects'));

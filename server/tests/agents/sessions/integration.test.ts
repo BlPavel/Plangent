@@ -10,12 +10,12 @@ test('stdio ACP lifecycle persists coalesced messages, serializes queue, resolve
   process.env.PLANGENT_DATA_DIR = temp;
   const { getDb } = await import('../../../infrastructure/db/schema');
   const repository = await import('../../../core-services').then(() => import('../../../core/agents/sessions/sessions'));
-  const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/acp-host'));
-  const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents/catalog'));
+  const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/host'));
+  const { editQueued } = await import('../../../core/agents/sessions/prompt-queue');
+  const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents'));
   const { createProject } = await import('../../../core-services').then(() => import('../../../core/projects'));
-  const { killProcessTree } = await import('../../../infrastructure/terminal/adapter');
   repository.initSessions();
-  host.configureSessionHost({ mcp: () => [], terminate: killProcessTree });
+  host.configureSessionHost({ mcp: () => [] });
   const agent = createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath, acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs')] });
   const project = createProject({ name: 'Test', repo_path: temp });
   const session = repository.createSession({ project_id: project.id, agent_id: agent.id, role: 'chat', policy: 'ask' });
@@ -51,7 +51,9 @@ test('stdio ACP lifecycle persists coalesced messages, serializes queue, resolve
     await host.sendPrompt(session.id, [{ type: 'text', text: 'permission' }]);
     await until(() => host.snapshot(session.id).permissions.length === 1);
     await host.sendPrompt(session.id, [{ type: 'text', text: 'permission' }], true);
-    assert.equal(JSON.parse(host.snapshot(session.id).queue[0].content).gitForTurn, true);
+    const [queued] = host.snapshot(session.id).queue;
+    assert.equal(JSON.parse(queued.content).gitForTurn, true);
+    editQueued(session.id, queued.id, JSON.stringify([{ type: 'text', text: 'permission' }]));
     assert.equal(await host.authorizeGitAction(session.id, 'Git fetch', approvedTurn), null);
     const firstTurnGit = host.authorizeGitAction(session.id, 'Git fetch', host.captureGitTurn(session.id));
     await until(() => host.snapshot(session.id).permissions.length === 2);
@@ -59,8 +61,11 @@ test('stdio ACP lifecycle persists coalesced messages, serializes queue, resolve
     assert.equal(await firstTurnGit, null);
     host.answerPermission(session.id, host.snapshot(session.id).permissions[0].permissionId, 'yes');
     await until(() => repository.history(session.id).filter(e => e.type === 'turn_end').length === 6 && host.snapshot(session.id).permissions.length === 1);
-    const nextTurnSignal = await host.authorizeGitAction(session.id, 'Git fetch', host.captureGitTurn(session.id));
-    assert.ok(nextTurnSignal && !nextTurnSignal.aborted);
+    const nextTurnSignal = host.captureGitTurn(session.id);
+    const editedTurnGit = host.authorizeGitAction(session.id, 'Git fetch', nextTurnSignal);
+    await until(() => host.snapshot(session.id).permissions.length === 2);
+    host.answerPermission(session.id, host.snapshot(session.id).permissions.find(p => p.toolCall.title === 'Git fetch')!.permissionId, 'reject');
+    assert.equal(await editedTurnGit, null);
     host.answerPermission(session.id, host.snapshot(session.id).permissions[0].permissionId, 'yes');
     await until(() => repository.history(session.id).filter(e => e.type === 'turn_end').length === 7);
     await until(() => nextTurnSignal.aborted);
@@ -78,7 +83,7 @@ test('stdio ACP lifecycle persists coalesced messages, serializes queue, resolve
     const { server } = createApp();
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     process.env.PLANGENT_URL = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-    host.configureSessionHost({ mcp: sessionMcpConfig, terminate: killProcessTree });
+    host.configureSessionHost({ mcp: sessionMcpConfig });
     try {
       const chatMcp = sessionMcpConfig(session, true)[0] as { url: string; headers: { name: string; value: string }[] };
       const call = async (headers: Record<string, string>, method: string, params = {}) => fetch(chatMcp.url, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...headers }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });

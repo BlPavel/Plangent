@@ -9,16 +9,15 @@ import { once } from 'node:events';
 test('done closes task agents, preserves documents/history and reopen restores files and chats', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'plangent-task-lifecycle-'));
   process.env.PLANGENT_DATA_DIR = root;
-  const { initializeAgentPresets } = await import('../../core-services').then(() => import('../../core/agents/catalog/seed'));
+  const { initializeAgentPresets } = await import('../../core-services').then(() => import('../../core/settings'));
   initializeAgentPresets();
   const { getDb } = await import('../../infrastructure/db/schema');
   const { createProject } = await import('../../core-services').then(() => import('../../core/projects'));
   const { createTask, getTask } = await import('../../core-services').then(() => import('../../core/tasks/index'));
-  const { createAgent } = await import('../../core-services').then(() => import('../../core/agents/catalog'));
+  const { createAgent } = await import('../../core-services').then(() => import('../../core/agents'));
   const { createPlan, getLatestPlan } = await import('../../core-services').then(() => import('../../core/preparation/plans'));
   const repository = await import('../../core-services').then(() => import('../../core/agents/sessions/sessions'));
-  const host = await import('../../core-services').then(() => import('../../core/agents/sessions/acp-host'));
-  const { killProcessTree } = await import('../../infrastructure/terminal/adapter');
+  const host = await import('../../core-services').then(() => import('../../core/agents/sessions/host'));
   const queues = await import('../../core-services').then(() => import('../../core/execution/queue'));
   const { Orchestrator } = await import('../../core-services').then(() => import('../../core/execution/orchestrator'));
   const analysis = await import('../../core-services').then(() => import('../../core/preparation/analysis'));
@@ -32,8 +31,7 @@ test('done closes task agents, preserves documents/history and reopen restores f
   const { workRouter } = await import('../../core-services').then(() => import('../../api/http/routes/work'));
   repository.initSessions();
   queues.initQueues();
-  const terminated: number[] = [];
-  host.configureSessionHost({ mcp: () => [], terminate: async pid => { terminated.push(pid!); await killProcessTree(pid); } });
+  host.configureSessionHost({ mcp: () => [] });
   const agent = createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath,
     acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs')] });
   const project = createProject({ name: 'Lifecycle', repo_path: root });
@@ -53,7 +51,7 @@ test('done closes task agents, preserves documents/history and reopen restores f
   }
   const foreign = repository.createSession({ project_id: project.id, task_id: other.id, agent_id: agent.id, role: 'analyst', policy: 'read-only' });
   await host.startSession(foreign.id);
-  const foreignPid = (await host.startSession(foreign.id)).process.pid!;
+  await host.startSession(foreign.id);
   const queue = queues.getQueue(task.id, project.id);
   queue.stages = [{ id: 'stage', pauseAfter: false, sessions: [{ id: 'exec', points: ['p2'], agentId: agent.id,
     queueMode: 'execute', permissionPolicy: 'ask', status: 'queued' }] }];
@@ -92,8 +90,7 @@ test('done closes task agents, preserves documents/history and reopen restores f
       assert.equal((await post(origin + '/api/agent-sessions/' + chat.id + '/prompt', { text: 'Forbidden' })).status, 409);
       assert.equal((await post(origin + '/api/agent-sessions/' + chat.id + '/retry')).status, 409);
     }
-    assert.equal(terminated.length, 3);
-    assert.equal(terminated.includes(foreignPid), false);
+    assert.equal(host.sessionLive(foreign.id), true);
     assert.equal((await post(base + '/runs', { purpose: 'analysis', agent_id: agent.id })).status, 409);
     assert.equal((await post(base + '/queue/start')).status, 409);
     assert.equal((await post(base + '/plans', { content: 'Forbidden' })).status, 409);

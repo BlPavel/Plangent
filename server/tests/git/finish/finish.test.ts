@@ -9,7 +9,7 @@ import { once } from 'node:events';
 test('finish commits → manual merge → confirmation → bare remote; recovery and safety', async () => {
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'plangent-finish-'));
   process.env.PLANGENT_DATA_DIR = path.join(folder, 'data');
-  const { initializeAgentPresets } = await import('../../../core-services').then(() => import('../../../core/agents/catalog/seed'));
+  const { initializeAgentPresets } = await import('../../../core-services').then(() => import('../../../core/settings'));
   initializeAgentPresets();
   const { getDb, migrate } = await import('../../../infrastructure/db/schema');
   const { initSessions, getSession, updateSession } = await import('../../../core-services').then(() => import('../../../core/agents/sessions/sessions'));

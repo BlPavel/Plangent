@@ -3,12 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { spawn } from 'node:child_process';
 import http from 'node:http';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
-import { configureCodexHook, ensureCodexHook } from '../../../core/agents/sessions/codex-hook';
-import { connectAdapter } from '../../../infrastructure/acp/client';
 
 test('the installed Codex adapter checks a native file read before execution', { skip: !process.env.PLANGENT_CODEX_ACP_TEST, timeout: 30_000 }, async () => {
   const entry = path.resolve(process.env.PLANGENT_CODEX_ACP_TEST!);
@@ -21,7 +18,7 @@ test('the installed Codex adapter checks a native file read before execution', {
   const server = http.createServer(async (request, response) => {
     let body = '';
     for await (const chunk of request) body += chunk;
-    if (request.url === '/mcp/native-tool/test') {
+    if (request.url === '/mcp/native-tool') {
       hookCalls.push(body);
       response.setHeader('Content-Type', 'application/json');
       response.end(JSON.stringify({ allowed: false, reason: 'Read denied by the test policy.' }));
@@ -51,39 +48,41 @@ test('the installed Codex adapter checks a native file read before execution', {
   }).listen(0, '127.0.0.1');
   await once(server, 'listening');
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const inherited: NodeJS.ProcessEnv = {};
-  for (const key of ['PATH', 'Path', 'SystemRoot', 'WINDIR', 'ComSpec', 'PATHEXT', 'TEMP', 'TMP']) inherited[key] = process.env[key];
-  const env: NodeJS.ProcessEnv = { ...inherited, HOME: cwd, USERPROFILE: cwd, APPDATA: cwd, LOCALAPPDATA: cwd, CODEX_HOME: cwd, SMOKE_CODEX_KEY: 'fake-local-key', CODEX_CONFIG: JSON.stringify({
+  const env = { HOME: cwd, USERPROFILE: cwd, APPDATA: cwd, LOCALAPPDATA: cwd, CODEX_HOME: cwd, SMOKE_CODEX_KEY: 'fake-local-key', CODEX_CONFIG: JSON.stringify({
     model: 'gpt-5.2-codex', model_provider: 'plangent_smoke', features: { responses_websockets: false },
     model_providers: { plangent_smoke: { name: 'Plangent smoke', base_url: url + '/v1', env_key: 'SMOKE_CODEX_KEY',
       wire_api: 'responses', request_max_retries: 0, stream_max_retries: 0 } },
   }) };
-  const hook = configureCodexHook(env, 'test');
-  env.PLANGENT_NATIVE_TOOL_URL = url + '/mcp/native-tool/test';
-  const child = spawn(process.execPath, [entry], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-  const stderr: string[] = [];
-  child.stderr.on('data', data => stderr.push(String(data)));
-  const exit = new Promise(resolve => child.once('exit', resolve));
+  const previousUrl = process.env.PLANGENT_URL;
+  process.env.PLANGENT_URL = url;
+  await import('../../../core-services');
+  const api = await import('../../../core/agents');
+  const host = await import('../../../core/agents/sessions/host');
+  const { createProject } = await import('../../../core/projects');
+  const { closeDb } = await import('../../../infrastructure/db/schema');
   try {
-    const conn = await connectAdapter(child, { update() {}, async permission() { return { outcome: { outcome: 'cancelled' } }; } });
-    await conn.initialize('0.0.0');
-    const listed = await conn.listCodexHooks(cwd);
-    assert.ok(listed.hooks.some(candidate => candidate.command === hook.command && candidate.enabled), JSON.stringify(listed.hooks));
-    await ensureCodexHook(conn, cwd, hook.command);
-    assert.equal((await conn.listCodexHooks(cwd)).hooks.find(candidate => candidate.command === hook.command)?.trustStatus, 'trusted');
-    const session = await conn.newSession({ cwd, mcpServers: [] });
-    const turn = await conn.prompt({ sessionId: session.sessionId, prompt: [{ type: 'text', text: 'Read README.md using the shell.' }] });
-    assert.equal(turn.stopReason, 'end_turn');
+    host.configureSessionHost({ mcp: () => [] });
+    const project = createProject({ name: 'Codex hook smoke', repo_path: cwd });
+    const agent = api.createAgent({
+      name: 'Codex hook smoke', command: 'codex',
+      acp_command: process.execPath, acp_args: [entry], env,
+    });
+    const session = api.createAgentSession({
+      project_id: project.id, agent_id: agent.id, role: 'chat', policy: 'allow-all',
+    });
+    await host.sendPrompt(session.id, [{ type: 'text', text: 'Read README.md using the shell.' }]);
+    await host.waitForSessionTurnEnd(session.id);
+    assert.ok(api.history(session.id).some(event => event.type === 'turn_end'));
     assert.match(hookCalls.join('\n'), /Get-Content README\.md/);
     assert.match(prompts.at(-1) ?? '', /Read denied by the test policy/);
     assert.doesNotMatch(prompts.join('\n'), new RegExp(fixture));
-    await conn.close();
-  } catch (cause) {
-    throw new Error([String(cause), cause instanceof Error && String(cause.cause), ...stderr].filter(Boolean).join('\n'), { cause });
   } finally {
-    child.stdin.end();
-    await exit;
+    await host.shutdownSessions();
+    closeDb();
+    if (previousUrl === undefined) delete process.env.PLANGENT_URL;
+    else process.env.PLANGENT_URL = previousUrl;
     server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));
+    fs.rmSync(cwd, { recursive: true, force: true });
   }
 });

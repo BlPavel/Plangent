@@ -4,3 +4,5 @@ export { taskReviewCount } from './code/task-review';
 export * as codeTaskReview from './code/task-review';
 export * as branch from './branch/index';
 export { configureDependencies as configureReviewDependencies } from './dependencies';
+export { findings } from './findings';
+export type { ReviewFinding } from './findings';

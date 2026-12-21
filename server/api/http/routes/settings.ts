@@ -15,7 +15,7 @@ import type { RestrictionRuleOverrides } from '../../../core/settings';
 import { agentProxySettings, saveAgentProxy, checkAgentProxy } from '../../../core/settings';
 import { localOrigin } from '../local-origin';
 import { developerAuth } from '../developer-auth';
-import { resolveRestrictionProposal } from '../../../core/agents';
+import { resolveRestrictionProposal } from '../../../core/settings';
 import { DomainError } from '../../../models/domain-error';
 
 export const settingsRouter = Router();

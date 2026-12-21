@@ -1,4 +1,4 @@
-import type { RequestPermissionRequest } from '../../../infrastructure/acp/types';
+import type { RequestPermissionRequest } from '../../../models/acp';
 import {
   evaluateFsOperation,
   evaluatePermission,

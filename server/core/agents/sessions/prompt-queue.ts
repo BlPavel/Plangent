@@ -1,1 +1,5 @@
-export * from '../../../infrastructure/db/repositories/agents/prompt-queue';
+import * as agents from '../../../infrastructure/agents/adapter';
+export type { QueuedPrompt } from '../../../infrastructure/agents/adapter';
+export const queuedPrompts = agents.queuedPrompts;
+export const enqueue = agents.enqueuePrompt;
+export const editQueued = agents.editQueuedPrompt;

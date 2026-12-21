@@ -287,7 +287,7 @@ test('restriction rules HTTP API requires the developer token and supports CRUD,
 
     await t.test('agent drafts require developer approval and stay at their originating level', async () => {
       initSessions();
-      const agent = createAgent({ name: 'Restrictions librarian', command: process.execPath });
+      const agent = createAgent({ name: 'Restrictions librarian', command: process.execPath, acp_command: process.execPath });
       const rule = { kind: 'read_file', match_mode: 'glob', action: 'deny', pattern: 'Proposed README.md', title: 'Draft README' };
       const propose = async (scope: 'project' | 'global') => {
         const session = createAgentSession({ project_id: project.id, agent_id: agent.id, role: 'librarian', policy: 'read-only',

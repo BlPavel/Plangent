@@ -17,7 +17,7 @@ test('branch remarks: rejected ones are kept but never published, a discussion c
   const { remarks, agentRevise } = await import('../../../core-services').then(() => import('../../../core/review/branch/remarks'));
   const { createSession, initSessions } = await import('../../../core-services').then(() => import('../../../core/agents/sessions/sessions'));
   initSessions();
-  const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents/catalog'));
+  const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents'));
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'plangent-branch-remark-repo-'));
   t.after(async () => { getDb().close(); await fs.rm(root, { recursive: true, force: true }); await fs.rm(data, { recursive: true, force: true }); });
   git(root, 'init', '-b', 'main'); git(root, 'config', 'user.name', 'Test'); git(root, 'config', 'user.email', 'test@example.invalid');
@@ -26,7 +26,7 @@ test('branch remarks: rejected ones are kept but never published, a discussion c
   await fs.writeFile(path.join(root, 'a.txt'), 'one\ntwo\n'); git(root, 'add', '-A'); git(root, 'commit', '-m', 'work');
   getDb().prepare("INSERT INTO projects (id,kind,name,key,repo_path) VALUES ('p1','project','P','p',?)").run(root);
   const id = await review.ensureReview('p1', 'refs/heads/feature', 'refs/heads/main');
-  const agent = createAgent({ name: 'Mock', command: process.execPath });
+  const agent = createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath });
   const session = createSession({ project_id: 'p1', agent_id: agent.id, role: 'chat', policy: 'read-only', metadata: { mr_private: true, branch_review: id } });
 
   let list = (await remarks().add('p1', id, { body: 'Зачем эта строка?', path: 'a.txt', side: 'new', line: 2 })).remarks;

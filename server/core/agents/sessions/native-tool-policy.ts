@@ -1,5 +1,5 @@
 import path from 'node:path';
-import type * as ACP from '../../../infrastructure/acp/types';
+import type * as ACP from '../../../models/acp';
 
 /** How a native harness tool is represented to the shared Plangent policy. */
 export type NativeToolLabel = 'shell' | 'read' | 'write' | 'search' | 'stdin';

@@ -113,11 +113,11 @@ test('HTTP contract, no-Git projects, immutable history and chat cleanup', async
   migrate(db);
   db.prepare("INSERT INTO projects(id,name,repo_path,kind) VALUES ('project','Review',?,'project')").run(root);
   db.prepare("INSERT INTO projects(id,name,repo_path,kind) VALUES ('other','Other',?,'project')").run(root);
-  db.exec(`CREATE TABLE agent_sessions (id TEXT PRIMARY KEY,status TEXT);
-    CREATE TABLE agent_session_events (session_id TEXT REFERENCES agent_sessions(id) ON DELETE CASCADE,
-      seq INTEGER,type TEXT,payload TEXT,created_at TEXT);
-    INSERT INTO agent_sessions VALUES ('session','thinking');
-    INSERT INTO agent_session_events VALUES ('session',1,'assistant','{"text":"answer"}','now');`);
+  db.exec(`INSERT INTO agents(id,name,command,acp_command) VALUES ('agent','Agent','node','node');
+    INSERT INTO agent_sessions(id,project_id,role,agent_id,title,status,policy)
+      VALUES ('session','project','chat','agent','Review chat','thinking','read-only');
+    INSERT INTO agent_session_events(session_id,seq,type,payload,created_at)
+      VALUES ('session',1,'assistant','{"text":"answer"}','now');`);
   const stopped: string[] = [];
   const service = createReviewService(createCodeReviewRepository(db), { closeSession: async id => { stopped.push(id); } });
   const store = createReviewStore(db);

@@ -37,15 +37,14 @@ test('agent sessions enforce plangent-commands restrictions across permissions, 
   const previousViteToken = process.env.VITE_PLANGENT_UI_TOKEN;
   await import('../../../core-services');
   const api = await import('../../../core/agents');
-  const host = await import('../../../core/agents/sessions/acp-host');
+  const host = await import('../../../core/agents/sessions/host');
   const repository = await import('../../../core/agents/sessions/sessions');
   const { createProject } = await import('../../../core/projects');
   const settings = await import('../../../core/settings');
-  const { killProcessTree } = await import('../../../infrastructure/terminal/adapter');
   const { closeDb } = await import('../../../infrastructure/db/schema');
 
   repository.initSessions();
-  host.configureSessionHost({ mcp: () => [], terminate: killProcessTree });
+  host.configureSessionHost({ mcp: () => [] });
   const repoRoot = path.join(root, 'repo');
   fs.mkdirSync(path.join(repoRoot, 'server', 'migrations'), { recursive: true });
   const project = createProject({ name: 'Restrictions', repo_path: repoRoot });

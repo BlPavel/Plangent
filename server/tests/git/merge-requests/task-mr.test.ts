@@ -11,7 +11,7 @@ import type { CodeHost, MergeRequest, CreateMergeRequest } from '../../../models
 test('manual task MR: preview, agent draft, confirmation, origin push, recovery and persisted status', async () => {
  const folder=await fs.mkdtemp(path.join(os.tmpdir(),'plangent-task-mr-'));
  process.env.PLANGENT_DATA_DIR=path.join(folder,'data');
-  const { initializeAgentPresets } = await import('../../../core-services').then(() => import('../../../core/agents/catalog/seed'));
+  const { initializeAgentPresets } = await import('../../../core-services').then(() => import('../../../core/settings'));
   initializeAgentPresets();
  const {getDb,migrate}=await import('../../../infrastructure/db/schema');
  const {createProject}=await import('../../../core-services').then(() => import('../../../core/projects'));

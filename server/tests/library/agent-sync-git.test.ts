@@ -19,7 +19,7 @@ test('agent catalog changes sync library files and keep hidden layouts out of Gi
   process.env.HOME = home;
   process.env.USERPROFILE = home;
   await import('../../core-services');
-  const { initializeAgentPresets } = await import('../../core/agents/catalog/seed');
+  const { initializeAgentPresets } = await import('../../core/settings');
   initializeAgentPresets();
   const { getDb } = await import('../../infrastructure/db/schema');
   const { initSessions } = await import('../../core/agents/sessions/sessions');
@@ -28,7 +28,7 @@ test('agent catalog changes sync library files and keep hidden layouts out of Gi
   const library = await import('../../core/library');
   const { writeItemContent } = await import('../../core/library/library-manager');
   const { agentsRouter } = await import('../../api/http/routes/agents');
-  const { agentPresets } = await import('../../core/agents/catalog/presets');
+  const { agentPresets } = await import('../../core/settings');
   const { createTestRepository } = await import('../support/git');
   const repo = createTestRepository();
   fs.writeFileSync(path.join(repo.root, 'base.txt'), 'base\n');
@@ -69,7 +69,7 @@ test('agent catalog changes sync library files and keep hidden layouts out of Gi
   try {
     const create = await fetch(url, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'OpenCode test', acp_command: 'opencode', layout_profile: agentPresets.opencode.layout_profile }),
+      body: JSON.stringify({ name: 'OpenCode test', acp_command: 'opencode', layout_profile: agentPresets().opencode.layout_profile }),
     });
     assert.equal(create.status, 201);
     const openCode = await create.json() as { id: string };

@@ -10,7 +10,7 @@ test('task review brief carries recorded plan deviations with their statuses', a
   const { getDb } = await import('../../../infrastructure/db/schema');
   const { createProject } = await import('../../../core-services').then(() => import('../../../core/projects'));
   const { createTask } = await import('../../../core-services').then(() => import('../../../core/tasks'));
-  const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents/catalog'));
+  const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents'));
   const { createSession, initSessions } = await import('../../../core-services').then(() => import('../../../core/agents/sessions/sessions'));
   const { initQueues } = await import('../../../core-services').then(() => import('../../../core/execution/queue'));
   const deviations = await import('../../../core-services').then(() => import('../../../core/execution/deviations'));
@@ -19,7 +19,7 @@ test('task review brief carries recorded plan deviations with their statuses', a
   initSessions(); initQueues();
   const project = createProject({ name: 'Review deviations', repo_path: root });
   const task = createTask({ project_id: project.id, key: 'REVIEW-DEVIATIONS' });
-  const agent = createAgent({ name: 'Review test', command: process.execPath });
+  const agent = createAgent({ name: 'Review test', command: process.execPath, acp_command: process.execPath });
   const session = createSession({ project_id: project.id, task_id: task.id,
     agent_id: agent.id, role: 'task-reviewer', policy: 'read-only',
     metadata: { task_review_independent: true, task_review_active: true, task_review_changes: null } });

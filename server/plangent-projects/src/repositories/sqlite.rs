@@ -266,6 +266,19 @@ impl ProjectsRepository for SqliteProjectsRepository {
             .map_err(ProjectError::from)?;
         Ok(found != 0)
     }
+
+    fn clear_default_agent(&self, agent_id: &str) -> ProjectsResult<()> {
+        self.db
+            .with_connection(|conn| {
+                conn.execute(
+                    "UPDATE projects SET default_agent_id = NULL WHERE default_agent_id = ?1",
+                    params![agent_id],
+                )?;
+                Ok(())
+            })
+            .map_err(ProjectError::from)?;
+        Ok(())
+    }
 }
 
 /// Raw row fields exactly as SQLite stores them.
@@ -583,6 +596,33 @@ mod tests {
         repo.insert(&source).unwrap();
         assert!(repo.is_connection_in_use("connection").unwrap());
         assert!(!repo.is_connection_in_use("other").unwrap());
+    }
+
+    #[test]
+    fn clear_default_agent_only_clears_matching_rows() {
+        let repo = repository();
+        let mut first = record("first", ProjectKind::Project, "First");
+        first.default_agent_id = Some("agent-1".into());
+        let mut second = record("second", ProjectKind::Project, "Second");
+        second.default_agent_id = Some("agent-2".into());
+        let mut group = record("group", ProjectKind::Group, "Group");
+        group.default_agent_id = Some("agent-1".into());
+        repo.insert(&first).unwrap();
+        repo.insert(&second).unwrap();
+        repo.insert(&group).unwrap();
+
+        repo.clear_default_agent("agent-1").unwrap();
+        assert_eq!(repo.get("first").unwrap().unwrap().default_agent_id, None);
+        assert_eq!(repo.get("group").unwrap().unwrap().default_agent_id, None);
+        assert_eq!(
+            repo.get("second")
+                .unwrap()
+                .unwrap()
+                .default_agent_id
+                .as_deref(),
+            Some("agent-2")
+        );
+        repo.clear_default_agent("missing").unwrap();
     }
 
     #[test]
