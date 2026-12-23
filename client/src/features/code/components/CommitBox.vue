@@ -41,15 +41,14 @@ import { useDraft } from '@core/composables/useDraft'
 import SplitButton from '@shared/ui/SplitButton.vue'
 import type { MenuItem } from '@shared/ui/AppMenu.vue'
 import { gitApi } from '../api'
-import { useGitStore } from '../stores/git'
-import { useCodeStore } from '../stores/code'
+import { useGitContext, useCodeContext } from '../stores/context'
 import type { MessageCheck, CommitInput, Coauthor } from '../git-types'
 import type { GitChange } from '../types'
 import CoauthorsField from './CoauthorsField.vue'
 
 /** The commit box under the changes, as in Zed: one message field, the agent's suggestion and a commit button with its variants. */
 const props = defineProps<{ taskId?: string }>()
-const git = useGitStore(), code = useCodeStore()
+const git = useGitContext(), code = useCodeContext()
 const draft = useDraft(() => `project:${git.projectId}:commit${git.workspaceId ? ':' + git.workspaceId : ''}`, () => ({ message: '', coauthors: [] as Coauthor[] }))
 const message = computed({ get: () => draft.value.message, set: value => { draft.value.message = value } })
 const coauthors = computed<Coauthor[]>({ get: () => draft.value.coauthors, set: value => { draft.value.coauthors = value } })

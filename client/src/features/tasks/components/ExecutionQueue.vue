@@ -30,7 +30,18 @@
       </div>
     </header>
 
-    <div v-if="status === 'paused'" class="banner warn">
+    <div v-if="status === 'paused' && hookFailureKind" class="hook-failure" role="alert" :data-hook-failure="hookFailureKind">
+      <div class="hook-failure-head">
+        <AppBadge tone="warning">Хук {{ hookFailureKind }}</AppBadge>
+        <span>Очередь остановлена: хук репозитория завершился ошибкой</span>
+      </div>
+      <p class="hook-failure-reason">{{ hookFailureText }}</p>
+      <div class="hook-failure-actions">
+        <AppButton size="xs" variant="primary" :disabled="hookBusy" @click="retryHook">Повторить</AppButton>
+        <AppButton size="xs" variant="ghost" :disabled="hookBusy" @click="skipHook">Пропустить</AppButton>
+      </div>
+    </div>
+    <div v-else-if="status === 'paused'" class="banner warn">
       Этап {{ (queue.queue.value?.stageIndex ?? 0) + 1 }} выполнен. Проверьте результат и продолжите очередь.
     </div>
     <div v-else-if="status === 'stopped' || status === 'failed'" class="banner">
@@ -51,7 +62,7 @@
       </div>
     </div>
 
-    <DeviationsPanel :plan-version="planVersion ?? null" @open-chat="$emit('open-chat', $event)" />
+    <DeviationsPanel :plan-version="planVersion ?? null" :repos="repos" @open-chat="$emit('open-chat', $event)" />
 
     <div v-if="!stages.length" class="queue-empty">
       <template v-if="history.length">Предыдущая очередь выполнена — она в истории ниже. Добавьте шаги, чтобы собрать новую.</template>
@@ -75,7 +86,7 @@
         <div
           class="stage"
           :style="{ '--stage-color': stageColor(i) }"
-          :class="{ current: frozen && i === queue.queue.value?.stageIndex, finished: isFinished(stage), parallel: stage.sessions.length > 1, over: overStage === stage.id, final: isReviewStage(stage) }"
+          :class="{ current: frozen && i === queue.queue.value?.stageIndex, finished: isFinished(stage), parallel: stage.sessions.length > 1, 'multi-repo': isParallelRepos(stage), over: overStage === stage.id, final: isReviewStage(stage) }"
           @dragover.prevent="dragId && !isReviewStage(stage) && (overStage = stage.id, overGap = null)"
           @dragleave.self="overStage = null"
           @drop.prevent="!isReviewStage(stage) && drop({ stageId: stage.id })"
@@ -83,6 +94,9 @@
           <div class="stage-head">
             <span class="stage-num"><span class="stage-dot" />{{ isReviewStage(stage) ? 'Финал · ревью' : `Этап ${i + 1}` }}</span>
             <span v-if="stage.sessions.length > 1" class="stage-parallel" title="Шаги этого этапа выполняются одновременно">∥ параллельно · {{ stage.sessions.length }}</span>
+            <span v-if="isParallelRepos(stage)" class="stage-repos" data-stage-repos>
+              <AppBadge v-for="repo in stageRepos(stage)" :key="repo.id" tone="info" :title="repo.key ? '@' + repo.key : repo.name">{{ repo.name }}</AppBadge>
+            </span>
             <span v-if="frozen && i === queue.queue.value?.stageIndex" class="stage-current">{{ status === 'paused' ? 'на паузе' : 'сейчас' }}</span>
             <span class="spacer" />
             <AppButton v-if="editable && isReviewStage(stage)" size="xs" variant="danger-ghost" title="Убрать финальное ревью из очереди" @click="queue.removeStage(stage.id)">Убрать ревью</AppButton>
@@ -108,6 +122,8 @@
               :selected="selectedId === s.id"
               :editable="editable"
               :orchestrator-enabled="resolvedOrchestratorEnabled"
+              :repo="repoOf(s)"
+              :parallel-repo="isParallelRepos(stage)"
               @select="$emit('select', s.id)"
               @open="$emit('open', s.id)"
               @drag-start="dragId = $event"
@@ -158,6 +174,8 @@
               :selected="selectedId === s.id"
               :editable="false"
               :orchestrator-enabled="resolvedOrchestratorEnabled"
+              :repo="repoOf(s)"
+              :parallel-repo="isParallelRepos(stage)"
               @select="$emit('select', s.id)"
               @open="$emit('open', s.id)"
             />
@@ -172,7 +190,7 @@
 import AppBadge from '@shared/ui/AppBadge.vue'
 import { IconChevronRight as UIIconChevronRight } from '@shared/ui/icons'
 import { computed, inject, ref, watch } from 'vue'
-import type { Agent, OrchestratorQueueSession, PlanStep, QueueOrchestratorConfig, QueueStage } from '@contracts'
+import type { Agent, OrchestratorQueueSession, PlanStep, Project, QueueOrchestratorConfig, QueueStage } from '@contracts'
 import AppButton from '@shared/ui/AppButton.vue'
 import AppMenu, { type MenuItem } from '@shared/ui/AppMenu.vue'
 import AppSelect from '@shared/ui/AppSelect.vue'
@@ -193,7 +211,9 @@ const props = withDefaults(defineProps<{
   planVersion?: number | null
   orchestratorDefaults?: QueueOrchestratorConfig | null
   orchestratorEnabled?: boolean
-}>(), { orchestratorEnabled: undefined })
+  multitask?: boolean
+  repos?: Project[]
+}>(), { orchestratorEnabled: undefined, multitask: false, repos: () => [] })
 defineEmits<{ select: [id: string]; open: [id: string]; 'open-chat': [id: string]; start: [] }>()
 
 const queue = inject(TaskQueueKey)!
@@ -205,6 +225,74 @@ const status = computed(() => queue.queue.value?.status ?? 'idle')
 const frozen = computed(() => queue.frozen.value)
 const editable = computed(() => !frozen.value && !props.taskDone)
 const currentOrchestratorChat = computed(() => queue.queue.value?.orchestratorSessionId ?? null)
+
+type RepoBadge = { id: string; name: string; key: string | null }
+const repoById = computed(() => new Map(props.repos.map(repo => [repo.id, repo])))
+function repoOf(session: OrchestratorQueueSession): RepoBadge | null {
+  if (!session.projectId) return null
+  const repo = repoById.value.get(session.projectId)
+  return repo
+    ? { id: repo.id, name: repo.name, key: repo.key }
+    : { id: session.projectId, name: session.projectId, key: null }
+}
+function stageRepos(stage: QueueStage): RepoBadge[] {
+  const seen = new Set<string>()
+  const repos: RepoBadge[] = []
+  for (const session of stage.sessions) {
+    const repo = repoOf(session)
+    if (repo && !seen.has(repo.id)) { seen.add(repo.id); repos.push(repo) }
+  }
+  return repos
+}
+const isParallelRepos = (stage: QueueStage) => stage.sessions.length > 1 && stageRepos(stage).length > 1
+
+type HookFailureKind = 'before_start' | 'after_complete'
+const hookFailureKind = computed<HookFailureKind | null>(() => {
+  if (status.value !== 'paused') return null
+  const reason = (queue.queue.value?.reason ?? '').trim()
+  if (/after_complete/i.test(reason)) return 'after_complete'
+  const stage = stages.value[queue.queue.value?.stageIndex ?? 0]
+  if (stage?.sessions.some(session => session.status === 'waiting_for_developer')) return 'before_start'
+  if (/before_start/i.test(reason)) return 'before_start'
+  const waitingReason = queue.sessions.value
+    .filter(session => session.status === 'waiting_for_developer')
+    .map(session => session.reason ?? '')
+    .join('\n')
+  if (/after_complete/i.test(waitingReason)) return 'after_complete'
+  if (/before_start/i.test(waitingReason)) return 'before_start'
+  return null
+})
+const hookFailureText = computed(() => {
+  if (!hookFailureKind.value) return ''
+  const reason = (queue.queue.value?.reason ?? '').trim()
+  if (reason) return reason
+  return queue.sessions.value
+    .filter(session => session.status === 'waiting_for_developer' && session.reason)
+    .map(session => session.reason)
+    .filter(Boolean)
+    .join('\n')
+})
+const hookBusy = ref(false)
+async function retryHook() {
+  if (hookBusy.value) return
+  hookBusy.value = true
+  try { await queue.resume() } finally { hookBusy.value = false }
+}
+async function skipHook() {
+  const kind = hookFailureKind.value
+  if (hookBusy.value || !kind) return
+  hookBusy.value = true
+  try {
+    const stage = stages.value[queue.queue.value?.stageIndex ?? 0]
+    if (kind === 'before_start') {
+      const ids = (stage?.sessions ?? []).filter(session => session.status === 'waiting_for_developer').map(session => session.id)
+      for (const id of ids) await queue.sessionAction(id, 'skip')
+    } else {
+      const id = stage?.sessions[0]?.id ?? queue.sessions.value[0]?.id
+      if (id) await queue.sessionAction(id, 'skip')
+    }
+  } finally { hookBusy.value = false }
+}
 
 // ── Queue orchestrator: settings prefilled from the project, editable before a run ──
 const loadedDefaults = ref<QueueOrchestratorConfig | null>(null)
@@ -365,6 +453,10 @@ function drop(to: { stageId: string } | { index: number }) {
 .banner { font-size: var(--fs-sm); line-height: 1.45; padding: 8px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg2); color: var(--text-muted); }
 .banner.warn { border-color: var(--warning); background: var(--warning-soft); color: var(--warning-text); }
 .banner.subtle { border-style: dashed; }
+.hook-failure { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--warning); border-radius: var(--radius-sm); background: var(--warning-soft); color: var(--warning-text); }
+.hook-failure-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: var(--fs-sm); }
+.hook-failure-reason { margin: 0; font-size: var(--fs-sm); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
+.hook-failure-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .orchestrator-config { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); background: var(--bg2); }
 .orchestrator-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .orchestrator-hint { font-size: var(--fs-xs); color: var(--text-faint); }
@@ -376,6 +468,7 @@ function drop(to: { stageId: string } | { index: number }) {
 .stages.dragging { gap: 4px; }
 .stage { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--border); border-left: 3px solid var(--stage-color); border-radius: var(--radius); background: var(--bg); transition: border-color var(--motion-fast), background var(--motion-fast); }
 .stage.current { border-color: var(--stage-color); box-shadow: 0 0 0 1px var(--stage-color); }
+.stage.multi-repo { border-color: color-mix(in srgb, var(--blue-hover) 45%, var(--border)); }
 .stage.finished { opacity: 0.75; }
 .stage.final { border-style: dashed; border-left-style: solid; }
 .review-slot { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px dashed var(--border-strong); border-radius: var(--radius); background: none; color: var(--text-muted); font-family: inherit; text-align: left; cursor: pointer; transition: border-color var(--motion-fast), background var(--motion-fast); }
@@ -397,6 +490,7 @@ function drop(to: { stageId: string } | { index: number }) {
 .history-date { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--fs-xs); color: var(--text-faint); }
 .history-session { opacity: 0.8; }
 .stage-parallel { font-size: var(--fs-xs); color: var(--text-muted); }
+.stage-repos { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .stage-current { font-size: var(--fs-xs); color: var(--blue-hover); font-weight: 600; }
 .spacer { flex: 1; }
 .stage-sessions { display: flex; flex-direction: column; gap: 6px; }

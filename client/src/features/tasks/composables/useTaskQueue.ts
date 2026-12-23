@@ -5,7 +5,7 @@ import type { OrchestratorQueueSession, OrchestratorPUTQueueBody, PlanStep, Queu
 import type { MenuItem } from '@shared/ui/AppMenu.vue'
 import { isReviewStage } from '../utils/queue-status'
 
-export type NewQueueSession = Pick<OrchestratorQueueSession, 'kind' | 'skillId' | 'points' | 'agentId' | 'queueMode' | 'permissionPolicy' | 'model' | 'reasoningEffort'>
+export type NewQueueSession = Pick<OrchestratorQueueSession, 'projectId' | 'kind' | 'skillId' | 'points' | 'agentId' | 'queueMode' | 'permissionPolicy' | 'model' | 'reasoningEffort'>
 /** Where to put sessions: a new stage at the end, or an existing stage (runs in parallel with it). */
 export type StageTarget = 'new' | string
 export type SessionAction = 'complete' | 'execute' | 'skip' | 'restart'
@@ -105,11 +105,13 @@ export function useTaskQueue(projectId: Ref<string | undefined>, taskId: Ref<str
    * Lay the plan out as stages: every step is its own stage (a fresh agent each, in plan order),
    * and neighbouring steps with the same @parallel:<group> mark share one stage and run together.
    */
-  const addFromPlan = (steps: PlanStep[], settings: Omit<NewQueueSession, 'points'>) => edit(list => {
+  const addFromPlan = (steps: PlanStep[], settings: Omit<NewQueueSession, 'points' | 'projectId'>, projectIdForStep?: (step: PlanStep) => string | undefined) => edit(list => {
     let group: { name: string; stage: QueueStage } | null = null
     for (const step of steps) {
       if (!step.id) continue
-      const session = draftSession({ ...settings, points: [step.id] })
+      const projectId = projectIdForStep?.(step)
+      if (projectIdForStep && !projectId) { group = null; continue }
+      const session = draftSession({ ...settings, ...(projectId ? { projectId } : {}), points: [step.id] })
       if (step.parallelGroup && group?.name === step.parallelGroup) { group.stage.sessions.push(session); continue }
       const stage = newStage([session])
       list.push(stage)

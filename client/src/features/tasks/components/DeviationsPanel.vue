@@ -18,6 +18,7 @@
         <AppItemCard nested compact :accent="accentOf(d)">
           <template #title>
             <AppBadge :tone="toneOf(d)">{{ STATUS_LABELS[d.status] }}</AppBadge>
+            <AppBadge v-if="d.projectId" tone="info" :title="repoTitle(d.projectId)" :data-deviation-project="d.projectId">{{ repoLabel(d.projectId) }}</AppBadge>
             <span class="dev-source">{{ d.source === 'orchestrator' ? 'Оркестратор' : 'Исполнитель' }}</span>
             <code v-if="d.stepIds.length" class="dev-points">{{ pointsLabel(d.stepIds) }}</code>
           </template>
@@ -46,11 +47,11 @@ import AppItemCard from '@shared/ui/AppItemCard.vue'
 import AppSegmented from '@shared/ui/AppSegmented.vue'
 import { IconChevronRight as UIIconChevronRight } from '@shared/ui/icons'
 import { computed, inject, ref } from 'vue'
-import type { DeviationStatus, TaskDeviation } from '@contracts'
+import type { DeviationStatus, Project, TaskDeviation } from '@contracts'
 import { TaskQueueKey } from '../composables/useTaskQueue'
 import { pointsLabel } from '../utils/queue-status'
 
-const props = withDefaults(defineProps<{ planVersion?: number | null }>(), { planVersion: null })
+const props = withDefaults(defineProps<{ planVersion?: number | null; repos?: Project[] }>(), { planVersion: null, repos: () => [] })
 const emit = defineEmits<{ openChat: [sessionId: string] }>()
 
 const queue = inject(TaskQueueKey)!
@@ -68,6 +69,15 @@ const visible = computed(() => filter.value === 'open' ? deviations.value.filter
 const toneOf = (d: TaskDeviation) => STATUS_TONES[d.status]
 const accentOf = (d: TaskDeviation) => d.status === 'open' ? 'warning' : d.status === 'acknowledged' ? 'success' : 'muted'
 const isOld = (d: TaskDeviation) => props.planVersion !== null && d.planVersion !== null && d.planVersion !== props.planVersion
+function repoLabel(projectId: string): string {
+  const repo = props.repos.find(item => item.id === projectId)
+  return repo?.name ?? projectId
+}
+function repoTitle(projectId: string): string {
+  const repo = props.repos.find(item => item.id === projectId)
+  if (!repo) return 'Репозиторий: ' + projectId
+  return 'Репозиторий: ' + repo.name + (repo.key ? ` (@${repo.key})` : '')
+}
 
 function chatLink(d: TaskDeviation): { id: string; label: string } | null {
   if (d.source === 'orchestrator') {

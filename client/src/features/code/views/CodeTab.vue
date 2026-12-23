@@ -21,6 +21,24 @@
       <AppButton variant="subtle" size="sm" icon :disabled="store.loading" title="Обновить: статус, дерево и открытый файл" :aria-busy="store.loading" aria-label="Обновить" @click="store.refresh()">⟳</AppButton>
       <HistoryMenu :history="store.history" :opened-id="store.openedReviewId" @open="store.loadHistory()" @select="store.openReview($event)" @remove="removeHistoryItem" />
     </header>
+    <div v-if="multitask?.repo?.stale" class="ct-stale" data-stale-banner role="status">
+      <div class="ct-stale-head">
+        <AppBadge tone="warning">Upstream изменён</AppBadge>
+        <span class="ct-stale-reason">{{ multitask.repo.stale_reason || 'Исходный репозиторий изменился после старта' }}</span>
+        <span class="ct-spacer" />
+        <AppButton size="xs" variant="blue" :disabled="!!syncing" data-sync-update @click="emit('sync-repo', 'update')">Актуализировать по diff'у</AppButton>
+        <AppButton size="xs" variant="ghost" :disabled="!!syncing" data-sync-ignore @click="emit('sync-repo', 'ignore')">Игнорировать</AppButton>
+      </div>
+      <div v-if="upstreamDeltas.length" class="ct-stale-deltas">
+        <div v-for="delta in upstreamDeltas" :key="delta.upstream_task_id" class="ct-stale-delta" data-upstream-delta :data-upstream-key="delta.upstream_key">
+          <div class="ct-delta-title">@{{ delta.upstream_key }}<template v-if="delta.files.length"> · {{ delta.files.length }} {{ delta.files.length === 1 ? 'файл' : delta.files.length >= 2 && delta.files.length <= 4 && (delta.files.length % 100 < 12 || delta.files.length % 100 > 14) ? 'файла' : 'файлов' }}</template></div>
+          <div v-if="delta.files.length" class="ct-delta-files">{{ delta.files.join(', ') }}</div>
+          <pre v-if="delta.stat" class="ct-delta-stat">{{ delta.stat }}</pre>
+          <details v-if="delta.diff" class="ct-delta-diff"><summary>Diff</summary><pre>{{ delta.diff }}</pre></details>
+        </div>
+      </div>
+      <p v-else-if="multitask.repo.upstream_deltas === undefined || !multitask.repo.upstream_deltas.length" class="ct-stale-reason">Изменения upstream не загружены</p>
+    </div>
     <div v-if="conflicts.operation" class="ct-op" role="status">
       <span class="ct-op-text">{{ operationTitle(conflicts.operation) }} · {{ conflicts.conflicted.length ? 'конфликтов: ' + conflicts.conflicted.length : 'конфликтов нет' }}<template v-if="conflicts.mode === 'working'"> · агент работает</template><template v-else-if="conflicts.mode === 'answer'"> · агент ждёт ответа</template></span>
       <AppButton variant="ghost" size="xs" type="button" @click="showRight('conflicts')">Конфликты</AppButton>
@@ -142,7 +160,7 @@
         <!-- Kept mounted: the finish run reports its progress (and the tab's badge) while another tab is open.
              In a work it stays mounted even if the folder lost its .git after a partial close, so «Закрыть работу» remains available. -->
         <div v-if="store.repository || work" v-show="rightTab === 'finish'" class="ct-scroll">
-          <FinishPanel :key="projectId + (task?.id || '') + (work ? workspaceId ?? '' : '')" :project-id="projectId" :task="task" :workspace-id="work ? workspaceId ?? undefined : undefined" :blocked="finishBlocked || git.writeBlocked" :branch="store.branch" :closable="work && !finishBlocked" @attention="showRight('finish')" @close="emit('close-work')" />
+          <FinishPanel :key="projectId + (task?.id || '') + (work ? workspaceId ?? '' : '')" :project-id="projectId" :task="task" :workspace-id="work ? workspaceId ?? undefined : undefined" :blocked="finishBlocked || git.writeBlocked" :branch="store.branch" :closable="work && !finishBlocked && !multitask" :multitask="finishMultitask" @attention="showRight('finish')" @close="emit('close-work')" />
         </div>
         <div v-else-if="rightTab === 'finish'" class="ct-scroll ct-empty-tab">
           <p class="ct-muted">Папка не под git — завершение недоступно.</p>
@@ -169,6 +187,7 @@ import { takeCodeOpen } from '../navigation'
 import { useCodeScreen } from '@core/composables/useCodeScreen'
 import AppButton from '@shared/ui/AppButton.vue'
 import AppTabs from '@shared/ui/AppTabs.vue'
+import AppBadge from '@shared/ui/AppBadge.vue'
 import { useDraftsStore } from '@core/stores/drafts'
 import { useDraft } from '@core/composables/useDraft'
 import { FinishPanel } from '@features/finish'
@@ -185,6 +204,7 @@ import { provideCodeStores } from '../stores/context'
 import { useReviewAgentStore } from '../stores/review-agent'
 import { threadState } from '../utils/thread'
 import type { CodeReviewItem, GitChange, ReviewHistory } from '../types'
+import type { MultitaskRepo, Project } from '@contracts'
 import { useGitStore } from '../stores/git'
 import BranchBar from '../components/BranchBar.vue'
 import CommitBox from '../components/CommitBox.vue'
@@ -226,10 +246,24 @@ const props = defineProps<{
   finishBlocked?: string
   /** The agent review of a work, shown above the remarks as in «Код». */
   agentReview?: WorkAgentReview | null
+  /** Multitask repository context: isolated code/git stores, stale banner and chain finish. */
+  multitask?: {
+    groupId: string
+    parentTaskId: string
+    repos: MultitaskRepo[]
+    repo: MultitaskRepo
+    projects?: Project[]
+  } | null
+  syncing?: boolean
+  /** Monotonic counter: a changed positive value opens the finish tab. */
+  openFinish?: number
 }>()
-const emit = defineEmits<{ back: []; 'close-work': [] }>()
+const emit = defineEmits<{ back: []; 'close-work': []; 'sync-repo': [mode: 'update' | 'ignore'] }>()
 
-const git = useGitStore()
+const instanceKey = props.multitask?.repo?.child_task_id ?? 'main'
+const git = useGitStore(instanceKey)
+const store = useCodeStore(instanceKey)
+provideCodeStores(store, git)
 const external = useExternalThreadsStore()
 watch(() => [props.projectId, props.workspaceId] as const, ([id]) => external.reset(id, props.workspaceId ?? undefined), { immediate: true })
 const pathsOf = (list: GitChange[]) => list.flatMap(c => [c.path, ...(c.originalPath ? [c.originalPath] : [])])
@@ -243,8 +277,6 @@ async function discardChange(list: GitChange[]) {
 }
 /** Ticks «к коммиту» only make sense for the folder against HEAD. */
 const stageable = computed(() => !!store.repository && store.effectiveBase === 'head' && !store.openedReviewId)
-const store = useCodeStore()
-provideCodeStores(store, git)
 const dragMention = useMentionDrag(store)
 const app = useAppStore()
 const links = useCodeLinkStore()
@@ -253,7 +285,7 @@ const tree = ref<InstanceType<typeof FileTree>>()
 const search = ref<InstanceType<typeof SearchPanel>>()
 type LeftTab = 'changes' | 'files' | 'search'
 const leftTab = ref<LeftTab>('changes')
-const agent = useReviewAgentStore()
+const agent = useReviewAgentStore(instanceKey)
 // In a work the remarks go to the work's own chat unless another agent is chosen.
 watch(() => [props.work, props.task?.id, props.task?.kind, props.workspaceId], () => {
   agent.work = props.work && props.task ? { projectId: props.projectId, taskId: props.task.id, workspaceId: props.workspaceId ?? undefined, kind: props.task.kind } : null
@@ -270,6 +302,14 @@ const ready = ref(false)
 let opening = 0
 const quickOpen = ref(false)
 const loaded = ref(false)
+const upstreamDeltas = computed(() => props.multitask?.repo?.upstream_deltas ?? [])
+const finishMultitask = computed(() => props.multitask ? {
+  groupId: props.multitask.groupId,
+  parentTaskId: props.multitask.parentTaskId,
+  repos: props.multitask.repos,
+  repo: props.multitask.repo,
+  projects: props.multitask.projects,
+} : null)
 
 // --- panel widths (view-local, remembered between visits) -------------------
 const clampWidth = (value: number) => Math.min(640, Math.max(220, Math.round(value)))
@@ -571,6 +611,7 @@ const finishDone = computed(() => !!finish.run && ['complete', 'cancelled'].incl
 const finishAttention = computed(() => !!finish.run && ['waiting', 'error'].includes(finish.run.status))
 function showRight(tab: RightTab) { rightCollapsed.value = false; rightTab.value = tab }
 watch(() => route.query.finish, value => { if (value === '1') showRight('finish') })
+watch(() => props.openFinish, value => { if (value) showRight('finish') }, { immediate: true })
 // --- the developer's merge/rebase: its conflicts and the agent resolving them ----------
 const conflicts = useConflictsStore()
 const conflictAttention = computed(() => conflicts.mode === 'answer' ? conflicts.questions.length : 0)
@@ -696,6 +737,16 @@ watch([ready, linkRequest], () => { if (ready.value && linkRequest.value) void c
 .ct-refresh.spinning { animation: ct-spin 0.9s linear infinite; }
 @keyframes ct-spin { to { transform: rotate(360deg); } }
 .ct-op { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex-shrink: 0; padding: 6px 14px; font-size: var(--fs-sm); border-bottom: 1px solid var(--border); background: var(--warning-bg, var(--bg2)); box-shadow: inset 3px 0 0 var(--warning); }
+.ct-stale { display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; padding: 8px 14px; font-size: var(--fs-sm); border-bottom: 1px solid var(--border); background: var(--warning-soft); box-shadow: inset 3px 0 0 var(--warning); }
+.ct-stale-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ct-stale-reason { min-width: 0; flex: 1 1 180px; color: var(--text); }
+.ct-stale-deltas { display: flex; flex-direction: column; gap: 6px; }
+.ct-stale-delta { display: flex; flex-direction: column; gap: 3px; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); }
+.ct-delta-title { font-weight: 600; color: var(--text); }
+.ct-delta-files { color: var(--text-muted); overflow-wrap: anywhere; }
+.ct-delta-stat { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-muted); }
+.ct-delta-diff summary { cursor: pointer; color: var(--blue-hover); }
+.ct-delta-diff pre { margin: 4px 0 0; max-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-muted); }
 .ct-op-text { flex: 1 1 320px; min-width: 0; color: var(--text); }
 .ct-link { padding: 0 6px; font: inherit; font-size: var(--fs-sm); color: var(--blue-hover); background: none; border: none; cursor: pointer; white-space: nowrap; }
 .ct-link:hover { text-decoration: underline; }

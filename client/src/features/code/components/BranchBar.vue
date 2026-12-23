@@ -37,15 +37,14 @@ import { IconClose } from '@shared/ui/icons'
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import SplitButton from '@shared/ui/SplitButton.vue'
 import type { MenuItem } from '@shared/ui/AppMenu.vue'
-import { useGitStore } from '../stores/git'
-import { useCodeStore } from '../stores/code'
+import { useGitContext, useCodeContext } from '../stores/context'
 import { useAppStore } from '@core/stores/app'
 import BranchPicker from './BranchPicker.vue'
 
 defineProps<{ task?: { key: string } | null }>()
 const NAMES: Record<string, string> = { fetch: 'Fetch', pull: 'Pull', 'pull-rebase': 'Pull --rebase', 'push-force': 'Force push', push: 'Push', switch: 'Переключение ветки', branch: 'Создание ветки', stage: 'Добавление к коммиту', unstage: 'Исключение из коммита' }
 const labelOf = (action: string) => NAMES[action] ?? 'Git'
-const app = useAppStore(), git = useGitStore(), code = useCodeStore(), choosing = ref(false)
+const app = useAppStore(), git = useGitContext(), code = useCodeContext(), choosing = ref(false)
 const branchName = computed(() => git.repository?.detached ? 'вне ветки' : git.repository?.branch || 'вне ветки')
 const running = computed(() => git.operationId ? git.lastAction : '')
 const published = computed(() => !!git.repository?.upstream)

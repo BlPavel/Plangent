@@ -8,10 +8,10 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
 import { useAgentsStore } from '@features/agents'
-import { useGitStore } from '../stores/git'
+import { useGitContext } from '../stores/context'
 
 /** Names the agent that writes commits and MR texts: chosen in the settings, never on these screens. */
-const git = useGitStore(), agents = useAgentsStore()
+const git = useGitContext(), agents = useAgentsStore()
 const agent = computed(() => git.settings?.agent ?? null)
 const name = computed(() => agents.agents.find(a => a.id === agent.value?.agentId)?.name ?? 'агент проекта')
 onMounted(() => { if (!agents.agents.length) void agents.load() })

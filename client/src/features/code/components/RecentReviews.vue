@@ -11,10 +11,10 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
 import AppButton from '@shared/ui/AppButton.vue'
-import { useCodeStore } from '../stores/code'
+import { useCodeContext } from '../stores/context'
 import { historyLine, statusLabel } from '../utils/history'
 
-const store = useCodeStore()
+const store = useCodeContext()
 const recent = computed(() => store.history.slice(0, 5))
 // «Нет изменений, нет ревью» is the only state that shows history without being asked.
 onMounted(() => { void store.loadHistory() })

@@ -39,7 +39,7 @@ import ItemComposer from './ItemComposer.vue'
 const props = defineProps<{ item: CodeReviewItem; readOnly?: boolean; showLocation?: boolean; embedded?: boolean }>()
 const emit = defineEmits<{ goto: []; 'open-ref': [ref: string]; 'show-change': [roundId: string, file?: string] }>()
 const store = useCodeContext()
-const agent = useReviewAgentStore()
+const agent = useReviewAgentStore(store.instance)
 /** The same item is drawn in the code and in the panel: editing and a typed reply belong to the copy where they were started. */
 const place = computed(() => (props.embedded ? 'code' : props.showLocation ? 'panel' : 'notes'))
 const app = useAppStore()
