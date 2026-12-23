@@ -87,6 +87,7 @@ impl Projects {
             git_settings: self.git_settings.as_ref(),
             connections: self.connections.as_ref(),
             git: self.git.as_ref(),
+            active_tasks: self.active_tasks.as_ref(),
             data_dir: &self.data_dir,
             write_lock: &self.write_lock,
         }

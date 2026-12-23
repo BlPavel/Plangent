@@ -15,7 +15,7 @@
 import type { GitSettings, Project, ProjectConfig, ProjectKind } from '../../models';
 import type { DocsSelection, SourceType } from '../../models/integrations';
 import { IntegrationError } from '../../models/integration-error';
-import { ExistingCloneError, ProjectError } from '../../models/project-error';
+import { ExistingCloneError, ProjectConflictError, ProjectError } from '../../models/project-error';
 import { GitOperationError } from '../git/errors';
 import type { GitOperationOptions } from '../git/adapter';
 import { loadNativeAddon } from '../native/addon';
@@ -112,6 +112,7 @@ function restoreError(failure: NativeError | null | undefined): Error {
     status: 500,
   };
   if (error.code === 'reuse_existing') return new ExistingCloneError(error.message);
+  if (error.code === 'conflict') return new ProjectConflictError(error.message);
   if (error.code === 'cancelled') return abortError(error.message);
   if (error.code === 'validation') return new ProjectError(error.message);
   const details = parseDetails(error.details);

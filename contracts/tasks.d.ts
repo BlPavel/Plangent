@@ -11,6 +11,8 @@ export interface Task {
     closed_at: string | null;
     close_reason: 'done' | 'cancelled' | null;
     origin_task_id: string | null;
+    /** Родительская групповая задача для дочерней задачи мультизадачи. */
+    parent_task_id?: string | null;
     base_commit?: string | null;
     external_key?: string | null;
     base_branch?: string | null;
@@ -45,6 +47,7 @@ export interface PlanStep {
     id?: string; // stable (pN) id
     analysisLinks?: string[];
     parallelGroup?: string; // @parallel:<groupName>
+    repoKey?: string; // @repo:<project_key>
 }
 export interface AnalysisSection {
     files: AnalysisFile[];

@@ -326,10 +326,11 @@ impl DocsSourceHooks for StubDocsHooks {
     }
 }
 
-/// Active task counter stub backed by an in-memory map.
+/// Active task counter stub backed by in-memory maps.
 #[derive(Debug, Default)]
 pub struct StubActiveTasks {
     counts: Mutex<HashMap<String, u64>>,
+    multitasks: Mutex<HashMap<String, Vec<(String, String)>>>,
 }
 
 impl StubActiveTasks {
@@ -345,11 +346,32 @@ impl StubActiveTasks {
             .expect("active tasks mutex")
             .insert(project_id.to_string(), count);
     }
+
+    /// Sets the open multitasks containing the project.
+    pub fn set_multitasks(&self, project_id: &str, multitasks: Vec<(String, String)>) {
+        self.multitasks
+            .lock()
+            .expect("active multitasks mutex")
+            .insert(project_id.to_string(), multitasks);
+    }
 }
 
 impl ActiveTasksCounter for StubActiveTasks {
     fn count_active_by_project(&self) -> ProjectsResult<HashMap<String, u64>> {
         Ok(self.counts.lock().expect("active tasks mutex").clone())
+    }
+
+    fn active_multitasks_for_project(
+        &self,
+        project_id: &str,
+    ) -> ProjectsResult<Vec<(String, String)>> {
+        Ok(self
+            .multitasks
+            .lock()
+            .expect("active multitasks mutex")
+            .get(project_id)
+            .cloned()
+            .unwrap_or_default())
     }
 }
 

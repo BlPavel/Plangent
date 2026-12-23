@@ -1,4 +1,5 @@
 import type { Task } from './index';
+import type { MultitaskCloseCheckResponse } from './multitasks';
 export interface Workspace {
     id: string;
     project_id: string;
@@ -212,6 +213,8 @@ export type WorkPOSTTasksTaskIdCloseBody = {
 export type WorkGETTasksTaskIdCloseCheckResponse = {
     files: string[];
     commits: string[];
+    /** Агрегированные блокеры по дочерним репозиториям мультизадачи. */
+    repos?: MultitaskCloseCheckResponse['repos'];
 };
 export type WorkPOSTTasksTaskIdCancelBody = {
     mode: 'discard' | 'keep';

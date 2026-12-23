@@ -37,6 +37,7 @@
         <CommitSettings :project-id="project.id" />
         <CodeFixerInstructionEditor scope="project" :type="LIBRARY_SECTIONS.project.commits.types[0]" :project-id="project.id" />
       </template>
+      <GroupRepoLinksSettings v-else-if="page === 'repo-links' && isGroup" :project="project" />
       <RestrictionsManager v-else-if="page === 'restrictions'" ref="restrictions" :key="project.id" :scope="isProject ? 'project' : 'group'" :target-id="project.id" />
     </div>
 
@@ -52,7 +53,7 @@
 </template>
 
 <script lang="ts">
-export type ProjectSettingsPage = 'general' | 'git-agents' | 'review-agent' | 'queue-orchestrator' | 'workspace-files' | 'workspace-setup' | 'hosting' | 'branches' | 'mr' | 'items' | 'guide' | 'fixer' | 'commits' | 'restrictions' | 'plan-template' | 'architecture-template' | 'qa-template' | 'mr-review' | 'plan-review' | 'architecture-review' | 'qa-review'
+export type ProjectSettingsPage = 'general' | 'git-agents' | 'review-agent' | 'queue-orchestrator' | 'workspace-files' | 'workspace-setup' | 'hosting' | 'branches' | 'mr' | 'repo-links' | 'items' | 'guide' | 'fixer' | 'commits' | 'restrictions' | 'plan-template' | 'architecture-template' | 'qa-template' | 'mr-review' | 'plan-review' | 'architecture-review' | 'qa-review'
 </script>
 
 <script setup lang="ts">
@@ -65,6 +66,7 @@ import { librarySection, LIBRARY_SECTIONS } from '../../../../../common/library-
 import { useProjectsStore } from '../stores/projects'
 import ProjectGeneralSettings from './ProjectGeneralSettings.vue'
 import ProjectGitPanel from './ProjectGitPanel.vue'
+import GroupRepoLinksSettings from './GroupRepoLinksSettings.vue'
 
 type Page = ProjectSettingsPage
 /** The settings of a project or group, laid out like the global settings; `requested` opens a page from outside (the Ревью tab asks for its skills). */
@@ -73,6 +75,7 @@ const emit = defineEmits<{ delete: [] }>()
 const projectsStore = useProjectsStore()
 
 const isProject = computed(() => props.project.kind === 'project')
+const isGroup = computed(() => props.project.kind === 'group')
 const page = ref<Page>('general')
 watch(() => props.requested?.at, () => { if (props.requested) page.value = props.requested.page }, { immediate: true })
 
@@ -91,6 +94,7 @@ const nav = computed<NavTreeItem[]>(() => [
       { page: 'branches', label: 'Ветки' },
       { page: 'mr', label: 'Merge request' },
       { page: 'commits', label: 'Коммиты' },
+      ...(isGroup.value ? [{ page: 'repo-links', label: 'Связки репозиториев' }] : []),
     ],
   },
   {
@@ -126,6 +130,7 @@ const description = computed(() => ({
   branches: inherits.value,
   mr: inherits.value,
   commits: inherits.value,
+  'repo-links': 'Направленные связки репозиториев группы: передача файлов и окружения от upstream к target при выполнении мультизадачи.',
   restrictions: isProject.value
     ? 'Правила проекта действуют вместе с глобальными правилами и правилами группы. Унаследованные правила можно исключить или изменить для этого проекта.'
     : 'Правила группы дополняют глобальные и действуют во всех её проектах.',

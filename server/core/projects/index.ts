@@ -10,7 +10,8 @@ import type { NativeDocsHooks } from '../../infrastructure/native/addon';
 import { isDocsSyncRunning } from './sources';
 import { validateConfig } from '../../infrastructure/docs-sources/config';
 
-export { ProjectError, ExistingCloneError } from '../../models/project-error';
+export { ProjectError, ExistingCloneError, ProjectConflictError } from '../../models/project-error';
+export * from './repo-links';
 export type {
   CreateProjectOptions,
   ProjectGitInspection,

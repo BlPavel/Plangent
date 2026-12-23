@@ -180,6 +180,14 @@ pub trait DocsSourceHooks: Send + Sync {
 pub trait ActiveTasksCounter: Send + Sync {
     /// Open tasks (`status <> 'done'`) grouped by project identifier.
     fn count_active_by_project(&self) -> ProjectsResult<HashMap<String, u64>>;
+    /// Open multitasks whose `multitask_repos` include the project:
+    /// `(parent_task_id, parent_task_key)`.
+    fn active_multitasks_for_project(
+        &self,
+        _project_id: &str,
+    ) -> ProjectsResult<Vec<(String, String)>> {
+        Ok(Vec::new())
+    }
 }
 
 #[cfg(test)]

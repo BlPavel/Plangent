@@ -237,6 +237,14 @@ pub fn update_project(
         ));
     }
     check_group(ctx, group_id.as_deref(), current.kind)?;
+    let previous_group = current
+        .group_id
+        .as_deref()
+        .filter(|value| !value.is_empty());
+    let next_group = group_id.as_deref().filter(|value| !value.is_empty());
+    if previous_group != next_group {
+        ensure_no_active_multitasks(ctx, id, "Нельзя перенести проект в другую группу")?;
+    }
 
     let record = UpdateProjectRecord {
         name,
@@ -289,6 +297,7 @@ pub fn delete_project(
             "Cancel sync before deleting the source",
         ));
     }
+    ensure_no_active_multitasks(ctx, id, "Нельзя удалить проект")?;
     if current.source_type == SourceType::Docs {
         let root = source_folder(ctx.data_dir, id)?;
         if resolved_text(&current.repo_path)? != resolved_text(&path_text(&root))?
@@ -321,6 +330,26 @@ pub fn delete_project(
         groups::write_group_readme(ctx, group)?;
     }
     Ok(deleted)
+}
+
+/// Rejects changing or deleting a project that participates in an open multitask.
+fn ensure_no_active_multitasks(
+    ctx: &Context<'_>,
+    project_id: &str,
+    action: &str,
+) -> ProjectsResult<()> {
+    let active = ctx.active_tasks.active_multitasks_for_project(project_id)?;
+    if active.is_empty() {
+        return Ok(());
+    }
+    let keys = active
+        .into_iter()
+        .map(|(_, key)| key)
+        .collect::<Vec<_>>()
+        .join(", ");
+    Err(ProjectError::Conflict {
+        message: format!("{action}: он участвует в открытых мультизадачах {keys}"),
+    })
 }
 
 /// Text of a managed docs source folder: `DATA_DIR/sources/<id>`.
@@ -1525,5 +1554,64 @@ mod tests {
             .or_else(|_| fs::remove_dir(&root))
             .unwrap();
         fs::rename(&backup, &root).unwrap();
+    }
+
+    #[test]
+    fn open_multitasks_block_delete_and_regroup_until_closed() {
+        let env = env();
+        let group = env
+            .projects
+            .create_project(&json!({ "kind": "group", "name": "Group" }), &env.docs)
+            .unwrap();
+        let other = env
+            .projects
+            .create_project(&json!({ "kind": "group", "name": "Other" }), &env.docs)
+            .unwrap();
+        let project = env
+            .projects
+            .create_project(
+                &json!({
+                    "name": "Project",
+                    "group_id": group.id,
+                    "repo_path": env.folder("project"),
+                }),
+                &env.docs,
+            )
+            .unwrap();
+        env.active_tasks
+            .set_multitasks(&project.id, vec![("parent".into(), "M-1".into())]);
+
+        let regroup = env
+            .projects
+            .update_project(&project.id, &json!({ "group_id": other.id }), &env.docs)
+            .unwrap_err();
+        assert_eq!(regroup.code(), "conflict");
+        assert_eq!(regroup.status(), 409);
+        assert!(regroup.to_string().contains("M-1"));
+
+        // Other edits and keeping the same group stay allowed.
+        env.projects
+            .update_project(
+                &project.id,
+                &json!({ "group_id": group.id, "description": "ok" }),
+                &env.docs,
+            )
+            .unwrap()
+            .unwrap();
+
+        let delete = env
+            .projects
+            .delete_project(&project.id, &env.docs)
+            .unwrap_err();
+        assert_eq!(delete.status(), 409);
+        assert!(delete.to_string().contains("M-1"));
+
+        env.active_tasks.set_multitasks(&project.id, Vec::new());
+        env.projects
+            .update_project(&project.id, &json!({ "group_id": other.id }), &env.docs)
+            .unwrap()
+            .unwrap();
+        assert!(env.projects.delete_project(&project.id, &env.docs).unwrap());
+        assert!(env.projects.get_project(&project.id).unwrap().is_none());
     }
 }

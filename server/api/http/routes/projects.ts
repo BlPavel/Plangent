@@ -10,7 +10,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import path from 'path';
 import fs from 'node:fs/promises';
 import { pathToFileURL } from 'url';
-import { listProjects, getProject, getProjectByKey, createProjectFromFolder, ExistingCloneError, updateProject, deleteProject, groupMembers, inspectProjectGit, syncGroupReadme, ProjectError } from '../../../core/projects';
+import { listProjects, getProject, getProjectByKey, createProjectFromFolder, ExistingCloneError, ProjectConflictError, updateProject, deleteProject, groupMembers, inspectProjectGit, syncGroupReadme, ProjectError } from '../../../core/projects';
 import { effectiveGitSettings, globalGitSettings, saveGlobalGitSettings } from '../../../core/settings';
 import { searchFiles, resolveProjectPath } from '../../../core/files';
 import { rootForViewing } from '../../../core/workspaces';
@@ -153,6 +153,7 @@ projectsRouterRoutes.empty('DELETE /api/projects/:id', async (req, res) => { try
  } catch (routeError) { return handleRouteError(routeError, res); } });
 
 function handleRouteError(e: unknown, res: ErrorResponse) {
+    if (e instanceof ProjectConflictError) return res.status(409).json({ error: e.message, code: e.code });
     if (e instanceof ProjectError || e instanceof DocsSourceError) return res.status(400).json({ error: e.message, ...(e instanceof ExistingCloneError ? { code: e.code } : {}) });
     if (e instanceof IntegrationError) return res.status(e.status).json({ error: e.message, code: e.code });
     if (e instanceof GitOperationError) return res.status(e.status).json({ error: e.message, output: e.output, code: e.code });

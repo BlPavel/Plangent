@@ -8,4 +8,5 @@ export { default as GitAgentFields } from './components/GitAgentFields.vue'
 export { default as GitSettingsFields } from './components/GitSettingsFields.vue'
 export { useReviewAgentChoice, type ReviewAgentChoice, type ReviewAgentPurpose } from './composables/useReviewAgentChoice'
 
-export { projectsEndpoints } from './api'
+export { projectsEndpoints, repoLinksEndpoints } from './api'
+export { default as GroupRepoLinksSettings } from './components/GroupRepoLinksSettings.vue'

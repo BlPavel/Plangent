@@ -490,7 +490,7 @@ impl ActiveTasksCounter for SqliteActiveTasksCounter {
             .with_connection(|connection| {
                 let mut statement = connection.prepare(
                     "SELECT project_id, COUNT(*) FROM tasks \
-                     WHERE status <> 'done' GROUP BY project_id",
+                     WHERE status <> 'done' AND parent_task_id IS NULL GROUP BY project_id",
                 )?;
                 let rows = statement.query_map([], |row| {
                     Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
@@ -501,6 +501,33 @@ impl ActiveTasksCounter for SqliteActiveTasksCounter {
                     counts.insert(project_id, u64::try_from(count).unwrap_or(0));
                 }
                 Ok(counts)
+            })
+            .map_err(|error| ProjectError::Internal {
+                message: error.to_string(),
+            })
+    }
+
+    fn active_multitasks_for_project(
+        &self,
+        project_id: &str,
+    ) -> ProjectsResult<Vec<(String, String)>> {
+        self.db
+            .with_connection(|connection| {
+                let mut statement = connection.prepare(
+                    "SELECT p.id, p.key FROM multitask_repos mr \
+                     JOIN tasks p ON p.id = mr.parent_task_id \
+                     WHERE mr.project_id = ?1 AND p.status <> 'done' \
+                     GROUP BY p.id, p.key \
+                     ORDER BY MIN(p.created_at), MIN(p.rowid)",
+                )?;
+                let rows = statement.query_map([project_id], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?;
+                let mut multitasks = Vec::new();
+                for row in rows {
+                    multitasks.push(row?);
+                }
+                Ok(multitasks)
             })
             .map_err(|error| ProjectError::Internal {
                 message: error.to_string(),
@@ -542,12 +569,21 @@ mod tests {
                     "CREATE TABLE tasks (\
                      id TEXT PRIMARY KEY, \
                      project_id TEXT NOT NULL, \
-                     status TEXT NOT NULL\
+                     key TEXT NOT NULL DEFAULT '', \
+                     status TEXT NOT NULL, \
+                     parent_task_id TEXT, \
+                     created_at TEXT NOT NULL DEFAULT (datetime('now'))\
+                     );\
+                     CREATE TABLE multitask_repos (\
+                     id TEXT PRIMARY KEY, \
+                     parent_task_id TEXT NOT NULL, \
+                     child_task_id TEXT NOT NULL, \
+                     project_id TEXT NOT NULL\
                      );",
                 )?;
                 Ok(())
             })
-            .expect("tasks table");
+            .expect("tasks tables");
             let runtime =
                 Runtime::with_database(db, Arc::new(InMemoryVault::new()), false, data_dir)
                     .expect("runtime");
@@ -1047,6 +1083,54 @@ mod tests {
             "timed-out clone folder must be removed"
         );
         assert!(projects.list_projects(None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn active_task_counter_excludes_children_and_lists_open_multitask_participation() {
+        let app = TestApp::new();
+        let projects = app.runtime.projects();
+        let docs = PrevalidatedDocsHooks::new(None);
+        let group = projects
+            .create_project(&json!({ "kind": "group", "name": "Group" }), &docs)
+            .expect("group");
+        let repo = projects
+            .create_project(
+                &json!({
+                    "name": "Repo",
+                    "group_id": group.id,
+                    "repo_path": app.folder("repo"),
+                }),
+                &docs,
+            )
+            .expect("repo");
+        let db = app.runtime.database();
+        db.with_connection(|connection| {
+            connection.execute_batch(&format!(
+                "INSERT INTO tasks (id, project_id, key, status) \
+                 VALUES ('parent', '{}', 'M-1', 'open'), ('group-task', '{}', 'G-1', 'open'); \
+                 INSERT INTO tasks (id, project_id, key, status, parent_task_id) \
+                 VALUES ('child', '{}', 'R-1', 'open', 'parent'); \
+                 INSERT INTO multitask_repos (id, parent_task_id, child_task_id, project_id) \
+                 VALUES ('mr', 'parent', 'child', '{}');",
+                group.id, group.id, repo.id, repo.id
+            ))?;
+            Ok(())
+        })
+        .expect("seed tasks");
+        let counter = SqliteActiveTasksCounter::new(db);
+        let counts = counter.count_active_by_project().expect("counts");
+        assert_eq!(counts.get(&repo.id).copied(), None);
+        assert_eq!(counts.get(&group.id).copied(), Some(2));
+        assert_eq!(
+            counter
+                .active_multitasks_for_project(&repo.id)
+                .expect("active multitasks"),
+            vec![("parent".to_string(), "M-1".to_string())]
+        );
+        assert!(counter
+            .active_multitasks_for_project(&group.id)
+            .expect("group participation")
+            .is_empty());
     }
 
     #[test]
