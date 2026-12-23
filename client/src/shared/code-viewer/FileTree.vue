@@ -79,6 +79,15 @@ const scrollTop = ref(0)
 const height = ref(600)
 const loadingVisible = ref(false)
 
+// A folder that is gone from its parent level no longer stays expanded as a waiting level.
+watch(() => props.trees, trees => {
+  for (const path of [...expanded]) {
+    const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
+    const level = trees[parent]
+    if (level && !level.some(entry => entry.path === path && entry.directory)) expanded.delete(path)
+  }
+}, { immediate: true })
+
 const hasPending = computed(() => {
   if (!props.trees['']) return true
   for (const path of expanded) if (!props.trees[path]) return true

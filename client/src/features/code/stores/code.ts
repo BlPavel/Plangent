@@ -5,7 +5,7 @@ import { onServerEvent } from '@core/api/events'
 import { subscribeCodeProject } from '../events'
 import { codeApi, codeReviewsApi } from '../api'
 import { countUnresolved, screenState } from '../utils/screen-state'
-import { readTreeCache, writeTreeLevel } from '../utils/tree-cache'
+import { deleteTreeLevel, readTreeCache, writeTreeLevel } from '../utils/tree-cache'
 import type { CodeFile, TreeEntry, RepositoryInfo, GitChange, LineStat, CurrentReview, ReviewDetail, ReviewHistory, ReviewDraft, DraftPatch, DiffOptions, SearchOptions, SearchEvent, BaseChanges, CodeReviewItem } from '../types'
 
 export type CompareBase = 'head' | 'agent' | 'review' | 'remote'
@@ -123,10 +123,28 @@ export const useCodeStore = (instance = 'main') => defineStore(instance === 'mai
       if (!controller.signal.aborted) throw cause
     } finally { if (requests.get(key) === controller) requests.delete(key) }
   }
+  /** A directory removed from disk (by the developer or an agent) is not a refresh error. */
+  function dropTree(path: string) {
+    const prefix = path + '/'
+    const next = { ...trees.value }
+    let changed = false
+    for (const key of Object.keys(next)) if (key === path || key.startsWith(prefix)) { delete next[key]; changed = true }
+    if (changed) trees.value = next
+    if (projectId.value) deleteTreeLevel(projectId.value, workspaceId.value, includeIgnored.value, path)
+  }
+  const isNotFound = (cause: unknown) => (cause as { status?: unknown } | null)?.status === 404
+    || /not found/i.test(cause instanceof Error ? cause.message : String(cause))
   function loadTree(path = ''): Promise<void> {
     const pending = treeLoads.get(path)
     if (pending) return pending
-    const task = read('tree:' + path, (p, signal) => codeApi.tree(p, path, includeIgnored.value, signal, workspaceId.value), value => {
+    const task = read('tree:' + path, async (p, signal) => {
+      try { return await codeApi.tree(p, path, includeIgnored.value, signal, workspaceId.value) }
+      catch (cause) {
+        if (path && !signal.aborted && isNotFound(cause)) return null
+        throw cause
+      }
+    }, value => {
+      if (value === null) { dropTree(path); return }
       if (JSON.stringify(trees.value[path]) !== JSON.stringify(value)) trees.value = { ...trees.value, [path]: value }
       if (projectId.value) writeTreeLevel(projectId.value, workspaceId.value, includeIgnored.value, path, value)
     })

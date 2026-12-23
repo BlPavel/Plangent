@@ -31,7 +31,7 @@ export const useProjectsStore = defineStore('projects', () => {
   const members = (groupId: string) => workProjects.value.filter(p => p.group_id === groupId)
   const byId = (id: string | null | undefined) => projects.value.find(p => p.id === id) ?? null
   // A project without its own default agent uses its group's.
-  const agentFor = (p: Project | null | undefined) => p?.default_agent_id ?? byId(p?.group_id)?.default_agent_id ?? null
+  const agentFor = (p: Project | null | undefined) => p?.default_agent_id || byId(p?.group_id)?.default_agent_id || null
 
   async function load() {
     loading.value = true

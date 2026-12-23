@@ -155,6 +155,7 @@
     <template v-if="agentOpen && agentProject" #panel>
       <RestrictionsAgentPanel
         v-if="tab === 'restrictions'" :key="agentProject.id" library-scope="global" :project-id="agentProject.id"
+        :default-agent-id="projectsStore.agentFor(agentProject)"
         :request="agentRequest" @applied="restrictions?.reload()" @close="agentOpen = false"
       />
       <LibrarianPanel v-else :key="tab" library-scope="global" :section="tab" :project-id="agentProject.id" :default-agent-id="projectsStore.agentFor(agentProject)" :request="agentRequest" @close="agentOpen = false" />

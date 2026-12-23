@@ -736,6 +736,11 @@ test('file tree delays its loading label and skips it when entries arrive quickl
     await nextTick()
     assert.ok(!root.textContent.includes('Загрузка'))
     assert.match(root.textContent, /a\.ts/)
+    state.trees = { '': [{ name: 'other', path: 'other', directory: true, changes: 0 }] }
+    await nextTick()
+    state.trees = { '': [{ name: 'src', path: 'src', directory: true, changes: 0 }], src: [{ name: 'a.ts', path: 'src/a.ts', directory: false, changes: 0 }] }
+    await nextTick()
+    assert.equal(root.querySelectorAll('[role=treeitem]').length, 1, 'a removed folder is not expanded again when it reappears')
   } finally {
     app.unmount()
     root.remove()

@@ -323,7 +323,7 @@ export class Orchestrator {
     });
 
 const chat = createChat({ project_id: projectId, task_id: taskId, // Plangent's protocol and task context go as a hidden briefing; the chat shows only the short request.
-      metadata: { reasoningEffort: agent.reasoning_effort, briefing: prompt + (session.queueMode === 'review_first' ? '' : EXECUTION_REPORT) },
+      metadata: { queue_step: true, reasoningEffort: agent.reasoning_effort, briefing: prompt + (session.queueMode === 'review_first' ? '' : EXECUTION_REPORT) },
       agent_id: agent.id, model: agent.model, step_ids: points, role: 'executor',
       policy: session.queueMode === 'review_first' ? 'read-only' : session.permissionPolicy, title: `${task.key} · ${points.join(', ')}` });
     session.sessionId = chat.id;

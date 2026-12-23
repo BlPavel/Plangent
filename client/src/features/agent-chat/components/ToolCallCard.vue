@@ -59,13 +59,17 @@ const deniedText = computed(() => {
   }
   return reason
 })
-const output = computed(() => {
+const hasInlineBody = computed(() => props.call.content?.some(p => p.type === 'diff' || p.content?.text))
+const hasOutput = computed(() => {
   const raw = props.call.rawOutput
-  if (raw == null || raw === '') return ''
-  if (props.call.content?.some(p => p.type === 'diff' || p.content?.text)) return ''
+  return raw != null && raw !== '' && !hasInlineBody.value
+})
+const output = computed(() => {
+  if (!hasOutput.value) return ''
+  const raw = props.call.rawOutput
   return typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2)
 })
-const hasBody = computed(() => !!props.call.gitReason || !!output.value || !!props.call.content?.some(p => p.type === 'diff' || p.content?.text))
+const hasBody = computed(() => !!props.call.gitReason || hasOutput.value || hasInlineBody.value)
 
 const ICONS: Record<string, string[]> = {
   read: ['M4 2.5h5l3 3v8H4z M9 2.5v3h3'],

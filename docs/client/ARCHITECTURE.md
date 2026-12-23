@@ -52,10 +52,12 @@ See [the common contract](../CONTRACTS.md).
 
 `shared/markdown` owns Markdown rendering, Mermaid, smooth text and document links.
 Streaming text keeps the smooth reveal, while manual editor previews pass
-`smooth=false` so changes follow typing immediately. Mermaid keeps the last
-rendered diagram visible while its source is edited, debounces redraws and swaps
-only after the new diagram is ready; invalid source leaves the old diagram with
-an error note.
+`smooth=false` so changes follow typing immediately. Manual Markdown editors
+(analysis sections, architecture, QA, plan) open in edit-only mode; the preview
+is shown on demand with the eye toggle, side by side with the editor. Mermaid
+keeps the last rendered diagram visible while its source is edited, debounces
+redraws and swaps only after the new diagram is ready; invalid source leaves the
+old diagram with an error note.
 `shared/code-viewer` owns code/diff rendering and text diffs. Domain help, platform
 access and server calls belong in their owning feature or core.
 
@@ -71,7 +73,8 @@ the main instance. Each instance owns its subscriptions, requests and lifecycle.
 Loaded directory levels are cached per place and shared between the main and side
 code stores; tree requests are deduplicated in flight, watcher refreshes coalesce
 without restarting an active refresh, and background refreshes do not show the
-loading state. The file tree shows its loading label only after a short delay, and
+loading state. A directory removed from disk drops its cached level instead of
+failing the refresh. The file tree shows its loading label only after a short delay, and
 the side panel starts its Git store lazily only when a remote comparison needs it.
 
 The main code screen and side panel reuse `CodeFileTabs` and the tab operations

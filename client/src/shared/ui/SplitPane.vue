@@ -1,24 +1,28 @@
 <template>
-  <div ref="root" class="split-pane" :class="{ dragging }">
-    <div class="split-start" :style="{ flexBasis: `${share}%` }"><slot name="start" /></div>
-    <div
-      class="splitter"
-      role="separator"
-      aria-orientation="vertical"
-      title="Потяните, чтобы изменить ширину. Двойной клик — поровну"
-      @pointerdown="startDrag"
-      @dblclick="setShare(50)"
-    />
-    <div class="split-end"><slot name="end" /></div>
+  <div ref="root" class="split-pane" :class="{ dragging, 'single-pane': !showEnd }">
+    <div class="split-start" :style="showEnd ? { flexBasis: `${share}%` } : undefined"><slot name="start" /></div>
+    <template v-if="showEnd">
+      <div
+        class="splitter"
+        role="separator"
+        aria-orientation="vertical"
+        title="Потяните, чтобы изменить ширину. Двойной клик — поровну"
+        @pointerdown="startDrag"
+        @dblclick="setShare(50)"
+      />
+      <div class="split-end"><slot name="end" /></div>
+    </template>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref } from 'vue';
 /** Two panes with a draggable divider; the share of the first pane is remembered under `storageKey`. */
-const props = defineProps<{
+const props = withDefaults(defineProps<{
     storageKey: string;
-}>();
+    /** Show the second pane and the divider; the first pane takes the full width when false. */
+    showEnd?: boolean;
+}>(), { showEnd: true });
 const root = ref<HTMLElement>();
 const dragging = ref(false);
 const share = ref(readShare());
@@ -59,7 +63,8 @@ function startDrag(event: PointerEvent) {
 <style scoped>
 .split-pane { flex: 1; min-height: 0; display: flex; }
 .split-pane.dragging { cursor: col-resize; user-select: none; }
-.split-start { flex-grow: 0; flex-shrink: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+.split-start { flex-grow: 0; flex-shrink: 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.split-pane.single-pane .split-start { flex: 1 1 auto; }
 .split-end { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .splitter { position: relative; width: 1px; flex-shrink: 0; background: var(--border); cursor: col-resize; touch-action: none; }
 .splitter::before { content: ''; position: absolute; inset: 0 -4px; }

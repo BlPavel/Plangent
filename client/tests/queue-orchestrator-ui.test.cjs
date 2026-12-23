@@ -10,6 +10,7 @@ global.cancelAnimationFrame = clearTimeout
 global.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
 window.HTMLElement.prototype.getBoundingClientRect = () => ({ left: 0, right: 300, top: 10, bottom: 30, width: 300, height: 20 })
 const { createApp, h, ref, reactive, nextTick } = require('vue')
+const { webcrypto } = require('node:crypto')
 const { loader } = require('./client-test-loader.cjs')
 
 const flush = async (rounds = 2) => {
@@ -100,7 +101,7 @@ function setup(initial = {}) {
     '@features/branch-review': { branchReviewEndpoints: { getProjectsByProjectIdBranchReviewSkills: async () => [] } },
     '@shared/markdown': { DocumentLinksKey: Symbol('document-links') },
     'vue-router': { useRouter: () => ({ push() {} }) },
-  })
+  }, { crypto: webcrypto })
   const queueModule = load('client/src/features/tasks/composables/useTaskQueue.ts')
   return {
     load, calls, projectsCalls, tasksEndpoints, app, chatStore, queueModule,
@@ -212,7 +213,7 @@ test('DeviationsPanel filters current/all deviations, links chats and acknowledg
     const execLink = [...view.root.querySelector('[data-deviation-id="d1"]').querySelectorAll('button')].find(item => item.textContent.trim() === 'Чат исполнителя')
     assert.ok(execLink)
     execLink.click()
-    const orchLink = [...view.root.querySelector('[data-deviation-id="d3"]').querySelectorAll('button')].find(item => item.textContent.trim() === 'Чат оркестратора')
+    const orchLink = [...view.root.querySelector('[data-deviation-id="d3"]').querySelectorAll('button')].find(item => item.textContent.trim() === 'Журнал оркестратора')
     assert.ok(orchLink)
     orchLink.click()
     assert.deepEqual(emitted, [['exec-chat'], ['orch-chat']])
@@ -269,6 +270,7 @@ test('ExecutionQueue prefills orchestrator settings, opens orchestrator chats an
 
     const currentChat = view.root.querySelector('[data-orchestrator-chat="orch-current"]')
     assert.ok(currentChat)
+    assert.equal(currentChat.textContent.trim(), 'Журнал')
     currentChat.click()
     await flush()
 
@@ -276,7 +278,7 @@ test('ExecutionQueue prefills orchestrator settings, opens orchestrator chats an
     await flush()
     const historyChat = view.root.querySelector('[data-orchestrator-chat="orch-history"]')
     assert.ok(historyChat)
-    assert.match(view.root.querySelector('.history-run').textContent, /Чат оркестратора/)
+    assert.match(view.root.querySelector('.history-run').textContent, /Журнал/)
     historyChat.click()
     assert.deepEqual(emitted, [['orch-current'], ['orch-history']])
 
@@ -287,14 +289,14 @@ test('ExecutionQueue prefills orchestrator settings, opens orchestrator chats an
     assert.match(view.root.textContent, /Оркестратор/)
     assert.doesNotMatch(view.root.textContent, /Нужна помощь/)
 
-    const detailEmitted = {}
+    const detailEmitted = []
     const session = liveQueue.queue.value.stages[0].sessions[0]
     session.status = 'waiting_for_developer'
     detail = mount(Detail, {
       workspaceId: null, session, stageNumber: 1,
       agents: [{ id: 'agent', name: 'Agent' }], steps: [{ id: 'p1', text: 'Implement', done: false }],
       orchestratorEnabled: true,
-    }, TaskQueueKey, liveQueue, detailEmitted)
+    }, TaskQueueKey, liveQueue, { onOpenChat: (...args) => detailEmitted.push(args), 'onOpen-chat': (...args) => detailEmitted.push(args) })
     await flush()
     assert.match(detail.root.textContent, /отклонений: 1/)
     button('Разобрать оркестратором', detail.root).click()
@@ -304,6 +306,10 @@ test('ExecutionQueue prefills orchestrator settings, opens orchestrator chats an
     await flush()
     assert.match(detail.root.textContent, /Оркестратор/)
     assert.doesNotMatch(detail.root.textContent, /Нужна помощь/)
+    detailEmitted.length = 0
+    button('Журнал', detail.root).click()
+    await flush()
+    assert.deepEqual(detailEmitted, [['orch-current']])
 
     liveQueue.finishedDeviations.value = 2
     await flush()
@@ -334,6 +340,27 @@ test('ExecutionQueue prefills orchestrator settings, opens orchestrator chats an
     await flush()
     assert.ok(singleCtx.calls.some(call => call.method === 'orchestrate' && call.params.sessionId === 'step'))
   } finally { item.unmount() }
+})
+
+test('ExecutionQueue adds the closing review with the review agent from the settings', async () => {
+  const ctx = setup()
+  const queue = ctx.queue()
+  queue.queue.value = queueValue({ stages: [] })
+  const { TaskQueueKey } = ctx.load('client/src/features/tasks/composables/useTaskQueue.ts')
+  const Queue = ctx.load('client/src/features/tasks/components/ExecutionQueue.vue').default
+  const view = mount(Queue, {
+    agents: [{ id: 'default-agent', name: 'Default' }, { id: 'review-agent', name: 'Reviewer' }],
+    steps: [], selectedId: null, taskDone: false, planVersion: 1, reviewAgentId: 'review-agent',
+  }, TaskQueueKey, queue)
+  try {
+    await flush()
+    button('+ Ревью в конце очереди', view.root).click()
+    await flush()
+    const saved = ctx.calls.filter(call => call.method === 'saveQueue').at(-1)
+    assert.ok(saved)
+    assert.equal(saved.body.stages[0].sessions[0].kind, 'review')
+    assert.equal(saved.body.stages[0].sessions[0].agentId, 'review-agent')
+  } finally { view.unmount() }
 })
 
 test('ChatView offers the agent list in queue-orchestrator chats only where switching is allowed', async () => {

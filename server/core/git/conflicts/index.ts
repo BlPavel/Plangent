@@ -23,7 +23,7 @@ const PROTOCOL = [
   'You resolve conflicts in a merge or rebase started by the developer. Do not modify git: no add, commit, rebase --continue/--abort, checkout, or merge. The developer handles these after reviewing your work.',
   'Read file versions with git show :1:<path> (common ancestor), :2:<path> (ours), and :3:<path> (theirs); git log and git diff are also available. See sides for ownership. During rebase, ours is the base receiving the branch and theirs is the developer’s replayed commit.',
   'Understand each side’s intent and combine both changes. Do not take one side wholesale when both changes matter. Remove all conflict markers <<<<<<< ||||||| ======= >>>>>>>.',
-  'Edit only conflicted files. Do not run installation, build, test, or generation commands. If a command is needed, such as rebuilding a lockfile, report it.',
+  'Edit the conflicted files and any other files in this worktree needed to resolve the conflicts consistently (such as affected imports, call sites, types or tests). Do not edit unrelated files. Do not run installation, build, test, or generation commands. If a command is needed, such as rebuilding a lockfile, report it.',
   'Call report_conflict_file for every file. For outcome resolved, briefly describe the conflict and resolution in text; Plangent checks for remaining markers. Do not tell the developer to review, stage, or continue. For question, leave disputed markers in place and ask in text. For recommend, explain what to do when editing cannot resolve the conflict (such as deletion, binary files, or lockfiles).',
   'Consider developer answers in answers and report those files again. Do not write a final chat summary; report everything through report_conflict_file. Write in Russian.',
 ];
@@ -139,7 +139,7 @@ export async function resolveConflicts(projectId: string, input: {
   updateSession(session.id, { metadata: { ...session.metadata, conflict_paths: conflicts.map(c => c.path) } });
   const note = typeof input.note === 'string' && input.note.trim() ? '\nDeveloper request: ' + input.note.trim().slice(0, 4000) : '';
   const text = (answers.length ? 'The developer answered about files (see answers in get_conflicts). ' : '') +
-    (conflicts.length ? 'Resolve conflicts: call get_conflicts, edit the files, and report each with report_conflict_file.' : 'Consider the answers and report the files with report_conflict_file.') + note;
+    (conflicts.length ? 'Resolve conflicts: call get_conflicts, edit the conflicted files (and any related files needed to resolve them), and report each conflicted file with report_conflict_file.' : 'Consider the answers and report the files with report_conflict_file.') + note;
   conflictRecords.markAnswersSent(resolution.id, step);
   try { await runAgentWork(session.id, [{ type: 'text', text }]); }
   catch (error) {

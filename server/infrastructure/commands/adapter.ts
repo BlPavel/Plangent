@@ -58,7 +58,6 @@ export interface FolderScope {
   root?: string | null;
   writable: string[];
   readOnly?: string[];
-  files?: string[] | null;
   restrictWrites?: boolean;
 }
 
@@ -160,7 +159,6 @@ interface NativeFolderScope {
   root: string | null;
   writable: string[];
   read_only: string[];
-  files: string[] | null;
   restrict_writes: boolean;
 }
 
@@ -304,7 +302,6 @@ function toNativeScope(scope: FolderScope | null | undefined): NativeFolderScope
     root: scope.root ?? null,
     writable: scope.writable,
     read_only: scope.readOnly ?? [],
-    files: scope.files ?? null,
     restrict_writes: scope.restrictWrites === true,
   };
 }

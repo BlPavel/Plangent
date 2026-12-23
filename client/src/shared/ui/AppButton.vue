@@ -95,6 +95,7 @@ function click(event: MouseEvent) { if (props.disabled) { event.preventDefault()
 .btn-disclosure:disabled { opacity: 1; cursor: default; }
 .btn-disclosure:not(:disabled):hover { color: var(--text); background: var(--bg3); }
 .btn[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
+.btn[hidden] { display: none; }
 .join-start { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .join-end { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left-color: var(--divider-on-fill); }
 </style>

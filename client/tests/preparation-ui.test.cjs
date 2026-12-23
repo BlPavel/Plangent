@@ -400,7 +400,7 @@ test('completed errand execution stays ready and does not pulse during follow-up
   } finally { view.unmount() }
 })
 
-test('analysis section editor previews Markdown and inserts Mermaid diagrams from the guide', async () => {
+test('analysis section editor previews Markdown on demand and inserts Mermaid diagrams from the guide', async () => {
   const { AnalysisSectionCard } = await compiled
   const section = { id: 'section', task_id: 'task', title: 'Section', description: 'Old body', kind: 'source', author: 'developer', files: [] }
   const view = mount(AnalysisSectionCard, { section, locked: false, highlight: false, opened: false, agentRevision: 0 })
@@ -408,14 +408,19 @@ test('analysis section editor previews Markdown and inserts Mermaid diagrams fro
     document.querySelector('[aria-label="Редактировать раздел"]').click(); await flush()
     const field = document.querySelector('textarea[aria-label="Описание раздела"]')
     assert.ok(field)
-    await type('Fresh **body**')
     const preview = () => document.querySelector('section[aria-label="Предпросмотр: Описание раздела"]')
+    assert.equal(preview(), null, 'manual editing starts without a preview')
+    await type('Fresh **body**')
+    assert.equal(preview(), null, 'typing keeps the preview off')
+    document.querySelector('button[aria-label="Показать предпросмотр"]').click(); await flush()
     assert.match(preview().textContent, /Fresh body/)
     assert.equal(preview().querySelector('strong')?.textContent, 'body')
     await click('Как рисовать схемы')
     await click('Вставить в документ')
     assert.match(field.value, /```mermaid\nflowchart TD/)
     assert.match(preview().textContent, /flowchart TD/)
+    document.querySelector('button[aria-label="Скрыть предпросмотр"]').click(); await flush()
+    assert.equal(preview(), null, 'the eye button hides the preview again')
   } finally { view.unmount() }
 })
 
@@ -467,13 +472,18 @@ test('MaterialPanel preserves rejected edits, reloads a new version and retries 
   } finally { view.unmount(); delete global.fetch }
 })
 
-test('manual document preview follows typing immediately without a delayed typing animation', async () => {
+test('manual document preview is opt-in and follows typing immediately without a delayed typing animation', async () => {
   const { MaterialPanel } = await compiled
   const view = mount(MaterialPanel, { ...materialProps(), type: 'qa', material: material('**Q1** Old') })
   try {
     await click('Редактировать вручную')
+    assert.equal(document.querySelector('.material-doc'), null, 'the editor opens without a preview')
     await type('**Q1** Fresh criterion')
+    assert.equal(document.querySelector('.material-doc'), null, 'typing keeps the preview off')
+    document.querySelector('button[aria-label="Показать предпросмотр"]').click(); await flush()
     assert.match(document.querySelector('.material-doc').textContent, /Fresh criterion/)
+    document.querySelector('button[aria-label="Скрыть предпросмотр"]').click(); await flush()
+    assert.equal(document.querySelector('.material-doc'), null, 'the eye button hides the preview again')
   } finally { view.unmount() }
 })
 
@@ -569,8 +579,11 @@ test('PlanPanel keeps the scroll position when switching between the plan, the a
     assert.equal(document.querySelector('.plan-step-scroll').scrollTop, 90)
     document.querySelector('.plan-step-scroll').scrollTop = 150
     view.props.editingPlan = true; await flush()
-    assert.equal(document.querySelector('.plan-pane').scrollTop, 150)
-    document.querySelector('.plan-pane').scrollTop = 45
+    assert.equal(document.querySelector('.plan-edit-pane').scrollTop, 150)
+    assert.equal(document.querySelector('.plan-pane'), null, 'the preview is hidden by default')
+    document.querySelector('button[aria-label="Показать предпросмотр"]').click(); await flush()
+    assert.match(document.querySelector('.plan-pane').textContent, /First step/)
+    document.querySelector('.plan-edit-pane').scrollTop = 45
     view.props.editingPlan = false; await flush()
     assert.equal(document.querySelector('.plan-step-scroll').scrollTop, 45)
   } finally { view.unmount() }

@@ -69,13 +69,16 @@
         <header class="planning-bar">
           <div class="planning-status">Правка вручную</div>
           <div class="planning-actions">
+            <AppButton variant="subtle" size="sm" icon :pressed="previewOpen" :title="previewLabel" :aria-label="previewLabel" @click="previewOpen = !previewOpen">
+              <UIIconEye />
+            </AppButton>
             <AppButton variant="ghost" size="sm" :disabled="savingPlan" title="Сохранить изменения и закрыть редактор" @click="$emit('closeEditor')">{{ savingPlan ? 'Сохранение…' : 'Закрыть' }}</AppButton>
           </div>
         </header>
         <StaleDraftNote v-if="staleDraft" class="plan-stale" @reload="$emit('reloadDraft')" />
-        <SplitPane storage-key="plangent.plan.editShare">
+        <SplitPane storage-key="plangent.plan.editShare" :show-end="previewOpen">
           <template #start>
-            <section class="plan-edit-pane">
+            <section ref="editPane" class="plan-edit-pane">
               <AppTextarea
                 :model-value="planContent"
                 @update:model-value="$emit('update:planContent', $event)"
@@ -88,7 +91,7 @@
             </section>
           </template>
           <template #end>
-            <section ref="editPane" class="plan-pane">
+            <section class="plan-pane">
               <MessageMarkdown v-if="editedText" class="plan-doc" :text="editedText" :smooth="false" />
               <p v-else class="plan-waiting">Предпросмотр появится, когда вы начнёте писать.</p>
             </section>
@@ -128,7 +131,7 @@
 <script setup lang="ts">
 import AppBadge from '@shared/ui/AppBadge.vue'
 import StaleDraftNote from '@shared/ui/StaleDraftNote.vue'
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useScrollTransfer } from '../composables/useScrollTransfer'
 import PlanReviewPanel from './plan-review/PlanReviewPanel.vue'
 import AnalysisLinks from './AnalysisLinks.vue'
@@ -138,6 +141,7 @@ import { NewChatPanel, MessageMarkdown, useComposerReveal, type NewChatRequest, 
 import AppButton from '@shared/ui/AppButton.vue'
 import AppTextarea from '@shared/ui/AppTextarea.vue'
 import SplitPane from '@shared/ui/SplitPane.vue'
+import { IconEye as UIIconEye } from '@shared/ui/icons'
 import type { Plan } from '@contracts'
 
 const props = defineProps<{
@@ -178,6 +182,9 @@ const emit = defineEmits<{
 }>()
 
 const remarkCounts = ref<Record<string, number>>({})
+// The preview is opt-in: manual editing opens as a plain Markdown editor first.
+const previewOpen = ref(false)
+const previewLabel = computed(() => previewOpen.value ? 'Скрыть предпросмотр' : 'Показать предпросмотр')
 // The review panel is opened on demand; the number on its button is the cards that wait for the developer.
 const reviewOpen = ref(false), attention = ref(0)
 // Review applies to the approved plan only: while the plan is being worked on with an agent, the panel stays hidden.
@@ -190,6 +197,8 @@ const planMain = ref<HTMLElement>()
 const planningPane = ref<HTMLElement>()
 const editPane = ref<HTMLElement>()
 const stepScroll = ref<HTMLElement>()
+watch(() => props.editingPlan, open => { if (!open) previewOpen.value = false })
+watch(() => props.taskId, () => { previewOpen.value = false })
 // «В чат» while the plan is shown alone: open the planning chat (its new message field when no conversation exists).
 useComposerReveal(planMain, () => props, () => { if (!props.readonly && !props.planningOpen) emit('openPlanning') })
 const reviewPanel = ref<InstanceType<typeof PlanReviewPanel>>()

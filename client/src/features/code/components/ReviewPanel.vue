@@ -11,7 +11,7 @@
         <AppButton v-if="agent.ownFixer && !readOnly" variant="link" size="xs" :disabled="agent.busy || agent.sending" :title="agent.busy ? 'Агент работает: дождитесь конца хода' : agent.workChat ? 'Начать с новым агентом, например когда у этого кончается контекст' : 'Выбрать агента до первой отправки замечаний'" @click="openSetup">{{ agent.workChat ? 'сменить агента' : 'выбрать агента' }}</AppButton>
         <AppButton v-else-if="!readOnly" variant="link" size="xs" :disabled="agent.busy || agent.sending" :title="agent.busy ? 'Агент работает: дождитесь конца хода' : 'Кому уйдут замечания: агенту работы или новому агенту'" @click="openSetup">изменить</AppButton>
         <span class="rp-spacer" />
-        <AppButton v-if="agent.session" size="xs" variant="ghost" :title="journal ? 'Вернуться к замечаниям' : 'Полный лог агента: рассуждения, команды, настройки модели'" @click="reviewerJournal = ''; journal = !journal">{{ journal ? '← Замечания' : 'Журнал' }}</AppButton>
+        <AppButton class="rp-agent-journal" v-if="agent.session" size="xs" variant="ghost" :title="journal ? 'Вернуться к замечаниям' : 'Полный лог агента: рассуждения, команды, настройки модели'" @click="reviewerJournal = ''; journal = !journal">{{ journal ? '← Замечания' : 'Журнал' }}</AppButton>
       </template>
       <template v-else-if="agent.session">
         <span class="rp-dot" :class="handing ? 'thinking' : agent.session.status" />
@@ -23,7 +23,7 @@
           @click="agent.work ? openSetup() : agent.setup = { ids: null }"
         >изменить</AppButton>
         <span class="rp-spacer" />
-        <AppButton size="xs" variant="ghost" :title="journal ? 'Вернуться к замечаниям' : 'Полный лог агента: рассуждения, команды, настройки модели'" @click="reviewerJournal = ''; journal = !journal">{{ journal ? '← Замечания' : 'Журнал' }}</AppButton>
+        <AppButton class="rp-agent-journal" size="xs" variant="ghost" :title="journal ? 'Вернуться к замечаниям' : 'Полный лог агента: рассуждения, команды, настройки модели'" @click="reviewerJournal = ''; journal = !journal">{{ journal ? '← Замечания' : 'Журнал' }}</AppButton>
       </template>
       <template v-else-if="agent.sending">
         <span class="rp-dot thinking" />
@@ -262,12 +262,13 @@ async function saveGeneral(value: { kind: 'fix' | 'question'; text: string; refs
 
 <style scoped>
 .rp { display: flex; flex-direction: column; min-height: 0; height: 100%; }
-.rp-agent { display: flex; align-items: center; gap: 6px; flex-shrink: 0; min-height: 36px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--border); font-size: var(--fs-sm); }
+.rp-agent { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; flex-shrink: 0; min-height: 36px; padding: 4px 8px 4px 12px; border-bottom: 1px solid var(--border); font-size: var(--fs-sm); }
 .rp-pick { flex-shrink: 0; padding: 6px 12px; border-bottom: 1px solid var(--border); }
 .rp-agent-usage { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 8px 4px 12px; border-bottom: 1px solid var(--border); color: var(--text-muted); font-size: var(--fs-xs); flex-shrink: 0; }
 .rp-bar { flex: 1; min-width: 0; padding: 4px 0; }
-.rp-agent-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rp-agent-status { color: var(--text-muted); white-space: nowrap; }
+.rp-agent-name { min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rp-agent-status { min-width: 0; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rp-agent-journal { margin-left: auto; }
 .rp-spacer { flex: 1; }
 .rp-muted { color: var(--text-muted); }
 .rp-dot { width: 7px; height: 7px; flex-shrink: 0; border-radius: var(--radius-round); background: var(--border-strong); }

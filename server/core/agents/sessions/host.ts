@@ -122,11 +122,13 @@ function finishHostTurn(id: string): void {
   state.toolFailure = null;
   state.unexplainedRoutingRefusal = null;
   state.lastRecovery = null;
+  const hadPermissions = state.permissions.size > 0;
   for (const [permissionId, pending] of state.permissions) {
     pending.resolve({ outcome: { outcome: 'cancelled' } });
     try { addEvent(id, 'permission_result', { permissionId, cancelled: true }); } catch { /* session may be gone */ }
   }
   state.permissions.clear();
+  if (hadPermissions) clearSessionAwaitingPermission(id);
 }
 
 type ToolFailureKind =
@@ -671,14 +673,11 @@ async function sessionScope(session: Awaited<ReturnType<typeof getSession>>): Pr
   const project = getProject(session.project_id);
   if (!project) return undefined;
   const sessionRoot = await moduleDependencies.workspaces.rootForSession(session);
-  const conflictFiles = session.role === 'conflict-resolver'
-    ? ((session.metadata.conflict_paths as string[] | undefined) ?? []).map(file => path.resolve(sessionRoot, file)) : undefined;
   return {
     root: sessionRoot,
     writable: await moduleDependencies.workspaces.writableRootsForSession(session),
     readOnly: readOnlyRoots(),
     restrictWrites: sessionRoot !== project.repo_path,
-    ...(conflictFiles ? { files: conflictFiles } : {}),
   };
 }
 
@@ -804,7 +803,8 @@ export async function requestDeveloperPermission(id: string, request: ACP.Reques
     ...(restrictionRule ? { restrictionRule } : {}),
   };
   addEvent(id, 'permission', { permissionId, ...pendingRequest });
-  updateSession(id, { status: 'waiting', reason: toolCall.title ?? 'Запрос разрешения' });
+  const current = getSession(id);
+  updateSession(id, { status: 'waiting', reason: toolCall.title ?? 'Запрос разрешения', metadata: { ...current.metadata, awaiting_permission: true } });
   return new Promise(resolve => state.permissions.set(permissionId, { request: pendingRequest, resolve }));
 }
 
@@ -840,8 +840,25 @@ export function rejectedRestrictionRule(id: string, ruleId: string | undefined):
 function resumeAfterPermission(id: string, state: HostSessionState): void {
   if (state.permissions.size) return;
   try {
-    updateSession(id, { status: state.turnActive ? 'thinking' : 'ready', reason: '' });
+    const current = getSession(id);
+    const metadata = clearAwaitingPermission(current.metadata);
+    updateSession(id, { status: state.turnActive ? 'thinking' : 'ready', reason: '', ...(metadata !== current.metadata ? { metadata } : {}) });
   } catch { /* the session may have been deleted */ }
+}
+
+function clearAwaitingPermission(metadata: Record<string, unknown>): Record<string, unknown> {
+  if (!Object.prototype.hasOwnProperty.call(metadata, 'awaiting_permission')) return metadata;
+  const next = { ...metadata };
+  delete next.awaiting_permission;
+  return next;
+}
+
+function clearSessionAwaitingPermission(id: string): void {
+  try {
+    const current = getSession(id);
+    const metadata = clearAwaitingPermission(current.metadata);
+    if (metadata !== current.metadata) updateSession(id, { metadata });
+  } catch { /* session may be gone */ }
 }
 
 export function captureGitTurn(id: string): AbortSignal {
@@ -892,7 +909,8 @@ async function askAllowReject(id: string, state: HostSessionState, session: Awai
       state.permissions.set(permissionId, { request, resolve });
       signal?.addEventListener('abort', cancel, { once: true });
       addEvent(id, 'permission', { permissionId, ...request });
-      updateSession(id, { status: 'waiting', reason: title });
+      const current = getSession(id);
+      updateSession(id, { status: 'waiting', reason: title, metadata: { ...current.metadata, awaiting_permission: true } });
     });
     return response.outcome.outcome === 'selected' && response.outcome.optionId === 'allow';
   } finally {
@@ -1083,6 +1101,7 @@ export async function cancelSession(id: string): Promise<void> {
       pending.resolve({ outcome: { outcome: 'cancelled' } });
       try { addEvent(id, 'permission_result', { permissionId, cancelled: true }); } catch { /* session deleted */ }
     }
+    if (state.permissions.size) clearSessionAwaitingPermission(id);
     state.permissions.clear();
   }
   await agents.cancelSession(id).catch(error => {
@@ -1099,6 +1118,7 @@ function clearPendingPermissions(id: string): void {
     pending.resolve({ outcome: { outcome: 'cancelled' } });
     try { addEvent(id, 'permission_result', { permissionId, cancelled: true }); } catch { /* session deleted */ }
   }
+  if (state.permissions.size) clearSessionAwaitingPermission(id);
   state.permissions.clear();
 }
 

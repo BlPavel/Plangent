@@ -125,7 +125,10 @@ onErrorCaptured((error, _instance, info) => {
 watch(activeTab, () => { reviewFailure.value = '' })
 // Deleting lives in Настройки → Основное.
 const showDeleteGroup = ref(false)
-watch(activeTab, tab => { if (currentProject.value) Object.assign(lastTab, { projectId: currentProject.value.id, tab }) }, { immediate: true })
+watch(activeTab, tab => {
+  appStore.homeTab = tab
+  if (currentProject.value) Object.assign(lastTab, { projectId: currentProject.value.id, tab })
+}, { immediate: true })
 // «В чат» from the code panel on a tab without a chat: the project's «Чат» tab (a new message field when nothing was started).
 const homeRoot = ref<HTMLElement>()
 useComposerReveal(homeRoot, () => ({ projectId: currentProject.value?.id ?? '' }), () => { activeTab.value = 'agents' })
@@ -163,8 +166,10 @@ watch(() => route.query, query => {
     void router.replace({ path: '/' })
     return
   }
-  if (query.tab === 'tasks') {
-    if (currentProject.value?.kind === 'project') activeTab.value = 'tasks'
+  if (query.tab === 'tasks' || query.tab === 'agents' || query.tab === 'review') {
+    const project = currentProject.value
+    const allowed = query.tab === 'agents' ? !!project && project.kind !== 'source' : project?.kind === 'project'
+    if (allowed) activeTab.value = query.tab
     void router.replace({ path: '/' })
     return
   }

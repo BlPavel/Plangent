@@ -71,12 +71,12 @@ const isOld = (d: TaskDeviation) => props.planVersion !== null && d.planVersion 
 
 function chatLink(d: TaskDeviation): { id: string; label: string } | null {
   if (d.source === 'orchestrator') {
-    if (d.orchestratorSessionId) return { id: d.orchestratorSessionId, label: 'Чат оркестратора' }
+    if (d.orchestratorSessionId) return { id: d.orchestratorSessionId, label: 'Журнал оркестратора' }
     if (d.stepSessionId) return { id: d.stepSessionId, label: 'Чат исполнителя' }
     return null
   }
   if (d.stepSessionId) return { id: d.stepSessionId, label: 'Чат исполнителя' }
-  if (d.orchestratorSessionId) return { id: d.orchestratorSessionId, label: 'Чат оркестратора' }
+  if (d.orchestratorSessionId) return { id: d.orchestratorSessionId, label: 'Журнал оркестратора' }
   return null
 }
 

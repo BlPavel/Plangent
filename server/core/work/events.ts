@@ -14,6 +14,9 @@ export function initWorkEvents() {
     const workspace = event.workspace as { task_id?: string; project_id?: string } | undefined;
     const queue = event.queue as { taskId?: string; projectId?: string; status?: string } | undefined;
     const taskId = event.taskId as string | undefined ?? session?.task_id ?? run?.task_id ?? workspace?.task_id ?? queue?.taskId;
+    // Ordinary chats do not belong to a work item: their status/usage updates must not
+    // reload every task list and attention badge in the project.
+    if ((event.type === 'agent_session' || event.type === 'agent_session_deleted') && !taskId) return;
     const task = taskId ? getTask(taskId) : null;
     const projectId = event.projectId ?? task?.project_id ?? session?.project_id ?? run?.project_id;
     if (projectId) broadcast({ type: 'work:update', projectId, taskId });

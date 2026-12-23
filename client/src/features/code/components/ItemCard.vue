@@ -77,7 +77,7 @@
           <AppButton v-if="mode === 'draft' && decision && !item.outdated" class="it-act" size="xs" variant="ghost" type="button" @click="act('edit')">Править</AppButton>
           <slot name="extra" />
           <AppButton v-if="canReopen" class="it-act" size="xs" variant="blue" type="button" :disabled="actionBusy" title="Вернуть карточку к вашему решению" @click="reopenThread">Вернуть в доработку</AppButton>
-          <AppButton v-if="!readOnly && !item.closed && state !== 'draft'" class="it-act" size="xs" variant="danger-ghost" type="button" :disabled="actionBusy" title="Закрыть обсуждение этого пункта" @click="closeThread">Закрыть</AppButton>
+          <AppButton v-if="!readOnly && !item.closed && state !== 'draft'" class="it-act" size="xs" :variant="closeAction.variant" type="button" :disabled="actionBusy" :title="closeAction.title" @click="closeThread">{{ closeAction.label }}</AppButton>
           <template v-if="mode === 'draft'">
             <AppButton class="it-act" size="xs" variant="danger-ghost" type="button" @click="act('remove')">Удалить</AppButton>
             <AppButton v-if="!item.outdated && !decision" class="it-act" size="xs" variant="ghost" type="button" @click="act('edit')">Править</AppButton>
@@ -255,6 +255,10 @@ function reopenThread() {
     if (success) open.value = true
   })
 }
+/** The agent's fix is accepted in green; any other open discussion is simply closed. */
+const closeAction = computed(() => props.item.status === 'done'
+  ? { label: 'Принять', title: 'Принять исправление и закрыть обсуждение', variant: 'primary' as const }
+  : { label: 'Закрыть', title: 'Закрыть обсуждение этого пункта', variant: 'danger-ghost' as const })
 function closeThread() {
   if (actionBusy.value) return
   pending.value = 'close'

@@ -94,4 +94,11 @@ function togglePlan() {
 .settings-select { flex: 0 .35 auto; min-width: 0; }
 .settings-select-long { flex-shrink: 1; }
 .settings-plan { flex-shrink: 0; }
+/* A chat on the right (conflicts, review, task split) is narrow: let its bottom controls take another line. The main chat keeps them on one line. */
+@container chat-dock (max-width: 680px) {
+  .settings { flex-wrap: wrap; }
+  .settings-select { flex: 0 1 auto; max-width: 100%; }
+  /* The selects indent their labels by the button padding; match it so the toggle lines up with them. */
+  .settings-plan { margin-inline-start: 12px; min-height: var(--size-sm); }
+}
 </style>

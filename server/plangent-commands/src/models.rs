@@ -81,8 +81,7 @@ pub enum PermissionPolicy {
 /// matching), kept separately from `writable` because sessions such as a
 /// private MR review have a root but no writable folders. When `root` is
 /// absent, `writable[0]` is used for backward compatibility. Relative paths
-/// resolve against the root. `files` narrows allowed conflict-resolver writes
-/// to these files.
+/// resolve against the root.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FolderScope {
     /// Session working folder; falls back to `writable[0]` when absent.
@@ -93,9 +92,6 @@ pub struct FolderScope {
     /// Folders where writes are forbidden.
     #[serde(default)]
     pub read_only: Vec<String>,
-    /// Exact files a conflict resolver may edit.
-    #[serde(default)]
-    pub files: Option<Vec<String>>,
     /// Whether writes without touched paths or outside writable roots are
     /// refused instead of asked.
     #[serde(default)]

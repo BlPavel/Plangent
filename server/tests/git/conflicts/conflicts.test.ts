@@ -102,19 +102,21 @@ test('developer merge/rebase: detection, blocked writes, agent tools, edit scope
     await conflicts.reportConflictFile(sessions.getSession(id), { path: 'b.txt', outcome: 'resolved', text: 'Оставил main' });
     assert.equal((await conflicts.conflictState(project.id)).files[1].note?.answer, '');
 
-    // The agent edits exactly the conflicted files and runs nothing but read-only git.
+    // The agent may edit any file in the worktree, including non-conflicted files affected by the resolution.
     session = sessions.getSession(id);
-    const scope = { writable: [repo], files: (session.metadata.conflict_paths as string[]).map(f => path.join(repo, f)) };
+    const scope = { writable: [repo] };
     const call = (kind: string, title: string, file?: string): RequestPermissionRequest => ({ sessionId: 's', options: [], toolCall: { toolCallId: 't', kind: kind as 'edit', title,
       ...(file ? { locations: [{ path: file }], content: [{ type: 'diff' as const, path: file, oldText: '', newText: 'x' }] } : {}) } });
     assert.equal(permissionDecision('allow-edits', call('edit', 'Write', path.join(repo, 'a.txt')), undefined, scope, 'conflict-resolver'), 'allow');
     assert.equal(permissionDecision('allow-edits', call('edit', 'Write', 'b.txt'), undefined, scope, 'conflict-resolver'), 'allow');
-    assert.equal(permissionDecision('allow-edits', call('edit', 'Write', path.join(repo, 'c.txt')), undefined, scope, 'conflict-resolver'), 'deny');
+    assert.equal(permissionDecision('allow-edits', call('edit', 'Write', path.join(repo, 'c.txt')), undefined, scope, 'conflict-resolver'), 'allow');
+    assert.equal(permissionDecision('allow-edits', call('edit', 'Write', path.join(repo, '..', 'outside.txt')), undefined, scope, 'conflict-resolver'), 'deny');
     assert.equal(permissionDecision('allow-edits', call('delete', 'Delete', path.join(repo, 'a.txt')), undefined, scope, 'conflict-resolver'), 'deny');
     assert.equal(permissionDecision('allow-edits', call('execute', 'git show :2:a.txt'), undefined, scope, 'conflict-resolver'), 'allow');
     assert.equal(permissionDecision('allow-edits', call('execute', 'git add a.txt'), undefined, scope, 'conflict-resolver'), 'deny');
     assert.equal(permissionDecision('allow-edits', call('execute', 'npm install'), undefined, scope, 'conflict-resolver'), 'deny');
     assert.equal(permissionDecision('allow-edits', call('read', 'Read a.txt'), undefined, scope, 'conflict-resolver'), 'allow');
+    assert.equal(permissionDecision('allow-edits', call('edit', 'Write', path.join(repo, 'c.txt')), [{ id: 'r', kind: 'write_file', pattern: 'c.txt', matchMode: 'glob', action: 'ask', title: 'C file' }], scope, 'conflict-resolver'), 'ask');
 
     // The developer stages (accepts) and concludes the merge: the agent is closed.
     write('b.txt', 'main\n');

@@ -78,7 +78,7 @@ export async function launchTaskReview(queue: TaskQueue, item: OrchestratorQueue
   if (queue.status !== 'running' || item.status !== 'reviewing') return;
   const plan = getLatestPlan(task.id);
   const session = createAgentSession({ project_id: project.id, task_id: task.id, agent_id: agent.id, model: agent.model, role: 'task-reviewer', policy: 'read-only', title: task.key + ' · Ревью', config: options.config,
-    metadata: { task_review_independent: independent, task_review_active: true, reasoningEffort: agent.reasoning_effort, briefing: TASK_REVIEW_PROTOCOL.join('\n'),
+    metadata: { task_review_independent: independent, task_review_active: true, ...(!independent ? { queue_step: true } : {}), reasoningEffort: agent.reasoning_effort, briefing: TASK_REVIEW_PROTOCOL.join('\n'),
       workspace_id: workspaceId, task_review_repository: repository, task_review_changes: changes, task_review_items: [],
       task_review_range: { mode: range.mode, ref: range.mode === 'branch' ? range.ref : undefined, base },
       task_review_context: (options.context ?? item.reviewContext)?.trim().slice(0, 20000) || null,

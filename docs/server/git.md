@@ -11,7 +11,7 @@ application operations itself.
 - `commits/`: message validation, cleanup and generation.
 - `hosts/`: code host selection through the model interface.
 - `merge-requests/`: create/find task merge requests.
-- `conflicts/`: conflict resolution workflow. The resolve request accepts an agent pick and its launch options for the open resolution; without one the configured conflict agent is used.
+- `conflicts/`: conflict resolution workflow. The resolve request accepts an agent pick and its launch options for the open resolution; without one the configured conflict agent is used. The conflict-resolver agent may edit any files inside the worktree, including related non-conflicted files; it cannot write Git, run other shell commands or delete/move files, and the developer stages and completes the merge/rebase.
 - `finish/`: commit/push/MR stages and committer sessions.
 
 `infrastructure/git/operations.ts` keeps the server-facing shapes on top of the

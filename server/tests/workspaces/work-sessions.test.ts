@@ -7,6 +7,8 @@ import { createAgent, createAgentSession, initSessions, listSessions, listTaskSe
 import { initQueues } from '../../core/execution';
 import { createProject } from '../../core/projects';
 import { createTask, updateTask } from '../../core/tasks';
+import { initWorkEvents } from '../../core/work/events';
+import { broadcast, onBroadcast } from '../../core/shared';
 import { workAttention, workEntry } from '../../core/work';
 import { getDb } from '../../infrastructure/db/schema';
 
@@ -42,4 +44,26 @@ test('work state uses only its task sessions in the existing order', () => {
   updateTask(task.id, { status: 'done' });
   assert.equal(workEntry(task.id).state.group, 'done');
   assert.equal(workAttention().find(row => row.projectId === project.id)?.count, 0);
+});
+
+test('ordinary chat updates do not reload task work lists', () => {
+  initSessions();
+  initQueues();
+  initWorkEvents();
+  const project = createProject({ name: 'Chat work filter', repo_path: path.join(os.tmpdir(), 'chat-work-filter') });
+  const task = createTask({ project_id: project.id, kind: 'errand' });
+  const agent = createAgent({ name: 'Filter agent', command: process.execPath, acp_command: process.execPath });
+  const options = { agent_id: agent.id, project_id: project.id, policy: 'ask' } as const;
+  const chat = createAgentSession({ ...options, role: 'chat' });
+  const taskChat = createAgentSession({ ...options, role: 'task-chat', task_id: task.id });
+  const events: Array<{ type: string; taskId?: string }> = [];
+  const stop = onBroadcast(event => events.push(event as { type: string; taskId?: string }));
+  try {
+    broadcast({ type: 'agent_session', session: { ...chat, status: 'waiting', reason: 'ordinary chat' } });
+    assert.equal(events.filter(event => event.type === 'work:update').length, 0, 'chat has no work item to refresh');
+    broadcast({ type: 'agent_session', session: { ...taskChat, status: 'waiting', reason: 'task chat' } });
+    assert.ok(events.some(event => event.type === 'work:update' && event.taskId === task.id), 'task chat still refreshes its work item');
+  } finally {
+    stop();
+  }
 });

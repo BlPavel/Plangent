@@ -45,6 +45,9 @@
         <header class="material-bar">
           <div class="material-status">Правка вручную</div>
           <div class="material-actions">
+            <AppButton variant="subtle" size="sm" icon :pressed="previewOpen" :title="previewLabel" :aria-label="previewLabel" @click="previewOpen = !previewOpen">
+              <UIIconEye />
+            </AppButton>
             <AppButton variant="ghost" size="sm" :disabled="saving" title="Сохранить изменения и закрыть редактор" @click="closeEditor">{{ saving ? 'Сохранение…' : 'Закрыть' }}</AppButton>
           </div>
         </header>
@@ -55,12 +58,12 @@
         <StaleDraftNote v-if="stale" @reload="reloadDocument" />
         <div v-if="stash" class="banner subtle"><span>Загружена новая версия документа.</span><AppButton size="xs" variant="ghost" @click="restoreStash">Вернуть мой текст</AppButton></div>
         <div v-if="error" class="banner danger" role="alert"><span>{{ error }}</span></div>
-        <SplitPane :storage-key="'plangent.material.' + type + '.editShare'">
+        <SplitPane :storage-key="'plangent.material.' + type + '.editShare'" :show-end="previewOpen">
           <template #start>
-            <AppTextarea v-model="draft" mono block class="material-editor" :disabled="saving" :aria-label="'Текст документа: ' + L.title" :placeholder="L.editorPlaceholder" spellcheck="false" />
+            <AppTextarea ref="editorField" v-model="draft" mono block class="material-editor" :disabled="saving" :aria-label="'Текст документа: ' + L.title" :placeholder="L.editorPlaceholder" spellcheck="false" />
           </template>
           <template #end>
-            <section ref="editPane" class="material-pane"><MessageMarkdown v-if="draft.trim()" class="material-doc" :text="draft" :smooth="false" /><p v-else class="muted">Предпросмотр появится, когда вы начнёте писать.<span v-if="type === 'architecture'"> Схемы — блоки <code>```mermaid</code>.</span></p></section>
+            <section ref="previewPane" class="material-pane"><MessageMarkdown v-if="draft.trim()" class="material-doc" :text="draft" :smooth="false" /><p v-else class="muted">Предпросмотр появится, когда вы начнёте писать.<span v-if="type === 'architecture'"> Схемы — блоки <code>```mermaid</code>.</span></p></section>
           </template>
         </SplitPane>
       </template>
@@ -107,6 +110,7 @@ import IdentifierHint from './IdentifierHint.vue'
 import { NewChatPanel, MessageMarkdown, useComposerReveal, type NewChatRequest, type ContentBlock } from '@features/agent-chat'
 import AppButton from '@shared/ui/AppButton.vue'
 import SplitPane from '@shared/ui/SplitPane.vue'
+import { IconEye as UIIconEye } from '@shared/ui/icons'
 import type { Material, MaterialType, StageSummary } from '@contracts'
 import { preparationApi } from '../api'
 import { materialDraftKey } from '../utils/preparation-drafts'
@@ -160,17 +164,24 @@ const L = computed(() => texts[props.type])
 const agentOpen = ref(false)
 const documentDraft = useDraft(() => materialDraftKey(props.taskId, props.type), () => ({ active: false, text: '', version: 0, stash: '' }))
 const editing = computed({ get: () => documentDraft.value.active, set: value => { documentDraft.value.active = value } })
-// The document swaps its scroll container between the saved view, the agent view and the editor preview.
+// The document swaps its scroll container between the saved view, the agent view and the manual editor.
 const agentPane = ref<HTMLElement>()
-const editPane = ref<HTMLElement>()
+const editorField = ref<InstanceType<typeof AppTextarea>>()
+const previewPane = ref<HTMLElement>()
 const docBody = ref<HTMLElement>()
+const previewOpen = ref(false)
+const previewLabel = computed(() => previewOpen.value ? 'Скрыть предпросмотр' : 'Показать предпросмотр')
 const paneMode = computed(() => {
   if (agentOpen.value && !props.done) return 'agent'
   if (editing.value && !props.done) return 'edit'
   if (!props.material) return 'empty'
   return 'view'
 })
-useScrollTransfer(() => paneMode.value, mode => mode === 'agent' ? agentPane.value : mode === 'edit' ? editPane.value : mode === 'view' ? docBody.value : null)
+useScrollTransfer(() => paneMode.value, mode => {
+  if (mode === 'agent') return agentPane.value
+  if (mode === 'edit') return previewOpen.value ? previewPane.value : editorField.value?.element
+  return mode === 'view' ? docBody.value : null
+})
 const draft = computed({ get: () => documentDraft.value.text, set: value => { documentDraft.value.text = value } })
 const baseVersion = computed({ get: () => documentDraft.value.version, set: value => { documentDraft.value.version = value } })
 const stash = computed({ get: () => documentDraft.value.stash, set: value => { documentDraft.value.stash = value } })
@@ -179,10 +190,11 @@ const saving = ref(false), error = ref('')
 const stale = computed(() => editing.value && (props.material?.version ?? 0) !== baseVersion.value)
 function startEdit() {
   if (!editing.value) { draft.value = props.material?.content ?? ''; baseVersion.value = props.material?.version ?? 0 }
+  previewOpen.value = false
   error.value = ''; stash.value = ''
   editing.value = true
 }
-function clearEditor() { editing.value = false; draft.value = ''; error.value = ''; stash.value = ''; guideOpen.value = false }
+function clearEditor() { editing.value = false; draft.value = ''; error.value = ''; stash.value = ''; guideOpen.value = false; previewOpen.value = false }
 function reloadDocument() {
   stash.value = draft.value
   draft.value = props.material?.content ?? ''
@@ -225,7 +237,8 @@ async function insertIdentifier(id: string) {
   field?.setSelectionRange(at + mark.length, at + mark.length)
 }
 watch(() => props.lockedReason, reason => { if (reason && editing.value && !saving.value) error.value = reason })
-watch(() => props.done, done => { if (done) { agentOpen.value = false; editing.value = false } })
+watch(() => [props.taskId, props.type], () => { previewOpen.value = false })
+watch(() => props.done, done => { if (done) { agentOpen.value = false; editing.value = false; previewOpen.value = false } })
 
 // ——— Review ———
 const reviewOpen = ref(false), attention = ref(0)

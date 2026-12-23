@@ -28,7 +28,10 @@
           <div class="feed-empty-text">Опишите задачу. Введите <kbd>@</kbd>, чтобы сослаться на файл проекта, или <kbd>/</kbd> для команд агента.</div>
         </div>
 
-        <template v-for="row in rows" :key="row.seq">
+        <div v-if="hiddenCount" class="earlier">
+          <AppButton size="xs" variant="subtle" type="button" @click="showEarlier">Показать более ранние сообщения ({{ hiddenCount }})</AppButton>
+        </div>
+        <div v-for="row in visibleRows" :key="row.seq" v-memo="[row, row.payload]" class="chat-row">
           <template v-if="row.type === 'user' && answerSeqs.has(row.seq)" />
           <div v-else-if="row.type === 'user'" class="msg-user">
             <div class="bubble">
@@ -84,7 +87,7 @@
             <div class="card-label">{{ NOTICES[row.type] }}</div>
             <div class="notice-text">{{ row.payload.summary ?? row.payload.question ?? row.payload.note ?? row.payload.text ?? '' }}</div>
           </div>
-        </template>
+        </div>
 
         <div v-for="item in pending" :key="item.id" class="msg-user pending">
           <div class="bubble"><div class="bubble-text">{{ item.text || 'Вложение' }}</div></div>
@@ -189,6 +192,17 @@ const agents = useAgentsStore()
 const projects = useProjectsStore()
 const gitForTurn = ref(false)
 const snap = computed(() => store.snapshots[props.sessionId])
+const CHAT_INITIAL_ROWS = 120
+const CHAT_PAGE_ROWS = 80
+const windowStart = ref(0)
+// A chat opened from history renders its latest page first; a live chat growing from
+// the start keeps every row. Older loaded rows stay visible when the snapshot refreshes.
+watch(snap, (value, previous) => {
+  if (!value) { windowStart.value = 0; return }
+  if (!previous || previous.session.id !== value.session.id) {
+    windowStart.value = Math.max(0, (value.events?.length ?? 0) - CHAT_INITIAL_ROWS)
+  }
+}, { immediate: true })
 const canUseGit = computed(() => !!snap.value && ['chat', 'task-chat', 'errand'].includes(snap.value.session.role) && !snap.value.session.metadata.branch_review && !snap.value.session.metadata.mr_private && projects.byId(snap.value.session.project_id)?.kind === 'project')
 const error = ref('')
 const retrying = ref(false)
@@ -255,38 +269,58 @@ const usageModel = computed(() => {
 const usage = computed(() => meta.value.usage ?? null)
 
 type Row = ChatEvent & { live?: boolean }
-// Committed events change rarely; the streamed text changes many times a second and must not rebuild them.
-const committedRows = computed(() => {
-  const list: Row[] = []
-  const tools = new Map<unknown, Row>(), operations = new Map<unknown, Row>()
-  for (const event of snap.value?.events ?? []) {
-    if (event.type === 'tool_call_update') {
-      const tool = tools.get(event.payload.toolCallId)
-      if (tool) tool.payload = { ...tool.payload, ...event.payload }
-    } else if (event.type === 'git_action_progress') {
-      const operation = operations.get(event.payload.operationId)
-      if (operation) operation.payload = { ...operation.payload, ...event.payload, output: (operation.payload.output ?? '') + (event.payload.output ?? '') }
-      else {
-        const row: Row = { ...event, payload: { ...event.payload } }
-        list.push(row); operations.set(event.payload.operationId, row)
-      }
-    } else if (event.type === 'restriction_proposal_resolved') {
-      // The proposal card reflects the decision; it has no separate chat row.
-      continue
-    } else if (event.type === 'plan') {
-      const old = list.findIndex(e => e.type === 'plan'); if (old >= 0) list.splice(old, 1)
-      list.push(event)
-    } else {
-      const row: Row = { ...event, payload: { ...event.payload } }
-      list.push(row)
-      if (event.type === 'tool_call' && !tools.has(event.payload.toolCallId)) tools.set(event.payload.toolCallId, row)
+interface CommittedRows {
+  events: ChatEvent[]
+  built: number
+  rows: Row[]
+  tools: Map<unknown, Row>
+  operations: Map<unknown, Row>
+}
+let committedCache: CommittedRows | null = null
+
+function appendCommitted(cache: CommittedRows, event: ChatEvent): void {
+  if (event.type === 'tool_call_update') {
+    const tool = cache.tools.get(event.payload.toolCallId)
+    if (tool) tool.payload = { ...tool.payload, ...event.payload }
+    return
+  }
+  const row: Row = { ...event, payload: { ...event.payload } }
+  if (event.type === 'git_action_progress') {
+    const operation = cache.operations.get(event.payload.operationId)
+    if (operation) {
+      operation.payload = { ...operation.payload, ...event.payload, output: (operation.payload.output ?? '') + (event.payload.output ?? '') }
+      return
     }
+    cache.operations.set(event.payload.operationId, row)
+  } else if (event.type === 'restriction_proposal_resolved') {
+    // The proposal card reflects the decision; it has no separate chat row.
+    return
+  } else if (event.type === 'plan') {
+    const old = cache.rows.findIndex(entry => entry.type === 'plan')
+    if (old >= 0) cache.rows.splice(old, 1)
+  } else if (event.type === 'tool_call' && !cache.tools.has(event.payload.toolCallId)) {
+    cache.tools.set(event.payload.toolCallId, row)
   }
-  for (const event of list) if (event.type === 'permission_result' && event.payload.gitReason) {
-    const tool = tools.get(event.payload.toolCallId)
-    if (tool) tool.payload.gitReason = event.payload.gitReason
+  cache.rows.push(row)
+  if (event.type === 'permission_result' && event.payload.gitReason) {
+    const tool = cache.tools.get(event.payload.toolCallId)
+    if (tool) tool.payload = { ...tool.payload, gitReason: event.payload.gitReason }
   }
-  return list
+}
+
+// Committed events only append, so each row is built once and keeps its identity:
+// `v-memo` then repaints just the changed tool call or the streaming answer, not the
+// whole conversation, while an agent works in a long chat.
+const committedRows = computed<Row[]>(() => {
+  const events = (snap.value?.events ?? []) as ChatEvent[]
+  let cache = committedCache
+  if (!cache || cache.events !== events) {
+    cache = { events, built: 0, rows: [], tools: new Map(), operations: new Map() }
+    committedCache = cache
+  }
+  for (; cache.built < events.length; cache.built++) appendCommitted(cache, events[cache.built])
+  // A fresh array reference notifies the view; row objects keep their identity for `v-memo`.
+  return cache.rows.slice()
 })
 const rows = computed(() => {
   // The in-flight chunk becomes a row keyed by the seq its final event will get, so the same
@@ -296,6 +330,12 @@ const rows = computed(() => {
   const seq = (snap.value!.events[snap.value!.events.length - 1]?.seq ?? 0) + 1
   return [...committedRows.value, { seq, session_id: props.sessionId, type: streaming.type === 'thought' ? 'thought' : 'assistant', payload: { text: streaming.text }, live: true } as Row]
 })
+const effectiveWindowStart = computed(() => Math.min(windowStart.value, Math.max(0, rows.value.length - CHAT_INITIAL_ROWS)))
+const visibleRows = computed(() => {
+  const start = effectiveWindowStart.value
+  return start > 0 ? rows.value.slice(start) : rows.value
+})
+const hiddenCount = computed(() => effectiveWindowStart.value)
 // Interview answers are a user message whose text block carries `_meta.plangent_interview`: the round's card shows
 // them, so the message itself is not repeated as a bubble. Only the newest round can still be answered.
 const interview = computed(() => {
@@ -341,7 +381,23 @@ function extras(row: Row) {
 
 // ── Scrolling: stick to the bottom while the user hasn't scrolled up ───────
 function scrollDown() { if (follow && feed.value) feed.value.scrollTop = feed.value.scrollHeight }
-function trackScroll() { const el = feed.value!; follow = el.scrollHeight - el.scrollTop - el.clientHeight < 80 }
+let expandingEarlier = false
+async function showEarlier() {
+  if (expandingEarlier || effectiveWindowStart.value <= 0) return
+  expandingEarlier = true
+  const el = feed.value
+  const beforeHeight = el?.scrollHeight ?? 0
+  const beforeTop = el?.scrollTop ?? 0
+  windowStart.value = Math.max(0, effectiveWindowStart.value - CHAT_PAGE_ROWS)
+  await nextTick()
+  if (el) el.scrollTop = beforeTop + (el.scrollHeight - beforeHeight)
+  expandingEarlier = false
+}
+function trackScroll() {
+  const el = feed.value!
+  if (!expandingEarlier && el.scrollTop < 80 && hiddenCount.value) { void showEarlier(); return }
+  follow = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+}
 const observer = new ResizeObserver(scrollDown)
 watch(inner, (el, old) => { if (old) observer.unobserve(old); if (el) observer.observe(el) })
 onBeforeUnmount(() => observer.disconnect())
@@ -420,6 +476,9 @@ async function editQueue(item: { id: string; content: string }) { void composer.
 
 .feed { flex: 1; min-height: 0; overflow-y: auto; }
 .feed-inner { max-width: 820px; margin: 0 auto; padding: var(--sp-6) var(--sp-5) var(--sp-4); display: flex; flex-direction: column; gap: 14px; }
+.chat-row { min-width: 0; }
+.chat-row:empty { display: none; }
+.earlier { display: flex; justify-content: center; }
 
 .feed-empty { margin: 12vh auto 0; max-width: 420px; text-align: center; }
 /* The first request of an errand: the prompt sits in the middle of the screen instead of the bottom edge. */
@@ -482,7 +541,7 @@ summary.git-progress-head:hover { color: var(--text); background: var(--bg3); }
 @keyframes bounce { 0%, 60%, 100% { opacity: 0.35; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-3px); } }
 
 .dock { flex-shrink: 0; padding: 0 var(--sp-5) var(--sp-4); }
-.dock-inner { max-width: 820px; margin: 0 auto; }
+.dock-inner { max-width: 820px; margin: 0 auto; container: chat-dock / inline-size; }
 .dock-error { display: flex; justify-content: space-between; gap: 8px; margin-top: 6px; font-size: var(--fs-sm); color: var(--danger-hover); }
 
 .queue { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }

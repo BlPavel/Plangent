@@ -7,7 +7,7 @@ import { rootForWorkspace } from '../../workspaces';
 import { readCodeFile } from '../../files';
 import { resolveMrReviewInstruction, resolveReviewSkill } from '../../library';
 import { DomainError } from '../../../models/domain-error';
-import { diffFile, oldFile, repositoryInfo, reviewBase, snapshot, taskWorktreeChanges, treeChanges } from '../../../infrastructure/git/operations';
+import { diffFile, mapConcurrent, oldFile, repositoryInfo, reviewBase, snapshot, taskWorktreeChanges, treeChanges } from '../../../infrastructure/git/operations';
 import { sendReviewBatch } from '../kernel';
 import { additionalReviewers, queueReviewers } from '../kernel/reviewer-queue';
 import { reviews } from './reviews';
@@ -68,8 +68,8 @@ export async function launchCodeReview(projectId: string, input: CodeReviewLaunc
     if (!tree) throw new DomainError('Не удалось сохранить состояние для ревью');
     const { changes } = await treeChanges(root, base, tree);
     if (!changes.length) throw new DomainError('В выбранной области нет изменений');
-    const captured = await Promise.all(changes.map(async change => ({ file: change.path,
-      diff: await diffFile(root, change.path, { base, end: tree, originalPath: change.originalPath }) })));
+    const captured = await mapConcurrent(changes, 8, async change => ({ file: change.path,
+      diff: await diffFile(root, change.path, { base, end: tree, originalPath: change.originalPath }) }));
     session = createAgentSession({ project_id: projectId, agent_id: agent.id,
       model: configured.model || agent.model,
       config: input.config, role: 'task-reviewer', policy: 'read-only', title: 'Код · Ревью',

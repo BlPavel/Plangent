@@ -14,6 +14,7 @@
         </ul>
       </div>
       <div class="detail-actions">
+        <AppButton v-if="orchestratorJournalId" variant="blue" size="sm" :title="'Журнал оркестратора: полный лог агента — рассуждения, команды, настройки модели'" :data-orchestrator-chat="orchestratorJournalId" @click="emit('open-chat', orchestratorJournalId)">Журнал</AppButton>
         <AppButton v-if="canReorchestrate" variant="blue" size="sm" :disabled="reorchestrating" title="Передать шаг оркестратору очереди для автоматического разбора" @click="reorchestrate">Разобрать оркестратором</AppButton>
         <AppButton v-if="session.status === 'ready_for_execution'" variant="primary" size="sm" @click="queue.sessionAction(session.id, 'execute')">Приступить к выполнению</AppButton>
         <AppMenu v-if="state.live" :items="menu" />
@@ -42,6 +43,7 @@ import { pointsLabel, remarksLabel, sessionState } from '../utils/queue-status'
 
 
 const props = withDefaults(defineProps<{ workspaceId?: string | null; session?: OrchestratorQueueSession; stageNumber: number; agents: Agent[]; steps: PlanStep[]; orchestratorEnabled?: boolean }>(), { orchestratorEnabled: undefined })
+const emit = defineEmits<{ 'open-chat': [id: string] }>()
 
 const queue = inject(TaskQueueKey)!
 const chatStore = useChatStore()
@@ -59,6 +61,15 @@ const openDeviations = computed(() => {
 })
 const openDeviationTitle = computed(() => openDeviations.value.map(d => d.summary).join('\n') || 'Есть отклонения от плана')
 const orchestratorOn = computed(() => props.orchestratorEnabled ?? queue.queue.value?.orchestrator?.enabled ?? false)
+const orchestratorJournalId = computed(() => {
+  const id = queue.queue.value?.orchestratorSessionId
+  if (!id || !props.session) return ''
+  const involved = props.session.status === 'orchestrating'
+    || (props.session.orchestratorAttempts ?? 0) > 0
+    || (queue.deviations?.value ?? []).some(d => d.source === 'orchestrator' && d.orchestratorSessionId === id
+      && (d.stepIds ?? []).some(point => (props.session?.points ?? []).includes(point)))
+  return involved ? id : ''
+})
 const canReorchestrate = computed(() => (props.session?.kind ?? 'steps') === 'steps'
   && props.session?.status === 'waiting_for_developer' && orchestratorOn.value)
 const reorchestrating = ref(false)

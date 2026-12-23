@@ -32,13 +32,16 @@ test('stdio ACP lifecycle persists coalesced messages, serializes queue, resolve
     await host.sendPrompt(session.id, [{ type: 'text', text: 'permission' }]);
     await until(() => host.snapshot(session.id).permissions.length === 1);
     assert.equal(repository.getSession(session.id).status, 'waiting');
+    assert.equal(repository.getSession(session.id).metadata.awaiting_permission, true);
     host.answerPermission(session.id, host.snapshot(session.id).permissions[0].permissionId, 'yes');
     await until(() => repository.getSession(session.id).status === 'ready');
+    assert.equal(repository.getSession(session.id).metadata.awaiting_permission, undefined);
     await host.sendPrompt(session.id, [{ type: 'text', text: 'permission' }]);
     await until(() => host.snapshot(session.id).permissions.length === 1);
     await host.cancelSession(session.id);
     await until(() => repository.history(session.id).filter(e => e.type === 'turn_end').length === 4);
     assert.equal(host.snapshot(session.id).permissions.length, 0);
+    assert.equal(repository.getSession(session.id).metadata.awaiting_permission, undefined);
     await host.sendPrompt(session.id, [{ type: 'text', text: 'permission' }], true);
     await until(() => host.snapshot(session.id).permissions.length === 1);
     const approvedTurn = host.captureGitTurn(session.id);

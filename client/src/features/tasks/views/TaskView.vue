@@ -110,6 +110,7 @@
             :plan-version="plan?.version ?? null"
             :orchestrator-defaults="orchestratorDefaults"
             :orchestrator-enabled="orchestratorEnabled"
+            :review-agent-id="queueReviewAgentId"
             @select="selectQueueSession"
             @open="selectQueueSession"
             @open-chat="openTaskChat"
@@ -117,7 +118,7 @@
           />
         </template>
         <template #agent>
-          <StepDetailPanel v-if="selectedSession" :workspace-id="workspace?.id ?? null" :session="selectedSession" :stage-number="selectedStage + 1" :agents="agents" :steps="plan.steps" :orchestrator-enabled="orchestratorEnabled" />
+          <StepDetailPanel v-if="selectedSession" :workspace-id="workspace?.id ?? null" :session="selectedSession" :stage-number="selectedStage + 1" :agents="agents" :steps="plan.steps" :orchestrator-enabled="orchestratorEnabled" @open-chat="openTaskChat" />
           <div v-else-if="selectedOrchestratorId" class="orchestrator-chat">
             <ChatView :key="selectedOrchestratorId" class="orchestrator-chat-view" :session-id="selectedOrchestratorId" :workspace-id="workspace?.id ?? null" />
           </div>
@@ -138,7 +139,7 @@ import { ref, computed, onMounted, onUnmounted, watch, provide, nextTick } from 
 import { useRoute, useRouter } from 'vue-router'
 import { useAppStore } from '@core/stores/app'
 import { useAgentsStore } from '@features/agents'
-import { projectsEndpoints, useProjectsStore } from '@features/projects'
+import { projectsEndpoints, useProjectsStore, useReviewAgentChoice } from '@features/projects'
 import { useTaskSessionStore } from '../stores/taskSession'
 import { onServerEvent } from '@core/api/events'
 import { platform } from '@core/platform'
@@ -285,6 +286,8 @@ const planningOpen = ref(false)
 const pid = computed(() => appStore.currentProject?.id)
 const projectsStore = useProjectsStore()
 const defaultAgentId = computed(() => projectsStore.agentFor(appStore.currentProject))
+const reviewAgentChoice = useReviewAgentChoice(() => task.value?.project_id ?? pid.value ?? '', () => 'review')
+const queueReviewAgentId = computed(() => reviewAgentChoice.choice.value?.agentId || defaultAgentId.value)
 const tid = computed(() => task.value?.id)
 
 // ——— Execution queue ———

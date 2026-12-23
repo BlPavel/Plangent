@@ -207,6 +207,7 @@ test('queue supervisor: incidents, orchestration chat, decisions and fail-fast',
       const helpRun = await startQueue({ title: 'Help incident', agentId: requestHelpAgent.id });
       const helpSession = helpRun.orch.sessions()[0];
       const helpExecutor = listSessions(project.id).find(session => session.task_id === helpRun.task.id && session.role === 'executor')!;
+      assert.equal(helpExecutor.metadata.queue_step, true);
       await until(() => helpSession.status === 'orchestrating');
       await until(() => history(helpExecutor.id).some(event => event.type === 'turn_end'));
       await new Promise(resolve => setTimeout(resolve, 80));

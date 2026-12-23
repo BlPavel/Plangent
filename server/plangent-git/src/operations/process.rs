@@ -2,7 +2,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{ExitStatus, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -240,12 +240,13 @@ async fn read_streams(
     let mut stderr_chunk = vec![0u8; READ_CHUNK];
     let mut stdout_open = true;
     let mut stderr_open = true;
+    let mut read_error: Option<std::io::Error> = None;
 
     while stdout_open || stderr_open {
         tokio::select! {
             read = stdout.read(&mut stdout_chunk), if stdout_open => {
                 match read {
-                    Ok(0) | Err(_) => {
+                    Ok(0) => {
                         stdout_open = false;
                         let text = stdout_text.finish();
                         let mut last = stdout_redactor.push(&text);
@@ -261,11 +262,21 @@ async fn read_streams(
                         let redacted = stdout_redactor.push(&text);
                         publish(&redacted, progress.as_ref(), &shared);
                     }
+                    Err(error) => {
+                        stdout_open = false;
+                        if read_error.is_none() {
+                            read_error = Some(error);
+                        }
+                        let text = stdout_text.finish();
+                        let mut last = stdout_redactor.push(&text);
+                        last.push_str(&stdout_redactor.finish());
+                        publish(&last, progress.as_ref(), &shared);
+                    }
                 }
             }
             read = stderr.read(&mut stderr_chunk), if stderr_open => {
                 match read {
-                    Ok(0) | Err(_) => {
+                    Ok(0) => {
                         stderr_open = false;
                         let text = stderr_text.finish();
                         let mut last = stderr_redactor.push(&text);
@@ -277,11 +288,26 @@ async fn read_streams(
                         let redacted = stderr_redactor.push(&text);
                         publish(&redacted, progress.as_ref(), &shared);
                     }
+                    Err(error) => {
+                        stderr_open = false;
+                        if read_error.is_none() {
+                            read_error = Some(error);
+                        }
+                        let text = stderr_text.finish();
+                        let mut last = stderr_redactor.push(&text);
+                        last.push_str(&stderr_redactor.finish());
+                        publish(&last, progress.as_ref(), &shared);
+                    }
                 }
             }
         }
     }
-    Ok(())
+    match read_error {
+        Some(error) => Err(GitError::Io {
+            message: format!("Git output read failed: {error}"),
+        }),
+        None => Ok(()),
+    }
 }
 
 fn publish(redacted: &str, progress: Option<&ProgressSink>, shared: &Arc<Mutex<SharedOutput>>) {
@@ -364,12 +390,20 @@ pub(crate) async fn run_process(spec: ProcessSpec, context: &GitContext) -> GitR
     };
 
     let shared = Arc::new(Mutex::new(SharedOutput::new(output_limit)));
-    let reader = tokio::spawn(read_streams(
+    // Drive the pipe reader inline instead of in a spawned task. When the
+    // runtime is busy with hundreds of concurrent Git calls, a separate reader
+    // task can be scheduled too late; the grace period below would expire
+    // before it reads the child's output, returning an empty stdout for a
+    // successful command. Polling the reader here guarantees available output
+    // is collected before the grace period is checked.
+    let mut reader = Box::pin(read_streams(
         stdout,
         stderr,
         context.clone(),
         Arc::clone(&shared),
     ));
+    let mut reader_done = false;
+    let mut reader_result: Option<GitResult<()>> = None;
 
     let timeout = context.timeout();
     let timer = async move {
@@ -378,48 +412,53 @@ pub(crate) async fn run_process(spec: ProcessSpec, context: &GitContext) -> GitR
             None => std::future::pending::<()>().await,
         }
     };
+    tokio::pin!(timer);
 
     let mut termination: Option<GitError> = None;
-    let wait_result = tokio::select! {
-        result = child.wait() => Some(result),
-        _ = context.cancelled() => {
-            termination = Some(GitError::cancelled());
-            None
-        }
-        _ = timer => {
-            termination = Some(GitError::Timeout { output: String::new() });
-            None
-        }
-    };
+    let mut wait_result: Option<std::io::Result<ExitStatus>> = None;
 
-    if termination.is_some() {
+    while wait_result.is_none() && termination.is_none() {
+        tokio::select! {
+            result = child.wait() => {
+                wait_result = Some(result);
+            }
+            result = &mut reader, if !reader_done => {
+                reader_done = true;
+                reader_result = Some(result);
+            }
+            _ = context.cancelled() => {
+                termination = Some(GitError::cancelled());
+            }
+            _ = &mut timer => {
+                termination = Some(GitError::Timeout { output: String::new() });
+            }
+        }
+    }
+
+    if let Some(error) = termination {
         if let Some(pid) = pid {
             terminate_process_tree(pid).await;
         }
         let _ = child.kill().await;
         let _ = child.wait().await;
+        if !reader_done {
+            let _ = tokio::time::timeout(Duration::from_secs(2), &mut reader).await;
+        }
+
+        if let Some(task) = stdin_task {
+            let _ = task.await;
+        }
+        let buffers = shared.lock().expect("output buffers").snapshot();
+        return Err(error.with_output(buffers.output));
     }
 
-    let mut reader = reader;
-    let reader_finished = match tokio::time::timeout(Duration::from_secs(2), &mut reader).await {
-        Ok(Ok(Ok(()))) => true,
-        Ok(Ok(Err(error))) => return Err(error),
-        Ok(Err(error)) => {
-            return Err(GitError::Io {
-                message: format!("Git output reader failed: {error}"),
-            })
-        }
-        Err(_) => false,
-    };
-    if !reader_finished {
-        // Another process may hold the write end of a pipe. The child itself is
-        // done, so its produced output is already in the shared buffers.
-        reader.abort();
-        let _ = reader.await;
-        if termination.is_none() && wait_result.is_none() {
-            return Err(GitError::Io {
-                message: "Git output reader did not finish".into(),
-            });
+    if !reader_done {
+        // Another process may hold the write end of a pipe. The child itself
+        // is done, so its produced output is collected up to a bounded grace
+        // period.
+        match tokio::time::timeout(Duration::from_secs(2), &mut reader).await {
+            Ok(result) => reader_result = Some(result),
+            Err(_) => {}
         }
     }
 
@@ -427,11 +466,11 @@ pub(crate) async fn run_process(spec: ProcessSpec, context: &GitContext) -> GitR
         let _ = task.await;
     }
 
-    let buffers = shared.lock().expect("output buffers").snapshot();
-
-    if let Some(error) = termination {
-        return Err(error.with_output(buffers.output));
+    if let Some(Err(error)) = reader_result {
+        return Err(error);
     }
+
+    let buffers = shared.lock().expect("output buffers").snapshot();
 
     let status = match wait_result {
         Some(Ok(status)) => status,

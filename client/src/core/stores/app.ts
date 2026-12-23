@@ -29,6 +29,7 @@ export const useAppStore = defineStore('app', () => {
   }
   const currentTask = ref<Task | null>(null)
   const codeScreenCount = ref(0)
+  const homeTab = ref<string | null>(null)
   const toasts = ref<Array<{ id: number; msg: string; type: string; action?: ToastAction }>>([])
   let toastId = 0
 
@@ -98,10 +99,14 @@ export const useAppStore = defineStore('app', () => {
     if (!current) return false
     const currentUrl = parseTarget(current)
     if (currentUrl.path !== targetUrl.path) return false
+    if (targetUrl.path === '/' && targetUrl.params.project && currentProject.value?.id !== targetUrl.params.project) return false
     const targetTab = targetUrl.params.tab
-    if (targetTab && currentUrl.params.tab !== targetTab) return false
+    if (targetTab) {
+      if (targetUrl.path === '/') return homeTab.value === targetTab
+      if (currentUrl.params.tab !== targetTab) return false
+    }
     return true
   }
 
-  return { currentProject, restoreProject, currentTask, codeScreenCount, toasts, toast, dismissToast, setTargetHandlers, openTarget, isAtTarget, confirmState, confirm, resolveConfirm }
+  return { currentProject, restoreProject, currentTask, codeScreenCount, homeTab, toasts, toast, dismissToast, setTargetHandlers, openTarget, isAtTarget, confirmState, confirm, resolveConfirm }
 })

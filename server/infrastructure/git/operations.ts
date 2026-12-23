@@ -36,6 +36,27 @@ function callOptions(options: GitOperationOptions = {}): AdapterOptions {
 
 const adapter = () => gitAdapter();
 
+/** Runs async work with a bounded number of calls in flight, preserving order. */
+export async function mapConcurrent<T, R>(items: readonly T[], limit: number, worker: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  let failed = false;
+  const lanes = Math.max(1, Math.min(limit, items.length));
+  await Promise.all(Array.from({ length: lanes }, async () => {
+    while (!failed) {
+      const index = next++;
+      if (index >= items.length) return;
+      try {
+        results[index] = await worker(items[index], index);
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
+    }
+  }));
+  return results;
+}
+
 // ---------------------------------------------------------------------------
 // Repository reads
 
@@ -395,9 +416,9 @@ export async function taskWorktreeChanges(root: string, base: string) {
   ]);
   const tracked = files.files.map(file => file.path);
   const untracked = changes.filter(change => change.status === '?').map(change => change.path);
-  return Promise.all([...new Set([...tracked, ...untracked])].map(async file => ({
+  return mapConcurrent([...new Set([...tracked, ...untracked])], 8, async file => ({
     file, diff: await diffFile(root, file, { base: from }),
-  })));
+  }));
 }
 
 /** True when any commit created after the workflow base is reachable from fetched origin refs. */

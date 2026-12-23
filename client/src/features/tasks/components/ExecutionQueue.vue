@@ -7,7 +7,7 @@
         <span v-if="summary" class="queue-summary">{{ summary }}</span>
       </div>
       <div class="queue-controls">
-        <AppButton v-if="currentOrchestratorChat" size="sm" variant="subtle" title="Открыть чат оркестратора этого запуска" :data-orchestrator-chat="currentOrchestratorChat" @click="$emit('open-chat', currentOrchestratorChat)">Чат оркестратора</AppButton>
+        <AppButton v-if="currentOrchestratorChat" size="sm" variant="subtle" title="Журнал оркестратора: полный лог агента — рассуждения, команды, настройки модели" :data-orchestrator-chat="currentOrchestratorChat" @click="$emit('open-chat', currentOrchestratorChat)">Журнал</AppButton>
         <template v-if="status === 'running'">
           <AppButton
             size="sm"
@@ -142,7 +142,7 @@
         <div v-for="run in history" :key="run.id" class="history-run">
           <div class="history-date">
             <span>{{ formatDate(run.finishedAt) }}</span>
-            <AppButton v-if="run.orchestratorSessionId" variant="link" size="xs" :data-orchestrator-chat="run.orchestratorSessionId" @click="$emit('open-chat', run.orchestratorSessionId!)">Чат оркестратора</AppButton>
+            <AppButton v-if="run.orchestratorSessionId" variant="link" size="xs" title="Журнал оркестратора: полный лог агента — рассуждения, команды, настройки модели" :data-orchestrator-chat="run.orchestratorSessionId" @click="$emit('open-chat', run.orchestratorSessionId!)">Журнал</AppButton>
           </div>
           <template v-for="(stage, i) in run.stages" :key="stage.id">
             <QueueSessionItem
@@ -193,6 +193,8 @@ const props = withDefaults(defineProps<{
   planVersion?: number | null
   orchestratorDefaults?: QueueOrchestratorConfig | null
   orchestratorEnabled?: boolean
+  /** The review agent from the project settings (global → group → project, then the default agent). */
+  reviewAgentId?: string | null
 }>(), { orchestratorEnabled: undefined })
 defineEmits<{ select: [id: string]; open: [id: string]; 'open-chat': [id: string]; start: [] }>()
 
@@ -272,7 +274,7 @@ const setOrchestratorEffort = (reasoningEffort: string) => saveOrchestrator({ re
 
 const hasReview = computed(() => stages.value.some(stage => stage.sessions.some(session => session.kind === 'review')))
 function addReview() {
-  const agentId = app.currentProject?.default_agent_id || props.agents[0]?.id
+  const agentId = props.reviewAgentId || app.currentProject?.default_agent_id || props.agents[0]?.id
   if (agentId) void queue.addSessions([{ kind: 'review', agentId, queueMode: 'execute', permissionPolicy: 'ask' }], 'new')
 }
 

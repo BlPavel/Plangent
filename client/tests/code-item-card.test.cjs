@@ -207,19 +207,22 @@ test('review card shows textual suggestions, closes all reply kinds and submits 
     assert.equal(document.querySelectorAll('input[type=radio], [role=radiogroup]').length, 0)
     assert.deepEqual([...document.querySelectorAll('.it-msg.agent ol li')].map(li => li.textContent), ['Use A (рекомендую)', 'Use B'])
     assert.deepEqual([...document.querySelectorAll('.it-body .it-reply > .it-actions button')].map(button => button.textContent.trim()), ['К коду', 'Закрыть', 'Исправить'])
-    for (const [status, resolution] of [['answered', 'answered'], ['done', 'accept'], ['needs_decision', 'reject']]) {
+    for (const [status, label, resolution] of [['answered', 'Закрыть', 'answered'], ['done', 'Принять', 'accept'], ['needs_decision', 'Закрыть', 'reject']]) {
       props.item.closed = false
       props.state = 'waiting'
       props.item.status = status
       await nextTick()
-      await click('Закрыть')
+      const action = [...document.querySelectorAll('.it-body .it-reply > .it-actions button')].find(button => button.textContent.trim() === label)
+      assert.ok(action, status + ' action is ' + label)
+      assert.ok(action.classList.contains(status === 'done' ? 'btn-primary' : 'btn-danger-ghost'), status + ' action colour')
+      await click(label)
       assert.deepEqual(events.at(-1), ['close', resolution])
       assert.equal(document.querySelector('.it-body'), null, 'closing an item collapses its discussion')
       assert.equal(document.querySelector('[role="button"][aria-expanded]').getAttribute('aria-expanded'), 'false')
       document.querySelector('[role="button"][aria-expanded]').dispatchEvent(new window.Event('click', { bubbles: true }))
       await nextTick()
       assert.ok(document.querySelector('.it-body'), 'the closed discussion can be expanded again')
-      assert.equal(buttons().includes('Закрыть'), false)
+      assert.equal(buttons().includes(label), false)
     }
     const input = document.querySelector('textarea')
     input.value = 'Давай обсудим второй вариант'
@@ -481,7 +484,7 @@ test('review card keeps every action in one bottom bar that follows the state of
 
 test('closing a review item with a written reply uses its existing resolution without sending the draft', async () => {
   const Card = await component('client/src/features/code/components/ItemCard.vue')
-  for (const [status, resolution] of [['answered', 'answered'], ['done', 'accept'], ['needs_decision', 'reject']]) {
+  for (const [status, label, resolution] of [['answered', 'Закрыть', 'answered'], ['done', 'Принять', 'accept'], ['needs_decision', 'Закрыть', 'reject']]) {
     const events = []
     const props = reactive({
       item: { id: `close-typing-${status}`, review_id: 'review', status, kind: 'remark', text: 'Review this', refs: [], file: 'code.ts', scope: 'file', closed: false },
@@ -502,15 +505,15 @@ test('closing a review item with a written reply uses its existing resolution wi
       await nextTick()
       props.busy = true
       await nextTick()
-      assert.equal([...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Закрыть').disabled, true)
+      assert.equal([...document.querySelectorAll('button')].find(button => button.textContent.trim() === label).disabled, true)
       props.busy = false
       await nextTick()
-      await click('Закрыть')
+      await click(label)
       assert.deepEqual(events, [['close', resolution]])
       assert.equal(document.querySelector('.it-body'), null, 'closing folds the discussion')
       document.querySelector('[role="button"][aria-expanded]').dispatchEvent(new window.Event('click', { bubbles: true }))
       await nextTick()
-      assert.equal(buttons().includes('Закрыть'), false, 'a closed item cannot be closed twice')
+      assert.equal(buttons().includes(label), false, 'a closed item cannot be closed twice')
       assert.equal(document.querySelector('textarea').value, 'Unsent reply', 'closing preserves the unsent draft')
     } finally { app.unmount() }
   }
@@ -532,8 +535,9 @@ test('close is available on every open editable review item, including queued re
         document.querySelector('[role="button"][aria-expanded]').dispatchEvent(new window.Event('click', { bubbles: true }))
         await nextTick()
       }
-      assert.ok(buttons().includes('Закрыть'), state)
-      await click('Закрыть')
+      const label = status === 'done' ? 'Принять' : 'Закрыть'
+      assert.ok(buttons().includes(label), state)
+      await click(label)
       assert.deepEqual(events, [status === 'done' ? 'accept' : 'answered'], state)
       document.querySelector('[role="button"][aria-expanded]').dispatchEvent(new window.Event('click', { bubbles: true }))
       await nextTick()
@@ -541,7 +545,7 @@ test('close is available on every open editable review item, including queued re
       assert.ok(document.querySelector('textarea'), 'a closed discussion can receive a new reply')
       props.readOnly = true
       await nextTick()
-      assert.equal(buttons().includes('Закрыть'), false, 'history remains read-only')
+      assert.equal(buttons().includes(label), false, 'history remains read-only')
     } finally { app.unmount() }
   }
 })
@@ -723,7 +727,7 @@ test('accepted and rejected cards return to waiting and keep their discussion op
       complete(true)
       await nextTick()
       assert.ok(document.querySelector('.it-body'), 'the returned card stays expanded')
-      assert.ok(buttons().includes('Закрыть'))
+      assert.ok(buttons().includes(status === 'done' ? 'Принять' : 'Закрыть'))
       assert.equal(buttons().includes('Вернуть в доработку'), false)
       if (status === 'done') assert.ok(document.querySelector('.it-status').textContent.includes('Проверьте правку'))
       props.item.closed = true

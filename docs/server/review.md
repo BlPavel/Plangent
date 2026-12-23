@@ -36,7 +36,8 @@ A new workspace on the same branch starts with its own review. Reviews of
 removed workspaces remain available in project history as read-only entries.
 Legacy reviews without a recorded workspace remain in the main checkout's scope.
 In a task, an additional reviewer can override the launch context. A review
-step in the execution queue stores its own context. Both are passed through
+step in the execution queue stores its own context and starts with the review agent from the
+project settings (`review_agent_*`, then the project/group default); its agent can be changed on the step. Both are passed through
 `developer_context` in the review brief.
 The existing `task-reviewer` role and its three MCP review tools dispatch by
 `metadata.code_review`; task review context and queue behavior remain task-owned.

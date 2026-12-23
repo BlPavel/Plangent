@@ -57,8 +57,10 @@ export function startQueueNotifications() {
     }
     switch (event.type) {
       case 'session_waiting':
+        alert('нужна помощь', event.message, 'warning')
+        break
       case 'session_ready_for_execution':
-        if (focused()) app.toast(`${key}: ${compactNotificationText(event.message, 110)}`, 'warning', actionFor(target))
+        alert('шаг ждёт команды', event.message, 'warning')
         break
       case 'queue_paused':
         alert('очередь на паузе', 'Этап выполнен — проверьте результат и продолжите очередь', 'warning')

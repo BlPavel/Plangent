@@ -248,6 +248,14 @@ are checked independently of whether the file name has an extension. Shell
 commands are also inspected for path arguments and checked against both
 `read_file` and `write_file` rules.
 
+Conflict-resolver sessions may edit any file inside their worktree, not only
+the conflicted files: completing a merge or rebase can require updating imports,
+call sites, types or tests in non-conflicted files. Their writes stay inside the
+worktree scope and are still subject to restriction rules and protected paths;
+deleting or moving files, writing through shell commands, running other shell
+commands and any Git writes remain refused. The developer stages the result and
+continues or aborts the Git operation.
+
 Restriction rules are managed by the developer only at three levels in the
 settings API and UI: `global`, `group` and `project`, inherited
 `global → group → project` with project-level exclusion and atomic detach into

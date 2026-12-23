@@ -116,6 +116,18 @@ fn scope_roots(scope: &FolderScope) -> Vec<PathBuf> {
         .collect()
 }
 
+fn files_inside_root(root: &Path, files: &[String]) -> bool {
+    if files.is_empty() {
+        return false;
+    }
+    let root_physical = physical_path(root);
+    files.iter().all(|raw| {
+        let file = resolve_path(root, raw);
+        let physical = physical_path(&file);
+        is_inside(root, &file) && is_inside(&root_physical, &physical)
+    })
+}
+
 fn touched_paths(tool: &ToolCallContext) -> Vec<String> {
     tool.locations
         .iter()
@@ -708,32 +720,20 @@ pub fn evaluate_permission(req: &EvaluatePermissionRequest) -> CommandsResult<Ev
             let Some(scope) = req.scope.as_ref() else {
                 return Ok(deny_policy());
             };
-            let Some(allowed_files) = scope.files.as_ref().filter(|files| !files.is_empty()) else {
-                return Ok(deny_policy());
-            };
             let files = file_paths(tool);
             if files.is_empty() {
                 return Ok(deny_policy());
             }
-            let allowed_physical: Vec<PathBuf> = allowed_files
-                .iter()
-                .map(|file| {
-                    let resolved = if Path::new(file).is_absolute() {
-                        normalize_lexically(Path::new(file))
-                    } else {
-                        resolve_path(root, file)
-                    };
-                    physical_path(&resolved)
-                })
-                .collect();
-            let matches_allowed = files.iter().all(|raw| {
-                let file = resolve_path(root, raw);
-                let physical = physical_path(&file);
-                allowed_physical
-                    .iter()
-                    .any(|target| same_path(target, &physical))
-            });
-            if !matches_allowed {
+            let writable_roots = scope_roots(scope);
+            let inside_writable = !writable_roots.is_empty()
+                && files.iter().all(|raw| {
+                    let file = resolve_path(root, raw);
+                    let physical = physical_path(&file);
+                    writable_roots.iter().any(|writable| {
+                        is_inside(writable, &file) && is_inside(&physical_path(writable), &physical)
+                    })
+                });
+            if !files_inside_root(root, &files) || !inside_writable {
                 return Ok(deny_outside());
             }
             conflict_allowed = true;
@@ -745,16 +745,7 @@ pub fn evaluate_permission(req: &EvaluatePermissionRequest) -> CommandsResult<Ev
         let Some(root) = workspace_root.as_ref() else {
             return Ok(deny_outside());
         };
-        if files.is_empty() {
-            return Ok(deny_outside());
-        }
-        let root_physical = physical_path(root);
-        let inside = files.iter().all(|raw| {
-            let file = resolve_path(root, raw);
-            let physical = physical_path(&file);
-            is_inside(root, &file) && is_inside(&root_physical, &physical)
-        });
-        if !inside {
+        if !files_inside_root(root, &files) {
             return Ok(deny_outside());
         }
     }
@@ -877,42 +868,13 @@ pub fn evaluate_fs_operation(req: &EvaluateFsRequest) -> CommandsResult<Evaluati
         return Ok(deny_outside());
     }
 
-    let mut conflict_allowed = false;
-    if role == Some("conflict-resolver") {
-        if req.operation == FsOperationKind::Read {
-            conflict_allowed = true;
-        } else {
-            let Some(root) = workspace_root.as_ref() else {
-                return Ok(deny_policy());
-            };
-            let Some(scope) = req.scope.as_ref() else {
-                return Ok(deny_policy());
-            };
-            let Some(allowed_files) = scope.files.as_ref().filter(|files| !files.is_empty()) else {
-                return Ok(deny_policy());
-            };
-            let allowed = allowed_files.iter().any(|file| {
-                let resolved = if Path::new(file).is_absolute() {
-                    normalize_lexically(Path::new(file))
-                } else {
-                    resolve_path(root, file)
-                };
-                same_path(&physical_path(&resolved), &physical)
-            });
-            if !allowed {
-                return Ok(deny_outside());
-            }
-            conflict_allowed = true;
-        }
-    }
-
     let mut write_outside_writable = false;
-    if is_write && !conflict_allowed {
+    if is_write {
         if req.policy == PermissionPolicy::ReadOnly {
             return Ok(deny_policy());
         }
         if let Some(root0) = workspace_root.as_ref() {
-            if role == Some("code-fixer") {
+            if matches!(role, Some("code-fixer") | Some("conflict-resolver")) {
                 let root_physical = physical_path(root0);
                 if !is_inside(root0, &target) || !is_inside(&root_physical, &physical) {
                     return Ok(deny_outside());
@@ -976,9 +938,6 @@ pub fn evaluate_fs_operation(req: &EvaluateFsRequest) -> CommandsResult<Evaluati
     }
 
     // 5. Standard session policy.
-    if conflict_allowed {
-        return Ok(allow_policy());
-    }
     if !is_write {
         return Ok(match req.policy {
             PermissionPolicy::Ask => ask_policy(),
@@ -1129,7 +1088,6 @@ mod tests {
                 .map(|path| path.to_string_lossy().to_string())
                 .collect(),
             read_only: Vec::new(),
-            files: None,
             restrict_writes: false,
         }
     }
@@ -1687,7 +1645,6 @@ mod tests {
             root: Some(root.to_string_lossy().to_string()),
             writable: Vec::new(),
             read_only: Vec::new(),
-            files: None,
             restrict_writes: true,
         };
         let secrets_rule = read_rule("secrets", "secrets/**", RestrictionAction::Ask);
@@ -1953,14 +1910,12 @@ mod tests {
     fn conflict_resolver_and_code_fixer_respect_scope_and_roles() {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
-        let scope_with_files = FolderScope {
+        let readonly = root.join("readonly");
+        fs::create_dir_all(&readonly).unwrap();
+        let resolver_scope = FolderScope {
             root: None,
             writable: vec![root.to_string_lossy().to_string()],
-            read_only: Vec::new(),
-            files: Some(vec![
-                root.join("a.txt").to_string_lossy().to_string(),
-                "b.txt".to_string(),
-            ]),
+            read_only: vec![readonly.to_string_lossy().to_string()],
             restrict_writes: false,
         };
         let edit = |path: &str| {
@@ -1969,21 +1924,27 @@ mod tests {
                 write_tool("edit", path),
                 Vec::new(),
             );
-            request.scope = Some(scope_with_files.clone());
+            request.scope = Some(resolver_scope.clone());
             request.role = Some("conflict-resolver".to_string());
             request
         };
+        for path in ["a.txt", "b.txt", "c.txt", "../outside.ts", "readonly/x.ts"] {
+            let expected = if path.contains("..") || path.starts_with("readonly") {
+                DecisionOutcome::Deny
+            } else {
+                DecisionOutcome::Allow
+            };
+            assert_eq!(
+                evaluate_permission(&edit(path)).unwrap().outcome,
+                expected,
+                "{path}"
+            );
+        }
+        let mut restricted = edit("c.txt");
+        restricted.rules = vec![write_rule("c", "c.txt", RestrictionAction::Ask)];
         assert_eq!(
-            evaluate_permission(&edit("a.txt")).unwrap().outcome,
-            DecisionOutcome::Allow
-        );
-        assert_eq!(
-            evaluate_permission(&edit("b.txt")).unwrap().outcome,
-            DecisionOutcome::Allow
-        );
-        assert_eq!(
-            evaluate_permission(&edit("c.txt")).unwrap().outcome,
-            DecisionOutcome::Deny
+            evaluate_permission(&restricted).unwrap().outcome,
+            DecisionOutcome::Ask
         );
         let mut delete = edit("a.txt");
         delete.tool_call.kind = Some("delete".to_string());
@@ -1998,6 +1959,41 @@ mod tests {
             evaluate_permission(&read).unwrap().outcome,
             DecisionOutcome::Allow
         );
+
+        let fs_call = |operation: FsOperationKind, path: &str| {
+            let mut request = fs_request(
+                PermissionPolicy::AllowEdits,
+                operation,
+                path,
+                Some(resolver_scope.clone()),
+                Vec::new(),
+            );
+            request.role = Some("conflict-resolver".to_string());
+            request
+        };
+        for (operation, path, expected) in [
+            (FsOperationKind::Write, "a.txt", DecisionOutcome::Allow),
+            (FsOperationKind::Write, "c.txt", DecisionOutcome::Allow),
+            (
+                FsOperationKind::Write,
+                "../outside.ts",
+                DecisionOutcome::Deny,
+            ),
+            (
+                FsOperationKind::Write,
+                "readonly/x.ts",
+                DecisionOutcome::Deny,
+            ),
+            (FsOperationKind::Read, "c.txt", DecisionOutcome::Allow),
+        ] {
+            assert_eq!(
+                evaluate_fs_operation(&fs_call(operation, path))
+                    .unwrap()
+                    .outcome,
+                expected,
+                "{path}"
+            );
+        }
 
         let fixer_scope = scope(&[root]);
         let mut fixer_out = permission_request(

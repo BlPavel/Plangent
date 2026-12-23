@@ -33,16 +33,35 @@ export const useChatStore = defineStore('agent-chat', () => {
     const previous = new Map(sessions.value.map(session => [session.id, session]))
     sessions.value = rows.map(session => keepLatestMessage(session, previous.get(session.id)))
   }
+  function shouldNotify(session: ChatSession): boolean {
+    if (session.status !== 'waiting' && session.status !== 'error') return false
+    // Queue agents and the queue orchestrator are coordinated by the server: only an explicit
+    // permission request or a queue event when the developer is really needed raises a notification.
+    const queueManaged = session.metadata?.queue_step === true
+      || session.role === 'queue-orchestrator'
+      || (session.role === 'executor' && !session.metadata?.taskLaunchPurpose)
+    if (queueManaged) {
+      return session.status === 'waiting' && session.metadata?.awaiting_permission === true
+    }
+    return true
+  }
   function put(session: ChatSession) {
     const index = sessions.value.findIndex(s => s.id === session.id)
     session = keepLatestMessage(session, sessions.value[index])
     const previous = index < 0 ? undefined : sessions.value[index].status
-    if ((session.status === 'waiting' || session.status === 'error') && previous !== session.status) {
-      // A task's chat opens on click right in that task (see features/tasks taskTarget).
+    if (previous !== session.status && shouldNotify(session)) {
+      // A task's chat opens on click right in that task (see features/tasks taskTarget);
+      // other sessions open on the project tab they belong to.
       const target = session.task_id
         ? `/task/${session.task_id}?project=${session.project_id}&session=${session.id}`
         : session.project_id
-          ? (session.role === 'code-fixer' ? `/?project=${session.project_id}&tab=code` : `/?project=${session.project_id}`)
+          ? session.role === 'code-fixer' || session.metadata?.code_review
+            ? `/?project=${session.project_id}&tab=code`
+            : session.metadata?.branch_review
+              ? `/?project=${session.project_id}&tab=review`
+              : session.role === 'chat' && !session.metadata?.mr_private
+                ? `/?project=${session.project_id}&tab=agents`
+                : `/?project=${session.project_id}`
           : undefined
       const title = compactNotificationText(session.title || 'Агент', 60)
       const fallback = session.status === 'error' ? 'Агент завершился с ошибкой' : 'Агент ждёт вашего ответа'
@@ -90,7 +109,8 @@ export const useChatStore = defineStore('agent-chat', () => {
       snap.streaming.text += message.text
     } else if (message.type === 'agent_event') {
       const event = message.event
-      if (snap.events.some(e => e.seq === event.seq)) return
+      const last = snap.events[snap.events.length - 1]
+      if (last && last.seq >= event.seq) return
       snap.events.push(event)
       if (['assistant', 'thought'].includes(event.type)) snap.streaming = null
       if (event.type === 'permission') snap.permissions.push(event.payload as ChatSnapshot['permissions'][number])

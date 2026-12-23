@@ -427,6 +427,48 @@ test('tree requests are deduplicated in flight and cached across panel instances
   side.stop()
 })
 
+test('a refresh drops a deleted directory level instead of reporting a missing directory', async () => {
+  const h = harness()
+  const project = 'tree-deleted'
+  const root = { name: 'src', path: 'src', directory: true, changes: 0 }
+  const nested = { name: 'old', path: 'src/old', directory: true, changes: 0 }
+  const deep = { name: 'nested', path: 'src/old/nested', directory: true, changes: 0 }
+  const file = { name: 'a.ts', path: 'src/old/nested/a.ts', directory: false, changes: 0 }
+  h.codeApi.tree = async (_p, path) => {
+    if (path === '') return [root]
+    if (path === 'src') return [nested]
+    if (path === 'src/old') return [deep]
+    if (path === 'src/old/nested') return [file]
+    throw Object.assign(new Error('Directory not found'), { status: 404 })
+  }
+  try {
+    await h.store.start(project)
+    await h.store.loadTree('src')
+    await h.store.loadTree('src/old')
+    await h.store.loadTree('src/old/nested')
+    assert.ok(h.store.trees['src/old/nested'])
+    const reads = []
+    const replacement = [{ name: 'new', path: 'src/new', directory: true, changes: 0 }]
+    h.codeApi.tree = async (_p, path) => {
+      reads.push(path)
+      if (path === '') return [root]
+      if (path === 'src') return replacement
+      throw Object.assign(new Error('Directory not found'), { status: 404 })
+    }
+    await h.store.refresh()
+    assert.equal(h.store.error, null, 'a deleted directory is not a code-screen error')
+    assert.equal(h.store.trees['src/old'], undefined)
+    assert.equal(h.store.trees['src/old/nested'], undefined, 'loaded descendants of a deleted folder are dropped too')
+    assert.deepEqual(plain(h.store.trees.src), replacement)
+    h.store.stop()
+    reads.length = 0
+    const side = h.useCodeStore('side')
+    await side.start(project)
+    assert.ok(!reads.some(path => path.startsWith('src/old')), 'the shared cache forgets the deleted levels')
+    side.stop()
+  } finally { h.store.stop() }
+})
+
 test('late file response cannot overwrite a newer selection', async () => {
   const h = harness()
   await h.store.start('p')
