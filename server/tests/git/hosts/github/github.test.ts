@@ -53,6 +53,20 @@ test('GitHub: a rejected PR creation reaches the caller and skips follow-up requ
   assert.equal(calls[0].method, 'POST');
 });
 
+test('GitHub: updateMergeRequest patches title/body and maps the PR response', async () => {
+  const calls: { url: string; method: string; body?: unknown }[] = [];
+  const host = fake((url, method) => method === 'PATCH' ? pr({ title: 'Updated', body: 'New body' }) : pr(), calls);
+  const mr = await host.updateMergeRequest(7, { title: 'Updated', description: 'New body' });
+  assert.deepEqual(calls, [{ url: '/repos/o/r/pulls/7', method: 'PATCH', body: { title: 'Updated', body: 'New body' } }]);
+  assert.equal(mr.iid, 7);
+  assert.equal(mr.title, 'Updated');
+  assert.equal(mr.description, 'New body');
+  calls.length = 0;
+  await host.updateMergeRequest(7, { description: 'Only body' });
+  assert.deepEqual(calls[0], { url: '/repos/o/r/pulls/7', method: 'PATCH', body: { body: 'Only body' } });
+  await assert.rejects(host.updateMergeRequest(0, { description: 'x' }), /Invalid pull request number/);
+});
+
 test('GitHub: state mapping, branch lookup, refs and unsupported review operations', async () => {
   const calls: { url: string; method: string }[] = [];
   const host = fake(url => url.includes('?state=open') ? [pr()] : pr({ state: 'closed', merged_at: '2026-01-02T00:00:00Z' }), calls);

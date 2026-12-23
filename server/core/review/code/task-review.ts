@@ -1,7 +1,7 @@
 import { moduleDependencies } from '../dependencies';
 import { sendReviewBatch } from '../kernel';
 import { additionalReviewers, queueReviewers } from '../kernel/reviewer-queue';
-import { activeWorkspace } from '../../workspaces';
+import { activeWorkspace, getWorkspace } from '../../workspaces';
 import { markAgentWorkFinished } from '../../agents';
 import { rootForTask } from '../../workspaces';
 import type { Agent, OrchestratorQueueSession, TaskQueue } from '../../../models';
@@ -39,14 +39,19 @@ export const TASK_REVIEW_PROTOCOL = [
 ];
 
 function scope(session: AgentSession) {
-  const orch = session.task_id ? getOrchestrator(session.task_id) : undefined;
+  const task = session.task_id ? getTask(session.task_id) : null;
+  const parentTask = task?.parent_task_id ? getTask(task.parent_task_id) : null;
+  const orch = session.task_id ? (getOrchestrator(session.task_id) ?? (task?.parent_task_id ? getOrchestrator(task.parent_task_id) : undefined)) : undefined;
   const item = orch?.sessions().find(s => s.kind === 'review' && s.sessionId === session.id);
   const persisted = getSession(session.id);
   const independent = persisted.metadata.task_review_independent === true && persisted.metadata.task_review_active === true
     && persisted.task_id === session.task_id && persisted.project_id === session.project_id
     && getTask(session.task_id!)?.project_id === session.project_id;
+  const belongsToQueue = !!orch && !!item && isActive(item)
+    && (orch.queue.projectId === session.project_id
+      || (!!parentTask && orch.queue.taskId === parentTask.id && task?.project_id === session.project_id));
   if (session.role !== 'task-reviewer' || session.policy !== 'read-only'
-    || (!independent && (!orch || !item || !isActive(item) || orch.queue.projectId !== session.project_id)))
+    || (!independent && !belongsToQueue))
     throw new DomainError('No active task review', 403);
   return { orch: item ? orch : undefined, item, persisted };
 }
@@ -115,12 +120,16 @@ function pickedReviewAgent(taskId: string, projectId: string) {
 export async function taskReviewBrief(session: AgentSession) {
   const { orch } = scope(session);
   const task = getTask(session.task_id!)!, project = getProject(session.project_id)!;
+  const parentTask = task.parent_task_id ? getTask(task.parent_task_id) : null;
+  const parentProject = parentTask ? getProject(parentTask.project_id) : null;
+  const planTask = parentTask ?? task;
+  const planProject = parentProject ?? project;
   const current = await reviews(activeWorkspace(session.task_id!)?.id, session.task_id!).current(project.id);
-  const { architecture, qa } = getReadyMaterials(task.id);
+  const { architecture, qa } = getReadyMaterials(planTask.id);
   return { protocol: [...TASK_REVIEW_PROTOCOL,
     'When ready architecture or QA materials are provided, check implementation against architecture decisions (structure) and QA criteria (code behavior, even without tests). Findings about violations must reference the relevant D… decision or Q… criterion (for example [[architecture#D1]] or [[qa#Q3]]).'],
-    task, plan: getLatestPlan(task.id)?.content ?? '', architecture, qa,
-    analysis: analysisToolContext(task.id, project.repo_path, task.key),
+    task, plan: getLatestPlan(planTask.id)?.content ?? '', architecture, qa,
+    analysis: analysisToolContext(planTask.id, planProject.repo_path, planTask.key),
     instruction: resolveMrReviewInstruction(project.id),
     skill: session.metadata.task_review_skill,
     range: { ...((session.metadata.task_review_range as { mode: string; ref?: string; base: string | null } | undefined) ?? { mode: 'task', base: task.base_commit ?? null }), repository: session.metadata.task_review_repository, captured_at: session.created_at },
@@ -131,8 +140,8 @@ export async function taskReviewBrief(session: AgentSession) {
       ? 'Git or the task base commit is unavailable, so there is no diff. Review files using the executor reports and plan; do not claim to have reviewed the full diff.' : null,
     executor_reports: listSessions(project.id).filter(s => s.task_id === task.id && ['executor', 'errand'].includes(s.role))
       .map(s => ({ id: s.id, steps: s.step_ids, status: s.status, summary: s.reason })),
-    deviations: listTaskDeviations(task.id),
-    queue: [...(orch?.queue ?? getQueue(task.id, project.id)).stages, ...((orch?.queue ?? getQueue(task.id, project.id)).history ?? []).flatMap(r => r.stages)],
+    deviations: listTaskDeviations(planTask.id),
+    queue: [...(orch?.queue ?? getQueue(planTask.id, planProject.id)).stages, ...((orch?.queue ?? getQueue(planTask.id, planProject.id)).history ?? []).flatMap(r => r.stages)],
     rounds: current.rounds,
     existing_review: { review: current.review, items: current.items, messages: current.messages } };
 }
@@ -181,8 +190,32 @@ function finishIndependentReview(id: string, error?: string) {
     metadata: { ...session.metadata, task_review_active: false } });
   markAgentWorkFinished(id);
 }
-onAgentEvent('turn_end', (id: string) => finishIndependentReview(id));
-onAgentEvent('error-state', (id: string, error: string) => finishIndependentReview(id, error));
+function recomputeUpstreamStale(id: string): void {
+  try {
+    const session = getSession(id);
+    let taskId = session.task_id;
+    if (!taskId && typeof session.metadata.workspace_id === 'string') {
+      try { taskId = getWorkspace(session.metadata.workspace_id).task_id; } catch { /* workspace removed */ }
+    }
+    if (!taskId) return;
+    void moduleDependencies.work.recomputeStaleForUpstream(taskId).catch(() => {});
+  } catch { /* session removed */ }
+}
+function recomputeReviewerWorkspaceStale(id: string): void {
+  try {
+    const session = getSession(id);
+    // Execution completes its own sessions; task chat and errands are handled by the work domain.
+    if (session.role === 'code-fixer' || session.role === 'conflict-resolver') recomputeUpstreamStale(id);
+  } catch { /* session removed */ }
+}
+onAgentEvent('turn_end', (id: string) => {
+  finishIndependentReview(id);
+  recomputeReviewerWorkspaceStale(id);
+});
+onAgentEvent('error-state', (id: string, error: string) => {
+  finishIndependentReview(id, error);
+  recomputeReviewerWorkspaceStale(id);
+});
 
 export async function launchIndependentReview(taskId: string, input: WorkPOSTTasksTaskIdReviewBody = {}, expectedReviewId?: string) {
   const following = additionalReviewers(input.additional_reviewers);

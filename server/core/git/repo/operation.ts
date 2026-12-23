@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { DomainError } from '../../../models/domain-error';
 import { broadcast } from '../../shared';
 import { assertRepositoryIdle } from './git-busy';
+import { moduleDependencies } from '../dependencies';
 import type { GitOperationOptions } from '../../../infrastructure/git/operations';
 
 const operations = new Map<string, { projectId: string; controller: AbortController }>();
@@ -33,6 +34,8 @@ export async function executeGitOperation<T>(input: { projectId: string; root: s
     broadcast({ type: 'code:changed', projectId });
     operations.delete(id);
     signal?.removeEventListener('abort', abort);
+    try { await moduleDependencies.work?.onWorkspaceChanged?.(root); }
+    catch { /* multitask freshness refresh must not fail the Git action */ }
     broadcast({ type: 'git:progress', project_id: projectId, operationId: id, state: 'finished' });
     input.onProgress?.({ operationId: id, state: 'finished' });
   }

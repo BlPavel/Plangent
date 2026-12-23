@@ -12,7 +12,7 @@ import { repositoryInfo, changedFiles, branches, treeChanges, diffFile, serializ
 import { assertRepositoryIdle } from '../repo/git-busy';
 import { DomainError } from '../../../models/domain-error';
 import { oneShot } from '../../agents';
-import type { MergeRequest } from '../../../models/code-host';
+import type { MergeRequest, UpdateMergeRequestInput } from '../../../models/code-host';
 import type { MrPreview } from '@contracts';
 export type { MrPreview } from '@contracts';
 interface Link { iid: number; url: string; state: string; connection_id: string; project_path: string }
@@ -120,7 +120,47 @@ export function createTaskMrService(resolve = resolveCodeHost, generate = oneSho
       mergeRequestsRecords.completeTask(taskId);return getTask(taskId);
     });
   }
-  return {preview,describe,create,refresh,closeTask};
+  async function updateMergeRequest(projectId: string, taskId: string, input: UpdateMergeRequestInput): Promise<MergeRequest> {
+    if (typeof taskId !== 'string' || !taskId) throw new DomainError('Task id required');
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new DomainError('Invalid merge request update');
+    if (input.title === undefined && input.description === undefined) throw new DomainError('Nothing to update');
+    if (input.title !== undefined && (typeof input.title !== 'string' || !input.title.trim() || input.title.length > 1000 || /[\r\n\0]/.test(input.title))) throw new DomainError('Заголовок МР — одна непустая строка');
+    if (input.description !== undefined && (typeof input.description !== 'string' || input.description.length > 100000)) throw new DomainError('Некорректное описание МР');
+    const { task } = context(projectId, taskId);
+    if (!task) throw new DomainError('Task not found', 404);
+    let link: Link | null = null;
+    try { link = task.mr_link ? JSON.parse(task.mr_link) as Link : null; } catch { link = null; }
+    const c = await resolve(projectId);
+    const patch: UpdateMergeRequestInput = {};
+    if (input.title !== undefined) patch.title = input.title.trim();
+    if (input.description !== undefined) patch.description = input.description;
+    if (!link) {
+      const existing = task.branch_name ? await c.host.findMergeRequestForBranch(task.branch_name) : null;
+      if (!existing) throw new DomainError('МР не найден', 404);
+      const updated = await c.host.updateMergeRequest(existing.iid, patch);
+      save(taskId, updated, c);
+      return updated;
+    }
+    if ((link.connection_id !== undefined && link.connection_id !== c.connectionId)
+      || (link.project_path !== undefined && link.project_path !== c.projectPath)) throw new DomainError('Подключение МР изменилось', 409);
+    const mr = await c.host.updateMergeRequest(link.iid, patch);
+    save(taskId, mr, c);
+    return mr;
+  }
+  let service: {
+    preview: typeof preview;
+    describe: typeof describe;
+    create: typeof create;
+    refresh: typeof refresh;
+    closeTask: typeof closeTask;
+    updateMergeRequest: typeof updateMergeRequest;
+    updateDescription: (projectId: string, taskId: string, description: string) => Promise<MergeRequest>;
+  };
+  function updateDescription(projectId: string, taskId: string, description: string): Promise<MergeRequest> {
+    return service.updateMergeRequest(projectId, taskId, { description });
+  }
+  service = { preview, describe, create, refresh, closeTask, updateMergeRequest, updateDescription };
+  return service;
 }
 let singleton:ReturnType<typeof createTaskMrService>|undefined;
 export const taskMrs=()=>singleton??=createTaskMrService();

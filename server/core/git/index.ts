@@ -8,4 +8,10 @@ export { resolveCodeHost } from './hosts/index';
 export { taskMrs } from './merge-requests/index';
 export { activeFinish } from './finish/store';
 export { taskFinishState } from './finish/store';
+export {
+  getActiveMultitaskFinish,
+  startMultitaskFinish,
+  continueMultitaskFinish,
+  cancelMultitaskFinish,
+} from './finish/multitask';
 export { configureDependencies as configureGitDependencies } from './dependencies';

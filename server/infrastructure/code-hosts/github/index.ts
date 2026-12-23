@@ -1,4 +1,4 @@
-import type { CodeHost, HostCapabilities, MergeRequest, CreateMergeRequest } from '../../../models/code-host';
+import type { CodeHost, HostCapabilities, MergeRequest, CreateMergeRequest, UpdateMergeRequestInput } from '../../../models/code-host';
 import { IntegrationError } from '../../../models/integration-error';
 import type { HostRequest } from '../gitlab';
 
@@ -59,6 +59,15 @@ export class GitHub implements CodeHost {
     if (assignees.length) await this.request(this.prefix + '/issues/' + pr.number + '/assignees', 'POST', { assignees }).catch(() => undefined);
     if (labels.length) await this.request(this.prefix + '/issues/' + pr.number + '/labels', 'POST', { labels }).catch(() => undefined);
     return this.map(pr);
+  }
+  async updateMergeRequest(iid: number, input: UpdateMergeRequestInput) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new IntegrationError('Invalid merge request update');
+    if (input.title !== undefined && (typeof input.title !== 'string' || !input.title.trim() || input.title.length > 1000 || /[\r\n\0]/.test(input.title))) throw new IntegrationError('Invalid merge request title');
+    if (input.description !== undefined && (typeof input.description !== 'string' || input.description.length > 100000)) throw new IntegrationError('Invalid merge request description');
+    const body: Record<string, string> = {};
+    if (input.title !== undefined) body.title = input.title.trim();
+    if (input.description !== undefined) body.body = input.description;
+    return this.map(await this.request<PullRequest>(this.prefix + '/pulls/' + this.number(iid), 'PATCH', body));
   }
   mergeRequestRef(iid: number) { return 'refs/pull/' + this.number(iid) + '/head'; }
 

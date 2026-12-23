@@ -1,4 +1,4 @@
-import type { CodeHost, HostUser, HostCapabilities, HostApprovals, MergeRequest, MrVersion, MrDiff, HostDiscussion, HostNote, ReviewNote, CreateMergeRequest } from '../../../models/code-host';
+import type { CodeHost, HostUser, HostCapabilities, HostApprovals, MergeRequest, MrVersion, MrDiff, HostDiscussion, HostNote, ReviewNote, CreateMergeRequest, UpdateMergeRequestInput } from '../../../models/code-host';
 import { IntegrationHttpError } from '../../http-client/integration-client';
 import { IntegrationError } from '../../../models/integration-error';
 export type HostRequest = (id: string, path: string, options?: { method?: string; headers?: Record<string,string>; body?: string; signal?: AbortSignal }) => Promise<import('../../http-client/strategies').HttpReply>;
@@ -214,6 +214,15 @@ export class GitLab implements CodeHost {
   }
   createMergeRequest(input: CreateMergeRequest) {
     return this.request<MergeRequest>(this.prefix + '/merge_requests', 'POST', input);
+  }
+  async updateMergeRequest(iid: number, input: UpdateMergeRequestInput) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new IntegrationError('Invalid merge request update');
+    if (input.title !== undefined && (typeof input.title !== 'string' || !input.title.trim() || input.title.length > 1000 || /[\r\n\0]/.test(input.title))) throw new IntegrationError('Invalid merge request title');
+    if (input.description !== undefined && (typeof input.description !== 'string' || input.description.length > 100000)) throw new IntegrationError('Invalid merge request description');
+    const body: Record<string, string> = {};
+    if (input.title !== undefined) body.title = input.title.trim();
+    if (input.description !== undefined) body.description = input.description;
+    return this.request<MergeRequest>(this.mr(iid), 'PUT', body);
   }
   async findMergeRequestForBranch(branch: string) {
     return (await this.list<MergeRequest>(this.prefix + '/merge_requests?state=opened&scope=all&source_branch=' + encodeURIComponent(branch)))[0] ?? null;
