@@ -19,14 +19,14 @@ import { deleteAgent as persistAgentDeletion } from '../../../infrastructure/db/
 import { getProject } from '../../projects';
 import type { getTask } from '../../tasks';
 import type { listAnalysisSections } from '../../preparation';
-import { readOnlyRoots, mentionedReferences } from '../../projects';
+import { mentionedReferences } from '../../projects';
 import type { rootForSession, writableRootsForSession, assertTaskWorkspaceReady } from '../../workspaces';
 import { broadcast } from '../../shared';
 import { addEvent, getSession, listSessions, history, toolCallPayload, updateSession, updateAgentTitle } from './sessions';
 import { isGlobalRestrictionChat, isRestrictionChat } from './restriction-proposals';
 import { getAcpOptions, saveAcpOptions, type AcpOptions } from '../catalog/acp-options';
 import { enqueue, queuedPrompts, editQueued } from './prompt-queue';
-import { evaluateSessionPermission, evaluateSessionFsOperation, restrictionRulesForProject, commandToolAvailable, commandBriefing, gitToolGuidance, isKnownApplicationToolName, isPlangentApplicationCall, COMMAND_REDIRECT_REASON, restrictionRejectedReason, type FolderScope } from './permissions';
+import { evaluateSessionPermission, evaluateSessionFsOperation, restrictionRulesForSession, restrictionRulesForToolCall, readOnlyRootsForSession, commandToolAvailable, commandBriefing, gitToolGuidance, isKnownApplicationToolName, isPlangentApplicationCall, COMMAND_REDIRECT_REASON, restrictionRejectedReason, type FolderScope } from './permissions';
 import { resolvedAgentEnv } from './env';
 import { agentSessionSettings } from './session-settings';
 import {
@@ -386,7 +386,7 @@ async function sessionScope(session: AgentSession): Promise<FolderScope | undefi
   return {
     root: sessionRoot,
     writable: await moduleDependencies.workspaces.writableRootsForSession(session),
-    readOnly: readOnlyRoots(),
+    readOnly: readOnlyRootsForSession(session),
     restrictWrites: sessionRoot !== project.repo_path,
     ...(conflictFiles ? { files: conflictFiles } : {}),
   };
@@ -422,12 +422,12 @@ async function authorizeFileOperation(
   const state = live.get(id);
   if (!state || state.cancelled || state.stopping || isGlobalRestrictionChat(session)) throw new Error('ACP filesystem access denied');
   const scope = await sessionScope(session);
-  const rules = restrictionRulesForProject(session.project_id);
   const base = scope?.root ?? scope?.writable[0] ?? await moduleDependencies.workspaces.rootForSession(session);
   // Resolve the link chain once, evaluate that physical target and then use the
   // same path for I/O: swapping a symlink while waiting for approval cannot
   // redirect the approved operation to another file.
   const target = await resolvePhysicalTarget(path.resolve(base, requestPath));
+  const rules = restrictionRulesForSession(session, target);
   const physicalScope = scope ? {
     ...scope,
     root: await resolvePhysicalTarget(base),
@@ -493,10 +493,11 @@ export async function requestDeveloperPermission(id: string, request: ACP.Reques
   const redirect = session.policy !== 'read-only' && commandToolAvailable(session);
   const scope = isGlobalRestrictionChat(session) ? undefined : await sessionScope(session);
   const toolCwd = rawInputWorkingDir(toolCall.rawInput, scope?.root ?? undefined);
+  const rules = restrictionRulesForToolCall(session, toolCall, toolCwd ?? scope?.root ?? null);
   const evaluated: ReturnType<typeof evaluateSessionPermission> = isGlobalRestrictionChat(session)
     ? { outcome: isPlangentApplicationCall(toolCall) ? 'allow' : 'deny', reasonKind: 'policy', matchedRule: null }
     : evaluateSessionPermission(session.policy, { ...request, toolCall },
-      restrictionRulesForProject(session.project_id), scope, session.role, redirect, toolCwd);
+      rules, scope, session.role, redirect, toolCwd);
   const approval = toolCall.toolCallId ? state.nativeApproved.get(toolCall.toolCallId) : undefined;
   const hookApproved = approval?.turnId === state.turnId && state.turnId !== '';
   if (hookApproved && toolCall.toolCallId) state.nativeApproved.delete(toolCall.toolCallId);
@@ -686,10 +687,10 @@ export async function checkNativeTool(id: string, token: string | undefined, inp
   if (!descriptor.operations.length) return { allowed: true };
   const toolCallId = descriptor.toolCallId ?? randomUUID();
   const scope = await sessionScope(session);
-  const rules = restrictionRulesForProject(session.project_id);
   const redirect = session.policy !== 'read-only' && commandToolAvailable(session);
   const decisions = descriptor.operations.map(operation => {
     const toolCall = { ...operation.toolCall, toolCallId };
+    const rules = restrictionRulesForToolCall(session, operation.toolCall, descriptor.cwd ?? scope?.root ?? null);
     return {
       operation,
       decision: evaluateSessionPermission(session.policy, { toolCall }, rules, scope, session.role,
@@ -861,7 +862,7 @@ async function boot(id: string): Promise<LiveSession> {
     let response: ACP.NewSessionResponse | ACP.LoadSessionResponse;
     // A group works in its service folder; its projects live elsewhere and join the session's scope.
     const extra = globalRestrictions ? [] : (await moduleDependencies.workspaces.writableRootsForSession(session)).slice(1);
-    const where = { cwd: sessionRoot, mcpServers, ...agentSessionSettings(agent, env, globalRestrictions ? [] : restrictionRulesForProject(session.project_id), nativeHook),
+    const where = { cwd: sessionRoot, mcpServers, ...agentSessionSettings(agent, env, globalRestrictions ? [] : restrictionRulesForSession(session), nativeHook),
       ...(extra.length && initialized.agentCapabilities?.sessionCapabilities?.additionalDirectories ? { additionalDirectories: extra } : {}) };
     if (session.acp_session_id && initialized.agentCapabilities?.loadSession) {
       try {

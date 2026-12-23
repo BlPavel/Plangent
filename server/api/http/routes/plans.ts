@@ -1,7 +1,8 @@
 import { typedRoutes } from '../typed-route';
-import { Router, Request, Response } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
 import { getLatestPlan, listPlans, createPlan, updatePlan, parsePlanSteps, markStepDone, setStepDone, getPlan } from '../../../core/preparation/plans';
 import { getTask } from '../../../core/tasks';
+import { DomainError } from '../../../models/domain-error';
 
 export const plansRouter = Router({ mergeParams: true });
 const plansRouterRoutes = typedRoutes(plansRouter, '/api/projects/:projectId/tasks/:taskId/plans');
@@ -69,4 +70,10 @@ plansRouterRoutes.json('PATCH /api/projects/:projectId/tasks/:taskId/plans/:plan
   const newContent = setStepDone(plan.content, idx, req.body.done);
   const updated = updatePlan(planId, newContent);
   res.json({ ...updated!, steps: parsePlanSteps(updated!.content) });
+});
+
+plansRouter.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  if (res.headersSent) return;
+  const status = error instanceof DomainError ? error.status : 400;
+  res.status(status).json({ error: error instanceof Error ? error.message : String(error) });
 });

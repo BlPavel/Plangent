@@ -16,9 +16,19 @@ import * as terminals from './core/terminals';
 
 agents.configureAgentsDependencies({ preparation, tasks, workspaces });
 
-execution.configureExecutionDependencies({ review });
+execution.configureExecutionDependencies({ review, work });
 
-git.configureGitDependencies({ preparation, work });
+git.configureGitDependencies({
+  preparation,
+  work: {
+    closeWork: work.closeWork,
+    closeCheck: work.closeCheck,
+    refreshMultitaskRepoStale: work.refreshMultitaskRepoStale,
+    onWorkspaceChanged: work.onWorkspaceRootChanged,
+  },
+});
+
+files.onRootChanged(work.onWorkspaceRootChanged);
 
 library.configureLibraryDependencies({ agents, preparation, workspaces });
 

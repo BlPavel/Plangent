@@ -1,11 +1,13 @@
 import { analysisToolContext } from './analysis-context';
-import { parsePlanSteps } from './plans';
+import { parsePlanSteps, isGitProjectFolder } from './plans';
 import { getReadyMaterials } from './materials/stages';
 import { getLatestMaterial, parseMaterialIdentifiers } from './materials';
 import { PLAN_PROTOCOL_LOCKED } from '../library';
 import { REVIEW_SKILL_AUTHORING } from '../library';
 import { PLAN_REVIEW_SKILL_AUTHORING } from '../library';
 import { MATERIAL_KINDS } from './materials/kinds';
+import { getTask } from '../tasks';
+import { getProject, groupMembers, listProjects } from '../projects';
 /** Hidden librarian instructions; the authoring guide itself comes from get_library. */
 export function buildLibrarianPrompt(projectName: string): string {
   return [
@@ -41,13 +43,89 @@ export interface TaskAgentContext {
   purpose?: 'analysis' | 'plan' | 'execute' | 'preflight' | 'architecture' | 'qa';
 }
 
+export interface GroupPreparationRepository {
+  key: string;
+  name: string;
+  path: string;
+  git: boolean;
+  description?: string;
+}
+
+export interface GroupPreparationSource {
+  key: string;
+  name: string;
+  path: string;
+  description?: string;
+}
+
+export interface GroupPreparationContext {
+  name: string;
+  repositories: GroupPreparationRepository[];
+  sources: GroupPreparationSource[];
+}
+
+export const GROUP_PLAN_RULE = 'Every plan step must belong to a repository of the group: mark it with @repo:<project_key> either in the section heading (for example "## ... @repo:<key>") for all steps below it, or on the step line (for example "- [ ] ... @repo:<key>"). A step without @repo is rejected. Only Git repositories may be referenced in plan steps; non-Git projects are available only as read-only context and must not be used in the plan.';
+
+/** Group repositories and sources available to preparation agents of a group task. */
+export function groupPreparationContext(taskId: string | undefined): GroupPreparationContext | null {
+  if (!taskId) return null;
+  try {
+    const task = getTask(taskId);
+    if (!task) return null;
+    const project = getProject(task.project_id);
+    if (!project || project.kind !== 'group') return null;
+    const repositories = groupMembers(project.id)
+      .filter(member => member.kind === 'project' && !!member.key)
+      .map(member => ({
+        key: member.key!,
+        name: member.name,
+        path: member.repo_path,
+        git: isGitProjectFolder(member.repo_path),
+        ...(member.description ? { description: member.description } : {}),
+      }));
+    const sources = listProjects('source')
+      .map(source => ({
+        key: source.key ?? '',
+        name: source.name,
+        path: source.repo_path,
+        ...(source.description ? { description: source.description } : {}),
+      }));
+    return { name: project.name, repositories, sources };
+  } catch {
+    return null;
+  }
+}
+
+function groupPreparationText(ctx: TaskAgentContext, includePlanRule: boolean): string {
+  const group = groupPreparationContext(ctx.taskId);
+  if (!group) return '';
+  const lines = [
+    `## Project group «${group.name}»`,
+    'This preparation task spans several repositories of the group. All group project folders and sources are available for reading only; do not modify them.',
+  ];
+  if (group.repositories.length) {
+    lines.push('Repositories available for reading:');
+    for (const repository of group.repositories) {
+      lines.push(`- @repo:${repository.key} — ${repository.name} (${repository.git ? 'Git repository' : 'non-Git project: read-only context, cannot be referenced in the plan'}) — ${repository.path}${repository.description ? ` — ${repository.description}` : ''}`);
+    }
+  }
+  if (group.sources.length) {
+    lines.push('Sources available for reading (reference material, not plan targets):');
+    for (const source of group.sources) {
+      lines.push(`- ${source.key ? `@${source.key} — ` : ''}${source.name} — ${source.path}${source.description ? ` — ${source.description}` : ''}`);
+    }
+  }
+  if (includePlanRule) lines.push('', GROUP_PLAN_RULE);
+  return lines.join('\n');
+}
+
 /**
  * Planner briefing. It travels with the developer's first message and is hidden in the chat, so it
  * stays short: the plan, template and format rules come from the get_plan tool, and submit_plan
  * checks the format instead of the prompt spelling it out.
  */
 function buildPlanningPrompt(ctx: TaskAgentContext): string {
-  return [
+  const lines = [
     `[Plangent] You are the planner for task \`${ctx.taskKey}\`${ctx.taskTitle ? ` (${ctx.taskTitle})` : ''} in project ${ctx.projectName}.`,
     'Prepare an implementation plan for the task unless the developer explicitly requests a different deliverable. Read the code as needed. Do not edit files or run commands that modify them.',
     ctx.planContent
@@ -55,9 +133,11 @@ function buildPlanningPrompt(ctx: TaskAgentContext): string {
       : 'Call the Plangent tool get_plan for task details, preparation materials and planning instructions before drafting.',
     'Save the plan only with the Plangent tool submit_plan (the full plan every time) - never write the plan file yourself.',
     'After submitting, summarize the plan in a few lines and wait for the developer\'s feedback. Do not start executing.',
-    '',
-    'Developer\'s message:',
-  ].join('\n');
+  ];
+  const group = groupPreparationText(ctx, true);
+  if (group) lines.push('', group);
+  lines.push('', 'Developer\'s message:');
+  return lines.join('\n');
 }
 
 const PLANNER_MATERIAL_GUIDANCE = [
@@ -79,19 +159,22 @@ function materialsForPlanner(taskId: string): Record<string, unknown> {
 
 /** What get_plan returns to the planner. */
 export function planningToolContext(ctx: TaskAgentContext): Record<string, unknown> {
+  const group = groupPreparationContext(ctx.taskId);
+  const groupText = groupPreparationText(ctx, false);
   return {
     task: { key: ctx.taskKey, title: ctx.taskTitle ?? '', description: ctx.taskDescription ?? '' },
     project: ctx.projectName,
+    ...(group ? { group: { name: group.name, repositories: group.repositories, sources: group.sources, planRule: GROUP_PLAN_RULE } } : {}),
     ...(ctx.taskId && ctx.repoPath ? { analysis: analysisToolContext(ctx.taskId, ctx.analysisRepoPath ?? ctx.repoPath, ctx.taskKey) } : {}),
     ...(ctx.taskId ? materialsForPlanner(ctx.taskId) : {}),
     currentPlan: ctx.planContent || null,
     template: ctx.planTemplate?.trim() || null,
-    format: `${PLAN_PROTOCOL_LOCKED.trim()}\n\n${PLANNER_MATERIAL_GUIDANCE}`,
+    format: `${PLAN_PROTOCOL_LOCKED.trim()}\n\n${PLANNER_MATERIAL_GUIDANCE}${group ? `\n\n${GROUP_PLAN_RULE}${groupText ? `\n\n${groupText}` : ''}` : ''}`,
   };
 }
 
 export function buildAnalysisPrompt(ctx: TaskAgentContext): string {
-  return [
+  const lines = [
     '[Plangent] You are the analyst for task ' + ctx.taskKey + ' in project ' + ctx.projectName + '.',
     'Start with the Plangent tool get_analysis. Read the sections and attachments as needed.',
     'Save results promptly with save_section in as many worked sections as needed; new sections have author agent.',
@@ -100,20 +183,26 @@ export function buildAnalysisPrompt(ctx: TaskAgentContext): string {
     'Only edit developer materials or create/edit source sections when explicitly requested by the developer; set source_requested=true only for that request.',
     'Mention project files by path; do not copy them into analysis. Do not edit project files or write analysis files directly.',
     'Do not create or change the plan. Summarize the saved sections with their [[slug]] links in your reply.',
-    '', "Developer's message:",
-  ].join('\n');
+  ];
+  const group = groupPreparationText(ctx, true);
+  if (group) lines.push('', group);
+  lines.push('', "Developer's message:");
+  return lines.join('\n');
 }
 
 /** A short pointer: the document, template and rules arrive only through get_material. */
 export function buildMaterialPrompt(ctx: TaskAgentContext, material: 'architecture' | 'qa'): string {
-  return [
+  const lines = [
     '[Plangent] You are the author of the ' + (material === 'qa' ? 'QA' : 'architecture') + ' document for task ' + ctx.taskKey + ' in project ' + ctx.projectName + '. You are read-only.',
     'Start with the Plangent tool get_material: it gives the task, analysis, the current document, how to write it and the format rules.',
     'Save the document only with the Plangent tool submit_material (the full text every time) - never write files yourself. Do not mark the section ready: the developer does that.',
     'Plangent tools (get_material, submit_material) come from the "plangent" MCP server: call them directly if advertised, or via call_mcp_tool (with ServerName "plangent" and ToolName "get_material" or "submit_material") when your adapter exposes MCP tools as lazy. Check both direct and lazy MCP tools before concluding a tool is missing; if a required tool is truly absent or permission is denied, report that blocker in chat.',
     'Do not change the plan or the analysis. After saving, briefly say what you wrote and wait for the developer.',
-    '', "Developer's message:",
-  ].join('\n');
+  ];
+  const group = groupPreparationText(ctx, true);
+  if (group) lines.push('', group);
+  lines.push('', "Developer's message:");
+  return lines.join('\n');
 }
 
 function buildPreflightPrompt(ctx: TaskAgentContext): string {
@@ -126,6 +215,11 @@ function buildPreflightPrompt(ctx: TaskAgentContext): string {
   lines.push(`# Task: ${ctx.taskKey}${ctx.taskTitle ? ` — ${ctx.taskTitle}` : ''}`);
   lines.push(`Project: ${ctx.projectName}`);
   lines.push('');
+  const group = groupPreparationText(ctx, true);
+  if (group) {
+    lines.push(group);
+    lines.push('');
+  }
 
   if (ctx.taskDescription) {
     lines.push('## Description');

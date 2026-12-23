@@ -16,8 +16,12 @@ export async function planResult(name: 'get_plan' | 'submit_plan', session: Agen
   const { task, project } = planTask(session);
   if (name === 'submit_plan') {
     const executing = !!getOrchestrator(task.id);
-    const { steps, removed } = await submitPlan(task, project.repo_path, String(args.content), !executing, session.id);
-    return { saved: true, steps, ...(removed.length ? { removedSteps: removed } : {}) };
+    try {
+      const { steps, removed } = await submitPlan(task, project.repo_path, String(args.content), !executing, session.id);
+      return { saved: true, steps, ...(removed.length ? { removedSteps: removed } : {}) };
+    } catch (error) {
+      throw new Error(error instanceof Error ? error.message : String(error));
+    }
   }
   return planningToolContext({ taskId: task.id, repoPath: project.repo_path, projectName: project.name, taskKey: task.key, taskTitle: task.title ?? undefined,
     taskDescription: task.description ?? undefined, planContent: getLatestPlan(task.id)?.content, planTemplate: resolvePlanTemplate(project.id), });

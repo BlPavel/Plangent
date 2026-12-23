@@ -8,6 +8,33 @@ export type { CodeChangeEvent } from '@contracts';
 interface Subscription { workspaceId?: string; projectId: string; notify: (event: CodeChangeEvent) => void }
 
 const activeWatchers = new Map<string, Set<() => void>>();
+const rootChangeListeners = new Set<(root: string) => void | Promise<void>>();
+const rootChangeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const ROOT_CHANGE_DEBOUNCE_MS = 1000;
+
+/** Receives debounced working-tree changes of roots watched through subscribeCode. */
+export function onRootChanged(listener: (root: string) => void | Promise<void>): () => void {
+  rootChangeListeners.add(listener);
+  return () => { rootChangeListeners.delete(listener); };
+}
+
+function scheduleRootChange(key: string, root: string): void {
+  if (!rootChangeListeners.size) return;
+  const existing = rootChangeTimers.get(key);
+  if (existing) clearTimeout(existing);
+  const timer = setTimeout(() => {
+    rootChangeTimers.delete(key);
+    if (!activeWatchers.get(key)?.size) return;
+    for (const listener of [...rootChangeListeners]) {
+      try {
+        const result = listener(root);
+        if (result && typeof (result as Promise<void>).catch === 'function') void (result as Promise<void>).catch(() => {});
+      } catch { /* stale refresh must not break file watchers */ }
+    }
+  }, ROOT_CHANGE_DEBOUNCE_MS);
+  timer.unref?.();
+  rootChangeTimers.set(key, timer);
+}
 
 function watchKey(root: string): string {
   let resolved = path.resolve(root);
@@ -31,6 +58,7 @@ export function subscribeCode(root: string, projectId: string, notify: Subscript
       invalidateRepositoryState(canonicalRoot);
       return;
     }
+    scheduleRootChange(key, canonicalRoot);
     notify({ type: 'code:changed', projectId, ...(workspaceId ? { workspaceId } : {}) });
   });
   let stopped = false;
@@ -39,7 +67,14 @@ export function subscribeCode(root: string, projectId: string, notify: Subscript
     stopped = true;
     const set = activeWatchers.get(key);
     set?.delete(stop);
-    if (set && !set.size) activeWatchers.delete(key);
+    if (set && !set.size) {
+      activeWatchers.delete(key);
+      const timer = rootChangeTimers.get(key);
+      if (timer) {
+        clearTimeout(timer);
+        rootChangeTimers.delete(key);
+      }
+    }
     unsubscribe();
     filesAdapter.unwatch(registration.id);
     release?.();
@@ -64,5 +99,7 @@ export function unwatchRoot(root: string): void {
 /** Closes every active working tree watcher of the process. */
 export function shutdownFiles(): void {
   activeWatchers.clear();
+  for (const timer of rootChangeTimers.values()) clearTimeout(timer);
+  rootChangeTimers.clear();
   filesAdapter.shutdown();
 }

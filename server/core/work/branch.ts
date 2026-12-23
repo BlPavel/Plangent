@@ -28,6 +28,9 @@ export async function changeWorkBranch(projectId: string, taskId: string,
       if (!current || current.status === 'done' || current.closed_at) throw new DomainError('Работа закрыта', 409);
       if (activeWorkspace(taskId)?.id !== workspace.id || getWorkspace(workspace.id).status !== 'ready')
         throw new DomainError('Рабочая папка задачи изменилась', 409);
+      const parent = current.parent_task_id ? getTask(current.parent_task_id) : null;
+      if (parent && isFrozen(getQueue(parent.id, parent.project_id)))
+        throw new DomainError('Остановите очередь мультизадачи перед сменой ветки', 409);
       if (isFrozen(getQueue(taskId, projectId)) || listSessions(projectId).some(s =>
         (s.task_id === taskId || s.metadata.workspace_id === workspace.id)
         && ['starting', 'thinking', 'waiting'].includes(s.status)))

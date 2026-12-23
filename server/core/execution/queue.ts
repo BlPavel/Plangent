@@ -3,7 +3,10 @@ import { remapDeviationPoints } from './deviations';
 import { v4 as uuidv4 } from 'uuid';
 import { broadcast } from '../shared';
 import { updateSession } from '../agents';
-import { getTask } from '../tasks';
+import { getTask, listMultitaskRepoRecords } from '../tasks';
+import { getProject } from '../projects';
+import { getLatestPlan, isGitProjectFolder, parsePlanSteps } from '../preparation';
+import { DomainError } from '../../models/domain-error';
 import type { ExecutionPolicy, OrchestratorQueueSession, QueueRun, QueueStage, TaskQueue } from '../../models';
 
 export function initQueues(): void {
@@ -34,7 +37,7 @@ export const isFrozen = (q: TaskQueue) => q.status === 'running' || q.status ===
 
 // Drop obsolete queue configuration when loading queues saved by older versions.
 function parseQueue(data: string): TaskQueue {
-  const fields: (keyof OrchestratorQueueSession)[] = ['kind', 'skillId', 'reviewContext', 'reviewId', 'remarks', 'id', 'points', 'agentId', 'queueMode', 'permissionPolicy', 'status', 'reason', 'model', 'reasoningEffort', 'sessionId', 'mode', 'orchestratorAttempts'];
+  const fields: (keyof OrchestratorQueueSession)[] = ['projectId', 'kind', 'skillId', 'reviewContext', 'reviewId', 'remarks', 'id', 'points', 'agentId', 'queueMode', 'permissionPolicy', 'status', 'reason', 'model', 'reasoningEffort', 'sessionId', 'mode', 'orchestratorAttempts'];
   return JSON.parse(data, (key, value) => key === 'sessions' && Array.isArray(value)
     ? value.map(session => ({ kind: 'steps', ...Object.fromEntries(fields.filter(field => field in session).map(field => [field, session[field]])) })) : value);
 }
@@ -150,6 +153,66 @@ export interface StageInput {
 
 const POLICIES: ExecutionPolicy[] = ['allow-all', 'allow-edits', 'ask'];
 
+/**
+ * A group task queue belongs to concrete Git repositories of the group: every session
+ * names one project and its step points must belong to that repository in the plan.
+ * Once the multitask repository set is fixed, new repositories cannot join the queue.
+ */
+export function assertValidMultitaskQueue(queue: TaskQueue): void {
+  const task = getTask(queue.taskId);
+  if (!task) return;
+  const group = getProject(task.project_id);
+  if (!group || group.kind !== 'group') return;
+  const steps = parsePlanSteps(getLatestPlan(task.id)?.content ?? '');
+  const fixed = listMultitaskRepoRecords(task.id);
+  const fixedProjectIds = fixed.length ? new Set(fixed.map(record => record.project_id)) : null;
+  for (const stage of queue.stages) {
+    for (const session of stage.sessions) {
+      if (!session.projectId) throw new DomainError('Multitask queue session requires projectId', 400);
+      const project = getProject(session.projectId);
+      if (!project || project.kind !== 'project' || project.group_id !== group.id) {
+        throw new DomainError('Multitask queue session project must be a project of the group', 400);
+      }
+      if (!isGitProjectFolder(project.repo_path)) {
+        throw new DomainError('Multitask queue session project must be a Git repository: ' + project.name, 400);
+      }
+      if (!project.key) throw new DomainError('Multitask queue session project requires a key: ' + project.name, 400);
+      if (fixedProjectIds && !fixedProjectIds.has(project.id)) {
+        throw new DomainError('Multitask queue repository outside the fixed multitask composition: ' + project.key, 409);
+      }
+      if ((session.kind ?? 'steps') === 'review') continue;
+      for (const point of session.points ?? []) {
+        const step = steps.find(item => item.id?.toLowerCase() === String(point).toLowerCase());
+        if (!step) throw new DomainError(`Queue step ${point} not found in the plan`, 400);
+        if (!step.repoKey || step.repoKey.toLowerCase() !== project.key.toLowerCase()) {
+          throw new DomainError(`Queue step ${point} belongs to @repo:${step.repoKey ?? '?'} instead of @repo:${project.key}`, 400);
+        }
+      }
+    }
+  }
+  if (!fixed.length) return;
+  // Stage order and positions are fixed with the saved upstream topology and finish order.
+  const compositions = new Map<string, { stageOrder: number; position: number }>();
+  const stagePositions = new Map<number, number>();
+  for (let stageIndex = 0; stageIndex < queue.stages.length; stageIndex++) {
+    for (const session of queue.stages[stageIndex].sessions) {
+      if (!session.projectId || compositions.has(session.projectId)) continue;
+      const position = stagePositions.get(stageIndex) ?? 0;
+      compositions.set(session.projectId, { stageOrder: stageIndex, position });
+      stagePositions.set(stageIndex, position + 1);
+    }
+  }
+  for (const record of fixed) {
+    const composition = compositions.get(record.project_id);
+    if (!composition) {
+      throw new DomainError('Multitask queue repository missing from the fixed multitask composition: ' + record.project_id, 409);
+    }
+    if (composition.stageOrder !== record.stage_order || composition.position !== record.position) {
+      throw new DomainError('Multitask queue topology cannot change after start: ' + record.project_id, 409);
+    }
+  }
+}
+
 // Replace the queue layout from the editor. Only configuration comes from the client:
 // the status and run bookkeeping of sessions it already knows are kept from the stored queue.
 export function replaceStages(queue: TaskQueue, input: StageInput[]): TaskQueue {
@@ -158,8 +221,10 @@ export function replaceStages(queue: TaskQueue, input: StageInput[]): TaskQueue 
   for (const st of input) {
     const sessions = (st.sessions ?? []).filter(s => s.agentId && (s.kind === 'review' || (Array.isArray(s.points) && s.points.length))).map(s => {
       const prev = s.id ? known.get(s.id) : undefined;
+      if (s.projectId !== undefined && (typeof s.projectId !== 'string' || !s.projectId.trim())) throw new DomainError('Invalid session projectId', 400);
       const session: OrchestratorQueueSession = {
         ...(prev ?? { id: uuidv4(), status: 'queued' as const }),
+        ...(typeof s.projectId === 'string' && s.projectId.trim() ? { projectId: s.projectId.trim() } : {}),
         kind: s.kind === 'review' ? 'review' : 'steps',
         points: s.kind === 'review' ? undefined : s.points!.map(String),
         skillId: s.kind === 'review' && typeof s.skillId === 'string' ? s.skillId : undefined,
@@ -176,5 +241,6 @@ export function replaceStages(queue: TaskQueue, input: StageInput[]): TaskQueue 
   }
   queue.stages = stages;
   if (!stages.length) { queue.status = 'idle'; queue.reason = undefined; }
+  assertValidMultitaskQueue(queue);
   return queue;
 }

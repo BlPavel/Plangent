@@ -30,6 +30,9 @@ function fixture() {
   const load = (name: string) => {
     if (name === '../../infrastructure/db/repositories/preparation/plans') return queries;
     if (name === './plan-events') return { emitPlanSaved: (event: PlanSaved) => events.push(event) };
+    if (name === '../projects') return { getProject: () => null, groupMembers: () => [] };
+    if (name === '../tasks') return { getTask: () => null, listMultitaskRepoRecords: () => [] };
+    if (name === '../../models/domain-error') return { DomainError: class DomainError extends Error { constructor(message: string, public status = 400) { super(message); } } };
     return nodeRequire(name);
   };
   vm.runInThisContext('(function(require, module, exports) {' + source + '\n})')(load, module, module.exports);
@@ -75,4 +78,41 @@ test('step completion only changes an existing checkbox', () => {
   for (const row of plan) {
     assert.equal(setStepDone(row.content, row.index, row.done), row.expected, JSON.stringify(row));
   }
+});
+
+test('@repo tags are parsed from headings and step lines together with @parallel and (pN)', () => {
+  const plans = fixture();
+  const content = [
+    '## Repository A @repo:repo-a',
+    '- [ ] (p1) Implement endpoint @parallel:api',
+    '- [ ] Plain step @repo:repo-b @parallel:ui',
+    '- [x] (p2) Shared work @parallel:ui @repo:repo-a',
+    '## Repository B @repo:repo-b',
+    '- [ ] Another step',
+    '## No repository heading',
+    '- [ ] (p3) Orphan step @parallel:group',
+  ].join('\n');
+  const steps = plans.parsePlanSteps(content);
+  assert.deepEqual(steps.map((step: { text: string; id?: string; done: boolean; repoKey?: string; parallelGroup?: string }) => ({
+    text: step.text, id: step.id, done: step.done, repoKey: step.repoKey, parallelGroup: step.parallelGroup,
+  })), [
+    { text: 'Implement endpoint', id: 'p1', done: false, repoKey: 'repo-a', parallelGroup: 'api' },
+    { text: 'Plain step', id: undefined, done: false, repoKey: 'repo-b', parallelGroup: 'ui' },
+    { text: 'Shared work', id: 'p2', done: true, repoKey: 'repo-a', parallelGroup: 'ui' },
+    { text: 'Another step', id: undefined, done: false, repoKey: 'repo-b', parallelGroup: undefined },
+    { text: 'Orphan step', id: 'p3', done: false, repoKey: undefined, parallelGroup: 'group' },
+  ]);
+
+  const assigned = plans.assignMissingIds('- [ ] Step text @repo:repo-a');
+  assert.equal(assigned.content, '- [ ] (p1) Step text @repo:repo-a');
+  assert.equal(plans.assignMissingIds(assigned.content).changed, false);
+  const tagged = '- [ ] (p4) First @parallel:api @repo:repo-a\n- [x] Second @repo:repo-b';
+  assert.equal(plans.assignMissingIds(tagged).content, '- [ ] (p4) First @parallel:api @repo:repo-a\n- [x] (p5) Second @repo:repo-b');
+  assert.deepEqual(plans.renumberSteps(tagged).idMap, { p4: 'p1' });
+  assert.equal(plans.renumberSteps(tagged).content, '- [ ] (p1) First @parallel:api @repo:repo-a\n- [x] (p2) Second @repo:repo-b');
+  assert.equal(plans.setStepDone(tagged, 0, true), '- [x] (p4) First @parallel:api @repo:repo-a\n- [x] Second @repo:repo-b');
+  const updated = plans.updatePlan(plans.createPlan({ task_id: 'task', content: tagged }).id, tagged);
+  assert.equal(updated!.content, '- [ ] (p4) First @parallel:api @repo:repo-a\n- [x] (p5) Second @repo:repo-b');
+  assert.deepEqual(plans.parsePlanSteps(updated!.content).map((step: { repoKey?: string; parallelGroup?: string }) => [step.repoKey, step.parallelGroup]),
+    [['repo-a', 'api'], ['repo-b', undefined]]);
 });

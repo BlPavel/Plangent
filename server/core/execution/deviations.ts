@@ -6,11 +6,12 @@ import { DomainError } from '../../models/domain-error';
 import { completeAgentWork, publishWorkCompletion } from '../agents';
 import type { AgentSession } from '../agents';
 import { getLatestPlan } from '../preparation';
+import { getTask } from '../tasks';
 import type { DeviationSource, DeviationStatus, TaskDeviation } from '../../models';
 
 export { runDeviationsTransaction };
 
-export interface DeviationInput { summary: string; reason: string }
+export interface DeviationInput { summary: string; reason: string; projectId?: string }
 
 function parseStepIds(value: string): string[] {
   try {
@@ -25,6 +26,7 @@ function toDeviation(row: records.DeviationRow): TaskDeviation {
   return {
     id: row.id,
     taskId: row.task_id,
+    ...(row.project_id != null ? { projectId: row.project_id } : {}),
     stepIds: parseStepIds(row.step_ids),
     planVersion: row.plan_version,
     source: row.source as DeviationSource,
@@ -45,7 +47,14 @@ function validateItems(items: DeviationInput[]): DeviationInput[] {
       || !item.summary.trim() || !item.reason.trim()) {
       throw new DomainError('Deviation requires non-empty summary and reason');
     }
-    return { summary: item.summary.trim(), reason: item.reason.trim() };
+    if (item.projectId !== undefined && (typeof item.projectId !== 'string' || !item.projectId.trim())) {
+      throw new DomainError('Deviation projectId must be a non-empty string');
+    }
+    return {
+      summary: item.summary.trim(),
+      reason: item.reason.trim(),
+      ...(item.projectId !== undefined ? { projectId: item.projectId.trim() } : {}),
+    };
   });
 }
 
@@ -71,6 +80,7 @@ interface DeviationRecordInput {
   source: DeviationSource;
   stepSessionId?: string;
   orchestratorSessionId?: string;
+  projectId?: string;
 }
 
 function insertValidatedItems(input: DeviationRecordInput, items: DeviationInput[]): TaskDeviation[] {
@@ -78,6 +88,7 @@ function insertValidatedItems(input: DeviationRecordInput, items: DeviationInput
   const inserted = records.insertDeviations(items.map(item => ({
     id: uuidv4(),
     task_id: input.taskId,
+    project_id: item.projectId ?? input.projectId ?? null,
     step_ids: JSON.stringify(stepIds),
     plan_version: input.planVersion ?? null,
     source: input.source,
@@ -108,16 +119,22 @@ export function completeStepWithDeviations(session: AgentSession, summary: strin
     if (!items.length) return;
     const taskId = session.task_id;
     if (!taskId) throw new DomainError('Task not found', 404);
+    const task = getTask(taskId);
+    const ownerTaskId = task?.parent_task_id ?? taskId;
     insertValidatedItems({
-      taskId,
+      taskId: ownerTaskId,
+      ...(task?.parent_task_id && session.project_id ? { projectId: session.project_id } : {}),
       stepIds: session.step_ids ?? [],
-      planVersion: getLatestPlan(taskId)?.version ?? null,
+      planVersion: getLatestPlan(ownerTaskId)?.version ?? null,
       source: 'executor',
       stepSessionId: session.id,
     }, items);
   }, { silent: true }));
   if (completed) publishWorkCompletion(session.id, summary);
-  if (completed && items.length && session.task_id) publishDeviations(session.task_id);
+  if (completed && items.length && session.task_id) {
+    const task = getTask(session.task_id);
+    publishDeviations(task?.parent_task_id ?? session.task_id);
+  }
   return completed;
 }
 

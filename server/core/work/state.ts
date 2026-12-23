@@ -12,6 +12,10 @@ export interface WorkInput {
   awaitingBrief?: boolean;
   /** The agent has finished its work at least once: an explicitly completed errand, a plan's queue. */
   workDone?: boolean;
+  /** A multitask group task with an upstream repository waiting for synchronization. */
+  stale?: boolean;
+  /** A group task has a ready child workspace even though it has no workspace of its own. */
+  hasBranch?: boolean;
 }
 /** Presentation policy only; no storage, network or clock access. */
 export function computeWorkState(input: WorkInput): WorkState {
@@ -29,7 +33,7 @@ export function computeWorkState(input: WorkInput): WorkState {
   const followUpStage = input.workDone && queue?.status !== 'running'
     && (task.kind === 'errand' || (steps.length > 0 && steps.every(line => /\[x\]/i.test(line)))) ? 'check' : 'execution';
   const base = {
-    hasBranch: workspace?.status === 'ready',
+    hasBranch: input.hasBranch ?? workspace?.status === 'ready',
     agentWorking: active.length + preparationActive.length > 0 || queue?.status === 'running',
     // Проверка opens with a filled plan (or finished work) and closes only while a queue runs.
     canCheck: (steps.length > 0 || !!input.workDone) && queue?.status !== 'running',
@@ -58,6 +62,7 @@ export function computeWorkState(input: WorkInput): WorkState {
   if (active.length || queue?.status === 'running') return result(followUpStage, 'running', 'working', '◌',
     active.some(s => s.role === 'task-chat') ? 'Агент исправляет замечания' : followUpStage === 'check' ? 'Агент отвечает' : 'Агент работает', 'chat', followUpStage === 'check' ? 'Открыть чат' : 'Выполнение');
   if (queue?.status === 'failed' || sessions.some(s => s.status === 'error')) return result(followUpStage, 'failed', 'attention', '❗', queue?.reason || 'Работа прервана', 'chat', 'Открыть');
+  if (input.stale) return result('check', 'waiting', 'attention', '❗', 'Upstream изменён — актуализируйте репозиторий', 'check', 'Проверить');
   if (input.remarks) return result('check', 'fixes', 'attention', '✎', 'Есть замечания ревью', 'check', 'Проверить замечания');
   if (finish?.status === 'complete') return result('check', 'ready', 'attention', '⇪', 'Можно закрыть работу', 'check', 'Закрыть работу');
   // A plan with open steps stays in Выполнение however many queues have run; Проверка is only reachable (canCheck).

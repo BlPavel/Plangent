@@ -1,4 +1,6 @@
 import type { RequestPermissionRequest } from '../../../infrastructure/acp/types';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   evaluateFsOperation,
   evaluatePermission,
@@ -9,7 +11,10 @@ import {
   type ToolCallContext,
 } from '../../../infrastructure/commands/adapter';
 import { effectiveRestrictionRules, listRestrictionRules } from '../../settings';
-import { getProject } from '../../projects';
+import { getProject, groupMembers, readOnlyRoots } from '../../projects';
+import { isInside } from '../../shared';
+import { moduleDependencies } from '../dependencies';
+import type { Project } from '../../../models';
 import type { AgentSession, PermissionPolicy } from './types';
 
 export type { EvaluationDecision, FolderScope, FsOperationKind, RestrictionRule };
@@ -80,6 +85,120 @@ export function restrictionRulesForProject(projectId: string): RestrictionRule[]
     action: rule.action,
     title: rule.title,
   }));
+}
+
+function realPath(value: string): string {
+  try { return fs.realpathSync(value); } catch { return path.resolve(value); }
+}
+
+function pathInside(root: string, target: string): boolean {
+  return isInside(root, target) || isInside(realPath(root), realPath(target));
+}
+
+function groupProjectForTargets(groupId: string, targets: string[]): Project[] {
+  if (!targets.length) return [];
+  const owners: Project[] = [];
+  for (const member of groupMembers(groupId)) {
+    if (member.kind !== 'project') continue;
+    if (!targets.some(target => pathInside(member.repo_path, target))) continue;
+    if (!owners.some(existing => existing.id === member.id)) owners.push(member);
+  }
+  return owners;
+}
+
+/**
+ * Effective restriction rules for a concrete target path in a group or project:
+ * global → group → the project whose root contains the target. Ordinary
+ * projects keep their project rules; a group path outside member projects
+ * falls back to global and group rules.
+ */
+export function restrictionRulesForPath(projectId: string, target?: string | string[] | null): RestrictionRule[] {
+  const project = getProject(projectId);
+  if (!project || project.kind !== 'group') return restrictionRulesForProject(projectId);
+  const targets = (Array.isArray(target) ? target : target ? [target] : [])
+    .map(value => value.trim())
+    .filter(Boolean)
+    .map(value => path.isAbsolute(value) ? value : path.resolve(value));
+  const owners = groupProjectForTargets(project.id, targets);
+  if (!owners.length) return restrictionRulesForProject(project.id);
+  const merged: RestrictionRule[] = [];
+  const seen = new Set<string>();
+  for (const owner of owners) {
+    for (const rule of restrictionRulesForProject(owner.id)) {
+      if (seen.has(rule.id)) continue;
+      seen.add(rule.id);
+      merged.push(rule);
+    }
+  }
+  return merged;
+}
+
+/** Effective restriction rules for a session and an optional target path. */
+export function restrictionRulesForSession(session: AgentSession, target?: string | string[] | null): RestrictionRule[] {
+  return restrictionRulesForPath(session.project_id, target);
+}
+
+const TOOL_PATH_KEYS = [
+  'file_path', 'filePath', 'filepath', 'FilePath', 'path', 'Path', 'notebook_path', 'notebookPath',
+  'target_file', 'targetFile', 'target_file_path', 'TargetFilePath', 'absolute_path', 'AbsolutePath',
+  'absolutePath', 'file', 'File', 'files', 'paths', 'directory', 'Directory', 'dir', 'Dir', 'folder', 'Folder',
+  'working_directory', 'workingDirectory', 'working_dir', 'workingDir', 'workdir', 'WorkingDir', 'cwd', 'Cwd',
+];
+
+function toolTargetPaths(toolCall: { locations?: { path?: string }[] | null; content?: readonly { type?: string; path?: string }[] | null; diffPaths?: string[] | null; rawInput?: unknown }, base?: string | null): string[] {
+  const result: string[] = [];
+  const add = (value: unknown) => {
+    if (Array.isArray(value)) { for (const item of value) add(item); return; }
+    if (typeof value !== 'string' || !value.trim()) return;
+    const raw = value.trim();
+    const resolved = !path.isAbsolute(raw) && base ? path.resolve(base, raw) : raw;
+    if (!result.includes(resolved)) result.push(resolved);
+  };
+  for (const location of toolCall.locations ?? []) add(location.path);
+  for (const diffPath of toolCall.diffPaths ?? []) add(diffPath);
+  for (const item of toolCall.content ?? []) if (item.type === 'diff') add(item.path);
+  if (toolCall.rawInput && typeof toolCall.rawInput === 'object' && !Array.isArray(toolCall.rawInput)) {
+    const record = toolCall.rawInput as Record<string, unknown>;
+    for (const key of TOOL_PATH_KEYS) add(record[key]);
+  }
+  if (base) add(base);
+  return result;
+}
+
+/** Rules for a tool call: the target project is chosen by the paths the call touches or its working folder. */
+export function restrictionRulesForToolCall(
+  session: AgentSession,
+  toolCall: { locations?: { path?: string }[] | null; content?: readonly { type?: string; path?: string }[] | null; diffPaths?: string[] | null; rawInput?: unknown } | null | undefined,
+  base?: string | null,
+): RestrictionRule[] {
+  const project = getProject(session.project_id);
+  if (!project || project.kind !== 'group') return restrictionRulesForProject(session.project_id);
+  return restrictionRulesForSession(session, toolTargetPaths(toolCall ?? {}, base));
+}
+
+/** Folders the session may read but never write: all sources and, for a group, member project folders. */
+export function readOnlyRootsForSession(session: AgentSession): string[] {
+  const roots = [...readOnlyRoots()];
+  const project = getProject(session.project_id);
+  if (project?.kind === 'group') {
+    for (const member of groupMembers(project.id)) {
+      if (member.repo_path && !roots.includes(member.repo_path)) roots.push(member.repo_path);
+    }
+  }
+  const declared = session.metadata?.read_only_roots;
+  if (Array.isArray(declared)) {
+    for (const root of declared) {
+      if (typeof root === 'string' && root.trim() && !roots.includes(root)) roots.push(root);
+    }
+  }
+  if (session.task_id) {
+    try {
+      for (const root of moduleDependencies.workspaces?.upstreamWorkspaceRoots?.(session.task_id) ?? []) {
+        if (root && !roots.includes(root)) roots.push(root);
+      }
+    } catch { /* task or repository is unavailable */ }
+  }
+  return roots;
 }
 
 function toToolCallContext(tool: ToolCall): ToolCallContext {

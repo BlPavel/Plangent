@@ -3,8 +3,9 @@ import { createTaskBranch } from '../../../core/git/repo/task-branch';
 import { captureTaskBaseCommit } from '../../../core/git/repo/base-commit';
 import { getQueue, isFrozen } from '../../../core/execution/queue';
 import { Router, Request, Response } from 'express';
-import { listTasks, getTask, createTask, updateTask, deleteTask } from '../../../core/tasks';
+import { listTasks, getTask, createTask, updateTask, deleteTask, listMultitaskRepoRecords } from '../../../core/tasks';
 import { getProject, groupMembers } from '../../../core/projects';
+import { activeWorkspace } from '../../../core/workspaces';
 import { moveTask } from '../../../core/tasks/task-move';
 import { getOrchestrator } from '../../../core/execution/orchestrator';
 import { listSessions } from '../../../core/agents';
@@ -78,6 +79,12 @@ tasksRouterRoutes.empty('DELETE /api/projects/:projectId/tasks/:taskId', async (
 
   // Close live agent sessions belonging to the task.
   for (const chat of listSessions(task.project_id).filter(s => s.task_id === task.id)) await closeSession(chat.id);
+  // A multitask owns hidden child tasks in their own projects: close their chats before deleting them too.
+  for (const record of listMultitaskRepoRecords(task.id)) {
+    const workspace = activeWorkspace(record.child_task_id);
+    for (const chat of listSessions(record.project_id).filter(s =>
+      s.task_id === record.child_task_id || (workspace && s.metadata.workspace_id === workspace.id))) await closeSession(chat.id);
+  }
 
   try { await deleteTask(task.id, { discard: req.query.discard === '1' }); }
   catch (error) { return res.status((error as { status?: number }).status ?? 400).json({ error: error instanceof Error ? error.message : String(error), blockers: (error as { blockers?: import('@contracts').ApiError['blockers'] }).blockers }); }

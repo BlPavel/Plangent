@@ -3,6 +3,7 @@ import { getDb, inTransaction } from '../../schema';
 export interface DeviationRow {
   id: string;
   task_id: string;
+  project_id: string | null;
   step_ids: string;
   plan_version: number | null;
   source: string;
@@ -18,6 +19,7 @@ export interface DeviationRow {
 export interface DeviationInsert {
   id: string;
   task_id: string;
+  project_id?: string | null;
   step_ids: string;
   plan_version: number | null;
   source: string;
@@ -48,11 +50,11 @@ export function insertDeviations(rows: DeviationInsert[]): DeviationRow[] {
   return runDeviationsTransaction(() => {
     const db = getDb();
     const insert = db.prepare(`INSERT INTO task_deviations
-      (id, task_id, step_ids, plan_version, source, step_session_id, orchestrator_session_id, summary, reason)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+      (id, task_id, project_id, step_ids, plan_version, source, step_session_id, orchestrator_session_id, summary, reason)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
     const select = db.prepare('SELECT * FROM task_deviations WHERE id=?');
     for (const row of rows) {
-      insert.run(row.id, row.task_id, row.step_ids, row.plan_version, row.source,
+      insert.run(row.id, row.task_id, row.project_id ?? null, row.step_ids, row.plan_version, row.source,
         row.step_session_id, row.orchestrator_session_id, row.summary, row.reason);
     }
     return rows.map(row => select.get(row.id) as DeviationRow);

@@ -1,35 +1,96 @@
+import { v4 as uuidv4 } from 'uuid';
 import { moduleDependencies } from './dependencies';
-import { rootForTask } from '../workspaces';
-import { markAgentWorkFinished } from '../agents';
-import { OrchestratorQueueSession, TaskQueue } from '../../models';
-import { getTask } from '../tasks';
-import { getProject } from '../projects';
-import { getAgent } from '../agents';
-import { getLatestPlan, createPlan, parsePlanSteps, setStepDone, updatePlan } from '../preparation';
-import { updateTask } from '../tasks';
-import { resolvePlanTemplate } from '../library';
-import { buildPrompt, EXECUTION_REPORT } from '../preparation';
+import {
+  activeWorkspace,
+  applyRepoLinksForTarget,
+  createWorkspace,
+  ensureWorkspaceSetup,
+  listWorkspaces,
+  removeSharedDir,
+  removeWorkspace,
+  resolveUpstreamRepos,
+  rootForTask,
+  runAfterCompleteHooks,
+  sharedDirForMultitask,
+} from '../workspaces';
+import {
+  cancelSession as cancelChat,
+  closeSession,
+  createAgentSession as createChat,
+  enableExecution,
+  getAgent,
+  getSession as getChat,
+  history,
+  markAgentWorkFinished,
+  onAgentEvent,
+  runAgentWork,
+  updateSession as updateChat,
+  waitForAgentTurn,
+  waitForSessionTurnEnd,
+} from '../agents';
+import type { MultitaskBranchChoice, OrchestratorQueueSession, Project, Task, TaskQueue } from '../../models';
+import {
+  createMultitaskRepo,
+  createTask,
+  deleteTask,
+  getPlanFilePath,
+  getTask,
+  listMultitaskRepoRecords,
+  updateTask,
+  type MultitaskRepoRecord,
+} from '../tasks';
+import { getProject, groupMembers } from '../projects';
+import {
+  buildPrompt,
+  createPlan,
+  EXECUTION_REPORT,
+  getLatestPlan,
+  isGitProjectFolder,
+  materializePlanFile,
+  parsePlanSteps,
+  setStepDone,
+  stopWatchPlanFile,
+  updatePlan,
+  watchPlanFile,
+} from '../preparation';
 import { captureTaskBaseCommit } from '../git';
-import { createAgentSession as createChat, getSession as getChat, updateSession as updateChat } from '../agents';
-import { runAgentWork, closeSession, cancelSession as cancelChat, enableExecution, onAgentEvent, waitForSessionTurnEnd } from '../agents';
-import { getPlanFilePath } from '../tasks';
-import { materializePlanFile, watchPlanFile, stopWatchPlanFile } from '../preparation';
-import { archiveFinished, archiveOrchestratorSession, isActive, repeatReview, saveQueue } from './queue';
+import { resolvePlanTemplate } from '../library';
+import { effectiveGitSettings, reviewAgent } from '../settings';
+import { deleteBranch, repositoryInfo } from '../../infrastructure/git/operations';
+import {
+  archiveFinished,
+  archiveOrchestratorSession,
+  assertValidMultitaskQueue,
+  isActive,
+  repeatReview,
+  saveQueue,
+} from './queue';
 import { QueueSupervisor } from './supervisor';
 import { countRunDeviations, supersedeDeviationsForSteps } from './deviations';
-import { broadcast } from '../shared';
+import { cancelStageHandoff, captureUpstreamSnapshots, runStageHandoff } from './handoff';
+import { broadcast, slugify } from '../shared';
 import { DomainError } from '../../models/domain-error';
 import type { launchTaskReview, taskReviewCount } from '../review';
 
 // Per-task orchestrator of a running (or paused) queue
 const active = new Map<string, Orchestrator>();
+
+function orchestratorForTaskId(taskId?: string | null): Orchestrator | undefined {
+  if (!taskId) return undefined;
+  const direct = active.get(taskId);
+  if (direct) return direct;
+  const parentId = getTask(taskId)?.parent_task_id;
+  return parentId ? active.get(parentId) : undefined;
+}
+
 onAgentEvent('turn_end', (id: string) => {
   const chat = getChat(id);
-  if (chat.task_id) void active.get(chat.task_id)?.onChatTurnEnd(id).catch(e => active.get(chat.task_id!)?.fail(String(e)));
+  const orch = orchestratorForTaskId(chat.task_id);
+  if (orch) void orch.onChatTurnEnd(id).catch(e => active.get(orch.queue.taskId)?.fail(String(e)));
 });
 for (const signal of ['help', 'error-state']) onAgentEvent(signal, (id: string, reason: string) => {
   const chat = getChat(id);
-  const orch = chat.task_id ? active.get(chat.task_id) : undefined;
+  const orch = orchestratorForTaskId(chat.task_id);
   const session = orch?.sessions().find(s => s.sessionId === id);
   if (!orch || !session || !isActive(session)) return;
   // Events of an executor whose step is being handled by the orchestrator are stale.
@@ -45,7 +106,7 @@ for (const signal of ['help', 'error-state']) onAgentEvent(signal, (id: string, 
 // The developer answered (message or permission): the session is working again.
 onAgentEvent('thinking', (id: string) => {
   const chat = getChat(id);
-  const orch = chat.task_id ? active.get(chat.task_id) : undefined;
+  const orch = orchestratorForTaskId(chat.task_id);
   const session = orch?.sessions().find(s => s.sessionId === id);
   if (!orch || !session) return;
   if (session.status === 'orchestrating') {
@@ -78,10 +139,40 @@ function isOrchestrating(session: OrchestratorQueueSession): boolean {
   return session.status === 'orchestrating';
 }
 
+type PrepareResult = { ok: true; log: string; error: '' } | { ok: false; log: string; error: string };
+type PauseKind = 'stage' | 'before_start' | 'after_complete' | 'auto_review' | 'l2';
+
+interface RepoPlan {
+  project: Project;
+  stageOrder: number;
+  position: number;
+  place: 'new' | 'existing';
+  branch: string;
+  base: string;
+  portSlot: number;
+}
+
+interface CreatedRepo {
+  child: Task;
+  project: Project;
+  place: 'new' | 'existing';
+  branch: string;
+}
+
 export class Orchestrator {
   supervisor!: QueueSupervisor;
   /** Chats of the executors launched during the current run, for the deviations count. */
   runStepSessionIds: string[] = [];
+  private prepared = new Map<string, Promise<PrepareResult>>();
+  private autoReviewDone = new Set<string>();
+  private afterCompleteDone = new Set<string>();
+  private l2Done = new Set<number>();
+  private pauseKind?: PauseKind;
+  private pausedChildTaskId?: string;
+  private pausedStageIndex?: number;
+  private advancing?: Promise<void>;
+  private advanceAgain = false;
+  private autoReviewChatIds = new Set<string>();
 
   constructor(readonly queue: TaskQueue) {
     active.set(queue.taskId, this);
@@ -92,6 +183,25 @@ export class Orchestrator {
   }
 
   save(): void { saveQueue(this.queue); }
+
+  private isMultitask(): boolean {
+    const task = getTask(this.queue.taskId);
+    const project = task && getProject(task.project_id);
+    return project?.kind === 'group';
+  }
+
+  private recordForSession(session: OrchestratorQueueSession): MultitaskRepoRecord | null {
+    if (!session.projectId) return null;
+    return listMultitaskRepoRecords(this.queue.taskId).find(record => record.project_id === session.projectId) ?? null;
+  }
+
+  private reposForStage(stageIndex: number): MultitaskRepoRecord[] {
+    const stage = this.queue.stages[stageIndex];
+    const projectIds = [...new Set((stage?.sessions ?? []).map(session => session.projectId).filter((id): id is string => !!id))];
+    return listMultitaskRepoRecords(this.queue.taskId)
+      .filter(record => projectIds.includes(record.project_id))
+      .sort((a, b) => a.stage_order - b.stage_order || a.position - b.position);
+  }
 
   /** "- p2. Step text" lines for the visible chat messages. */
   private stepList(points: string[]): string {
@@ -107,7 +217,15 @@ export class Orchestrator {
 
   // Launch the queue from its first unfinished stage. Sessions that were stopped or failed
   // run again, but only for their points that are still not done in the plan.
-  async start(): Promise<void> {
+  async start(options?: MultitaskBranchChoice[] | { repo_branches?: MultitaskBranchChoice[] }): Promise<void> {
+    const parentTask = getTask(this.queue.taskId);
+    const parentProject = parentTask ? getProject(parentTask.project_id) : null;
+    const repoBranches = Array.isArray(options) ? options : options?.repo_branches;
+    if (parentTask && parentProject?.kind === 'group') {
+      assertValidMultitaskQueue(this.queue);
+      if (repoBranches !== undefined && !Array.isArray(repoBranches)) throw new DomainError('repo_branches must be an array', 400);
+      await this.startMultitaskPhase1(parentTask, parentProject, repoBranches ?? []);
+    }
     await captureTaskBaseCommit(this.queue.taskId);
     const done = new Set(parsePlanSteps(getLatestPlan(this.queue.taskId)?.content ?? '').filter(s => s.done && s.id).map(s => s.id!));
     for (const s of this.sessions()) {
@@ -123,11 +241,209 @@ export class Orchestrator {
     this.queue.orchestratorSessionId = undefined;
     if (this.supervisor) await this.supervisor.dispose();
     this.runStepSessionIds = [];
+    this.prepared.clear();
+    this.autoReviewDone.clear();
+    this.afterCompleteDone.clear();
+    this.l2Done.clear();
+    this.pauseKind = undefined;
+    this.pausedChildTaskId = undefined;
+    this.pausedStageIndex = undefined;
+    this.autoReviewChatIds.clear();
     this.supervisor = new QueueSupervisor(this);
     Object.assign(this.queue, { status: 'running', stageIndex: 0, pauseRequested: false, reason: undefined });
     updateTask(this.queue.taskId, { status: 'in_progress' });
     this.emit({ type: 'task_status', status: 'in_progress' });
     await this.runStage();
+  }
+
+  private collectCompositions(): { projectId: string; stageOrder: number; position: number }[] {
+    const result = new Map<string, { projectId: string; stageOrder: number; position: number }>();
+    const positions = new Map<number, number>();
+    for (let stageIndex = 0; stageIndex < this.queue.stages.length; stageIndex++) {
+      for (const session of this.queue.stages[stageIndex].sessions) {
+        if (!session.projectId || result.has(session.projectId)) continue;
+        const position = positions.get(stageIndex) ?? 0;
+        result.set(session.projectId, { projectId: session.projectId, stageOrder: stageIndex, position });
+        positions.set(stageIndex, position + 1);
+      }
+    }
+    return [...result.values()];
+  }
+
+  private readRepoBranches(input: MultitaskBranchChoice[]): Map<string, MultitaskBranchChoice> {
+    const result = new Map<string, MultitaskBranchChoice>();
+    if (!Array.isArray(input)) throw new DomainError('repo_branches must be an array', 400);
+    for (const raw of input) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new DomainError('Invalid repo_branches item', 400);
+      const item = raw as MultitaskBranchChoice & Record<string, unknown>;
+      if (typeof item.project_id !== 'string' || !item.project_id.trim()) throw new DomainError('repo_branches project_id is required', 400);
+      if (result.has(item.project_id)) throw new DomainError('Duplicate repo_branches project_id: ' + item.project_id, 400);
+      if (item.place !== 'new' && item.place !== 'existing') throw new DomainError('repo_branches place must be new or existing', 400);
+      for (const field of ['base_branch', 'branch_name', 'branch'] as const) {
+        if (item[field] !== undefined && typeof item[field] !== 'string') throw new DomainError(`Invalid repo_branches ${field}`, 400);
+      }
+      result.set(item.project_id, item);
+    }
+    return result;
+  }
+
+  private validBranch(branch: string, field: string): string {
+    const value = branch.trim();
+    if (!value || value.startsWith('-') || /[\r\n\0]/.test(value)) throw new DomainError(`Invalid ${field}`, 400);
+    return value;
+  }
+
+  private async startMultitaskPhase1(parentTask: Task, group: Project, repoBranches: MultitaskBranchChoice[]): Promise<void> {
+    if (listMultitaskRepoRecords(parentTask.id).length) return;
+    const choices = this.readRepoBranches(repoBranches);
+    const compositions = this.collectCompositions();
+    const compositionIds = new Set(compositions.map(item => item.projectId));
+    for (const projectId of choices.keys()) {
+      if (!compositionIds.has(projectId)) throw new DomainError('repo_branches references a repository outside the queue: ' + projectId, 400);
+    }
+    const usedSlots = new Set<number>();
+    for (const member of groupMembers(group.id)) {
+      if (member.kind !== 'project') continue;
+      for (const workspace of listWorkspaces(member.id)) usedSlots.add(workspace.port_slot);
+    }
+    let nextSlot = 1;
+    const plans: RepoPlan[] = [];
+    for (const composition of compositions) {
+      const project = getProject(composition.projectId);
+      if (!project || project.kind !== 'project' || project.group_id !== group.id) {
+        throw new DomainError('Multitask queue project must be a project of the group', 400);
+      }
+      if (!isGitProjectFolder(project.repo_path)) {
+        throw new DomainError('Multitask queue project must be a Git repository: ' + project.name, 400);
+      }
+      if (!project.key) throw new DomainError('Multitask queue project requires a key: ' + project.name, 400);
+      const choice = choices.get(project.id);
+      const settings = effectiveGitSettings(project.id).values;
+      const place = choice?.place ?? 'new';
+      let branch: string, base: string;
+      if (place === 'existing') {
+        branch = this.validBranch((choice?.branch ?? choice?.branch_name ?? '').replace(/^origin\//, ''), 'branch');
+        base = this.validBranch((choice?.base_branch ?? '').replace(/^origin\//, '') || settings.base_branch || branch, 'base_branch');
+      } else {
+        base = (choice?.base_branch ?? '').replace(/^origin\//, '').trim()
+          || settings.base_branch
+          || (await repositoryInfo(project.repo_path))?.branch
+          || '';
+        base = this.validBranch(base, 'base_branch');
+        branch = (choice?.branch_name ?? choice?.branch ?? '').trim();
+        if (!branch) {
+          branch = (settings.branch_prefixes?.[0] || 'feature') + '/'
+            + slugify(parentTask.external_key || parentTask.title || parentTask.key).slice(0, 80)
+            + '-' + uuidv4().slice(0, 8);
+        }
+        branch = this.validBranch(branch, 'branch_name');
+      }
+      while (usedSlots.has(nextSlot)) nextSlot++;
+      const portSlot = nextSlot++;
+      usedSlots.add(portSlot);
+      plans.push({ project, stageOrder: composition.stageOrder, position: composition.position, place, branch, base, portSlot });
+    }
+    await sharedDirForMultitask(parentTask.id);
+    const created: CreatedRepo[] = [];
+    try {
+      for (const plan of plans) {
+        const child = createTask({
+          project_id: plan.project.id,
+          parent_task_id: parentTask.id,
+          title: parentTask.title ? `${parentTask.title} · ${plan.project.name}` : plan.project.name,
+        });
+        created.push({ child, project: plan.project, place: plan.place, branch: plan.branch });
+        createMultitaskRepo({
+          parent_task_id: parentTask.id,
+          child_task_id: child.id,
+          project_id: plan.project.id,
+          stage_order: plan.stageOrder,
+          position: plan.position,
+        });
+        await createWorkspace(child.id, { branch: plan.branch, base: plan.base, portSlot: plan.portSlot, mode: plan.place });
+        updateTask(child.id, { branch_name: plan.branch, base_branch: plan.base, status: 'in_progress' });
+        await captureTaskBaseCommit(child.id);
+      }
+    } catch (error) {
+      await this.rollbackMultitaskPhase1(parentTask.id, created);
+      throw error;
+    }
+  }
+
+  private async rollbackMultitaskPhase1(parentTaskId: string, created: CreatedRepo[]): Promise<void> {
+    for (const item of [...created].reverse()) {
+      try {
+        const workspace = activeWorkspace(item.child.id);
+        if (workspace) await removeWorkspace(workspace.id, { discard: true });
+      } catch { /* best effort rollback */ }
+      if (item.place === 'new') {
+        try { await deleteBranch(item.project.repo_path, item.branch, {}, true); }
+        catch { /* branch was not created or is still in use */ }
+      }
+      try { await deleteTask(item.child.id, { discard: true }); }
+      catch { /* best effort rollback */ }
+    }
+    try { await removeSharedDir(parentTaskId); }
+    catch { /* best effort rollback */ }
+  }
+
+  private ensureSessionPrepared(session: OrchestratorQueueSession): Promise<PrepareResult> {
+    const record = this.recordForSession(session);
+    if (!record) throw new DomainError('Multitask repository not found', 404);
+    let pending = this.prepared.get(record.child_task_id);
+    if (!pending) {
+      const next = this.prepareChild(record.child_task_id).then(result => {
+        if (!result.ok && this.prepared.get(record.child_task_id) === next) this.prepared.delete(record.child_task_id);
+        return result;
+      });
+      this.prepared.set(record.child_task_id, next);
+      pending = next;
+    }
+    return pending;
+  }
+
+  private async prepareChild(childTaskId: string): Promise<PrepareResult> {
+    try {
+      await ensureWorkspaceSetup(childTaskId);
+      const links = await applyRepoLinksForTarget(childTaskId);
+      if (!links.ok) return { ok: false, log: links.log, error: links.error };
+      await captureUpstreamSnapshots(childTaskId);
+      return { ok: true, log: links.log, error: '' };
+    } catch (error) {
+      return { ok: false, log: '', error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  private pauseForPrepareFailures(
+    failures: { session: OrchestratorQueueSession; result: PrepareResult }[],
+    stage: { sessions: OrchestratorQueueSession[] },
+  ): void {
+    const reasons: string[] = [];
+    for (const failure of failures) {
+      const text = [failure.result.error, failure.result.log].filter(Boolean).join('\n').trim() || 'Не удалось подготовить репозиторий';
+      reasons.push(text);
+      for (const session of stage.sessions) {
+        if (session.projectId !== failure.session.projectId || session.status !== 'queued') continue;
+        session.status = 'waiting_for_developer';
+        session.reason = text;
+        this.emit({ type: 'session_waiting', sessionId: session.id, message: text });
+      }
+    }
+    this.pauseKind = 'before_start';
+    this.pausedStageIndex = this.queue.stageIndex;
+    Object.assign(this.queue, { status: 'paused', reason: [...new Set(reasons)].join('\n'), pauseRequested: false });
+    this.save();
+    this.emit({ type: 'queue_paused', stageIndex: this.queue.stageIndex });
+  }
+
+  private pauseAtBarrier(kind: PauseKind, reason: string, childTaskId?: string): void {
+    if (this.queue.status !== 'running') return;
+    this.pauseKind = kind;
+    this.pausedChildTaskId = childTaskId;
+    this.pausedStageIndex = this.queue.stageIndex;
+    Object.assign(this.queue, { status: 'paused', reason, pauseRequested: false });
+    this.save();
+    this.emit({ type: 'queue_paused', stageIndex: this.queue.stageIndex });
   }
 
   // Start every queued session of the current stage, skipping stages with nothing left to do.
@@ -137,6 +453,23 @@ export class Orchestrator {
     if (this.queue.stageIndex >= stages.length) return this.finish();
     const stage = stages[this.queue.stageIndex];
     this.save();
+    if (this.isMultitask()) {
+      const queued = stage.sessions.filter(s => s.status === 'queued');
+      const unique = new Map<string, OrchestratorQueueSession>();
+      for (const session of queued) {
+        if (session.projectId && !unique.has(session.projectId)) unique.set(session.projectId, session);
+      }
+      const failures: { session: OrchestratorQueueSession; result: PrepareResult }[] = [];
+      await Promise.all([...unique.values()].map(async session => {
+        const result = await this.ensureSessionPrepared(session);
+        if (!result.ok) failures.push({ session, result });
+      }));
+      if (failures.length) {
+        if (this.queue.status === 'running') this.pauseForPrepareFailures(failures, stage);
+        return;
+      }
+      if (this.queue.status !== 'running') return;
+    }
     await Promise.all(stage.sessions.filter(s => s.status === 'queued').map(s => this.launchSession(s)));
   }
 
@@ -256,18 +589,52 @@ export class Orchestrator {
   async restartSession(id: string): Promise<void> {
     if (repeatReview(this.queue, id)) { this.save(); return; }
     const session = this.sessions().find(s => s.id === id);
-    if (!session || session.status === 'complete') return;
+    if (!session) return;
+    if (this.queue.status === 'paused' && this.pauseKind === 'before_start' && session.status === 'waiting_for_developer') {
+      Object.assign(this.queue, { status: 'running', reason: undefined });
+      this.pauseKind = undefined;
+      this.pausedStageIndex = undefined;
+      for (const item of this.queue.stages[this.queue.stageIndex]?.sessions ?? []) {
+        if (item.status === 'waiting_for_developer') { item.status = 'queued'; item.reason = undefined; }
+      }
+      this.save();
+      await this.runStage();
+      return;
+    }
+    if (session.status === 'complete') return;
     this.supervisor?.cancelStepIncident(id);
     await this.killSessionProcess(session);
     markChatsStopped(session, 'Шаг начат заново в новом чате');
     session.reason = undefined;
+    const record = this.recordForSession(session);
+    if (record) this.prepared.delete(record.child_task_id);
     await this.launchSession(session);
   }
 
+  private sessionTarget(session: OrchestratorQueueSession): {
+    parentTask: Task;
+    parentProject: Project;
+    chatTask: Task;
+    chatProject: Project;
+    record: MultitaskRepoRecord | null;
+    isMultitask: boolean;
+  } | null {
+    const parentTask = getTask(this.queue.taskId);
+    const parentProject = getProject(this.queue.projectId);
+    if (!parentTask || !parentProject) return null;
+    if (!session.projectId) {
+      return { parentTask, parentProject, chatTask: parentTask, chatProject: parentProject, record: null, isMultitask: false };
+    }
+    const record = this.recordForSession(session);
+    if (!record) return null;
+    const childTask = getTask(record.child_task_id);
+    const childProject = getProject(record.project_id);
+    if (!childTask || !childProject) return null;
+    return { parentTask, parentProject, chatTask: childTask, chatProject: childProject, record, isMultitask: true };
+  }
+
   private async launchSession(session: OrchestratorQueueSession): Promise<void> {
-    const { taskId, projectId } = this.queue;
-    const task = getTask(taskId);
-    const project = getProject(projectId);
+    const target = this.sessionTarget(session);
     const baseAgent = getAgent(session.agentId);
     const agent = baseAgent && {
       ...baseAgent,
@@ -275,7 +642,7 @@ export class Orchestrator {
       reasoning_effort: session.reasoningEffort || baseAgent.reasoning_effort,
     };
 
-    if (!task || !project || !agent) {
+    if (!target || !agent) {
       session.status = 'failed';
       session.reason = 'Не найдены задача, проект или агент';
       this.save();
@@ -283,6 +650,7 @@ export class Orchestrator {
       await this.maybeAdvance();
       return;
     }
+    const { parentTask, parentProject, chatTask, chatProject, record, isMultitask } = target;
 
     if (session.kind === 'review') {
       session.status = 'reviewing';
@@ -290,42 +658,69 @@ export class Orchestrator {
       session.reviewId = undefined;
       session.sessionId = undefined;
       try {
-        await moduleDependencies.review.launchTaskReview(this.queue, session, agent, () => this.save());
+        if (isMultitask && record) {
+          const childQueue = { ...this.queue, taskId: chatTask.id, projectId: chatProject.id } as TaskQueue;
+          Object.defineProperty(childQueue, 'status', { get: () => this.queue.status, enumerable: true });
+          await moduleDependencies.review.launchTaskReview(childQueue, session, agent, () => this.save());
+        } else {
+          await moduleDependencies.review.launchTaskReview(this.queue, session, agent, () => this.save());
+        }
       } catch (error) {
         await this.failReview(session, String(error));
       }
       return;
     }
 
-    // Ensure plan file exists
-    let plan = getLatestPlan(taskId);
-    if (!plan) {
-      plan = createPlan({ task_id: taskId, content: '' });
+    if (isMultitask) {
+      const ready = await this.ensureSessionPrepared(session);
+      if (!ready.ok) {
+        const stage = this.queue.stages[this.queue.stageIndex] ?? { sessions: [session] };
+        this.pauseForPrepareFailures([{ session, result: ready }], stage);
+        return;
+      }
     }
-    const planRelPath = getPlanFilePath(project.repo_path, task.key);
-    await materializePlanFile(task, plan, project.repo_path);
-    watchPlanFile(task, plan.id, project.repo_path);
+
+    // Ensure plan file exists
+    let plan = getLatestPlan(parentTask.id);
+    if (!plan) {
+      plan = createPlan({ task_id: parentTask.id, content: '' });
+    }
+    const planRelPath = getPlanFilePath(parentProject.repo_path, parentTask.key);
+    await materializePlanFile(parentTask, plan, parentProject.repo_path);
+    watchPlanFile(parentTask, plan.id, parentProject.repo_path);
 
     // Build session-specific prompt
     const points = session.points ?? [];
     const purpose = session.queueMode === 'review_first' ? 'preflight' : 'execute';
+    const repoRoot = isMultitask ? (activeWorkspace(chatTask.id)?.path ?? rootForTask(chatTask.id)) : rootForTask(parentTask.id);
     const prompt = buildPrompt({
-      taskId: task.id, repoPath: rootForTask(task.id), analysisRepoPath: project.repo_path,
-      projectName: project.name,
-      taskKey: task.key,
-      taskTitle: task.title ?? undefined,
-      taskDescription: task.description ?? undefined,
+      taskId: parentTask.id, repoPath: repoRoot, analysisRepoPath: parentProject.repo_path,
+      projectName: isMultitask ? `${parentProject.name} · ${chatProject.name}` : parentProject.name,
+      taskKey: parentTask.key,
+      taskTitle: parentTask.title ?? undefined,
+      taskDescription: parentTask.description ?? undefined,
       planContent: plan.content,
       planFilePath: planRelPath,
-      planTemplate: resolvePlanTemplate(projectId),
+      planTemplate: resolvePlanTemplate(parentProject.id),
       points: session.points ?? [],
       purpose,
     });
-
-const chat = createChat({ project_id: projectId, task_id: taskId, // Plangent's protocol and task context go as a hidden briefing; the chat shows only the short request.
-      metadata: { reasoningEffort: agent.reasoning_effort, briefing: prompt + (session.queueMode === 'review_first' ? '' : EXECUTION_REPORT) },
+    const upstreamRoots = isMultitask
+      ? resolveUpstreamRepos(parentTask.id, chatTask.id)
+        .map(upstream => activeWorkspace(upstream.child_task_id)?.path)
+        .filter((value): value is string => !!value)
+      : [];
+    const chat = createChat({
+      project_id: chatProject.id, task_id: chatTask.id, // Plangent's protocol and task context go as a hidden briefing; the chat shows only the short request.
+      metadata: {
+        reasoningEffort: agent.reasoning_effort,
+        briefing: prompt + (session.queueMode === 'review_first' ? '' : EXECUTION_REPORT),
+        ...(upstreamRoots.length ? { read_only_roots: upstreamRoots } : {}),
+      },
       agent_id: agent.id, model: agent.model, step_ids: points, role: 'executor',
-      policy: session.queueMode === 'review_first' ? 'read-only' : session.permissionPolicy, title: `${task.key} · ${points.join(', ')}` });
+      policy: session.queueMode === 'review_first' ? 'read-only' : session.permissionPolicy,
+      title: `${isMultitask ? chatTask.key : parentTask.key} · ${points.join(', ')}`,
+    });
     session.sessionId = chat.id;
     if (!this.runStepSessionIds.includes(chat.id)) this.runStepSessionIds.push(chat.id);
     session.mode = 'acp';
@@ -369,6 +764,11 @@ const chat = createChat({ project_id: projectId, task_id: taskId, // Plangent's 
     }
     this.save();
     this.emit({ type: 'session_complete', sessionId: session.id });
+    const repoRecord = this.recordForSession(session);
+    if (repoRecord) {
+      try { await moduleDependencies.work?.recomputeStaleForUpstream(repoRecord.child_task_id); }
+      catch { /* stale recomputation must not block queue progress */ }
+    }
     await this.maybeAdvance();
   }
 
@@ -393,18 +793,18 @@ const chat = createChat({ project_id: projectId, task_id: taskId, // Plangent's 
     if (session.status !== 'reviewing' && session.status !== 'ready_for_execution' && session.status !== 'waiting_for_developer') return;
     if (!session.sessionId || !session.mode) throw new Error('No live preflight session to continue');
 
-    const task = getTask(this.queue.taskId);
-    const project = getProject(this.queue.projectId);
-    if (!task || !project) throw new Error('Missing task or project');
-
-    const plan = getLatestPlan(this.queue.taskId);
-    const planRelPath = getPlanFilePath(project.repo_path, task.key);
+    const target = this.sessionTarget(session);
+    if (!target) throw new Error('Missing task or project');
+    const { parentTask, parentProject, chatTask, isMultitask } = target;
+    const plan = getLatestPlan(parentTask.id);
+    const planRelPath = getPlanFilePath(parentProject.repo_path, parentTask.key);
+    const repoRoot = isMultitask ? (activeWorkspace(chatTask.id)?.path ?? rootForTask(chatTask.id)) : rootForTask(parentTask.id);
     const prompt = buildPrompt({
-      taskId: task.id, repoPath: rootForTask(task.id), analysisRepoPath: project.repo_path,
-      projectName: project.name,
-      taskKey: task.key,
-      taskTitle: task.title ?? undefined,
-      taskDescription: task.description ?? undefined,
+      taskId: parentTask.id, repoPath: repoRoot, analysisRepoPath: parentProject.repo_path,
+      projectName: isMultitask ? `${parentProject.name} · ${target.chatProject.name}` : parentProject.name,
+      taskKey: parentTask.key,
+      taskTitle: parentTask.title ?? undefined,
+      taskDescription: parentTask.description ?? undefined,
       planContent: plan?.content,
       planFilePath: planRelPath,
       points: session.points ?? [],
@@ -439,6 +839,53 @@ const chat = createChat({ project_id: projectId, task_id: taskId, // Plangent's 
   }
 
   private async skipStep(sessionId: string, reason: string): Promise<void> {
+    if (this.queue.status === 'paused' && this.pauseKind === 'before_start') {
+      const stage = this.queue.stages[this.queue.stageIndex];
+      const session = stage?.sessions.find(item => item.id === sessionId && item.status === 'waiting_for_developer');
+      if (session && stage) {
+        session.status = 'failed';
+        session.reason = reason;
+        this.save();
+        this.emit({ type: 'session_failed', sessionId: session.id, reason });
+        if (stage.sessions.some(item => item.status === 'waiting_for_developer')) return;
+        Object.assign(this.queue, { status: 'running', reason: undefined });
+        this.pauseKind = undefined;
+        this.pausedStageIndex = undefined;
+        this.save();
+        if (stage.sessions.some(item => item.status === 'queued')) await this.runStage();
+        else await this.maybeAdvance();
+        return;
+      }
+    }
+    if (this.queue.status === 'paused' && this.pauseKind === 'after_complete' && this.pausedChildTaskId) {
+      this.afterCompleteDone.add(this.afterCompleteKey(this.queue.stageIndex, this.pausedChildTaskId));
+      Object.assign(this.queue, { status: 'running', reason: undefined });
+      this.pauseKind = undefined;
+      this.pausedChildTaskId = undefined;
+      this.pausedStageIndex = undefined;
+      this.save();
+      await this.maybeAdvance();
+      return;
+    }
+    if (this.queue.status === 'paused' && this.pauseKind === 'auto_review' && this.pausedChildTaskId) {
+      this.autoReviewDone.add(this.autoReviewKey(this.queue.stageIndex, this.pausedChildTaskId));
+      Object.assign(this.queue, { status: 'running', reason: undefined });
+      this.pauseKind = undefined;
+      this.pausedChildTaskId = undefined;
+      this.pausedStageIndex = undefined;
+      this.save();
+      await this.maybeAdvance();
+      return;
+    }
+    if (this.queue.status === 'paused' && this.pauseKind === 'l2') {
+      this.l2Done.add(this.queue.stageIndex);
+      Object.assign(this.queue, { status: 'running', reason: undefined });
+      this.pauseKind = undefined;
+      this.pausedStageIndex = undefined;
+      this.save();
+      await this.maybeAdvance();
+      return;
+    }
     const session = this.sessions().find(s => s.id === sessionId);
     if (!session || !isActive(session)) return;
     this.supervisor?.cancelStepIncident(sessionId);
@@ -459,15 +906,36 @@ const chat = createChat({ project_id: projectId, task_id: taskId, // Plangent's 
 
   async resume(): Promise<void> {
     if (this.queue.status !== 'paused') return;
-    this.queue.status = 'running';
-    this.queue.stageIndex++;
-    await this.runStage();
+    const kind = this.pauseKind;
+    const stageIndex = this.queue.stageIndex;
+    Object.assign(this.queue, { status: 'running', reason: undefined, pauseRequested: false });
+    this.pauseKind = undefined;
+    this.pausedChildTaskId = undefined;
+    this.pausedStageIndex = undefined;
+    if (!kind || kind === 'stage') {
+      this.queue.stageIndex = stageIndex + 1;
+      this.save();
+      await this.runStage();
+      return;
+    }
+    if (kind === 'before_start') {
+      const stage = this.queue.stages[stageIndex];
+      for (const session of stage?.sessions ?? []) {
+        if (session.status === 'waiting_for_developer') { session.status = 'queued'; session.reason = undefined; }
+      }
+      this.save();
+      await this.runStage();
+      return;
+    }
+    this.save();
+    await this.maybeAdvance();
   }
 
   // Stop the whole queue. Finished work stays finished; sessions in flight become `stopped`
   // and run again (for their undone points) when the queue is relaunched.
   async stop(reason = 'Остановлена разработчиком'): Promise<void> {
     active.delete(this.queue.taskId);
+    await cancelStageHandoff(this.queue.taskId).catch(() => {});
     await this.supervisor?.dispose(reason);
     const inFlight = this.sessions().filter(s => isActive(s) || (s.kind === 'review' && s.status === 'queued'));
     // An executor that already reported complete_step has finished its steps: they are checked off, not lost to the stop.
@@ -484,16 +952,151 @@ const chat = createChat({ project_id: projectId, task_id: taskId, // Plangent's 
     this.stopWatching();
     await Promise.all(live.map(s => this.killSessionProcess(s)));
     for (const s of live) markChatsStopped(s, 'Очередь остановлена');
+    for (const id of [...this.autoReviewChatIds]) {
+      try { await cancelChat(id); await closeSession(id); } catch { /* already closed */ }
+    }
+    this.autoReviewChatIds.clear();
+  }
+
+  private autoReviewKey(stageIndex: number, childTaskId: string): string {
+    return `${stageIndex}:${childTaskId}`;
+  }
+
+  private afterCompleteKey(stageIndex: number, childTaskId: string): string {
+    return `${stageIndex}:${childTaskId}`;
+  }
+
+  private async runAutoReview(record: MultitaskRepoRecord): Promise<{ ok: boolean; error?: string }> {
+    const parentTask = getTask(this.queue.taskId);
+    const childProject = getProject(record.project_id);
+    if (!parentTask || !childProject) return { ok: false, error: 'Не найдена задача или проект авто-ревью' };
+    if (!parentTask.auto_review) return { ok: true };
+    const pick = parentTask.review_agent;
+    const selected = reviewAgent(childProject.id, pick ? { agentId: pick.agent_id, model: pick.model, effort: pick.effort } : undefined);
+    const baseAgent = getAgent(selected.agentId);
+    if (!baseAgent) return { ok: false, error: 'Агент авто-ревью не найден' };
+    const agent = {
+      ...baseAgent,
+      model: selected.model || baseAgent.model,
+      reasoning_effort: selected.effort || baseAgent.reasoning_effort,
+    };
+    const item: OrchestratorQueueSession = {
+      id: uuidv4(), kind: 'review', projectId: record.project_id, status: 'reviewing',
+      agentId: agent.id, queueMode: 'execute', permissionPolicy: 'ask',
+    };
+    const childQueue = { ...this.queue, taskId: record.child_task_id, projectId: childProject.id } as TaskQueue;
+    Object.defineProperty(childQueue, 'status', { get: () => this.queue.status, enumerable: true });
+    try {
+      await moduleDependencies.review.launchTaskReview(childQueue, item, agent, () => this.save(), true);
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+    if (!item.sessionId) return { ok: true };
+    const chatId = item.sessionId;
+    this.autoReviewChatIds.add(chatId);
+    try {
+      while (this.queue.status === 'running') {
+        let chat;
+        try { chat = getChat(chatId); }
+        catch { return { ok: false, error: 'Сессия авто-ревью не найдена' }; }
+        if (chat.status === 'complete') { markAgentWorkFinished(chatId); return { ok: true }; }
+        if (chat.status === 'error') { markAgentWorkFinished(chatId); return { ok: false, error: chat.reason || 'Авто-ревью завершилось ошибкой' }; }
+        if (chat.status === 'waiting') return { ok: false, error: chat.reason || 'Авто-ревью ждёт разработчика' };
+        if (history(chatId).some(event => event.type === 'turn_end')) {
+          await new Promise(resolve => setTimeout(resolve, 25));
+          const latest = getChat(chatId);
+          if (latest.status === 'complete' || latest.status === 'error' || latest.status === 'waiting') continue;
+          updateChat(chatId, { status: 'complete' });
+          markAgentWorkFinished(chatId);
+          return { ok: true };
+        }
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      return { ok: false, error: 'Очередь остановлена' };
+    } finally {
+      this.autoReviewChatIds.delete(chatId);
+    }
+  }
+
+  private async runMultitaskBarrier(stageIndex: number): Promise<boolean> {
+    const stage = this.queue.stages[stageIndex];
+    if (!stage) return true;
+    const parentTask = getTask(this.queue.taskId);
+    const records = this.reposForStage(stageIndex);
+    if (parentTask?.auto_review) {
+      for (const record of records) {
+        const sessions = stage.sessions.filter(session => session.projectId === record.project_id);
+        const hasSteps = sessions.some(session => (session.kind ?? 'steps') === 'steps' && session.status === 'complete');
+        const hasExplicitReview = sessions.some(session => session.kind === 'review');
+        if (!hasSteps || hasExplicitReview) continue;
+        const key = this.autoReviewKey(stageIndex, record.child_task_id);
+        if (this.autoReviewDone.has(key)) continue;
+        const result = await this.runAutoReview(record);
+        if (this.queue.status !== 'running') return false;
+        if (!result.ok) {
+          this.pauseAtBarrier('auto_review', result.error ?? 'Авто-ревью не завершено', record.child_task_id);
+          return false;
+        }
+        this.autoReviewDone.add(key);
+      }
+    }
+    for (const record of records) {
+      const key = this.afterCompleteKey(stageIndex, record.child_task_id);
+      if (this.afterCompleteDone.has(key)) continue;
+      const result = await runAfterCompleteHooks(record.child_task_id);
+      if (this.queue.status !== 'running') return false;
+      if (!result.ok) {
+        const reason = [result.error, result.log].filter(Boolean).join('\n').trim() || 'Хук after_complete завершился ошибкой';
+        this.pauseAtBarrier('after_complete', reason, record.child_task_id);
+        return false;
+      }
+      this.afterCompleteDone.add(key);
+    }
+    const hasNext = this.queue.stages.slice(stageIndex + 1)
+      .some(stageItem => stageItem.sessions.some(session => session.status === 'queued' || isActive(session)));
+    if (hasNext && !this.l2Done.has(stageIndex)) {
+      const result = await runStageHandoff(this.queue, stageIndex, this.supervisor);
+      if (this.queue.status !== 'running') return false;
+      if (!result.ok) {
+        this.pauseAtBarrier('l2', result.reason, undefined);
+        return false;
+      }
+      this.l2Done.add(stageIndex);
+    }
+    return true;
   }
 
   // Once every session of the stage is done, go on — or pause if the stage asks for it.
   private async maybeAdvance(): Promise<void> {
     if (this.queue.status !== 'running') return;
+    if (this.advancing) { this.advanceAgain = true; return this.advancing; }
+    this.advancing = (async () => {
+      try {
+        do {
+          this.advanceAgain = false;
+          await this.advanceOnce();
+        } while (this.advanceAgain && this.queue.status === 'running');
+      } finally {
+        this.advancing = undefined;
+      }
+    })();
+    return this.advancing;
+  }
+
+  private async advanceOnce(): Promise<void> {
+    if (this.queue.status !== 'running') return;
     const stage = this.queue.stages[this.queue.stageIndex];
-    if (!stage || stage.sessions.some(isActive) || stage.sessions.some(s => s.status === 'queued')) return;
+    if (!stage) { await this.finish(); return; }
+    if (stage.sessions.some(isActive) || stage.sessions.some(s => s.status === 'queued')) return;
+    if (this.isMultitask()) {
+      const ready = await this.runMultitaskBarrier(this.queue.stageIndex);
+      if (!ready || this.queue.status !== 'running') return;
+    }
     const hasNext = this.queue.stages.slice(this.queue.stageIndex + 1).some(st => st.sessions.some(s => s.status === 'queued'));
     if (hasNext && (stage.pauseAfter || this.queue.pauseRequested)) {
       // The stage's agents stay alive so the developer can talk to them during the review.
+      this.pauseKind = 'stage';
+      this.pausedStageIndex = this.queue.stageIndex;
       Object.assign(this.queue, { status: 'paused', pauseRequested: false });
       this.save();
       this.emit({ type: 'queue_paused', stageIndex: this.queue.stageIndex });
@@ -510,6 +1113,7 @@ const chat = createChat({ project_id: projectId, task_id: taskId, // Plangent's 
 
   private async finish(): Promise<void> {
     active.delete(this.queue.taskId);
+    await cancelStageHandoff(this.queue.taskId).catch(() => {});
     const failed = this.sessions().filter(s => s.status === 'failed').length;
     const reviewed = this.sessions().filter(s => s.kind === 'review');
     const remarks = reviewed.length ? reviewed.reduce((n, s) => n + (s.remarks ?? 0), 0) : undefined;
