@@ -403,3 +403,11 @@ Review and fixer agents are configured separately: `review_agent_*` selects the 
 reviewer, while `fixer_agent_*` selects the code fixer and `fixer_agent_policy` sets its
 permissions. An unset fixer agent falls back to the review agent. Stored legacy
 `review_agent_policy` values are read as `fixer_agent_policy`.
+
+Queue execution uses its own inherited role settings, `queue_agent_*` (agent, model and
+effort; global → group → project). The client preselects that agent and its model/effort
+in the queue builder when steps are added; without a configured queue agent it keeps the
+project/group default agent. Already queued steps keep the agent chosen on the step. The
+queue orchestrator keeps its separate `orchestrator_agent_*` settings, `orchestrator_enabled`
+switch and the `queue-orchestrator-instruction` text, collected with the queue execution
+agent on the settings page «Очередь».

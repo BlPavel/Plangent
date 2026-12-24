@@ -138,8 +138,9 @@
 
     <div v-if="tab === 'git-agents'" class="tab-body"><GlobalGitAgent section="git" /></div>
     <div v-if="tab === 'review-agent'" class="tab-body"><GlobalGitAgent section="review" /></div>
-    <div v-if="tab === 'queue-orchestrator'" class="tab-body">
-      <GlobalGitAgent section="orchestrator" />
+    <div v-if="tab === 'queue'" class="tab-body">
+      <GlobalGitAgent section="queue" />
+      <h3 class="queue-section-title">Инструкция оркестратора очереди</h3>
       <CodeFixerInstructionEditor scope="global" :type="LIBRARY_SECTIONS.global['queue-orchestrator'].types[0]" />
     </div>
 
@@ -158,7 +159,7 @@
         :default-agent-id="projectsStore.agentFor(agentProject)"
         :request="agentRequest" @applied="restrictions?.reload()" @close="agentOpen = false"
       />
-      <LibrarianPanel v-else :key="tab" library-scope="global" :section="tab" :project-id="agentProject.id" :default-agent-id="projectsStore.agentFor(agentProject)" :request="agentRequest" @close="agentOpen = false" />
+      <LibrarianPanel v-else :key="tab" library-scope="global" :section="librarySectionId" :project-id="agentProject.id" :default-agent-id="projectsStore.agentFor(agentProject)" :request="agentRequest" @close="agentOpen = false" />
     </template>
     </AppSettingsLayout>
     <!-- Agent create/edit modal -->
@@ -302,12 +303,14 @@ const tab = ref<Tab>(route.query.tab === 'connections' ? 'connections' : 'agents
 const showProxyModal = ref(route.query.tab === 'proxy')
 watch(tab, () => { agentRequest.value = null })
 const page = computed(() => navTreePage(SETTINGS_NAV, tab.value))
+// The queue page contains the orchestrator instruction; librarian chats stay bound to its library section.
+const librarySectionId = computed(() => tab.value === 'queue' ? 'queue-orchestrator' : tab.value)
 // What the page is for, under its title — the same place a project's settings say it.
 const description = computed(() => ({
   agents: 'Агенты подключаются по ACP (Agent Client Protocol). Plangent сам отвечает на их запросы разрешений, поэтому режимы «без подтверждений» агента не нужны.',
   'git-agents': 'Действуют во всех проектах и группах, где агенты не выбраны в их настройках → «Git» → «Агенты».',
   'review-agent': 'Действуют во всех проектах и группах, где агент для ревью или правок не выбран в их настройках → «Ревью» → «Агенты».',
-  'queue-orchestrator': 'Подключается к шагам выполнения очереди при сбоях. Действует во всех проектах и группах, где оркестратор и инструкция не заданы в их настройках → «Оркестратор очереди».',
+  'queue': 'Агент для выполнения шагов очереди и оркестратор очереди с инструкцией. Действуют во всех проектах и группах, где не заданы в их настройках → «Очередь».',
   'mr-rules': 'Действуют во всех проектах, если проект или группа не переопределили их в своих настройках → «Git» → «Merge request».',
   skills: 'Глобальные скиллы применяются ко всем агентам во всех проектах. Скиллы проекта или группы задаются в их настройках → «Инструкции».',
   'instruction-guide': 'Действует во всех проектах, если проект или группа не переопределили его в своих настройках → «Инструкции».',
@@ -625,4 +628,5 @@ onMounted(() => {
 
 .select-field { display: flex; flex-direction: column; gap: 6px; }
 .select-field > label { font-size: var(--fs-sm); font-weight: 500; color: var(--text-muted); }
+.queue-section-title { margin: 8px 0 0; font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); }
 </style>

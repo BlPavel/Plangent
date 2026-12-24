@@ -374,6 +374,20 @@ impl Settings {
         )
     }
 
+    /// Agent that executes queue steps.
+    pub fn queue_agent(
+        &self,
+        project_id: &str,
+        explicit: Option<ExplicitAgentOverride>,
+    ) -> SettingsResult<AgentChoice> {
+        services::agent_selection::queue_agent(
+            self.repo.as_ref(),
+            self.projects.as_ref(),
+            project_id,
+            explicit,
+        )
+    }
+
     // Agent proxy
 
     /// Public proxy settings (without the password).
@@ -673,6 +687,13 @@ mod tests {
             settings
                 .orchestrator_agent("project", None)
                 .expect("orchestrator")
+                .agent_id,
+            "default-agent"
+        );
+        assert_eq!(
+            settings
+                .queue_agent("project", None)
+                .expect("queue")
                 .agent_id,
             "default-agent"
         );

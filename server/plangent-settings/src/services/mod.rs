@@ -19,7 +19,8 @@ pub use self::agent_proxy::{
     agent_proxy_connection, agent_proxy_settings, save_agent_proxy, AGENT_PROXY_KEY,
 };
 pub use self::agent_selection::{
-    conflict_agent, fixer_agent, git_agent, orchestrator_agent, resolve_agent_choice, review_agent,
+    conflict_agent, fixer_agent, git_agent, orchestrator_agent, queue_agent, resolve_agent_choice,
+    review_agent,
 };
 pub use self::agents::{
     create_agent, delete_agent, get_agent, list_agents, list_all_agents, update_agent,

@@ -26,6 +26,9 @@ export interface ProjectGitSettings {
     orchestrator_agent_id?: string;
     orchestrator_agent_model?: string;
     orchestrator_agent_effort?: string;
+    queue_agent_id?: string;
+    queue_agent_model?: string;
+    queue_agent_effort?: string;
     workspace_copy_files?: string[];
     workspace_link_dirs?: string[];
     workspace_setup_command?: string;
@@ -119,6 +122,9 @@ export type ProjectsGETGitDefaultsResponse = {
         "orchestrator_agent_id"?: string;
         "orchestrator_agent_model"?: string;
         "orchestrator_agent_effort"?: string;
+        "queue_agent_id"?: string;
+        "queue_agent_model"?: string;
+        "queue_agent_effort"?: string;
     };
     "values": {
         "commit_pattern": string;
@@ -155,6 +161,9 @@ export type ProjectsGETGitDefaultsResponse = {
         "orchestrator_agent_id": string;
         "orchestrator_agent_model": string;
         "orchestrator_agent_effort": string;
+        "queue_agent_id": string;
+        "queue_agent_model": string;
+        "queue_agent_effort": string;
     };
     "sources": {
         [key: string]: string;
@@ -196,6 +205,9 @@ export type ProjectsGETIdGitSettingsResponse = {
         "orchestrator_agent_id": string;
         "orchestrator_agent_model": string;
         "orchestrator_agent_effort": string;
+        "queue_agent_id": string;
+        "queue_agent_model": string;
+        "queue_agent_effort": string;
     };
     "sources": {
         [key: string]: string;
@@ -272,6 +284,9 @@ export type ProjectsPOSTBody = {
         "orchestrator_agent_id"?: string;
         "orchestrator_agent_model"?: string;
         "orchestrator_agent_effort"?: string;
+        "queue_agent_id"?: string;
+        "queue_agent_model"?: string;
+        "queue_agent_effort"?: string;
     };
     "source_type"?: "folder" | "docs";
     "connection_id"?: null | string;
@@ -328,6 +343,9 @@ export type ProjectsPATCHIdBody = {
         "orchestrator_agent_id"?: string;
         "orchestrator_agent_model"?: string;
         "orchestrator_agent_effort"?: string;
+        "queue_agent_id"?: string;
+        "queue_agent_model"?: string;
+        "queue_agent_effort"?: string;
     };
     "source_type"?: "folder" | "docs";
     "connection_id"?: null | string;

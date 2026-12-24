@@ -94,3 +94,14 @@ export function orchestratorConfigFromSettings(values: {
     ...(values.orchestrator_agent_id && values.orchestrator_agent_effort ? { reasoningEffort: values.orchestrator_agent_effort } : {}),
   }
 }
+
+/** The default queue execution agent from the project's effective git settings. */
+export interface QueueAgentDefault { agentId: string; model: string; effort: string }
+export function queueAgentDefaultFromSettings(values: {
+  queue_agent_id?: string
+  queue_agent_model?: string
+  queue_agent_effort?: string
+}): QueueAgentDefault | null {
+  if (!values.queue_agent_id) return null
+  return { agentId: values.queue_agent_id, model: values.queue_agent_model ?? '', effort: values.queue_agent_effort ?? '' }
+}

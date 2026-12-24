@@ -1,6 +1,6 @@
 import { LIBRARY_SECTIONS } from '../../../../../common/library-registry'
 import type { NavTreeItem } from '@shared/ui'
-export type SettingsTab = keyof typeof LIBRARY_SECTIONS.global | 'agents' | 'connections' | 'git-agents' | 'review-agent' | 'commands' | 'restrictions' | 'notes'
+export type SettingsTab = keyof typeof LIBRARY_SECTIONS.global | 'agents' | 'connections' | 'git-agents' | 'review-agent' | 'queue' | 'commands' | 'restrictions' | 'notes'
 
 /** Sections with children expand in the navigation; the rest open straight away. Grouped like a project's settings. */
 export const SETTINGS_NAV: NavTreeItem[] = [
@@ -25,7 +25,7 @@ export const SETTINGS_NAV: NavTreeItem[] = [
     id: 'review', label: 'Ревью',
     children: [{ page: 'review-agent', label: 'Агенты' }, { page: 'mr-review', label: LIBRARY_SECTIONS.global['mr-review'].title }, { page: 'plan-review', label: 'План' }, { page: 'architecture-review', label: 'Архитектура' }, { page: 'qa-review', label: 'QA' }],
   },
-  { id: 'queue-orchestrator', label: LIBRARY_SECTIONS.global['queue-orchestrator'].title, page: 'queue-orchestrator' },
+  { id: 'queue', label: 'Очередь', page: 'queue' },
   { id: 'commands', label: 'Параллельность команд', page: 'commands' },
   { id: 'notes', label: 'Доработки', page: 'notes' },
 ]

@@ -23,7 +23,14 @@
         :model-value="gitSettings" section="review" :inherited="inherited" :sources="inheritedSources" :group="project.kind === 'group'" @update:model-value="change"
       />
     </template>
-    <template v-else-if="section === 'orchestrator'">
+    <template v-else-if="section === 'queue'">
+      <h3 class="settings-section">Выполнение шагов</h3>
+      <GitAgentFields
+        kind="queue" :model-value="gitSettings" :inherited="inherited"
+        :source="inheritedSources.queue_agent_id"
+        :fallback="project.kind === 'group' ? 'Агент по умолчанию каждого проекта' : 'Агент по умолчанию'" @update:model-value="change"
+      />
+      <h3 class="settings-section">Оркестратор очереди</h3>
       <GitAgentFields
         kind="orchestrator" :model-value="gitSettings" :inherited="inherited"
         :source="inheritedSources.orchestrator_agent_id" :enabled-source="inheritedSources.orchestrator_enabled"
@@ -63,8 +70,8 @@ import { useProjectsStore } from '../stores/projects'
 import GitSettingsFields from './GitSettingsFields.vue'
 import GitAgentFields from './GitAgentFields.vue'
 
-/** One page of the project or group settings kept in the git settings: git agents, the review and fixer agents, workspace, branches or merge requests. Saves as you edit. */
-const props = defineProps<{ projectId: string; section: 'review-skills' | 'branches' | 'mr' | 'agent' | 'review-agent' | 'orchestrator' | 'workspace-files' | 'workspace-setup' }>()
+/** One page of the project or group settings kept in the git settings: git agents, the review and fixer agents, workspace, branches, merge requests or the queue. Saves as you edit. */
+const props = defineProps<{ projectId: string; section: 'review-skills' | 'branches' | 'mr' | 'agent' | 'review-agent' | 'queue' | 'workspace-files' | 'workspace-setup' }>()
 const app = useAppStore(), projects = useProjectsStore()
 const project = computed(() => projects.byId(props.projectId))
 
@@ -148,6 +155,8 @@ onBeforeUnmount(() => { void flush() })
 
 <style scoped>
 .git-panel { display: flex; flex-direction: column; gap: 12px; max-width: 720px; }
+.settings-section { margin: 12px 0 0; font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); }
+.settings-section:first-child { margin-top: 0; }
 .git-error { font-size: var(--fs-sm); color: var(--danger-hover); }
 .review-default { display: flex; flex-direction: column; gap: var(--sp-1); }
 .review-default-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); font-size: var(--fs-sm); }

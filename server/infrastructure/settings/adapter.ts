@@ -30,7 +30,7 @@ export interface AppSetting {
   updated_at: string | null;
 }
 
-export type AgentPurpose = 'git' | 'review' | 'fixer' | 'conflict' | 'orchestrator';
+export type AgentPurpose = 'git' | 'review' | 'fixer' | 'conflict' | 'orchestrator' | 'queue';
 
 export interface AgentChoiceInput {
   explicit?: string | null;
@@ -360,6 +360,16 @@ export function orchestratorAgent(
 ): AgentChoice {
   return decode(
     settingsRuntime().orchestratorAgent(projectId, explicitPayload(explicit)),
+    { projectCodes: ['not_found'] },
+  );
+}
+
+export function queueAgent(
+  projectId: string,
+  explicit?: ExplicitAgentOverride,
+): AgentChoice {
+  return decode(
+    settingsRuntime().queueAgent(projectId, explicitPayload(explicit)),
     { projectCodes: ['not_found'] },
   );
 }

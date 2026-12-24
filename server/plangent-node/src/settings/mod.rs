@@ -524,6 +524,23 @@ impl SettingsModule {
         })
     }
 
+    #[napi]
+    pub fn queue_agent(
+        &self,
+        project_id: String,
+        explicit_json: Option<String>,
+    ) -> NativeCallResult {
+        let explicit = match decode_explicit(explicit_json) {
+            Ok(explicit) => explicit,
+            Err(error) => return NativeCallResult::settings_error(error),
+        };
+        call(move |settings| {
+            settings
+                .queue_agent(&project_id, explicit)
+                .map(AgentChoiceDto::from)
+        })
+    }
+
     // Agent proxy -----------------------------------------------------------
 
     #[napi]
@@ -686,6 +703,12 @@ mod tests {
                 .expect("fixer purpose")
                 .purpose,
             Some(AgentPurpose::Fixer)
+        );
+        assert_eq!(
+            decode_choices(r#"{"purpose":"queue"}"#)
+                .expect("queue purpose")
+                .purpose,
+            Some(AgentPurpose::Queue)
         );
         assert_eq!(
             decode_choices("").expect("defaults"),

@@ -21,6 +21,7 @@
       <template v-if="kind === 'review'">Разбирает МР и ветки на вкладке «Ревью», а также поручения и задачи: пишет сводку и черновики замечаний, отвечает на вопросы по коду. Работает только на чтение: файлы и git он не меняет.</template>
       <template v-else-if="kind === 'fixer'">Выполняет ваши замечания во вкладке «Код»: правит файлы и запускает команды. «Разрешения» — что ему можно без вопросов (опасные команды спрашиваются всегда). git он не меняет. Если агент не выбран, используется агент для ревью.</template>
       <template v-else-if="kind === 'conflict'">Разрешает конфликты merge и rebase, которые вы запустили сами («Разрешить с агентом» во вкладке «Код»). Может править конфликтные и связанные с ними файлы в рабочей копии; add, continue и abort делаете вы. Здесь нужна модель посильнее.</template>
+      <template v-else-if="kind === 'queue'">Выполняет шаги, добавленные в очередь: правит файлы и запускает команды. Подставляется в блок «Добавить в очередь», а модель и рассуждения можно поменять на шаге. Если агент не выбран, используется агент по умолчанию проекта.</template>
       <template v-else-if="kind === 'orchestrator'">Подключается к шагам выполнения очереди, только когда у исполнителя возникла проблема: проверяет факты в режиме чтения, разбирает типовые сбои, фиксирует отклонения от плана, а серьёзные вопросы эскалирует вам. Без оркестратора любой такой сбой сразу переходит к вам.</template>
       <template v-else>Пишет сообщения коммитов («✨»), разбивает изменения в «Завершении работ» и готовит описание МР. Работает только на чтение: файлы и git он не меняет, коммиты делает Plangent.</template>
       <template v-if="!ownAgent"> Сейчас: {{ inheritedName }}.</template>
@@ -38,7 +39,7 @@ import { useAgentsStore } from '@features/agents'
 import { useChatStore, modelAndEffort, POLICIES, POLICY_HEADING } from '@features/agent-chat'
 
 /** The git agent of a project, group or the whole app; empty agent — the level below decides (in the end the project's own agent). */
-const props = withDefaults(defineProps<{ modelValue: ProjectGitSettings; inherited: ProjectGitSettings; source?: string; enabledSource?: string; fallback: string; kind?: 'git' | 'review' | 'fixer' | 'conflict' | 'orchestrator' }>(), { kind: 'git', source: undefined, enabledSource: undefined })
+const props = withDefaults(defineProps<{ modelValue: ProjectGitSettings; inherited: ProjectGitSettings; source?: string; enabledSource?: string; fallback: string; kind?: 'git' | 'review' | 'fixer' | 'conflict' | 'queue' | 'orchestrator' }>(), { kind: 'git', source: undefined, enabledSource: undefined })
 const emit = defineEmits<{ 'update:modelValue': [value: ProjectGitSettings] }>()
 const agents = useAgentsStore(), chat = useChatStore()
 if (!agents.agents.length) void agents.load()
@@ -48,6 +49,7 @@ const AGENT_KEYS = {
   review: { id: 'review_agent_id', model: 'review_agent_model', effort: 'review_agent_effort' },
   fixer: { id: 'fixer_agent_id', model: 'fixer_agent_model', effort: 'fixer_agent_effort' },
   conflict: { id: 'conflict_agent_id', model: 'conflict_agent_model', effort: 'conflict_agent_effort' },
+  queue: { id: 'queue_agent_id', model: 'queue_agent_model', effort: 'queue_agent_effort' },
   orchestrator: { id: 'orchestrator_agent_id', model: 'orchestrator_agent_model', effort: 'orchestrator_agent_effort' },
 } as const
 const keys = computed(() => AGENT_KEYS[props.kind])
@@ -60,7 +62,7 @@ const pick = (key: 'id' | 'model' | 'effort') => (ownAgent.value ? props.modelVa
 const agentId = computed(() => pick('id'))
 const model = computed(() => pick('model'))
 const effort = computed(() => pick('effort'))
-const label = computed(() => props.kind === 'review' ? 'Агент для ревью' : props.kind === 'fixer' ? 'Агент для правок' : props.kind === 'conflict' ? 'Агент для конфликтов' : props.kind === 'orchestrator' ? 'Агент оркестратора очереди' : 'Агент для коммитов и МР')
+const label = computed(() => props.kind === 'review' ? 'Агент для ревью' : props.kind === 'fixer' ? 'Агент для правок' : props.kind === 'conflict' ? 'Агент для конфликтов' : props.kind === 'queue' ? 'Агент для выполнения в очереди' : props.kind === 'orchestrator' ? 'Агент оркестратора очереди' : 'Агент для коммитов и МР')
 const nameOf = (id?: string) => agents.agents.find(a => a.id === id)?.name ?? id
 const inheritedName = computed(() => {
   const id = props.inherited[keys.value.id]

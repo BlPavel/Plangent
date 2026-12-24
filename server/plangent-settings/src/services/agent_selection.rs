@@ -34,6 +34,11 @@ fn role_fields(settings: &GitSettings, purpose: AgentPurpose) -> (&str, &str, &s
             &settings.orchestrator_agent_model,
             &settings.orchestrator_agent_effort,
         ),
+        AgentPurpose::Queue => (
+            &settings.queue_agent_id,
+            &settings.queue_agent_model,
+            &settings.queue_agent_effort,
+        ),
     }
 }
 
@@ -236,6 +241,35 @@ pub fn orchestrator_agent(
     )?;
     // An explicit empty string picks the agent's own default; an omitted field
     // inherits the project choice.
+    Ok(AgentChoice {
+        agent_id: choice.agent_id,
+        model: explicit.model.unwrap_or(choice.model),
+        effort: explicit.effort.unwrap_or(choice.effort),
+    })
+}
+
+/// Agent that executes queue steps.
+pub fn queue_agent(
+    repo: &dyn SettingsRepository,
+    projects: &dyn ProjectSettingsLookup,
+    project_id: &str,
+    explicit: Option<ExplicitAgentOverride>,
+) -> SettingsResult<AgentChoice> {
+    let explicit = explicit.unwrap_or_default();
+    let choice = resolve_agent_choice(
+        repo,
+        projects,
+        project_id,
+        AgentChoiceInput {
+            explicit: explicit.agent_id,
+            purpose: Some(AgentPurpose::Queue),
+            ..AgentChoiceInput::default()
+        },
+    )?;
+    let choice = require_choice(
+        choice,
+        "Выберите агента для выполнения в очереди в настройках",
+    )?;
     Ok(AgentChoice {
         agent_id: choice.agent_id,
         model: explicit.model.unwrap_or(choice.model),
@@ -549,6 +583,10 @@ mod tests {
                 orchestrator_agent(repo.as_ref(), &projects, "project", None),
                 "Выберите агента для оркестратора очереди в настройках",
             ),
+            (
+                queue_agent(repo.as_ref(), &projects, "project", None),
+                "Выберите агента для выполнения в очереди в настройках",
+            ),
         ] {
             let error = result.expect_err("missing agent");
             assert_eq!(error.to_string(), message);
@@ -666,6 +704,78 @@ mod tests {
     }
 
     #[test]
+    fn queue_agent_uses_its_configuration_and_falls_back_to_defaults() {
+        let repo = memory_repository();
+        let projects = projects_with_defaults();
+        assert_eq!(
+            queue_agent(repo.as_ref(), &projects, "project", None).expect("queue"),
+            AgentChoice {
+                agent_id: "project-default".into(),
+                model: String::new(),
+                effort: String::new(),
+            }
+        );
+
+        save_global_git_settings(
+            repo.as_ref(),
+            &json!({
+                "queue_agent_id": "queue-agent",
+                "queue_agent_model": "queue-model",
+                "queue_agent_effort": "high",
+            }),
+        )
+        .expect("global");
+        let configured = queue_agent(repo.as_ref(), &projects, "project", None).expect("queue");
+        assert_eq!(
+            configured,
+            AgentChoice {
+                agent_id: "queue-agent".into(),
+                model: "queue-model".into(),
+                effort: "high".into(),
+            }
+        );
+        let resolved = resolve_agent_choice(
+            repo.as_ref(),
+            &projects,
+            "project",
+            AgentChoiceInput {
+                purpose: Some(AgentPurpose::Queue),
+                ..AgentChoiceInput::default()
+            },
+        )
+        .expect("queue choice");
+        assert_eq!(resolved, configured);
+
+        let overridden = queue_agent(
+            repo.as_ref(),
+            &projects,
+            "project",
+            Some(ExplicitAgentOverride {
+                agent_id: None,
+                model: Some("explicit-model".into()),
+                effort: Some(String::new()),
+            }),
+        )
+        .expect("queue");
+        assert_eq!(overridden.agent_id, "queue-agent");
+        assert_eq!(overridden.model, "explicit-model");
+        assert_eq!(overridden.effort, "");
+        let explicit = queue_agent(
+            repo.as_ref(),
+            &projects,
+            "project",
+            Some(ExplicitAgentOverride {
+                agent_id: Some("explicit".into()),
+                ..ExplicitAgentOverride::default()
+            }),
+        )
+        .expect("queue");
+        assert_eq!(explicit.agent_id, "explicit");
+        assert_eq!(explicit.model, "");
+        assert_eq!(explicit.effort, "");
+    }
+
+    #[test]
     fn orchestrator_agent_distinguishes_empty_and_omitted_overrides() {
         let repo = memory_repository();
         save_global_git_settings(
@@ -712,8 +822,9 @@ mod tests {
                 .expect("review"),
             fixer_agent(repo.as_ref(), &projects, "project", Some(explicit.clone()))
                 .expect("fixer"),
-            orchestrator_agent(repo.as_ref(), &projects, "project", Some(explicit))
+            orchestrator_agent(repo.as_ref(), &projects, "project", Some(explicit.clone()))
                 .expect("orchestrator"),
+            queue_agent(repo.as_ref(), &projects, "project", Some(explicit)).expect("queue"),
         ] {
             assert_eq!(choice.agent_id, "explicit");
         }

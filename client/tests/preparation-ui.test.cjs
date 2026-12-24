@@ -666,6 +666,31 @@ test('execution steps can be selected by click or keyboard and added to the queu
   } finally { view.unmount() }
 })
 
+test('queue execution settings preselect the agent, model and effort in the step builder', async () => {
+  const { StepPicker, TaskQueueKey } = await compiled
+  const { ref } = require('vue')
+  const calls = []
+  const queue = { frozen: ref(false), stages: ref([]), assigned: ref(new Set()),
+    addSessions: async (...args) => calls.push(args) }
+  const plan = { id: 'plan', content: '- [ ] (p1) Manual step', steps: [{ id: 'p1', index: 0, text: 'Manual step', done: false }] }
+  const view = mount(StepPicker, { plan, projectId: 'project', taskId: 'task', taskDone: false, defaultAgentId: 'test-agent' },
+    app => app.provide(TaskQueueKey, queue))
+  try {
+    // Project settings arrive after mount: the queue agent wins while the developer has not picked another one.
+    view.props.queueAgent = { agentId: 'queue-agent', model: 'queue-model', effort: 'high' }
+    await flush()
+    document.querySelector('[role=checkbox]').click(); await flush()
+    const add = [...document.querySelectorAll('button')].find(b => b.textContent.trim().startsWith('Добавить 1'))
+    assert.ok(add)
+    add.click(); await flush()
+    assert.deepEqual(calls[0][0], [{
+      agentId: 'queue-agent', queueMode: 'execute', permissionPolicy: 'allow-all',
+      model: 'queue-model', reasoningEffort: 'high', points: ['p1'],
+    }])
+    assert.equal(calls[0][1], 'new')
+  } finally { view.unmount() }
+})
+
 test('a pinned workspace uses the creation branch picker and sends its selected base branch', async () => {
   const { ExecutionBranch } = await compiled
   const requests = []

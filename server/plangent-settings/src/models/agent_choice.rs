@@ -16,6 +16,8 @@ pub enum AgentPurpose {
     Conflict,
     /// Stuck queue step supervision.
     Orchestrator,
+    /// Queue step execution.
+    Queue,
 }
 
 impl AgentPurpose {
@@ -27,6 +29,7 @@ impl AgentPurpose {
             Self::Fixer => "fixer",
             Self::Conflict => "conflict",
             Self::Orchestrator => "orchestrator",
+            Self::Queue => "queue",
         }
     }
 }

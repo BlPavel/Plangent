@@ -193,6 +193,7 @@ export interface NativeSettings {
   fixerAgent(projectId: string, explicitJson?: string | null): NativeCallResult;
   conflictAgent(projectId: string): NativeCallResult;
   orchestratorAgent(projectId: string, explicitJson?: string | null): NativeCallResult;
+  queueAgent(projectId: string, explicitJson?: string | null): NativeCallResult;
 
   agentProxySettings(): NativeCallResult;
   agentProxyConnection(syncCallbacks?: NativeExternalVaultCallbacks): NativeCallResult;

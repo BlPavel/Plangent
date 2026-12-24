@@ -39,6 +39,9 @@ macro_rules! git_setting_fields {
             orchestrator_agent_id,
             orchestrator_agent_model,
             orchestrator_agent_effort,
+            queue_agent_id,
+            queue_agent_model,
+            queue_agent_effort,
         }
     };
 }
@@ -123,6 +126,12 @@ pub struct GitSettings {
     pub orchestrator_agent_model: String,
     /// Reasoning effort of the orchestrator agent.
     pub orchestrator_agent_effort: String,
+    /// Agent that executes queue steps.
+    pub queue_agent_id: String,
+    /// Model of the queue execution agent.
+    pub queue_agent_model: String,
+    /// Reasoning effort of the queue execution agent.
+    pub queue_agent_effort: String,
 }
 
 impl Default for GitSettings {
@@ -171,6 +180,9 @@ impl Default for GitSettings {
             orchestrator_agent_id: String::new(),
             orchestrator_agent_model: String::new(),
             orchestrator_agent_effort: String::new(),
+            queue_agent_id: String::new(),
+            queue_agent_model: String::new(),
+            queue_agent_effort: String::new(),
         }
     }
 }
@@ -262,6 +274,12 @@ pub struct PartialGitSettings {
     pub orchestrator_agent_model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orchestrator_agent_effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue_agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue_agent_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue_agent_effort: Option<String>,
 }
 
 impl PartialGitSettings {

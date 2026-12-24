@@ -10,7 +10,7 @@ test('every role agent is resolved from global, group and project settings with 
   await import('../../core-services');
   const { createAgent, selectAgent } = await import('../../core/agents');
   const { createProject, updateProject } = await import('../../core/projects');
-  const { gitAgent, reviewAgent, fixerAgent, conflictAgent, orchestratorAgent, resolveAgentChoice, saveGlobalGitSettings } = await import('../../core/settings');
+  const { gitAgent, reviewAgent, fixerAgent, conflictAgent, orchestratorAgent, queueAgent, resolveAgentChoice, saveGlobalGitSettings } = await import('../../core/settings');
   const { closeDb } = await import('../../infrastructure/db/schema');
   try {
     const ids = [
@@ -20,6 +20,7 @@ test('every role agent is resolved from global, group and project settings with 
       'global-fixer', 'group-fixer', 'project-fixer',
       'global-conflict', 'group-conflict', 'project-conflict',
       'global-orchestrator', 'group-orchestrator', 'project-orchestrator',
+      'global-queue', 'group-queue', 'project-queue',
       'explicit', 'saved',
     ];
     const agents = Object.fromEntries(ids.map(name => [name, createAgent({ name, acp_command: 'node' })]));
@@ -46,6 +47,7 @@ test('every role agent is resolved from global, group and project settings with 
       ...roleSettings('fixer', 'global'),
       ...roleSettings('conflict', 'global'),
       ...roleSettings('orchestrator', 'global'),
+      ...roleSettings('queue', 'global'),
       orchestrator_enabled: true,
     });
     assert.deepEqual(gitAgent(project.id), choice('global', 'git'));
@@ -53,7 +55,8 @@ test('every role agent is resolved from global, group and project settings with 
     assert.deepEqual(fixerAgent(project.id), choice('global', 'fixer'));
     assert.deepEqual(conflictAgent(project.id), choice('global', 'conflict'));
     assert.deepEqual(orchestratorAgent(project.id), choice('global', 'orchestrator'));
-    for (const purpose of ['git', 'review', 'fixer', 'conflict', 'orchestrator'] as const) {
+    assert.deepEqual(queueAgent(project.id), choice('global', 'queue'));
+    for (const purpose of ['git', 'review', 'fixer', 'conflict', 'orchestrator', 'queue'] as const) {
       assert.deepEqual(resolveAgentChoice(project.id, { purpose }), choice('global', purpose), purpose);
     }
 
@@ -65,6 +68,7 @@ test('every role agent is resolved from global, group and project settings with 
         ...roleSettings('fixer', 'group'),
         ...roleSettings('conflict', 'group'),
         ...roleSettings('orchestrator', 'group'),
+        ...roleSettings('queue', 'group'),
       },
     });
     assert.deepEqual(gitAgent(project.id), choice('group', 'git'));
@@ -72,6 +76,7 @@ test('every role agent is resolved from global, group and project settings with 
     assert.deepEqual(fixerAgent(project.id), choice('group', 'fixer'));
     assert.deepEqual(conflictAgent(project.id), choice('group', 'conflict'));
     assert.deepEqual(orchestratorAgent(project.id), choice('group', 'orchestrator'));
+    assert.deepEqual(queueAgent(project.id), choice('group', 'queue'));
 
     // Project overrides group.
     updateProject(project.id, {
@@ -81,6 +86,7 @@ test('every role agent is resolved from global, group and project settings with 
         ...roleSettings('fixer', 'project'),
         ...roleSettings('conflict', 'project'),
         ...roleSettings('orchestrator', 'project'),
+        ...roleSettings('queue', 'project'),
       },
     });
     assert.deepEqual(gitAgent(project.id), choice('project', 'git'));
@@ -88,7 +94,8 @@ test('every role agent is resolved from global, group and project settings with 
     assert.deepEqual(fixerAgent(project.id), choice('project', 'fixer'));
     assert.deepEqual(conflictAgent(project.id), choice('project', 'conflict'));
     assert.deepEqual(orchestratorAgent(project.id), choice('project', 'orchestrator'));
-    for (const purpose of ['git', 'review', 'fixer', 'conflict', 'orchestrator'] as const) {
+    assert.deepEqual(queueAgent(project.id), choice('project', 'queue'));
+    for (const purpose of ['git', 'review', 'fixer', 'conflict', 'orchestrator', 'queue'] as const) {
       assert.deepEqual(resolveAgentChoice(project.id, { purpose }), choice('project', purpose), purpose);
     }
 
@@ -123,6 +130,7 @@ test('every role agent is resolved from global, group and project settings with 
     assert.deepEqual(fixerAgent(project.id), { agentId: agents['project-default'].id, model: '', effort: '' });
     assert.deepEqual(conflictAgent(project.id), { agentId: agents['project-default'].id, model: '', effort: '' });
     assert.deepEqual(orchestratorAgent(project.id), { agentId: agents['project-default'].id, model: '', effort: '' });
+    assert.deepEqual(queueAgent(project.id), { agentId: agents['project-default'].id, model: '', effort: '' });
     updateProject(project.id, { default_agent_id: null });
     assert.deepEqual(reviewAgent(project.id), { agentId: agents['group-default'].id, model: '', effort: '' });
   } finally {

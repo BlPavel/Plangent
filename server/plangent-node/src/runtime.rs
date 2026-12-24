@@ -1365,7 +1365,10 @@ mod tests {
                 "orchestrator_enabled": true,
                 "orchestrator_agent_id": "global-orch",
                 "orchestrator_agent_model": "global-orch-model",
-                "orchestrator_agent_effort": "low"
+                "orchestrator_agent_effort": "low",
+                "queue_agent_id": "global-queue",
+                "queue_agent_model": "global-queue-model",
+                "queue_agent_effort": "medium"
             }))
             .expect("global settings");
 
@@ -1381,6 +1384,8 @@ mod tests {
         assert_eq!(effective.values.finish_scenario, "nothing");
         assert_eq!(effective.sources["finish_scenario"], SettingSource::Default);
         assert_eq!(effective.sources["mr_reviewers"], SettingSource::Default);
+        assert_eq!(effective.values.queue_agent_id, "global-queue");
+        assert_eq!(effective.sources["queue_agent_id"], SettingSource::Global);
 
         let group_own = settings
             .effective_git_settings(&group.id)
@@ -1399,6 +1404,12 @@ mod tests {
         assert_eq!(orchestrator.agent_id, "global-orch");
         assert_eq!(orchestrator.model, "global-orch-model");
         assert_eq!(orchestrator.effort, "low");
+        let queue = settings
+            .queue_agent(&project.id, None)
+            .expect("queue agent");
+        assert_eq!(queue.agent_id, "global-queue");
+        assert_eq!(queue.model, "global-queue-model");
+        assert_eq!(queue.effort, "medium");
         let fixer = settings
             .fixer_agent(&project.id, None)
             .expect("fixer agent");
@@ -1416,6 +1427,17 @@ mod tests {
             )
             .expect("agent choice");
         assert_eq!(choice.agent_id, "global-orch");
+
+        let queue_choice = settings
+            .resolve_agent_choice(
+                &project.id,
+                AgentChoiceInput {
+                    purpose: Some(AgentPurpose::Queue),
+                    ..AgentChoiceInput::default()
+                },
+            )
+            .expect("queue agent choice");
+        assert_eq!(queue_choice.agent_id, "global-queue");
 
         let fallback = settings
             .resolve_agent_choice(&project.id, AgentChoiceInput::default())

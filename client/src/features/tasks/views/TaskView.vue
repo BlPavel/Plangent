@@ -96,6 +96,7 @@
             :task-id="tid ?? ''"
             :task-done="task?.status === 'done'"
             :default-agent-id="defaultAgentId"
+            :queue-agent="queueAgentChoice"
             @plan-changed="plan = $event"
           />
         </template>
@@ -175,7 +176,7 @@ import FormField from '@shared/ui/FormField.vue'
 import { CodeTab, gitApi } from '@features/code'
 import { useChatStore, useComposerReveal, ChatView, type NewChatRequest, type ContentBlock } from '@features/agent-chat'
 import { useTaskQueue, TaskQueueKey } from '../composables/useTaskQueue'
-import { orchestratorConfigFromSettings, sessionState } from '../utils/queue-status'
+import { orchestratorConfigFromSettings, queueAgentDefaultFromSettings, sessionState, type QueueAgentDefault } from '../utils/queue-status'
 
 const route = useRoute()
 const router = useRouter()
@@ -476,6 +477,7 @@ function currentStageTab(): Tab {
 const queue = useTaskQueue(pid, tid)
 provide(TaskQueueKey, queue)
 const orchestratorDefaults = ref<QueueOrchestratorConfig | null>(null)
+const queueAgentDefaults = ref<QueueAgentDefault | null>(null)
 async function loadOrchestratorDefaults() {
   const id = pid.value
   if (!id) return
@@ -483,8 +485,15 @@ async function loadOrchestratorDefaults() {
     const data = await projectsEndpoints.gitSettings({ params: { id } })
     if (id !== pid.value) return
     orchestratorDefaults.value = data?.values ? orchestratorConfigFromSettings(data.values) : null
-  } catch { orchestratorDefaults.value = null }
+    queueAgentDefaults.value = data?.values ? queueAgentDefaultFromSettings(data.values) : null
+  } catch { orchestratorDefaults.value = null; queueAgentDefaults.value = null }
 }
+const queueAgentChoice = computed(() => {
+  const choice = queueAgentDefaults.value
+  if (!choice) return null
+  if (agentsStore.agents.length && !agentsStore.agents.some(a => a.id === choice.agentId)) return null
+  return choice
+})
 const orchestratorEnabled = computed(() => {
   const saved = queue.queue.value?.orchestrator
   if (saved) return saved.enabled

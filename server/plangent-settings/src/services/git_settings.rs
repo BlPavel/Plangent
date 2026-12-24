@@ -257,6 +257,15 @@ pub fn validate_git_settings(value: &Value) -> SettingsResult<PartialGitSettings
             "orchestrator_agent_effort" => {
                 settings.orchestrator_agent_effort = Some(string_field(key, item)?);
             }
+            "queue_agent_id" => {
+                settings.queue_agent_id = Some(string_field(key, item)?);
+            }
+            "queue_agent_model" => {
+                settings.queue_agent_model = Some(string_field(key, item)?);
+            }
+            "queue_agent_effort" => {
+                settings.queue_agent_effort = Some(string_field(key, item)?);
+            }
             _ => return Err(validation(format!("Unknown git setting: {key}"))),
         }
     }
@@ -461,7 +470,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(crate::models::GIT_SETTING_FIELDS.len(), 34);
+        assert_eq!(crate::models::GIT_SETTING_FIELDS.len(), 37);
     }
 
     #[test]
@@ -539,6 +548,9 @@ mod tests {
             "orchestrator_agent_id": "orchestrator",
             "orchestrator_agent_model": "model",
             "orchestrator_agent_effort": "low",
+            "queue_agent_id": "queue",
+            "queue_agent_model": "model",
+            "queue_agent_effort": "medium",
         });
         let parsed = settings(value.clone());
         for field in crate::models::GIT_SETTING_FIELDS {
@@ -725,7 +737,7 @@ mod tests {
         assert_eq!(resolved.sources["base_branch"], SettingSource::Global);
         assert_eq!(resolved.values.finish_scenario, "nothing");
         assert_eq!(resolved.sources["finish_scenario"], SettingSource::Default);
-        assert_eq!(resolved.sources.len(), 34);
+        assert_eq!(resolved.sources.len(), 37);
     }
 
     #[test]

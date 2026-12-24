@@ -20,8 +20,9 @@
         <ProjectGitPanel :project-id="project.id" section="mr" />
         <CodeFixerInstructionEditor scope="project" :type="LIBRARY_SECTIONS.project.mr.types[0]" :project-id="project.id" />
       </template>
-      <template v-else-if="page === 'queue-orchestrator'">
-        <ProjectGitPanel :project-id="project.id" section="orchestrator" />
+      <template v-else-if="page === 'queue'">
+        <ProjectGitPanel :project-id="project.id" section="queue" />
+        <h3 class="queue-section-title">Инструкция оркестратора очереди</h3>
         <CodeFixerInstructionEditor scope="project" :type="LIBRARY_SECTIONS.project['queue-orchestrator'].types[0]" :project-id="project.id" />
       </template>
       <SkillsManager v-else-if="page === 'items'" class="skills" scope="project" :project-id="project.id">
@@ -52,7 +53,7 @@
 </template>
 
 <script lang="ts">
-export type ProjectSettingsPage = 'general' | 'git-agents' | 'review-agent' | 'queue-orchestrator' | 'workspace-files' | 'workspace-setup' | 'hosting' | 'branches' | 'mr' | 'items' | 'guide' | 'fixer' | 'commits' | 'restrictions' | 'plan-template' | 'architecture-template' | 'qa-template' | 'mr-review' | 'plan-review' | 'architecture-review' | 'qa-review'
+export type ProjectSettingsPage = 'general' | 'git-agents' | 'review-agent' | 'queue' | 'workspace-files' | 'workspace-setup' | 'hosting' | 'branches' | 'mr' | 'items' | 'guide' | 'fixer' | 'commits' | 'restrictions' | 'plan-template' | 'architecture-template' | 'qa-template' | 'mr-review' | 'plan-review' | 'architecture-review' | 'qa-review'
 </script>
 
 <script setup lang="ts">
@@ -106,7 +107,7 @@ const nav = computed<NavTreeItem[]>(() => [
     id: 'review', label: 'Ревью',
     children: [{ page: 'review-agent', label: 'Агенты' }, { page: 'mr-review', label: LIBRARY_SECTIONS.project['mr-review'].title }, { page: 'plan-review', label: 'План' }, { page: 'architecture-review', label: 'Архитектура' }, { page: 'qa-review', label: 'QA' }],
   },
-  { id: 'queue-orchestrator', label: LIBRARY_SECTIONS.project['queue-orchestrator'].title, page: 'queue-orchestrator' },
+  { id: 'queue', label: 'Очередь', page: 'queue' },
 ])
 const header = computed(() => navTreePage(nav.value, page.value))
 // The templates and the review instructions are texts: the nearest level applies, like in the global settings.
@@ -120,7 +121,7 @@ const inherits = computed(() => isProject.value && props.project.group_id
 const description = computed(() => ({
   'git-agents': inherits.value,
   'review-agent': inherits.value,
-  'queue-orchestrator': inherits.value,
+  'queue': 'Агент для выполнения шагов, оркестратор очереди и его инструкция. ' + inherits.value,
   'workspace-files': `Для каждой работы Plangent создаёт отдельную рабочую копию проекта (git worktree) на своей ветке, поэтому параллельные работы не мешают друг другу. В неё попадает только закоммиченное: файлы вне git нужно скопировать. ${inherits.value}`,
   'workspace-setup': `Рабочая копия создаётся без зависимостей и сборки: их готовит эта команда. ${inherits.value}`,
   branches: inherits.value,
@@ -141,12 +142,14 @@ const description = computed(() => ({
 } as Partial<Record<Page, string>>)[page.value])
 
 // «Написать с агентом» in the lists and editors: the librarian chat of this page opens beside it.
-const libraryPage = computed(() => !!librarySection('project', page.value))
+// The queue page contains the orchestrator instruction, so its chats stay bound to the library section.
+const librarySectionId = computed(() => page.value === 'queue' ? 'queue-orchestrator' : page.value)
+const libraryPage = computed(() => !!librarySection('project', librarySectionId.value))
 const agentOpen = ref(false)
 const restrictions = ref<InstanceType<typeof RestrictionsManager> | null>(null)
 const agentRequest = ref<{ text: string; at: number } | null>(null)
 const agentTarget = ref<string>()
-const agentSection = computed(() => agentTarget.value ?? page.value)
+const agentSection = computed(() => agentTarget.value ?? librarySectionId.value)
 watch(page, () => { agentRequest.value = null; agentTarget.value = undefined })
 provide(libraryAgentKey, { open: (text, section) => { agentTarget.value = section; agentRequest.value = text ? { text, at: Date.now() } : null; agentOpen.value = true } })
 // Every editor below sits under the page header, so they skip their own title.
@@ -160,4 +163,5 @@ provide(pageTitledKey, true)
 .danger-zone h3 { font-size: var(--fs-xs); font-weight: var(--fw-semibold); text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); }
 .danger-action { align-self: flex-start; }
 .hint { font-size: var(--fs-sm); color: var(--text-muted); }
+.queue-section-title { margin: 8px 0 0; font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); }
 </style>

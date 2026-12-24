@@ -21,6 +21,7 @@ export {
   fixerAgent,
   conflictAgent,
   orchestratorAgent,
+  queueAgent,
   listRestrictionRules,
   effectiveRestrictionRules,
   createRestrictionRule,

@@ -56,7 +56,7 @@
       <div class="builder-grid">
         <span class="builder-label">Агент</span>
         <div class="builder-controls">
-          <AppSelect :popup-max-width="220" v-model="agentId" :options="agentOptions" size="sm" :disabled="!editable" />
+          <AppSelect :popup-max-width="220" :model-value="agentId" :options="agentOptions" size="sm" :disabled="!editable" @update:model-value="chooseAgent" />
           <AppSelect :popup-max-width="220" v-if="modelChoices.length" v-model="model" :options="modelChoices" prefix="Модель" size="sm" :disabled="!editable" />
           <AppSelect :popup-max-width="220" v-if="effortChoices.length" v-model="effort" :options="effortChoices" prefix="Рассуждения" size="sm" :disabled="!editable" />
         </div>
@@ -93,7 +93,11 @@ import AppSelect from '@shared/ui/AppSelect.vue'
 import { TaskQueueKey } from '../composables/useTaskQueue'
 import { MODE_OPTIONS, POLICY_OPTIONS, isReviewStage, stageColor } from '../utils/queue-status'
 
-const props = defineProps<{ plan: Plan; projectId: string; taskId: string; taskDone: boolean; defaultAgentId?: string | null }>()
+const props = defineProps<{
+  plan: Plan; projectId: string; taskId: string; taskDone: boolean; defaultAgentId?: string | null
+  /** The project's effective queue execution agent settings (global → group → project). */
+  queueAgent?: { agentId: string; model?: string; effort?: string } | null
+}>()
 const emit = defineEmits<{ planChanged: [plan: Plan] }>()
 
 const app = useAppStore()
@@ -134,9 +138,14 @@ function stageOf(s: PlanStep) {
 // ── New session settings ──
 const agents = computed(() => agentsStore.agents)
 const agentOptions = computed(() => agents.value.map(a => ({ value: a.id, label: a.name })))
-const agentId = ref(props.defaultAgentId ?? '')
+const preferredAgentId = computed(() => props.queueAgent?.agentId || props.defaultAgentId || '')
+const agentId = ref(preferredAgentId.value)
+let agentChosen = false
+watch(preferredAgentId, id => { if (!agentChosen && id) agentId.value = id })
+function chooseAgent(id: string) { agentChosen = true; agentId.value = id }
 watch(agents, list => { if (!agentId.value && list.length) agentId.value = list[0].id }, { immediate: true })
 const agent = computed(() => agents.value.find(a => a.id === agentId.value))
+const queueAgentPreset = computed(() => props.queueAgent && props.queueAgent.agentId === agentId.value ? props.queueAgent : null)
 const modelOverride = ref<string | null>(null)
 const effortOverride = ref<string | null>(null)
 watch(agentId, id => {
@@ -144,11 +153,17 @@ watch(agentId, id => {
   effortOverride.value = null
   if (id && !chatStore.agentOptions[id]) void chatStore.fetchAgentOptions(id)
 }, { immediate: true })
+watch(() => props.taskId, () => {
+  agentChosen = false
+  if (preferredAgentId.value) agentId.value = preferredAgentId.value
+  modelOverride.value = null
+  effortOverride.value = null
+})
 const reported = computed(() => modelAndEffort(chatStore.agentOptions[agentId.value]))
 const modelChoices = computed(() => reported.value.models)
 const effortChoices = computed(() => reported.value.efforts)
-const model = computed({ get: () => modelOverride.value ?? agent.value?.model ?? '', set: v => { modelOverride.value = v } })
-const effort = computed({ get: () => effortOverride.value ?? agent.value?.reasoning_effort ?? '', set: v => { effortOverride.value = v } })
+const model = computed({ get: () => modelOverride.value ?? (queueAgentPreset.value?.model || agent.value?.model || ''), set: v => { modelOverride.value = v } })
+const effort = computed({ get: () => effortOverride.value ?? (queueAgentPreset.value?.effort || agent.value?.reasoning_effort || ''), set: v => { effortOverride.value = v } })
 const mode = ref<QueueSessionMode>('execute')
 const policy = ref<ExecutionPolicy>('allow-all')
 const target = ref('new')
