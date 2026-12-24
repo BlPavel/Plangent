@@ -158,6 +158,10 @@ Each turn includes shell and Git guidance based on the MCP tools available to
 the session, including ordinary chats, errands and plan execution.
 The guidance tells the agent to recover from tool selection and argument errors
 and to report blockers when an operation cannot proceed.
+It also asks agents to reference project files and line locations as Markdown
+links with project-relative paths and optional `#L12` anchors instead of bare
+paths or inline code. The client opens these links in the code panel; ordinary
+web links remain external and open in the browser.
 If the adapter ends without a reply (including an adapter-side `cancelled` or
 `refusal` stop when the developer did not cancel) immediately after a native
 shell routing refusal, a Git routing refusal, a read-only/policy/hook denial, an

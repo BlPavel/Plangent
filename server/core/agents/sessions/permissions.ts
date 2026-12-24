@@ -39,6 +39,7 @@ export const COMMAND_REDIRECT_REASON = 'Native shell command refused by Plangent
 const PLANGENT_RUN_COMMAND_GUIDANCE = 'For all other shell commands, including Remove-Item, docker, scripts, tests, builds and chained commands, call the Plangent MCP tool "run_command" (on the "plangent" MCP server). Pass heavy: true for tests, builds, linters and type checks (with a larger timeout_seconds for long runs), or heavy: false for quick commands. If the native shell is refused by Plangent routing, use run_command for that operation.' + WINDOWS_COMMAND_GUIDANCE;
 const READ_ONLY_SHELL_GUIDANCE = 'This session is read-only: other shell commands (such as gh, curl, scripts, or build/test tools) are not permitted and will be denied.';
 const MCP_TOOL_GUIDANCE = 'Plangent tools are provided by the "plangent" MCP server. Call them directly when exposed by your adapter, or via call_mcp_tool (with ServerName "plangent" and ToolName "<tool>") when your adapter exposes MCP tools as lazy.';
+const FILE_LINK_GUIDANCE = 'When referring to a project file or a place in the code, use a Markdown link instead of a bare path or inline code: [src/app.ts:42](src/app.ts#L42) or [readme.md](readme.md). Use a path relative to the project root (or an absolute path inside the project) as the target, with an optional #L12 or :12 line suffix. Such links open in the code panel. Keep external web links as ordinary Markdown links with http/https URLs; they open in the browser. Do not link files outside the project folder.';
 
 /** Denial shown after the developer rejects a restriction rule in the current turn. */
 export function restrictionRejectedReason(title: string): string {
@@ -61,6 +62,7 @@ export function commandBriefing(session: AgentSession): string {
     'Never use shell commands for Git changes.',
     gitToolGuidance(session),
     MCP_TOOL_GUIDANCE,
+    FILE_LINK_GUIDANCE,
     'After a tool failure, check the reason and finish the current request. For a routing or argument error, use the permitted tool or correct the arguments. If permission was denied or approval was cancelled, skip that operation and continue independent work. If that is impossible, send a final reply explaining the specific blocker.',
   ].join('\n');
 }

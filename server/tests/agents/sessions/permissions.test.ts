@@ -248,4 +248,7 @@ test('commandBriefing explains read-only shell limits and lazy Plangent MCP invo
   const writable = commandBriefing({ policy: 'allow-all' } as Parameters<typeof commandBriefing>[0]);
   assert.doesNotMatch(writable, /This session is read-only/);
   assert.match(writable, /call_mcp_tool/);
+  assert.match(readOnly, /\[src\/app\.ts:42\]\(src\/app\.ts#L42\)/);
+  assert.match(readOnly, /open in the code panel/);
+  assert.match(readOnly, /open in the browser/);
 });
