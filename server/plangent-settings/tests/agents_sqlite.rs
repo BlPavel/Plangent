@@ -305,7 +305,7 @@ async fn sqlite_seed_presets_is_idempotent_and_preserves_existing_and_deleted() 
     let db = database();
     let settings = facade(db.clone());
     let presets = Settings::agent_presets();
-    assert_eq!(presets.len(), 10);
+    assert_eq!(presets.len(), 7);
 
     settings.initialize_agent_presets().expect("seed");
     let seeded = settings.list_agents(false).expect("list");

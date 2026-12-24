@@ -81,11 +81,31 @@ own interactive login. After an install the cached ACP options are cleared.
 Agent presets use the shared `AgentPreset` contract. Optional `env` defaults
 are copied into the settings form when a preset is applied; credentials in
 shipped presets stay empty. Applying a preset clears model/effort overrides
-from the previous adapter. DeepSeek uses the Claude ACP adapter with DeepSeek's
+from the previous adapter.
+
+The `claude-api` preset connects an Anthropic-compatible API through the
+Claude ACP adapter. Its default `ANTHROPIC_BASE_URL` is
+`https://api.anthropic.com`; `command` and `update_command` stay empty so no
+Claude CLI login or account usage is required. Put the provider key in
+`ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY` (leave `CLAUDE_CODE_OAUTH_TOKEN`
+and the unused key empty). Optional model and context overrides use the same
+Claude Code environment variables: `ANTHROPIC_MODEL`,
+`ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`,
+`ANTHROPIC_DEFAULT_HAIKU_MODEL`, `ANTHROPIC_DEFAULT_FABLE_MODEL`,
+`CLAUDE_CODE_SUBAGENT_MODEL`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW`,
+`CLAUDE_CODE_MAX_CONTEXT_TOKENS`, `CLAUDE_CODE_EFFORT_LEVEL` and
+`API_TIMEOUT_MS`. Provider-specific model mappings and context caps from the
+provider documentation go into these variables; Plangent does not ship
+provider-specific presets.
+
+The `deepseek` preset uses the same Claude ACP adapter with DeepSeek's
 Anthropic-compatible endpoint and model environment variables, including its
-background/subagent models. Its `command` stays empty so Claude account usage
-is not displayed as DeepSeek usage. Set `ANTHROPIC_AUTH_TOKEN` in the agent's
-environment to a DeepSeek API key before starting a conversation.
+background/subagent models. The model id stays `deepseek-flash`
+(`deepseek-flash[1m]` for the 1M context window): DeepSeek serves newer model
+versions such as V4.1-Flash-1214 through this alias without an API change. Its
+`command` stays empty so Claude account usage is not displayed as DeepSeek
+usage. Set `ANTHROPIC_AUTH_TOKEN` in the agent's environment to a DeepSeek API
+key before starting a conversation.
 
 Gemini (Antigravity) uses `agy acp --process-per-session` for stdio ACP and
 session-scoped HTTP MCP servers. Install Antigravity CLI using Google's installer
@@ -121,24 +141,6 @@ References: [ACP](https://opencode.ai/docs/cli/acp/),
 [rules](https://opencode.ai/docs/rules/),
 [skills](https://opencode.ai/docs/skills/),
 [commands](https://opencode.ai/docs/commands/).
-
-GLM (Z.ai) and the Moonshot API Kimi preset use the same Claude ACP adapter. GLM uses
-`https://api.z.ai/api/anthropic` and a Z.ai GLM Coding Plan key. Its default,
-Opus, Fable and subagent roles map to `glm-5.4[1m]`; Sonnet and Haiku map to
-`glm-5.3[1m]`, so both provider models remain selectable. Kimi's Moonshot API
-preset uses `https://api.moonshot.ai/anthropic`, a Moonshot platform API key,
-and `kimi-k3[1m]`; this is separate from Kimi Code subscription credentials.
-The Moonshot preset maps all Claude model tiers (including Fable) and subagents
-to its configured provider model. Supply the key in `ANTHROPIC_AUTH_TOKEN`.
-References: [Z.ai](https://docs.z.ai/devpack/tool/claude),
-[Kimi](https://platform.kimi.ai/docs/guide/claude-code-kimi).
-
-The separate `kimi-code` preset is for Kimi Code subscription benefits. It uses
-`https://api.kimi.ai/coding/`, model `k3.1-pro`, and a 262144-token context cap.
-Put the Kimi Code Console key in `ANTHROPIC_API_KEY`; leave
-`ANTHROPIC_AUTH_TOKEN` empty. It uses the same model for all tiers and subagents.
-An active membership with Kimi Code benefits is required. Reference:
-[Kimi Code setup](https://www.kimi.com/code/docs/en/third-party-tools/claude-code.html).
 
 Use `selectAgent` and the settings resolver for agent choice.
 `createAgentSession` translates mode/config preferences; `runAgentWork`

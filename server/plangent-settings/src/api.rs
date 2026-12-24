@@ -782,7 +782,7 @@ mod tests {
             .with_runtime_guard(guard.clone())
             .with_project_cleaner(cleaner.clone());
 
-        assert_eq!(Settings::agent_presets().len(), 10);
+        assert_eq!(Settings::agent_presets().len(), 7);
         assert_eq!(
             Settings::preset_for_agent_id("agent-claude").map(|preset| preset.id),
             Some("claude".to_string())

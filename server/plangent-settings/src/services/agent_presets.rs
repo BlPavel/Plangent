@@ -50,7 +50,7 @@ fn claude_preset() -> AgentPreset {
     }
 }
 
-fn claude_api_preset(
+fn claude_provider_preset(
     id: &str,
     name: &str,
     base_url: &str,
@@ -83,6 +83,28 @@ fn claude_api_preset(
     }
     for (key, value) in overrides {
         env.insert((*key).to_string(), (*value).to_string());
+    }
+    preset.env = env;
+    preset
+}
+
+fn claude_api_preset() -> AgentPreset {
+    let mut preset = claude_preset();
+    preset.id = "claude-api".to_string();
+    preset.name = "Claude API".to_string();
+    preset.command.clear();
+    preset.update_command.clear();
+    let mut env = BTreeMap::new();
+    env.insert(
+        "ANTHROPIC_BASE_URL".to_string(),
+        "https://api.anthropic.com".to_string(),
+    );
+    for key in [
+        "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_API_KEY",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+    ] {
+        env.insert(key.to_string(), String::new());
     }
     preset.env = env;
     preset
@@ -205,34 +227,7 @@ pub fn agent_presets() -> Vec<AgentPreset> {
             }),
         }),
     };
-    let gigacode = AgentPreset {
-        id: "gigacode".to_string(),
-        name: "GigaCode".to_string(),
-        acp_command: "gigacode".to_string(),
-        acp_args: vec!["--acp".to_string()],
-        env: BTreeMap::new(),
-        command: "gigacode".to_string(),
-        update_command: String::new(),
-        layout_profile: Some(LayoutProfile {
-            skills: Some(slot(
-                ".gigacode/skills",
-                "~/.gigacode/skills",
-                "plangent-<slug>/SKILL.md",
-                false,
-            )),
-            commands: Some(slot(
-                ".gigacode/skills",
-                "~/.gigacode/skills",
-                "plangent-<slug>/SKILL.md",
-                true,
-            )),
-            main: Some(MainLayout {
-                file: "GIGACODE.md".to_string(),
-                global: "~/.gigacode/GIGACODE.md".to_string(),
-            }),
-        }),
-    };
-    let deepseek = claude_api_preset(
+    let deepseek = claude_provider_preset(
         "deepseek",
         "DeepSeek",
         "https://api.deepseek.com/anthropic",
@@ -241,55 +236,18 @@ pub fn agent_presets() -> Vec<AgentPreset> {
             ("ANTHROPIC_DEFAULT_HAIKU_MODEL", "deepseek-flash"),
             ("CLAUDE_CODE_SUBAGENT_MODEL", "deepseek-flash"),
             ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "786432"),
-        ],
-    );
-    let glm = claude_api_preset(
-        "glm",
-        "GLM (Z.ai)",
-        "https://api.z.ai/api/anthropic",
-        "glm-5.4[1m]",
-        &[
-            ("ANTHROPIC_DEFAULT_SONNET_MODEL", "glm-5.3[1m]"),
-            ("ANTHROPIC_DEFAULT_HAIKU_MODEL", "glm-5.3[1m]"),
-            ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "1000000"),
-            ("CLAUDE_CODE_MAX_CONTEXT_TOKENS", "1000000"),
-            ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
-            ("DISABLE_TELEMETRY", "1"),
-            ("API_TIMEOUT_MS", "3000000"),
-        ],
-    );
-    let kimi = claude_api_preset(
-        "kimi",
-        "Kimi (Moonshot API)",
-        "https://api.moonshot.ai/anthropic",
-        "kimi-k3[1m]",
-        &[
-            ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "1000000"),
             ("CLAUDE_CODE_EFFORT_LEVEL", "max"),
         ],
     );
-    let kimi_code = claude_api_preset(
-        "kimi-code",
-        "Kimi Code (подписка)",
-        "https://api.kimi.ai/coding/",
-        "k3.1-pro",
-        &[
-            ("CLAUDE_CODE_EFFORT_LEVEL", "high"),
-            ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "262144"),
-            ("CLAUDE_CODE_MAX_CONTEXT_TOKENS", "262144"),
-        ],
-    );
+    let claude_api = claude_api_preset();
     vec![
         claude,
         codex,
         antigravity,
         qwen,
         opencode,
-        gigacode,
+        claude_api,
         deepseek,
-        glm,
-        kimi,
-        kimi_code,
     ]
 }
 
@@ -313,7 +271,7 @@ mod tests {
     use crate::test_support::memory_agents_repository;
 
     #[test]
-    fn declares_all_ten_presets_in_order() {
+    fn declares_all_presets_in_order() {
         let presets = agent_presets();
         let ids: Vec<&str> = presets.iter().map(|preset| preset.id.as_str()).collect();
         assert_eq!(
@@ -324,11 +282,8 @@ mod tests {
                 "antigravity",
                 "qwen",
                 "opencode",
-                "gigacode",
+                "claude-api",
                 "deepseek",
-                "glm",
-                "kimi",
-                "kimi-code",
             ]
         );
         for preset in &presets {
@@ -450,26 +405,43 @@ mod tests {
                 .file,
             "QWEN.md"
         );
-        let gigacode = presets.iter().find(|p| p.id == "gigacode").unwrap();
-        assert_eq!(gigacode.update_command, "");
+        let claude_api = presets.iter().find(|p| p.id == "claude-api").unwrap();
+        assert_eq!(claude_api.name, "Claude API");
+        assert_eq!(claude_api.acp_command, claude.acp_command);
+        assert_eq!(claude_api.acp_args, claude.acp_args);
+        assert_eq!(claude_api.layout_profile, claude.layout_profile);
+        assert_eq!(claude_api.command, "");
+        assert_eq!(claude_api.update_command, "");
         assert_eq!(
-            gigacode
-                .layout_profile
-                .as_ref()
-                .unwrap()
-                .main
-                .as_ref()
-                .unwrap()
-                .file,
-            "GIGACODE.md"
+            claude_api.env.get("ANTHROPIC_BASE_URL").map(String::as_str),
+            Some("https://api.anthropic.com")
         );
+        assert_eq!(
+            claude_api
+                .env
+                .get("ANTHROPIC_AUTH_TOKEN")
+                .map(String::as_str),
+            Some("")
+        );
+        assert_eq!(
+            claude_api.env.get("ANTHROPIC_API_KEY").map(String::as_str),
+            Some("")
+        );
+        assert_eq!(
+            claude_api
+                .env
+                .get("CLAUDE_CODE_OAUTH_TOKEN")
+                .map(String::as_str),
+            Some("")
+        );
+        assert_eq!(claude_api.env.get("ANTHROPIC_MODEL"), None);
     }
 
     #[test]
     fn provider_presets_inherit_claude_adapter_and_environment() {
         let presets = agent_presets();
         let claude = presets.iter().find(|p| p.id == "claude").unwrap();
-        for id in ["deepseek", "glm", "kimi", "kimi-code"] {
+        for id in ["deepseek", "claude-api"] {
             let preset = presets.iter().find(|p| p.id == id).unwrap();
             assert_eq!(preset.acp_command, claude.acp_command, "{id}");
             assert_eq!(preset.acp_args, claude.acp_args, "{id}");
@@ -496,24 +468,6 @@ mod tests {
             );
         }
 
-        let glm = presets.iter().find(|p| p.id == "glm").unwrap();
-        assert_eq!(glm.name, "GLM (Z.ai)");
-        assert_eq!(
-            glm.env.get("ANTHROPIC_BASE_URL").map(String::as_str),
-            Some("https://api.z.ai/api/anthropic")
-        );
-        assert_eq!(glm.env["ANTHROPIC_MODEL"], "glm-5.4[1m]");
-        assert_eq!(glm.env["ANTHROPIC_DEFAULT_OPUS_MODEL"], "glm-5.4[1m]");
-        assert_eq!(glm.env["ANTHROPIC_DEFAULT_FABLE_MODEL"], "glm-5.4[1m]");
-        assert_eq!(glm.env["CLAUDE_CODE_SUBAGENT_MODEL"], "glm-5.4[1m]");
-        assert_eq!(glm.env["ANTHROPIC_DEFAULT_SONNET_MODEL"], "glm-5.3[1m]");
-        assert_eq!(glm.env["ANTHROPIC_DEFAULT_HAIKU_MODEL"], "glm-5.3[1m]");
-        assert_eq!(glm.env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "1000000");
-        assert_eq!(glm.env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "1000000");
-        assert_eq!(glm.env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"], "1");
-        assert_eq!(glm.env["DISABLE_TELEMETRY"], "1");
-        assert_eq!(glm.env["API_TIMEOUT_MS"], "3000000");
-
         let deepseek = presets.iter().find(|p| p.id == "deepseek").unwrap();
         assert_eq!(deepseek.name, "DeepSeek");
         assert_eq!(
@@ -527,30 +481,7 @@ mod tests {
         );
         assert_eq!(deepseek.env["CLAUDE_CODE_SUBAGENT_MODEL"], "deepseek-flash");
         assert_eq!(deepseek.env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "786432");
-
-        let kimi = presets.iter().find(|p| p.id == "kimi").unwrap();
-        assert_eq!(kimi.name, "Kimi (Moonshot API)");
-        assert_eq!(
-            kimi.env["ANTHROPIC_BASE_URL"],
-            "https://api.moonshot.ai/anthropic"
-        );
-        assert_eq!(kimi.env["ANTHROPIC_MODEL"], "kimi-k3[1m]");
-        assert_eq!(kimi.env["ANTHROPIC_DEFAULT_FABLE_MODEL"], "kimi-k3[1m]");
-        assert_eq!(kimi.env["CLAUDE_CODE_EFFORT_LEVEL"], "max");
-        assert_eq!(kimi.env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "1000000");
-
-        let kimi_code = presets.iter().find(|p| p.id == "kimi-code").unwrap();
-        assert_eq!(kimi_code.name, "Kimi Code (подписка)");
-        assert_eq!(
-            kimi_code.env["ANTHROPIC_BASE_URL"],
-            "https://api.kimi.ai/coding/"
-        );
-        assert_eq!(kimi_code.env["ANTHROPIC_MODEL"], "k3.1-pro");
-        assert_eq!(kimi_code.env["ANTHROPIC_DEFAULT_OPUS_MODEL"], "k3.1-pro");
-        assert_eq!(kimi_code.env["CLAUDE_CODE_SUBAGENT_MODEL"], "k3.1-pro");
-        assert_eq!(kimi_code.env["CLAUDE_CODE_EFFORT_LEVEL"], "high");
-        assert_eq!(kimi_code.env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "262144");
-        assert_eq!(kimi_code.env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "262144");
+        assert_eq!(deepseek.env["CLAUDE_CODE_EFFORT_LEVEL"], "max");
     }
 
     #[test]

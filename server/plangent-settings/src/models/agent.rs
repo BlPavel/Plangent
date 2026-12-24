@@ -520,6 +520,6 @@ mod tests {
         assert_eq!(preset_id_for_seeded_agent("agent-other"), None);
         assert_eq!(seeded_agent_id_for_preset("claude"), Some("agent-claude"));
         assert_eq!(seeded_agent_id_for_preset("codex"), Some("agent-codex"));
-        assert_eq!(seeded_agent_id_for_preset("glm"), None);
+        assert_eq!(seeded_agent_id_for_preset("claude-api"), None);
     }
 }

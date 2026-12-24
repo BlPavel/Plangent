@@ -13,16 +13,20 @@ import { updateAgentCli, agentCliStatus, installAgentCliForAgent } from '../../c
 import { agentCliPath, cliBinDirs } from '../../infrastructure/agents/adapter';
 import { DATA_DIR } from '../../infrastructure/paths';
 
-test('GLM exposes 5.4 and 5.3 through distinct model roles', () => {
+test('Claude API preset exposes a configurable Anthropic-compatible endpoint', () => {
   const presets = agentPresets();
-  const glm = presets.glm;
-  assert.equal(glm.acp_command, presets.claude.acp_command);
-  assert.equal(glm.env?.ANTHROPIC_MODEL, 'glm-5.4[1m]');
-  assert.equal(glm.env?.ANTHROPIC_DEFAULT_OPUS_MODEL, 'glm-5.4[1m]');
-  assert.equal(glm.env?.ANTHROPIC_DEFAULT_FABLE_MODEL, 'glm-5.4[1m]');
-  assert.equal(glm.env?.ANTHROPIC_DEFAULT_SONNET_MODEL, 'glm-5.3[1m]');
-  assert.equal(glm.env?.ANTHROPIC_DEFAULT_HAIKU_MODEL, 'glm-5.3[1m]');
-  assert.deepEqual(Object.keys(presets).sort(), ['antigravity', 'claude', 'codex', 'deepseek', 'gigacode', 'glm', 'kimi', 'kimi-code', 'opencode', 'qwen']);
+  const claudeApi = presets['claude-api'];
+  assert.equal(claudeApi.name, 'Claude API');
+  assert.equal(claudeApi.acp_command, presets.claude.acp_command);
+  assert.deepEqual(claudeApi.acp_args, presets.claude.acp_args);
+  assert.equal(claudeApi.command, '');
+  assert.equal(claudeApi.update_command, '');
+  assert.equal(claudeApi.env?.ANTHROPIC_BASE_URL, 'https://api.anthropic.com');
+  assert.equal(claudeApi.env?.ANTHROPIC_AUTH_TOKEN, '');
+  assert.equal(claudeApi.env?.ANTHROPIC_API_KEY, '');
+  assert.equal(claudeApi.env?.CLAUDE_CODE_OAUTH_TOKEN, '');
+  assert.equal(claudeApi.env?.ANTHROPIC_MODEL, undefined);
+  assert.deepEqual(Object.keys(presets).sort(), ['antigravity', 'claude', 'claude-api', 'codex', 'deepseek', 'opencode', 'qwen']);
 });
 
 test('macOS preset update installs and launches a CLI from Plangent data', { skip: process.platform !== 'darwin' }, async t => {

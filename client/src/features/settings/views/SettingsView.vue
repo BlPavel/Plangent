@@ -182,7 +182,7 @@
       <fieldset class="group">
         <legend>Подключение</legend>
         <FormField v-model="agentForm.name" label="Название" placeholder="Claude Code" />
-        <FormField v-model="agentForm.acp_command" label="Команда ACP-адаптера" placeholder="npx" hint="Процесс, который говорит с Plangent по ACP: сам CLI с флагом (gigacode --acp) или адаптер (npx @agentclientprotocol/…)" />
+        <FormField v-model="agentForm.acp_command" label="Команда ACP-адаптера" placeholder="npx" hint="Процесс, который говорит с Plangent по ACP: сам CLI с флагом (qwen --acp) или адаптер (npx @agentclientprotocol/…)" />
         <FormField v-model="agentForm.acp_args" label="Аргументы (JSON-массив)" placeholder='["--acp"]' />
         <FormField v-model="agentForm.env" label="Переменные окружения (JSON)" type="textarea" :rows="3" placeholder='{"HTTPS_PROXY": "http://proxy:8080", "OPENAI_API_KEY": "sk-..."}' hint="Добавляются к окружению при каждом запуске, вместе с переменными проекта. Адреса 127.0.0.1 и localhost всегда идут мимо прокси." />
       </fieldset>
