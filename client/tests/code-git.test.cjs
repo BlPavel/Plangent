@@ -821,20 +821,31 @@ test('finish store keeps close-work notification errors for the active run only'
   assert.match(store.error, /EBUSY/)
 })
 
-test('conflict panel picks the resolving agent, sends its settings and shows the agent journal', async () => {
-  const resolved = [], loaded = []
+test('conflict panel picks the resolving agent with context, switches mode and uses cards with К коду and actions', async () => {
+  const resolved = [], loaded = [], modes = [], actions = [], opened = []
   const operation = { kind: 'merge', id: 'op', branch: 'main', commit: { sha: '1234567890', subject: 'Feature', name: 'feature' }, onto: null, step: null }
-  const files = [{ path: 'src/deeply/nested/conflicted-file-with-a-very-long-name.ts', code: 'UU', conflicted: true,
-    note: { outcome: 'resolved', text: 'Обе ветки объединены', answer: '', answer_sent: false } }]
+  const file = {
+    path: 'src/deeply/nested/conflicted-file-with-a-very-long-name.ts', code: 'UU', conflicted: true, note: null, messages: [],
+  }
+  const files = [file]
+  const state = reactive({ operation, files, session: null, mode: 'check', error: '', busy: false, history: [], result: null, defaults: { mode: 'check', auto_start: false } })
   const store = reactive({
-    projectId: 'project', busy: false, error: '', operation, conflicted: [], questions: [], mode: 'start', working: false,
-    state: { operation, files, session: null },
+    projectId: 'project', busy: false, error: '', mode: 'check', working: false, state,
+    get session() { return state.session },
+    operation, files, history: [], result: null, conflicted: files, questions: [], resolvedUnaccepted: [], unresolvedByUser: [],
+    unnoted: files, needsAgent: true, canContinue: false,
     async resolve(input) {
       resolved.push(input)
-      store.state = { operation, files, session: { id: 'session-1', status: 'thinking', reason: '' } }
-      store.mode = 'working'; store.working = true; store.conflicted = [files[0]]
+      store.needsAgent = false; store.working = true
+      file.note = { outcome: 'resolved', text: 'Обе ветки объединены', answer: '', answer_sent: false }
+      file.messages = [{ id: 'm1', author: 'agent', kind: 'resolved', text: 'Обе ветки объединены', created_at: '' }]
+      store.unnoted = []; store.resolvedUnaccepted = [file]
+      state.session = { id: 'session-1', status: 'thinking', reason: '' }
     },
-    async stopAgent() {},
+    async setMode(next) { modes.push(next); store.mode = next },
+    async fileAction(path, action, note) { actions.push({ path, action, note }) },
+    async stopAgent() {}, async acceptAll() {}, async continueOperation() {}, async abortOperation() {},
+    async retry() {}, async dismissResult() {}, async refresh() {},
   })
   const chats = reactive({
     sessions: [], snapshots: {}, connect() {},
@@ -864,36 +875,162 @@ test('conflict panel picks the resolving agent, sends its settings and shows the
     },
   }
   const ChatView = { props: ['sessionId'], setup(props) { return () => h('div', { class: 'journal-view' }, 'Log ' + props.sessionId) } }
+  const AppSegmented = {
+    props: ['modelValue', 'options', 'label'], emits: ['update:modelValue'],
+    setup(props, { emit }) {
+      return () => h('div', { class: 'seg' }, props.options.map(option => h('button', {
+        type: 'button', class: { active: props.modelValue === option.value }, 'data-mode': option.value,
+        onClick: () => emit('update:modelValue', option.value),
+      }, option.label)))
+    },
+  }
   const ConflictPanel = component('client/src/features/code/components/ConflictPanel.vue', {
     '../stores/conflicts': { useConflictsStore: () => store },
+    '@shared/ui/AppSegmented.vue': { default: AppSegmented },
+    '@shared/markdown': { MessageMarkdown: { props: ['text'], setup: props => () => h('div', props.text) } },
+    '@core/stores/app': { useAppStore: () => ({ confirm: async () => true }) },
     '@features/agent-chat': { ReviewAgentBar, ReviewAgentControls, ChatView, useChatStore: () => chats, statusLabel: status => status },
     '@features/agents': { useAgentsStore: () => ({ agents: [{ id: 'chosen', name: 'Chosen Agent' }], load: async () => {} }) },
   })
-  const screen = mount(ConflictPanel, { projectId: 'project', defaultAgentId: 'fallback-agent' })
+  const screen = mount(ConflictPanel, { projectId: 'project', defaultAgentId: 'fallback-agent', onOpen: path => opened.push(path) })
   try {
     await settle()
     assert.equal(bar.purpose, 'conflict')
     assert.equal(bar.label, 'Агент для конфликтов')
     assert.equal(bar.showPolicy, false)
     assert.equal(bar.projectId, 'project')
-    assert.match(screen.root.querySelector('.cp-path-text').textContent, /conflicted-file-with-a-very-long-name/)
-    assert.ok(screen.root.querySelector('.cp-path'), 'long conflict paths shrink instead of causing horizontal scroll')
-    screen.root.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }))
+    assert.match(screen.root.textContent, /conflicted-file-with-a-very-long-name/)
+    assert.ok(button(screen.root, 'К коду'), 'the card action is «К коду» like a review card')
+    // Mode toggle on the panel uses the resolution mode.
+    screen.root.querySelector('[data-mode="auto"]').click(); await settle()
+    assert.deepEqual(modes, ['auto'])
+    assert.deepEqual(store.mode, 'auto')
+    // Context and agent launch options are sent to the server.
+    const area = screen.root.querySelector('.cp-send textarea')
+    input(area, 'Не ломать публичный API')
+    screen.root.querySelector('.cp-send').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }))
     await settle()
     assert.equal(resolved.length, 1)
     assert.equal(resolved[0].agent_id, 'chosen')
     assert.equal(resolved[0].model, 'chosen-model')
     assert.equal(resolved[0].effort, 'high')
     assert.equal(resolved[0].mode, '')
+    assert.equal(resolved[0].note, 'Не ломать публичный API')
+    assert.equal(resolved[0].resolution_mode, 'auto')
     assert.deepEqual({ ...resolved[0].config }, { effort: 'high' })
     assert.ok(loaded.includes('session-1'))
     assert.match(screen.root.querySelector('.agent-controls').textContent, /Chosen Agent/)
+    // Card actions dispatch to the conflict store and opening goes to the Код viewer.
+    button(screen.root, 'К коду').click(); await settle()
+    assert.deepEqual(opened, [file.path])
+    button(screen.root, 'Принять').click(); await settle()
+    assert.deepEqual(actions, [{ path: file.path, action: 'accept', note: undefined }])
 
     button(screen.root, 'Журнал').click(); await settle()
     assert.equal(screen.root.querySelector('.journal-view').textContent, 'Log session-1')
     assert.ok(button(screen.root, '← Конфликты'))
     button(screen.root, '← Конфликты').click(); await settle()
     assert.equal(screen.root.querySelector('.journal-view'), null)
-    assert.ok(screen.root.querySelector('.cp-path'))
+  } finally { screen.close() }
+})
+
+test('conflict card shows agent failure and can ask again, accept a side or manually accept', async () => {
+  const events = []
+  const ConflictCard = component('client/src/features/code/components/ConflictCard.vue', {
+    '@shared/markdown': { MessageMarkdown: { props: ['text'], setup: props => () => h('div', props.text) } },
+  })
+  const file = reactive({
+    path: 'src/auth/session.ts', code: 'UU', conflicted: true,
+    note: { outcome: 'failed', text: 'Не смог безопасно объединить', answer: '', answer_sent: false },
+    messages: [{ id: 'm1', author: 'agent', kind: 'failed', text: 'Не смог безопасно объединить', created_at: '' }],
+  })
+  const screen = mount(ConflictCard, {
+    file, answerDraft: '', busy: false, working: false, sessionStarted: true, mode: 'check',
+    onGoto: () => events.push(['goto']), onAccept: () => events.push(['accept']), onManual: () => events.push(['manual']),
+    onSide: side => events.push(['side', side]), onRedo: note => events.push(['redo', note]), onDiscuss: note => events.push(['discuss', note]),
+  })
+  try {
+    await nextTick()
+    assert.match(screen.root.querySelector('.it-status').textContent, /Агент не смог решить/)
+    assert.ok(button(screen.root, 'К коду'))
+    assert.ok(button(screen.root, 'Попросить ещё раз'))
+    assert.ok(button(screen.root, 'Я исправлю сам — принять'))
+    button(screen.root, 'Я исправлю сам — принять').click(); await settle()
+    assert.deepEqual(events.pop(), ['manual'])
+    button(screen.root, 'Попросить ещё раз').click(); await settle()
+    input(screen.root.querySelector('.it-reply textarea'), 'Попробуй иначе')
+    await nextTick()
+    const retry = [...screen.root.querySelectorAll('button')].filter(b => b.textContent.trim() === 'Попросить ещё раз').at(-1)
+    retry.click(); await settle()
+    assert.deepEqual(events.pop(), ['redo', 'Попробуй иначе'])
+
+    file.note = { outcome: 'recommend', text: 'Возьмите версию', answer: '', answer_sent: false }
+    file.messages = [{ id: 'm2', author: 'agent', kind: 'recommend', text: 'Возьмите версию', created_at: '' }]
+    await nextTick()
+    assert.match(screen.root.querySelector('.it-status').textContent, /Нужно ваше решение/)
+    button(screen.root, 'Взять нашу').click(); await settle()
+    assert.deepEqual(events.pop(), ['side', 'ours'])
+    button(screen.root, 'Взять их').click(); await settle()
+    assert.deepEqual(events.pop(), ['side', 'theirs'])
+    button(screen.root, 'К коду').click(); await settle()
+    assert.deepEqual(events.pop(), ['goto'])
+
+    file.conflicted = false
+    file.note = { outcome: 'resolved', text: 'Возьмите версию', answer: '', answer_sent: false }
+    file.messages.push({ id: 'm3', author: 'developer', kind: 'decision', text: 'Взята наша версия', created_at: '' })
+    await nextTick()
+    assert.match(screen.root.querySelector('.it-status').textContent, /Взята наша версия/)
+    assert.equal([...screen.root.querySelectorAll('.it-actions button')].some(b => b.textContent.trim() === 'Принять'), false)
+  } finally { screen.close() }
+})
+
+test('agent integration modal uses standard branch and agent selects, sends context and mode', async () => {
+  const calls = [], resolved = [], closed = []
+  const git = reactive({
+    projectId: 'project', workspaceId: undefined, repository: { branch: 'main' },
+    branches: [{ name: 'main', ref: 'refs/heads/main', remote: false }, { name: 'feature/auth', ref: 'refs/heads/feature/auth', remote: false }, { name: 'origin/main', ref: 'refs/remotes/origin/main', remote: true }],
+    settings: { base_branch: 'main', conflict_mode: 'check' }, baseRef: 'origin/main',
+    async run(action, input) { calls.push({ action, input }); return { operationId: 'op', output: '', conflict: true } },
+  })
+  const conflicts = reactive({ error: '', launching: null, setLaunchingAgent(value) { conflicts.launching = value }, async resolve(input) { resolved.push(input) } })
+  let branchSelect, agentBar
+  const AppModal = { props: ['modelValue', 'title', 'size'], setup(props, { slots }) { return () => h('div', { class: 'modal-stub' }, [h('h2', props.title), slots.default?.(), h('div', { class: 'modal-actions-stub' }, slots.actions?.())]) } }
+  const AppButton = { props: ['disabled', 'variant', 'size', 'block', 'start'], emits: ['click'], setup(props, { slots, emit }) { return () => h('button', { disabled: props.disabled, onClick: () => emit('click') }, slots.default?.()) } }
+  const AppSegmented = { props: ['modelValue', 'options', 'label'], emits: ['update:modelValue'], setup(props, { emit }) { return () => h('div', { class: 'seg' }, props.options.map(option => h('button', { 'data-value': option.value, class: { active: props.modelValue === option.value }, onClick: () => emit('update:modelValue', option.value) }, option.label))) } }
+  const BranchSelect = { props: ['modelValue', 'options', 'small', 'allowCustom', 'block', 'placeholder', 'label', 'emptyLabel'], emits: ['update:modelValue'], setup(props) { branchSelect = props; return () => h('div', { class: 'branch-select' }, props.modelValue) } }
+  const AppTextarea = { props: ['modelValue'], emits: ['update:modelValue'], setup(props, { emit }) { return () => h('textarea', { value: props.modelValue, onInput: event => emit('update:modelValue', event.target.value) }) } }
+  const AppErrorNotice = { props: ['message'], setup(props) { return () => props.message ? h('div', { role: 'alert' }, props.message) : null } }
+  const ReviewAgentBar = { props: { expanded: Boolean, label: String, purpose: String, projectId: String, showPolicy: Boolean, disabled: Boolean }, emits: ['change'], setup(props, { emit }) { agentBar = props; emit('change', { agent_id: 'chosen', model: 'chosen-model', mode: '', config: { effort: 'high' }, effort: 'high', policy: 'allow-edits' }); return () => h('div', { class: 'agent-bar' }, props.label) } }
+  const IntegrationModal = component('client/src/features/code/components/IntegrationModal.vue', {
+    '@shared/ui/AppModal.vue': { default: AppModal }, '@shared/ui/AppButton.vue': { default: AppButton },
+    '@shared/ui/AppSegmented.vue': { default: AppSegmented }, '@shared/ui/BranchSelect.vue': { default: BranchSelect },
+    '@shared/ui/AppTextarea.vue': { default: AppTextarea }, '@shared/ui/AppErrorNotice.vue': { default: AppErrorNotice },
+    '@features/agent-chat': { ReviewAgentBar }, '@core/stores/app': { useAppStore: () => ({ toast() {} }) },
+    '../stores/git': { useGitStore: () => git }, '../stores/conflicts': { useConflictsStore: () => conflicts },
+  })
+  const screen = mount(IntegrationModal, { projectId: 'project', initialKind: 'merge', withAgent: true, onClose: () => closed.push(true) })
+  try {
+    await settle()
+    assert.equal(agentBar.expanded, true)
+    assert.equal(agentBar.label, 'Агент')
+    assert.equal(agentBar.purpose, 'conflict')
+    assert.equal(branchSelect.allowCustom, false)
+    assert.deepEqual(branchSelect.options.map(option => option.value), ['feature/auth', 'origin/main'])
+    assert.equal(branchSelect.modelValue, 'feature/auth')
+    const area = screen.root.querySelector('textarea')
+    input(area, 'Сохранить публичный API')
+    screen.root.querySelector('[data-value="auto"]').click(); await settle()
+    button(screen.root, 'Запустить merge с агентом').click()
+    assert.deepEqual(closed, [true], 'the setup window closes as soon as the operation starts')
+    await settle()
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].action, 'merge')
+    assert.equal(calls[0].input.branch, 'feature/auth')
+    assert.equal(calls[0].input.start_agent, false)
+    assert.equal(resolved.length, 1)
+    assert.equal(resolved[0].agent_id, 'chosen')
+    assert.equal(resolved[0].note, 'Сохранить публичный API')
+    assert.equal(resolved[0].resolution_mode, 'auto')
+    assert.deepEqual(closed, [true])
   } finally { screen.close() }
 })

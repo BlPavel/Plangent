@@ -259,8 +259,10 @@ the conflicted files: completing a merge or rebase can require updating imports,
 call sites, types or tests in non-conflicted files. Their writes stay inside the
 worktree scope and are still subject to restriction rules and protected paths;
 deleting or moving files, writing through shell commands, running other shell
-commands and any Git writes remain refused. The developer stages the result and
-continues or aborts the Git operation.
+commands and any Git writes remain refused. Plangent validates the agent's file
+reports, stages or resolves sides on the developer's request, and continues or
+aborts the operation itself; with `conflict_mode=auto` it applies `resolved`
+reports and continues, pausing on `question`, `recommend`, `failed` or errors.
 
 Restriction rules are managed by the developer only at three levels in the
 settings API and UI: `global`, `group` and `project`, inherited

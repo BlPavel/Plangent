@@ -7,6 +7,7 @@ import { addRestrictionRules } from './022-restriction-rules';
 import { migrateDangerousCommands } from './023-migrate-dangerous-commands';
 import { addAgentSessionsSchema } from './024-agent-sessions-schema';
 import { addCodeReviewExternal } from './025-code-review-external';
+import { addConflictWorkflow } from './026-conflict-workflow';
 import { addBranchQuestionRemark } from './012-branch-question-remark';
 import { addWorkspacePortSlot } from './013-workspace-port-slot';
 import { addTaskReviewAgent } from './014-task-review-agent';
@@ -78,10 +79,17 @@ export function migrate(db: Database.Database): void {
   migratePlanReviewTargets(db);
 
   db.exec(`CREATE TABLE IF NOT EXISTS conflict_resolutions (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, operation_id TEXT NOT NULL, session_id TEXT NOT NULL,
-      closed INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f','now')));
+      workspace_id TEXT NOT NULL DEFAULT '', closed INTEGER NOT NULL DEFAULT 0, mode TEXT NOT NULL DEFAULT 'check' CHECK(mode IN ('auto','check')), error TEXT NOT NULL DEFAULT '',
+      history TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(history)), outcome TEXT NOT NULL DEFAULT '', result TEXT NOT NULL DEFAULT '',
+      result_dismissed INTEGER NOT NULL DEFAULT 0 CHECK(result_dismissed IN (0,1)),
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f','now')));
     CREATE TABLE IF NOT EXISTS conflict_files (resolution_id TEXT NOT NULL REFERENCES conflict_resolutions(id) ON DELETE CASCADE, step TEXT NOT NULL, path TEXT NOT NULL,
-      outcome TEXT NOT NULL CHECK(outcome IN ('resolved','question','recommend')), text TEXT NOT NULL, answer TEXT NOT NULL DEFAULT '', answer_sent INTEGER NOT NULL DEFAULT 0,
-      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f','now')), PRIMARY KEY(resolution_id,step,path));`);
+      outcome TEXT NOT NULL CHECK(outcome IN ('resolved','question','recommend','failed')), text TEXT NOT NULL, answer TEXT NOT NULL DEFAULT '', answer_sent INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f','now')), PRIMARY KEY(resolution_id,step,path));
+    CREATE TABLE IF NOT EXISTS conflict_messages (id TEXT PRIMARY KEY, resolution_id TEXT NOT NULL REFERENCES conflict_resolutions(id) ON DELETE CASCADE, step TEXT NOT NULL, path TEXT NOT NULL,
+      author TEXT NOT NULL CHECK(author IN ('agent','developer')), kind TEXT NOT NULL, text TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f','now')));
+    CREATE INDEX IF NOT EXISTS conflict_messages_card ON conflict_messages(resolution_id, step, path);`);
   db.exec(`CREATE TABLE IF NOT EXISTS branch_review_worktrees (review_id TEXT NOT NULL, head TEXT NOT NULL, path TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(review_id,head));
     CREATE TABLE IF NOT EXISTS branch_review_threads (id TEXT PRIMARY KEY, review_id TEXT NOT NULL, head TEXT NOT NULL, path TEXT NOT NULL, side TEXT NOT NULL, line INTEGER NOT NULL, session_id TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS branch_reviews (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, branch TEXT NOT NULL, base TEXT NOT NULL, seen_head TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE(project_id,branch,base));
@@ -282,5 +290,6 @@ export function migrate(db: Database.Database): void {
   migrateDangerousCommands(db);
   addAgentSessionsSchema(db);
   addCodeReviewExternal(db);
+  addConflictWorkflow(db);
 }
 

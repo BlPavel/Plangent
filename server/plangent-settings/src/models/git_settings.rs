@@ -35,6 +35,8 @@ macro_rules! git_setting_fields {
             conflict_agent_id,
             conflict_agent_model,
             conflict_agent_effort,
+            conflict_mode,
+            conflict_auto_start,
             orchestrator_enabled,
             orchestrator_agent_id,
             orchestrator_agent_model,
@@ -118,6 +120,10 @@ pub struct GitSettings {
     pub conflict_agent_model: String,
     /// Reasoning effort of the conflict agent.
     pub conflict_agent_effort: String,
+    /// How conflict resolutions are applied (`auto` or `check`).
+    pub conflict_mode: String,
+    /// Whether the conflict agent starts automatically after a manual merge/rebase stops.
+    pub conflict_auto_start: bool,
     /// Whether the queue orchestrator is enabled.
     pub orchestrator_enabled: bool,
     /// Agent that supervises stuck queue steps.
@@ -176,6 +182,8 @@ impl Default for GitSettings {
             conflict_agent_id: String::new(),
             conflict_agent_model: String::new(),
             conflict_agent_effort: String::new(),
+            conflict_mode: "auto".to_string(),
+            conflict_auto_start: false,
             orchestrator_enabled: false,
             orchestrator_agent_id: String::new(),
             orchestrator_agent_model: String::new(),
@@ -266,6 +274,10 @@ pub struct PartialGitSettings {
     pub conflict_agent_model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conflict_agent_effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflict_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflict_auto_start: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orchestrator_enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

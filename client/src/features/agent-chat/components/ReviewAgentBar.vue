@@ -1,7 +1,7 @@
 <template>
   <div class="rab">
     <div class="rab-line">
-      <span class="rab-label" :class="{ expanded }">{{ expanded ? 'Другой агент' : label || 'Агент ревью' }}</span>
+      <span class="rab-label" :class="{ expanded }">{{ expanded ? (label || 'Другой агент') : (label || 'Агент ревью') }}</span>
       <span v-if="expanded" class="rab-spacer" />
       <span v-else class="rab-value" :title="summary">{{ summary || 'Загрузка…' }}</span>
       <UsageMeter v-if="agentId" :agent-id="agentId" :model="usageModel" placement="below" />

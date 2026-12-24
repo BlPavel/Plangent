@@ -25,16 +25,45 @@ export interface GitTracking extends RepositoryInfo {
     busyReason: string;
     operation: GitOperationState | null;
 }
+export interface ConflictMessage {
+    id: string;
+    author: 'agent' | 'developer';
+    kind: string;
+    text: string;
+    created_at: string;
+}
 export interface ConflictFile {
     path: string;
     code: string;
     conflicted: boolean;
     note: {
-        outcome: 'resolved' | 'question' | 'recommend';
+        outcome: 'resolved' | 'question' | 'recommend' | 'failed';
         text: string;
         answer: string;
         answer_sent: boolean;
     } | null;
+    messages: ConflictMessage[];
+}
+export interface ConflictHistoryStep {
+    label: string;
+    commit: string;
+    subject: string;
+    files: {
+        path: string;
+        outcome: string;
+        label: string;
+    }[];
+}
+export interface ConflictResult {
+    type: 'success' | 'aborted';
+    kind: string;
+    title: string;
+    desc: string;
+    lines: string[];
+    report: {
+        path: string;
+        note: string;
+    }[];
 }
 export interface ConflictState {
     operation: GitOperationState | null;
@@ -44,6 +73,15 @@ export interface ConflictState {
         status: string;
         reason: string;
     } | null;
+    mode: 'auto' | 'check';
+    error: string;
+    busy: boolean;
+    history: ConflictHistoryStep[];
+    result: ConflictResult | null;
+    defaults: {
+        mode: 'auto' | 'check';
+        auto_start: boolean;
+    };
 }
 export interface GitBranch {
     name: string;
@@ -74,7 +112,9 @@ export interface MessageCheck {
         pattern: string;
     }[];
 }
-export type GitPreferences = Required<Pick<import('./projects').ProjectGitSettings, 'include_description' | 'branch_prefixes' | 'base_branch' | 'finish_scenario' | 'mr_reviewers' | 'mr_assignees' | 'mr_squash' | 'mr_remove_branch' | 'git_agent_id' | 'git_agent_model' | 'git_agent_effort'>> & Pick<import('./projects').ProjectGitSettings, 'auto_review'> & {
+export type GitPreferences = Required<Pick<import('./projects').ProjectGitSettings, 'include_description' | 'branch_prefixes' | 'base_branch' | 'finish_scenario' | 'mr_reviewers' | 'mr_assignees' | 'mr_squash' | 'mr_remove_branch' | 'git_agent_id' | 'git_agent_model' | 'git_agent_effort' | 'conflict_mode' | 'conflict_auto_start'>> & Pick<import('./projects').ProjectGitSettings, 'auto_review'> & {
+    conflict_mode: 'auto' | 'check';
+    conflict_auto_start: boolean;
     agent: {
         agentId: string;
         model: string;
@@ -132,6 +172,8 @@ export type GitGETSettingsResponse = {
     "conflict_agent_id": string;
     "conflict_agent_model": string;
     "conflict_agent_effort": string;
+    "conflict_mode": "auto" | "check";
+    "conflict_auto_start": boolean;
 };
 export type GitGETCoauthorsResponse = ({
     "name": string;
@@ -180,6 +222,17 @@ export type GitPOSTBranchBody = {
     base?: string;
     operationId?: string;
 };
+export type GitPOSTIntegrateBody = {
+    branch: string;
+    operationId?: string;
+    /** False when the caller starts the conflict agent itself with its own pick and context. */
+    start_agent?: boolean;
+};
+export type GitPOSTIntegrateResponse = {
+    "operationId": string;
+    "output": string;
+    "conflict": boolean;
+};
 export type GitPOSTCommitMessageResponse = {
     "message": string;
     "violations": ({
@@ -218,29 +271,7 @@ export type GitPOSTGenerateMessageBody = {
     "workspace"?: string;
     "includeDescription"?: false | true;
 };
-export type ConflictsGETResponse = {
-    "operation": null;
-    "files": (never)[];
-    "session": null;
-} | {
-    "operation": C.GitOperationState;
-    "files": ({
-        "path": string;
-        "code": string;
-        "conflicted": boolean;
-        "note": null | {
-            "outcome": "resolved" | "question" | "recommend";
-            "text": string;
-            "answer": string;
-            "answer_sent": boolean;
-        };
-    })[];
-    "session": null | {
-        "id": string;
-        "status": string;
-        "reason": string;
-    };
-};
+export type ConflictsGETResponse = ConflictState;
 export type ConflictsPOSTResolveBody = {
     note?: string;
     answers?: Record<string, string>;
@@ -249,9 +280,18 @@ export type ConflictsPOSTResolveBody = {
     effort?: string;
     mode?: string;
     config?: Record<string, string>;
+    resolution_mode?: 'auto' | 'check';
 };
 export type ConflictsPOSTStopResponse = {
     "stopped": boolean;
+};
+export type ConflictsPOSTModeBody = {
+    mode: 'auto' | 'check';
+};
+export type ConflictsPOSTFileBody = {
+    path: string;
+    action: 'accept' | 'manual' | 'ours' | 'theirs' | 'redo' | 'discuss';
+    note?: string;
 };
 export interface GitEndpoints {
     "GET /api/projects/:projectId/git/repository": Endpoint<"GET /api/projects/:projectId/git/repository", never, GitGETRepositoryResponse, {
@@ -302,6 +342,12 @@ export interface GitEndpoints {
     "POST /api/projects/:projectId/git/branch": Endpoint<"POST /api/projects/:projectId/git/branch", GitPOSTBranchBody, GitPOSTStageResponse, {
         "workspace"?: string;
     }, "json", never>;
+    "POST /api/projects/:projectId/git/merge": Endpoint<"POST /api/projects/:projectId/git/merge", GitPOSTIntegrateBody, GitPOSTIntegrateResponse, {
+        "workspace"?: string;
+    }, "json", never>;
+    "POST /api/projects/:projectId/git/rebase": Endpoint<"POST /api/projects/:projectId/git/rebase", GitPOSTIntegrateBody, GitPOSTIntegrateResponse, {
+        "workspace"?: string;
+    }, "json", never>;
     "POST /api/projects/:projectId/git/commit-message": Endpoint<"POST /api/projects/:projectId/git/commit-message", GitPOSTCommitMessageBody, GitPOSTCommitMessageResponse, {
         "workspace"?: string;
     }, "json", never>;
@@ -318,6 +364,24 @@ export interface GitEndpoints {
         "workspace"?: string;
     }, "json", never>;
     "POST /api/projects/:projectId/conflicts/stop": Endpoint<"POST /api/projects/:projectId/conflicts/stop", never, ConflictsPOSTStopResponse, {
+        "workspace"?: string;
+    }, "json", never>;
+    "POST /api/projects/:projectId/conflicts/mode": Endpoint<"POST /api/projects/:projectId/conflicts/mode", ConflictsPOSTModeBody, ConflictsGETResponse, {
+        "workspace"?: string;
+    }, "json", never>;
+    "POST /api/projects/:projectId/conflicts/file": Endpoint<"POST /api/projects/:projectId/conflicts/file", ConflictsPOSTFileBody, ConflictsGETResponse, {
+        "workspace"?: string;
+    }, "json", never>;
+    "POST /api/projects/:projectId/conflicts/continue": Endpoint<"POST /api/projects/:projectId/conflicts/continue", never, ConflictsGETResponse, {
+        "workspace"?: string;
+    }, "json", never>;
+    "POST /api/projects/:projectId/conflicts/abort": Endpoint<"POST /api/projects/:projectId/conflicts/abort", never, ConflictsGETResponse, {
+        "workspace"?: string;
+    }, "json", never>;
+    "POST /api/projects/:projectId/conflicts/retry": Endpoint<"POST /api/projects/:projectId/conflicts/retry", never, ConflictsGETResponse, {
+        "workspace"?: string;
+    }, "json", never>;
+    "POST /api/projects/:projectId/conflicts/dismiss-result": Endpoint<"POST /api/projects/:projectId/conflicts/dismiss-result", never, ConflictsGETResponse, {
         "workspace"?: string;
     }, "json", never>;
 }

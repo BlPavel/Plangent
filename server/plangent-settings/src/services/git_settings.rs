@@ -245,6 +245,16 @@ pub fn validate_git_settings(value: &Value) -> SettingsResult<PartialGitSettings
             "conflict_agent_effort" => {
                 settings.conflict_agent_effort = Some(string_field(key, item)?);
             }
+            "conflict_mode" => {
+                let mode = string_field(key, item)?;
+                if !["auto", "check"].contains(&mode.as_str()) {
+                    return Err(validation("Invalid conflict resolution mode"));
+                }
+                settings.conflict_mode = Some(mode);
+            }
+            "conflict_auto_start" => {
+                settings.conflict_auto_start = Some(bool_field(key, item)?);
+            }
             "orchestrator_enabled" => {
                 settings.orchestrator_enabled = Some(bool_field(key, item)?);
             }
@@ -470,7 +480,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(crate::models::GIT_SETTING_FIELDS.len(), 37);
+        assert_eq!(crate::models::GIT_SETTING_FIELDS.len(), 39);
     }
 
     #[test]

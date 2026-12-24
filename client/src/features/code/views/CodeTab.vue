@@ -22,7 +22,7 @@
       <HistoryMenu :history="store.history" :opened-id="store.openedReviewId" @open="store.loadHistory()" @select="store.openReview($event)" @remove="removeHistoryItem" />
     </header>
     <div v-if="conflicts.operation" class="ct-op" role="status">
-      <span class="ct-op-text">{{ operationTitle(conflicts.operation) }} · {{ conflicts.conflicted.length ? 'конфликтов: ' + conflicts.conflicted.length : 'конфликтов нет' }}<template v-if="conflicts.mode === 'working'"> · агент работает</template><template v-else-if="conflicts.mode === 'answer'"> · агент ждёт ответа</template></span>
+      <span class="ct-op-text">{{ operationTitle(conflicts.operation) }} · {{ conflicts.conflicted.length ? 'конфликтов: ' + conflicts.conflicted.length : 'конфликтов нет' }}<template v-if="conflicts.working"> · агент работает</template><template v-else-if="conflicts.questions.length"> · агент ждёт ответа</template><template v-else-if="conflicts.resolvedUnaccepted.length || conflicts.unresolvedByUser.length"> · ждёт вашего решения</template></span>
       <AppButton variant="ghost" size="xs" type="button" @click="showRight('conflicts')">Конфликты</AppButton>
     </div>
     <ReviewBanners :isolated="work" @open-items="openFirstUnresolved" />
@@ -532,16 +532,24 @@ function showRight(tab: RightTab) { rightCollapsed.value = false; rightTab.value
 watch(() => route.query.finish, value => { if (value === '1') showRight('finish') })
 // --- the developer's merge/rebase: its conflicts and the agent resolving them ----------
 const conflicts = useConflictsStore()
-const conflictAttention = computed(() => conflicts.mode === 'answer' ? conflicts.questions.length : 0)
-watch(() => conflicts.operation, operation => { if (!operation && rightTab.value === 'conflicts') rightTab.value = 'remarks' })
+const conflictAttention = computed(() => conflicts.questions.length + conflicts.resolvedUnaccepted.length + conflicts.unresolvedByUser.length)
+const hasConflictTab = computed(() => !!(conflicts.operation || conflicts.result))
+watch(() => conflicts.operation?.id ?? null, (id, previous) => {
+  if (id && id !== previous) showRight('conflicts')
+  else if (!id && !conflicts.result && rightTab.value === 'conflicts') rightTab.value = 'remarks'
+})
+watch(() => conflicts.result, result => {
+  if (result) showRight('conflicts')
+  else if (!conflicts.operation && rightTab.value === 'conflicts') rightTab.value = 'remarks'
+})
 const rightTabs = computed(() => [
-  ...(conflicts.operation ? [{ id: 'conflicts' as const, label: 'Конфликты', count: conflictAttention.value || conflicts.conflicted.length, warning: !!conflictAttention.value, hint: conflictAttention.value ? `Агент ждёт ответа: ${conflictAttention.value}` : 'Конфликтных файлов' }] : []),
+  ...(hasConflictTab.value ? [{ id: 'conflicts' as const, label: 'Конфликты', count: conflicts.operation ? conflictAttention.value || conflicts.conflicted.length : 0, warning: !!conflictAttention.value, hint: conflictAttention.value ? `Ждут вашего решения: ${conflictAttention.value}` : 'Конфликтные файлы' }] : []),
   { id: 'remarks' as const, label: 'Замечания', count: remarksAttention.value || store.items.length, warning: !!remarksAttention.value, hint: remarksAttention.value ? `Ждут вашего ответа: ${remarksAttention.value}` : '' },
   { id: 'finish' as const, label: 'Завершение', count: finishAttention.value ? 1 : 0, warning: true, hint: finishAttention.value ? 'Ждёт вашего решения' : finish.run && !finishDone.value ? 'Идёт завершение · ' + (finishStages[finish.run.stage] || finish.run.stage) : 'Коммиты, push и МР' },
   { id: 'mr' as const, label: 'МР', count: 0, warning: false, hint: '' },
 ])
 const rightRail = computed(() => [
-  ...(conflicts.operation ? [{ id: 'conflicts', label: 'Конфликты', icon: 'conflicts' as const, count: conflictAttention.value || conflicts.conflicted.length, tone: conflictAttention.value ? 'warning' as const : undefined, dot: conflicts.state?.session?.status }] : []),
+  ...(hasConflictTab.value ? [{ id: 'conflicts', label: 'Конфликты', icon: 'conflicts' as const, count: conflicts.operation ? conflictAttention.value || conflicts.conflicted.length : 0, tone: conflictAttention.value ? 'warning' as const : undefined, dot: conflicts.state?.session?.status }] : []),
   { id: 'remarks', label: 'Замечания', icon: 'remarks' as const, count: remarksAttention.value || store.items.length, tone: remarksAttention.value ? 'warning' as const : undefined, dot: agent.session?.status },
   { id: 'finish', label: 'Завершение работ', icon: 'finish' as const, count: finishAttention.value ? 1 : 0, tone: 'warning' as const },
   { id: 'mr', label: 'МР', icon: 'mr' as const },

@@ -14,7 +14,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { DiffOptions, GitBranch, GitChange, GitOperationState, LineStat, RepositoryInfo } from '@contracts';
 import {
   gitAdapter, isNotRepository,
-  type ChangeKind, type CommitPlan, type CommitPlanOutcome, type ConflictState,
+  type ChangeKind, type CommitPlan, type CommitPlanOutcome, type ConflictSide, type ConflictState,
   type CreateWorktree, type DiffFile, type GitOperationOptions as AdapterOptions,
   type RefInfo, type WorktreeInfo,
 } from './adapter';
@@ -613,14 +613,31 @@ export async function manageTag(root: string, action: 'create' | 'delete' | 'pus
   return outcome.output;
 }
 
-export async function integrateBranch(root: string, action: 'merge' | 'rebase', branch: string, options: GitOperationOptions = {}): Promise<string> {
+/** Marks the current working file as resolved (stages it) or takes a recorded side wholesale. */
+export async function resolveConflictWorktree(root: string, file: string, options: GitOperationOptions = {}): Promise<void> {
+  const relative = relativePath(root, file);
+  await check(root, options, true);
+  await adapter().conflicts.updateResolution(root, { type: 'worktree', path: relative }, callOptions(options));
+}
+
+export async function resolveConflictStage(root: string, file: string, stage: ConflictSide, options: GitOperationOptions = {}): Promise<void> {
+  const relative = relativePath(root, file);
+  await check(root, options, true);
+  await adapter().conflicts.updateResolution(root, { type: 'stage', path: relative, stage }, callOptions(options));
+}
+
+export async function integrateBranchOutcome(root: string, action: 'merge' | 'rebase', branch: string, options: GitOperationOptions = {}): Promise<{ output: string; conflict: boolean }> {
   await check(root, options, true);
   await assertNoGitOperation(root);
   if (action !== 'merge' && action !== 'rebase') throw new DomainError('Invalid integration action');
   const outcome = action === 'merge'
     ? await adapter().changes.merge(root, { reference: branch }, callOptions(options))
     : await adapter().changes.rebase(root, { reference: branch }, callOptions(options));
-  return outcome.output;
+  return { output: outcome.output, conflict: outcome.conflict };
+}
+
+export async function integrateBranch(root: string, action: 'merge' | 'rebase', branch: string, options: GitOperationOptions = {}): Promise<string> {
+  return (await integrateBranchOutcome(root, action, branch, options)).output;
 }
 
 /** Applies one commit on top of the current branch; a conflict is left for the conflict workflow. */
@@ -652,10 +669,14 @@ export async function resetTo(root: string, reference: string, mode: 'soft' | 'm
 }
 
 /** Continues the stopped merge, rebase, cherry-pick or revert after its conflicts are resolved. */
-export async function continueGitOperation(root: string, options: GitOperationOptions = {}): Promise<string> {
+export async function continueGitOperationOutcome(root: string, options: GitOperationOptions = {}): Promise<{ output: string; conflict: boolean }> {
   await check(root, options, true);
   const outcome = await adapter().conflicts.continueOperation(root, callOptions(options));
-  return outcome.output;
+  return { output: outcome.output, conflict: outcome.conflict };
+}
+
+export async function continueGitOperation(root: string, options: GitOperationOptions = {}): Promise<string> {
+  return (await continueGitOperationOutcome(root, options)).output;
 }
 
 /** Aborts the stopped merge, rebase, cherry-pick or revert and restores the checkout. */

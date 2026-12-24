@@ -61,10 +61,17 @@ export const codeReviewsApi = {
 
 const conflicts = (p: string) => '/projects/' + id(p) + '/conflicts'
 export type ConflictsResolveInput = Endpoints['POST /api/projects/:projectId/conflicts/resolve']['body']
+export type ConflictsFileInput = Endpoints['POST /api/projects/:projectId/conflicts/file']['body']
 export const conflictsApi = {
   state: (p: string, workspaceId?: string) => workspaceApi(workspaceId).get<Endpoints['GET /api/projects/:projectId/conflicts']['response']>(conflicts(p)),
   resolve: (p: string, input: ConflictsResolveInput = {}, workspaceId?: string) => workspaceApi(workspaceId).post<Endpoints['POST /api/projects/:projectId/conflicts/resolve']['response']>(conflicts(p) + '/resolve', input),
   stop: (p: string, workspaceId?: string) => workspaceApi(workspaceId).post<Endpoints['POST /api/projects/:projectId/conflicts/stop']['response']>(conflicts(p) + '/stop', {}),
+  mode: (p: string, mode: 'auto' | 'check', workspaceId?: string) => workspaceApi(workspaceId).post<Endpoints['POST /api/projects/:projectId/conflicts/mode']['response']>(conflicts(p) + '/mode', { mode }),
+  file: (p: string, input: ConflictsFileInput, workspaceId?: string) => workspaceApi(workspaceId).post<Endpoints['POST /api/projects/:projectId/conflicts/file']['response']>(conflicts(p) + '/file', input),
+  continue: (p: string, workspaceId?: string) => workspaceApi(workspaceId).post<Endpoints['POST /api/projects/:projectId/conflicts/continue']['response']>(conflicts(p) + '/continue', {}),
+  abort: (p: string, workspaceId?: string) => workspaceApi(workspaceId).post<Endpoints['POST /api/projects/:projectId/conflicts/abort']['response']>(conflicts(p) + '/abort', {}),
+  retry: (p: string, workspaceId?: string) => workspaceApi(workspaceId).post<Endpoints['POST /api/projects/:projectId/conflicts/retry']['response']>(conflicts(p) + '/retry', {}),
+  dismissResult: (p: string, workspaceId?: string) => workspaceApi(workspaceId).post<Endpoints['POST /api/projects/:projectId/conflicts/dismiss-result']['response']>(conflicts(p) + '/dismiss-result', {}),
 }
 
 const git = (p: string) => '/projects/' + id(p) + '/git'
@@ -86,6 +93,8 @@ export const gitApi = {
       case 'push-force': return workspaceApi(workspaceId).post<Endpoints['POST /api/projects/:projectId/git/push-force']['response']>(git(p) + '/push-force', input)
       case 'switch': return workspaceApi(workspaceId).post<Endpoints['POST /api/projects/:projectId/git/switch']['response']>(git(p) + '/switch', input)
       case 'branch': return workspaceApi(workspaceId).post<Endpoints['POST /api/projects/:projectId/git/branch']['response']>(git(p) + '/branch', input)
+      case 'merge': return workspaceApi(workspaceId).post<Endpoints['POST /api/projects/:projectId/git/merge']['response']>(git(p) + '/merge', input)
+      case 'rebase': return workspaceApi(workspaceId).post<Endpoints['POST /api/projects/:projectId/git/rebase']['response']>(git(p) + '/rebase', input)
       case 'commit': return workspaceApi(workspaceId).post<Endpoints['POST /api/projects/:projectId/git/commit']['response']>(git(p) + '/commit', input)
       case 'cancel': return workspaceApi(workspaceId).post<Endpoints['POST /api/projects/:projectId/git/cancel']['response']>(git(p) + '/cancel', input)
       default: throw new Error('Unknown Git operation: ' + action)

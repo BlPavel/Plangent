@@ -1,3 +1,4 @@
+export { default as IconAgent } from './IconAgent.vue';
 export { default as IconAttach } from './IconAttach.vue';
 export { default as IconCheck } from './IconCheck.vue';
 export { default as IconCode } from './IconCode.vue';

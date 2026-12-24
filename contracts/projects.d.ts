@@ -22,6 +22,8 @@ export interface ProjectGitSettings {
     conflict_agent_id?: string;
     conflict_agent_model?: string;
     conflict_agent_effort?: string;
+    conflict_mode?: 'auto' | 'check';
+    conflict_auto_start?: boolean;
     orchestrator_enabled?: boolean;
     orchestrator_agent_id?: string;
     orchestrator_agent_model?: string;
@@ -118,6 +120,8 @@ export type ProjectsGETGitDefaultsResponse = {
         "conflict_agent_id"?: string;
         "conflict_agent_model"?: string;
         "conflict_agent_effort"?: string;
+        "conflict_mode"?: "auto" | "check";
+        "conflict_auto_start"?: false | true;
         "orchestrator_enabled"?: false | true;
         "orchestrator_agent_id"?: string;
         "orchestrator_agent_model"?: string;
@@ -157,6 +161,8 @@ export type ProjectsGETGitDefaultsResponse = {
         "conflict_agent_id": string;
         "conflict_agent_model": string;
         "conflict_agent_effort": string;
+        "conflict_mode": "auto" | "check";
+        "conflict_auto_start": boolean;
         "orchestrator_enabled": boolean;
         "orchestrator_agent_id": string;
         "orchestrator_agent_model": string;
@@ -201,6 +207,8 @@ export type ProjectsGETIdGitSettingsResponse = {
         "conflict_agent_id": string;
         "conflict_agent_model": string;
         "conflict_agent_effort": string;
+        "conflict_mode": "auto" | "check";
+        "conflict_auto_start": boolean;
         "orchestrator_enabled": boolean;
         "orchestrator_agent_id": string;
         "orchestrator_agent_model": string;
@@ -280,6 +288,8 @@ export type ProjectsPOSTBody = {
         "conflict_agent_id"?: string;
         "conflict_agent_model"?: string;
         "conflict_agent_effort"?: string;
+        "conflict_mode"?: "auto" | "check";
+        "conflict_auto_start"?: false | true;
         "orchestrator_enabled"?: false | true;
         "orchestrator_agent_id"?: string;
         "orchestrator_agent_model"?: string;
@@ -339,6 +349,8 @@ export type ProjectsPATCHIdBody = {
         "conflict_agent_id"?: string;
         "conflict_agent_model"?: string;
         "conflict_agent_effort"?: string;
+        "conflict_mode"?: "auto" | "check";
+        "conflict_auto_start"?: false | true;
         "orchestrator_enabled"?: false | true;
         "orchestrator_agent_id"?: string;
         "orchestrator_agent_model"?: string;

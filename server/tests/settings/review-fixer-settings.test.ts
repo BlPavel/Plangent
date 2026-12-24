@@ -28,6 +28,15 @@ test('review and fixer settings are separate and keep legacy fixer permissions',
   const explicit = validateGitSettings({ review_agent_policy: 'ask', fixer_agent_policy: 'allow-all' });
   assert.equal(explicit.fixer_agent_policy, 'allow-all');
   assert.throws(() => validateGitSettings({ fixer_agent_policy: 'everything' }));
+  assert.equal(defaultGitSettings.conflict_mode, 'auto');
+  assert.equal(defaultGitSettings.conflict_auto_start, false);
+  const conflict = resolveGitSettings({ conflict_mode: 'check' }, { conflict_auto_start: true }, {});
+  assert.equal(conflict.values.conflict_mode, 'check');
+  assert.equal(conflict.sources.conflict_mode, 'group');
+  assert.equal(conflict.values.conflict_auto_start, true);
+  assert.equal(conflict.sources.conflict_auto_start, 'project');
+  assert.equal(validateGitSettings({ conflict_mode: 'auto', conflict_auto_start: true }).conflict_mode, 'auto');
+  assert.throws(() => validateGitSettings({ conflict_mode: 'manual' }));
 });
 
 test('reviewAgent keeps review settings while fixerAgent uses its own agent or falls back to review', async () => {

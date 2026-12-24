@@ -8,7 +8,8 @@ import { effectiveGitSettings } from '../../../core/settings';
 import { commit } from '../../../core/git/repo/git-write';
 import { DomainError } from '../../../models/domain-error';
 import { branches, recentCoauthors } from '../../../core/git/repo';
-import { stage, unstage, discard,fetchRepository, pull, pullRebase, push, pushForce, switchBranch, createBranch, GitOperationError, type GitOperationOptions } from '../../../core/git/repo/operations';
+import { stage, unstage, discard,fetchRepository, pull, pullRebase, push, pushForce, switchBranch, createBranch, integrateBranchOutcome, GitOperationError, type GitOperationOptions } from '../../../core/git/repo/operations';
+import { dismissConflictResults, resolveConflicts } from '../../../core/git/conflicts';
 import { localOrigin } from '../local-origin';
 
 export const gitRouter = Router({ mergeParams: true });
@@ -56,6 +57,31 @@ gitRouterRoutes.json('POST /api/projects/:projectId/git/pull-rebase', async (req
 gitRouterRoutes.json('POST /api/projects/:projectId/git/push-force', async (req, res) => { try { await gitRouteOperation(req, res, pushForce); } catch (error) { handleRouteError(error, res); } });
 gitRouterRoutes.json('POST /api/projects/:projectId/git/switch', async (req, res) => { try { return await gitRouteOperation(req, res, (root, options) => switchBranch(root, req.body?.branch, options)); } catch (routeError) { return handleRouteError(routeError, res); } });
 gitRouterRoutes.json('POST /api/projects/:projectId/git/branch', async (req, res) => { try { return await gitRouteOperation(req, res, (root, options) => createBranch(root, req.body?.name ?? '', req.body?.base ?? 'HEAD', options)); } catch (routeError) { return handleRouteError(routeError, res); } });
+
+async function integrateRoute(action: 'merge' | 'rebase', req: Request, res: import('../typed-route').JsonResponse<'POST /api/projects/:projectId/git/merge'> | import('../typed-route').JsonResponse<'POST /api/projects/:projectId/git/rebase'>) {
+  try {
+    const branch = req.body?.branch;
+    if (typeof branch !== 'string' || !branch.trim()) throw new DomainError('Invalid branch');
+    const workspace = req.query.workspace as string | undefined;
+    dismissConflictResults(req.params.projectId, workspace);
+    const controller = new AbortController();
+    const cancel = () => { if (!res.writableEnded) controller.abort(); };
+    res.once('close', cancel);
+    try {
+      const result = await executeGitOperation({
+        root: gitRoot(req), projectId: req.params.projectId, operationId: req.body?.operationId, signal: controller.signal,
+      }, (root, options) => integrateBranchOutcome(root, action, branch.trim(), options));
+      const outcome = result.output;
+      res.json({ operationId: result.operationId, output: outcome.output, conflict: outcome.conflict });
+      if (outcome.conflict && req.body?.start_agent !== false) {
+        const settings = effectiveGitSettings(req.params.projectId).values;
+        if (settings.conflict_auto_start) void resolveConflicts(req.params.projectId, { resolution_mode: settings.conflict_mode }, workspace).catch(() => undefined);
+      }
+    } finally { res.off('close', cancel); }
+  } catch (error) { return handleRouteError(error, res); }
+}
+gitRouterRoutes.json('POST /api/projects/:projectId/git/merge', async (req, res) => integrateRoute('merge', req, res));
+gitRouterRoutes.json('POST /api/projects/:projectId/git/rebase', async (req, res) => integrateRoute('rebase', req, res));
 
 gitRouterRoutes.json('POST /api/projects/:projectId/git/commit-message', async (req, res) => { try { 
   gitRoot(req);

@@ -5,8 +5,8 @@ import { defineTools, type ToolEvent } from './types';
 const definitions = {
 get_conflicts: { description: 'Read the merge/rebase conflicts to resolve: the rules (protocol), the operation, whose changes are ours/theirs (sides), the conflicted files, your earlier notes and the developer\'s answers. Call first.', fields: {} },
 report_conflict_file: {
-    description: 'Report one conflicted file. outcome resolved: you merged it, no conflict markers left; text says only which conflict it was and how you resolved it, no next steps. question: you are unsure; text is your question. recommend: it cannot be fixed by editing text (deleted on one side, binary, lock file); text is your advice.',
-    fields: { path: { type: 'string' }, outcome: { type: 'string', enum: ['resolved', 'question', 'recommend'] }, text: { type: 'string' } },
+    description: 'Report one conflicted file. outcome resolved: you merged it, no conflict markers left; text says only which conflict it was and how you resolved it, no next steps. question: you are unsure; text is your question (leave disputed markers). recommend: it cannot be fixed by editing text (deleted on one side, binary, lock file); text is your advice. failed: you could not resolve it safely; text explains why and what the developer can do manually.',
+    fields: { path: { type: 'string' }, outcome: { type: 'string', enum: ['resolved', 'question', 'recommend', 'failed'] }, text: { type: 'string' } },
   }
 };
 

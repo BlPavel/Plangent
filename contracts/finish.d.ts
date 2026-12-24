@@ -109,6 +109,8 @@ export type FinishGETIdContextResponse = {
         "conflict_agent_id": string;
         "conflict_agent_model": string;
         "conflict_agent_effort": string;
+        "conflict_mode": "auto" | "check";
+        "conflict_auto_start": boolean;
     };
     "commit_rules": string;
     "options": C.FinishOptions;

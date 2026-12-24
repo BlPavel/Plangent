@@ -9,6 +9,10 @@
         kind="conflict" :model-value="gitSettings" :inherited="inherited" :source="inheritedSources.conflict_agent_id"
         fallback="Как агент для коммитов" @update:model-value="change"
       />
+      <ConflictBehaviorFields
+        :model-value="gitSettings" :inherited="inherited" :source="inheritedSources.conflict_mode"
+        :auto-source="inheritedSources.conflict_auto_start" @update:model-value="change"
+      />
     </template>
     <template v-else-if="section === 'review-agent'">
       <GitAgentFields
@@ -69,6 +73,7 @@ import { errorText } from '@shared/utils/errorText'
 import { useProjectsStore } from '../stores/projects'
 import GitSettingsFields from './GitSettingsFields.vue'
 import GitAgentFields from './GitAgentFields.vue'
+import ConflictBehaviorFields from './ConflictBehaviorFields.vue'
 
 /** One page of the project or group settings kept in the git settings: git agents, the review and fixer agents, workspace, branches, merge requests or the queue. Saves as you edit. */
 const props = defineProps<{ projectId: string; section: 'review-skills' | 'branches' | 'mr' | 'agent' | 'review-agent' | 'queue' | 'workspace-files' | 'workspace-setup' }>()
