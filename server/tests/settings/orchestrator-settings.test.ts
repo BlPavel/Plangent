@@ -68,14 +68,14 @@ test('orchestratorAgent resolves explicit, project, group, global and default ag
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'plangent-orchestrator-settings-'));
   process.env.PLANGENT_DATA_DIR = path.join(root, 'data');
   await import('../../core-services');
-  const { createAgent } = await import('../../core/agents/catalog');
+  const { createAgent } = await import('../../core/agents');
   const { createProject, updateProject } = await import('../../core/projects');
   const { resolveAgentChoice, orchestratorAgent, saveGlobalGitSettings, globalGitSettings } = await import('../../core/settings');
   const { closeDb } = await import('../../infrastructure/db/schema');
   try {
     const [projectDefault, groupDefault, projectAgent, groupAgent, globalAgent, explicitAgent] = [
       'Project default', 'Group default', 'Project orchestrator', 'Group orchestrator', 'Global orchestrator', 'Explicit orchestrator',
-    ].map(name => createAgent({ name }));
+    ].map(name => createAgent({ name, acp_command: 'node' }));
     const group = createProject({ kind: 'group', name: 'Group', default_agent_id: groupDefault.id });
     const project = createProject({
       name: 'Project', repo_path: path.join(root, 'project'), group_id: group.id, default_agent_id: projectDefault.id,

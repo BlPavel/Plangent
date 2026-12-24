@@ -1,4 +1,4 @@
-import type { RequestPermissionRequest } from '../../../infrastructure/acp/types';
+import type { RequestPermissionRequest } from '../../../models/acp';
 import fs from 'node:fs';
 import path from 'node:path';
 import {

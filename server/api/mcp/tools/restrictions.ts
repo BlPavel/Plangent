@@ -1,4 +1,4 @@
-import { buildRestrictionProposal } from '../../../core/agents';
+import { buildRestrictionProposal } from '../../../core/settings';
 import { defineTools } from './types';
 
 const definitions = {

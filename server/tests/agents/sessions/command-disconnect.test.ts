@@ -11,10 +11,9 @@ test('MCP run_command waits for approval and cancels when the request closes', a
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'plangent-command-cancel-'));
   process.env.PLANGENT_DATA_DIR = temp;
   const repository = await import('../../../core-services').then(() => import('../../../core/agents/sessions/sessions'));
-  const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/acp-host'));
-  const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents/catalog'));
+  const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/host'));
+  const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents'));
   const { createProject } = await import('../../../core-services').then(() => import('../../../core/projects'));
-  const { killProcessTree } = await import('../../../infrastructure/terminal/adapter');
   const { slotStatus } = await import('../../../infrastructure/commands/adapter');
   const { createRestrictionRule, writeSetting } = await import('../../../core/settings');
   const { closeDb } = await import('../../../infrastructure/db/schema');
@@ -22,7 +21,7 @@ test('MCP run_command waits for approval and cancels when the request closes', a
   const express = (await import('express')).default;
 
   repository.initSessions();
-  host.configureSessionHost({ mcp: () => [], terminate: killProcessTree });
+  host.configureSessionHost({ mcp: () => [] });
   writeSetting('command_slots', '1');
   const agent = createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath,
     acp_args: [path.resolve('server/tests/support/mock-shared-acp-agent.mjs')] });
@@ -68,7 +67,27 @@ test('MCP run_command waits for approval and cancels when the request closes', a
       return pending.permissionId;
     }
 
+    await t.test('matching commands ask and respect the developer response over MCP HTTP', async () => {
+      const pending = callCommand('echo restricted-command');
+      host.answerPermission(session.id, await waitForApproval(), 'allow');
+      const response = await (await pending).json() as ToolResponse;
+      const result = JSON.parse(response.result.content[0].text);
+      assert.equal(result.status, 'ok');
+      assert.equal(result.output.trim(), 'restricted-command');
+
+      const refused = callCommand('echo restricted-command');
+      host.answerPermission(session.id, await waitForApproval(), 'reject');
+      const refusal = await (await refused).json() as ToolResponse;
+      assert.equal(refusal.result.isError, true);
+      assert.match(refusal.result.content[0].text, /did not allow/);
+      assert.equal(host.snapshot(session.id).permissions.length, 0);
+    });
+
     await t.test('disconnecting while awaiting approval clears the card without running the command', async () => {
+      await host.cancelSession(session.id);
+      await until(() => repository.getSession(session.id).status === 'ready', 'previous turn end');
+      await host.sendPrompt(session.id, [{ type: 'text', text: 'hold' }]);
+      await until(() => repository.getSession(session.id).status === 'thinking', 'fresh active turn');
       const controller = new AbortController();
       const pending = callCommand('echo restricted-command', controller.signal);
       const permissionId = await waitForApproval();

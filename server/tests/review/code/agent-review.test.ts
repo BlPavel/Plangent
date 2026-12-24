@@ -16,15 +16,14 @@ test('Code agent reviews pin the selected range, keep history and obey lifecycle
   const { getDb } = await import('../../../infrastructure/db/schema');
   const { createProject } = await import('../../../core-services').then(() => import('../../../core/projects'));
   const agents = await import('../../../core-services').then(() => import('../../../core/agents'));
-  const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/acp-host'));
-  const { killProcessTree } = await import('../../../infrastructure/terminal/adapter');
+  const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/host'));
   const { launchCodeReview, previewCodeReview, codeReviewBrief, addCodeRemark, submitCodeReview } = await import('../../../core-services').then(() => import('../../../core/review/code/agent-review'));
   const { reviews } = await import('../../../core-services').then(() => import('../../../core/review/code/reviews'));
   const { callTool, allowed } = await import('../../../api/mcp/server');
   const { createCodeReviewsRouter } = await import('../../../api/http/routes/code-reviews');
   const { branchReviewRouter } = await import('../../../api/http/routes/branch-review');
   agents.initSessions();
-  host.configureSessionHost({ mcp: () => [], terminate: killProcessTree });
+  host.configureSessionHost({ mcp: () => [] });
   const agent = agents.createAgent({ name: 'Reviewer', command: process.execPath, acp_command: process.execPath,
     acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs'), '--hold-task-review'] });
   const project = createProject({ name: 'Code review', repo_path: root });

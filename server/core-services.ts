@@ -3,6 +3,7 @@ import * as shared from './core/shared';
 import * as files from './core/files';
 import * as integrations from './core/integrations';
 import * as settings from './core/settings';
+import * as projects from './core/projects';
 import * as library from './core/library';
 import * as agents from './core/agents';
 import * as tasks from './core/tasks';
@@ -14,7 +15,20 @@ import * as review from './core/review';
 import * as work from './core/work';
 import * as terminals from './core/terminals';
 
+settings.configureSettingsDependencies({
+  getProject: projects.getProject,
+  getSession: agents.getSession,
+  history: agents.history,
+  addEvent: agents.addEvent,
+});
+
 agents.configureAgentsDependencies({ preparation, tasks, workspaces });
+agents.configureWorkCompletion({
+  completeAgentWork: work.completeAgentWork,
+  publishWorkCompletion: work.publishWorkCompletion,
+  markAgentWorkFinished: work.markAgentWorkFinished,
+  requestAgentHelp: work.requestAgentHelp,
+});
 
 execution.configureExecutionDependencies({ review, work });
 
@@ -30,7 +44,7 @@ git.configureGitDependencies({
 
 files.onRootChanged(work.onWorkspaceRootChanged);
 
-library.configureLibraryDependencies({ agents, preparation, workspaces });
+library.configureLibraryDependencies({ agents, settings, preparation, workspaces });
 
 preparation.configurePreparationDependencies({ execution });
 

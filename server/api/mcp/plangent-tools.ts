@@ -1,4 +1,4 @@
-import type { ToolCallUpdate } from '@agentclientprotocol/sdk';
+import type { ToolCallUpdate } from '../../models/acp';
 import { tools as plangentTools } from './tools';
 export { tools as plangentTools } from './tools';
 export type { PlangentTool } from './tools';

@@ -1,12 +1,13 @@
 import { agentPreferences } from '../../../core/agents';
 import { typedRoutes } from '../typed-route';
 import { Router } from 'express';
-import type { ContentBlock } from '@agentclientprotocol/sdk';
-import { createAgentSession, listSessions, getSession, updateSession, deleteSession, history, findings } from '../../../core/agents';
+import type { ContentBlock } from '../../../models/acp';
+import { createAgentSession, listSessions, getSession, updateSession, deleteSession, history } from '../../../core/agents';
 import { runAgentWork, cancelSession, closeSession, answerPermission, setModel, setMode, setConfig, switchAgent, snapshot } from '../../../core/agents';
 import { editQueued } from '../../../core/agents/sessions/prompt-queue';
 import { getProject } from '../../../core/projects';
-import { getAgent } from '../../../core/agents/catalog';
+import { getAgent } from '../../../core/settings';
+import { findings } from '../../../core/review';
 import { getTask } from '../../../core/tasks';
 import { rootForWorkspace } from '../../../core/workspaces/roots';
 import { broadcast } from '../../../core/shared/events';
@@ -36,7 +37,7 @@ agentSessionsRouterRoutes.json('POST /api/agent-sessions', async (req, res) => {
   } catch (e) { res.status(400).json({ error: String(e) }); }
 });
 agentSessionsRouterRoutes.json('GET /api/agent-sessions/:id', (req, res) => {
-  try { res.json({ ...snapshot(req.params.id), events: history(req.params.id) }); }
+  try { res.json({ ...snapshot(req.params.id), events: history(req.params.id) } as never); }
   catch (e) { res.status(404).json({ error: String(e) }); }
 });
 agentSessionsRouterRoutes.json('GET /api/agent-sessions/:id/findings', (req, res) => {
@@ -81,14 +82,14 @@ agentSessionsRouterRoutes.json('POST /api/agent-sessions/:id/:action', async (re
       }
       default: return res.status(404).json({ error: 'Неизвестное действие' });
     }
-    res.json(snapshot(id));
+    res.json(snapshot(id) as never);
   } catch (e) { res.status(400).json({ error: String(e) }); }
 });
 agentSessionsRouterRoutes.empty('DELETE /api/agent-sessions/:id', async (req, res) => {
   try {
     const session = getSession(req.params.id);
     await closeSession(req.params.id).catch(() => {});
-    deleteSession(req.params.id);
+    await deleteSession(req.params.id);
     res.status(204).end();
   } catch (e) { res.status(404).json({ error: String(e) }); }
 });

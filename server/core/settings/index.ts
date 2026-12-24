@@ -3,6 +3,15 @@ export { agentProxySettings, saveAgentProxy, agentProxyUrl, checkAgentProxy, shu
 export {
   readSetting,
   writeSetting,
+  agentPresets,
+  presetForAgentId,
+  initializeAgentPresets,
+  listAgents,
+  listAllAgents,
+  getAgent,
+  createAgent,
+  updateAgent,
+  deleteAgent,
   resolveAgentChoice,
   effectiveGitSettings,
   globalGitSettings,
@@ -23,6 +32,8 @@ export {
 export type {
   AgentChoice,
   AgentChoiceInput,
+  AgentInput,
+  AgentPatch,
   AgentPurpose,
   ExplicitAgentOverride,
   RestrictionAction,
@@ -34,4 +45,5 @@ export type {
   RestrictionScope,
   ResolvedRestrictionRule,
 } from '../../infrastructure/settings/adapter';
+export { configureSettingsDependencies, isRestrictionChat, isGlobalRestrictionChat, buildRestrictionProposal, resolveRestrictionProposal } from './restriction-proposals';
 export * from './git-settings';

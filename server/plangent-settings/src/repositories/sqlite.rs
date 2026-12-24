@@ -1,27 +1,30 @@
 //! SQLite storage of the settings domain.
 //!
 //! All SQL and every use of `plangent_platform::db::sqlite` live in this
-//! file. The DDL fixture mirrors the `app_settings` and `restriction_rules`
-//! tables of the Node schema migrations (`001-schema.ts` and
+//! file. The DDL fixture mirrors the `app_settings`, `restriction_rules` and
+//! `agents` tables of the Node schema migrations (`001-schema.ts`,
+//! `016-agent-proxy.ts`, `017-agent-deletion.ts` and
 //! `022-restriction-rules.ts`), so standalone `cargo test` runs on `:memory:`
 //! databases see the production shape. In the running server Node owns
 //! migrations; [`init_sqlite_schema`] is only a test fixture
 //! (`CREATE TABLE IF NOT EXISTS` keeps it a no-op on an already migrated
 //! database).
 
+use std::collections::BTreeMap;
+
 use plangent_platform::db::sqlite::SqliteDatabase;
-use plangent_platform::db::DbError;
+use plangent_platform::db::{DbError, DbResult};
 use rusqlite::{params, OptionalExtension, Row};
 
 use crate::models::{
-    AppSetting, RestrictionAction, RestrictionMatchMode, RestrictionRuleKind,
+    duplicate_agent_name_error, AgentInput, AgentPatch, AgentPreset, AgentRecord, AppSetting,
+    LayoutProfile, RestrictionAction, RestrictionMatchMode, RestrictionRuleKind,
     RestrictionRuleRecord, RestrictionScope, SettingsError, SettingsResult,
 };
 
-use super::{RestrictionRulesRepository, SettingsRepository};
+use super::{AgentsRepository, RestrictionRulesRepository, SettingsRepository};
 
-/// Minimal DDL of the `app_settings` and `restriction_rules` tables,
-/// mirroring `001-schema.ts` and `022-restriction-rules.ts`.
+/// Minimal DDL of the settings tables, mirroring the Node migrations.
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS app_settings (
   key TEXT PRIMARY KEY,
@@ -45,6 +48,28 @@ CREATE TABLE IF NOT EXISTS restriction_rules (
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS restriction_rules_scope_target ON restriction_rules(scope, target_id);
+CREATE TABLE IF NOT EXISTS agents (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  command TEXT NOT NULL,
+  update_command TEXT NOT NULL DEFAULT '',
+  args TEXT NOT NULL DEFAULT '[]',
+  env TEXT NOT NULL DEFAULT '{}',
+  skills_dir TEXT NOT NULL DEFAULT '',
+  skills_filename TEXT NOT NULL DEFAULT 'plangent-skills.md',
+  layout_profile TEXT,
+  model TEXT NOT NULL DEFAULT '',
+  reasoning_effort TEXT NOT NULL DEFAULT '',
+  model_options TEXT NOT NULL DEFAULT '[]',
+  reasoning_options TEXT NOT NULL DEFAULT '[]',
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  acp_command TEXT NOT NULL DEFAULT '',
+  acp_args TEXT NOT NULL DEFAULT '[]',
+  use_proxy INTEGER NOT NULL DEFAULT 0 CHECK(use_proxy IN (0,1)),
+  deleted_at TEXT,
+  deletion_cleaned INTEGER NOT NULL DEFAULT 0
+);
 ";
 
 /// Applies the minimal DDL of the settings tables for standalone tests.
@@ -341,6 +366,339 @@ impl RestrictionRulesRepository for SqliteSettingsRepository {
     }
 }
 
+const AGENT_COLUMNS: &str = "id, name, acp_command, acp_args, env, use_proxy, command, \
+                             update_command, layout_profile, model, reasoning_effort, active, created_at";
+
+fn map_agent_db_error(error: DbError) -> SettingsError {
+    match &error {
+        DbError::Query { message } if message.contains("UNIQUE constraint failed") => {
+            duplicate_agent_name_error()
+        }
+        _ => SettingsError::from(error),
+    }
+}
+
+fn serialize_layout(profile: &Option<LayoutProfile>) -> SettingsResult<Option<String>> {
+    profile
+        .as_ref()
+        .map(|profile| {
+            serde_json::to_string(profile).map_err(|error| SettingsError::Internal {
+                message: error.to_string(),
+            })
+        })
+        .transpose()
+}
+
+struct RawAgent {
+    id: String,
+    name: String,
+    acp_command: String,
+    acp_args: String,
+    env: String,
+    use_proxy: i64,
+    command: String,
+    update_command: String,
+    layout_profile: Option<String>,
+    model: String,
+    reasoning_effort: String,
+    active: i64,
+    created_at: String,
+}
+
+impl RawAgent {
+    fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get("id")?,
+            name: row.get("name")?,
+            acp_command: row.get("acp_command")?,
+            acp_args: row.get("acp_args")?,
+            env: row.get("env")?,
+            use_proxy: row.get("use_proxy")?,
+            command: row.get("command")?,
+            update_command: row.get("update_command")?,
+            layout_profile: row.get("layout_profile")?,
+            model: row.get("model")?,
+            reasoning_effort: row.get("reasoning_effort")?,
+            active: row.get("active")?,
+            created_at: row.get("created_at")?,
+        })
+    }
+
+    fn into_record(self) -> SettingsResult<AgentRecord> {
+        let acp_args = if self.acp_args.trim().is_empty() {
+            Vec::new()
+        } else {
+            serde_json::from_str(&self.acp_args).map_err(|error| SettingsError::Internal {
+                message: format!("Invalid acp_args value in agents: {error}"),
+            })?
+        };
+        let env = if self.env.trim().is_empty() {
+            BTreeMap::new()
+        } else {
+            serde_json::from_str(&self.env).map_err(|error| SettingsError::Internal {
+                message: format!("Invalid env value in agents: {error}"),
+            })?
+        };
+        let layout_profile = match self.layout_profile {
+            Some(value) if !value.trim().is_empty() => {
+                serde_json::from_str::<Option<LayoutProfile>>(&value).map_err(|error| {
+                    SettingsError::Internal {
+                        message: format!("Invalid layout_profile value in agents: {error}"),
+                    }
+                })?
+            }
+            _ => None,
+        };
+        Ok(AgentRecord {
+            id: self.id,
+            name: self.name,
+            acp_command: self.acp_command,
+            acp_args,
+            env,
+            use_proxy: self.use_proxy != 0,
+            command: self.command,
+            update_command: self.update_command,
+            layout_profile,
+            model: self.model,
+            reasoning_effort: self.reasoning_effort,
+            active: self.active != 0,
+            created_at: self.created_at,
+        })
+    }
+}
+
+fn collect_raw_agents(conn: &rusqlite::Connection, sql: &str) -> DbResult<Vec<RawAgent>> {
+    let mut statement = conn.prepare(sql)?;
+    let mapped = statement.query_map([], RawAgent::from_row)?;
+    let mut rows = Vec::new();
+    for row in mapped {
+        rows.push(row?);
+    }
+    Ok(rows)
+}
+
+impl AgentsRepository for SqliteSettingsRepository {
+    fn list(&self, active_only: bool) -> SettingsResult<Vec<AgentRecord>> {
+        let filter = if active_only { " AND active = 1" } else { "" };
+        let sql = format!(
+            "SELECT {AGENT_COLUMNS} FROM agents WHERE deleted_at IS NULL{filter} \
+             ORDER BY created_at ASC, rowid ASC"
+        );
+        let rows = self
+            .db
+            .with_connection(|conn| collect_raw_agents(conn, &sql))
+            .map_err(SettingsError::from)?;
+        rows.into_iter().map(RawAgent::into_record).collect()
+    }
+
+    fn list_all_including_deleted(&self) -> SettingsResult<Vec<AgentRecord>> {
+        let sql = format!("SELECT {AGENT_COLUMNS} FROM agents ORDER BY created_at ASC, rowid ASC");
+        let rows = self
+            .db
+            .with_connection(|conn| collect_raw_agents(conn, &sql))
+            .map_err(SettingsError::from)?;
+        rows.into_iter().map(RawAgent::into_record).collect()
+    }
+
+    fn get(&self, id: &str) -> SettingsResult<Option<AgentRecord>> {
+        let raw = self
+            .db
+            .with_connection(|conn| {
+                Ok(conn
+                    .query_row(
+                        &format!(
+                            "SELECT {AGENT_COLUMNS} FROM agents WHERE id = ?1 AND deleted_at IS NULL"
+                        ),
+                        params![id],
+                        RawAgent::from_row,
+                    )
+                    .optional()?)
+            })
+            .map_err(SettingsError::from)?;
+        raw.map(RawAgent::into_record).transpose()
+    }
+
+    fn create(&self, input: &AgentInput) -> SettingsResult<AgentRecord> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let active = input.active.unwrap_or(true);
+        let acp_args =
+            serde_json::to_string(&input.acp_args).map_err(|error| SettingsError::Internal {
+                message: error.to_string(),
+            })?;
+        let env = serde_json::to_string(&input.env).map_err(|error| SettingsError::Internal {
+            message: error.to_string(),
+        })?;
+        let layout = serialize_layout(&input.layout_profile)?;
+        self.db
+            .with_connection(|conn| {
+                conn.execute(
+                    "INSERT INTO agents (id, name, acp_command, acp_args, env, command, \
+                     update_command, layout_profile, model, reasoning_effort, active, use_proxy) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                    params![
+                        id,
+                        input.name,
+                        input.acp_command,
+                        acp_args,
+                        env,
+                        input.command,
+                        input.update_command,
+                        layout.as_deref(),
+                        input.model,
+                        input.reasoning_effort,
+                        i64::from(active),
+                        i64::from(input.use_proxy),
+                    ],
+                )?;
+                Ok(())
+            })
+            .map_err(map_agent_db_error)?;
+        AgentsRepository::get(self, &id)?.ok_or_else(|| SettingsError::Internal {
+            message: "Created agent disappeared after insert".to_string(),
+        })
+    }
+
+    fn update(&self, id: &str, patch: &AgentPatch) -> SettingsResult<Option<AgentRecord>> {
+        let Some(current) = AgentsRepository::get(self, id)? else {
+            return Ok(None);
+        };
+        let name = patch.name.clone().unwrap_or(current.name);
+        let acp_command = patch.acp_command.clone().unwrap_or(current.acp_command);
+        let acp_args = patch.acp_args.clone().unwrap_or(current.acp_args);
+        let env = patch.env.clone().unwrap_or(current.env);
+        let use_proxy = patch.use_proxy.unwrap_or(current.use_proxy);
+        let command = patch.command.clone().unwrap_or(current.command);
+        let update_command = patch
+            .update_command
+            .clone()
+            .unwrap_or(current.update_command);
+        let layout_profile = match &patch.layout_profile {
+            Some(value) => value.clone(),
+            None => current.layout_profile,
+        };
+        let model = patch.model.clone().unwrap_or(current.model);
+        let reasoning_effort = patch
+            .reasoning_effort
+            .clone()
+            .unwrap_or(current.reasoning_effort);
+        let active = patch.active.unwrap_or(current.active);
+        let args_json =
+            serde_json::to_string(&acp_args).map_err(|error| SettingsError::Internal {
+                message: error.to_string(),
+            })?;
+        let env_json = serde_json::to_string(&env).map_err(|error| SettingsError::Internal {
+            message: error.to_string(),
+        })?;
+        let layout_json = serialize_layout(&layout_profile)?;
+        let changed = self
+            .db
+            .with_connection(|conn| {
+                Ok(conn.execute(
+                    "UPDATE agents SET name = ?2, acp_command = ?3, acp_args = ?4, env = ?5, \
+                     command = ?6, update_command = ?7, layout_profile = ?8, model = ?9, \
+                     reasoning_effort = ?10, active = ?11, use_proxy = ?12 \
+                     WHERE id = ?1 AND deleted_at IS NULL",
+                    params![
+                        id,
+                        name,
+                        acp_command,
+                        args_json,
+                        env_json,
+                        command,
+                        update_command,
+                        layout_json.as_deref(),
+                        model,
+                        reasoning_effort,
+                        i64::from(active),
+                        i64::from(use_proxy),
+                    ],
+                )?)
+            })
+            .map_err(map_agent_db_error)?;
+        if changed == 0 {
+            return Ok(None);
+        }
+        AgentsRepository::get(self, id)
+    }
+
+    fn soft_delete(&self, id: &str) -> SettingsResult<Option<AgentRecord>> {
+        let Some(existing) = AgentsRepository::get(self, id)? else {
+            return Ok(None);
+        };
+        let deleted_name = format!("{} [deleted:{}]", existing.name, id);
+        let changed = self
+            .db
+            .with_connection(|conn| {
+                Ok(conn.execute(
+                    "UPDATE agents SET deleted_at = datetime('now'), active = 0, name = ?2 \
+                     WHERE id = ?1 AND deleted_at IS NULL",
+                    params![id, deleted_name],
+                )?)
+            })
+            .map_err(SettingsError::from)?;
+        if changed == 0 {
+            return Ok(None);
+        }
+        let mut deleted = existing;
+        deleted.name = deleted_name;
+        deleted.active = false;
+        Ok(Some(deleted))
+    }
+
+    fn pending_deletion(&self, id: &str) -> SettingsResult<Option<String>> {
+        self.db
+            .with_connection(|conn| {
+                Ok(conn.query_row(
+                    "SELECT name FROM agents WHERE id = ?1 AND deleted_at IS NOT NULL AND deletion_cleaned = 0",
+                    [id],
+                    |row| row.get(0),
+                ).optional()?)
+            })
+            .map_err(SettingsError::from)
+    }
+
+    fn finish_deletion(&self, id: &str) -> SettingsResult<()> {
+        self.db
+            .with_connection(|conn| {
+                conn.execute("UPDATE agents SET deletion_cleaned = 1 WHERE id = ?1 AND deleted_at IS NOT NULL", [id])?;
+                Ok(())
+            })
+            .map_err(SettingsError::from)
+    }
+
+    fn seed_presets(&self, presets: &[AgentPreset]) -> SettingsResult<()> {
+        let mut rows = Vec::new();
+        for preset in presets {
+            let Some(id) = preset.seeded_agent_id() else {
+                continue;
+            };
+            let layout = serialize_layout(&preset.layout_profile)?;
+            rows.push((
+                id.to_string(),
+                preset.name.clone(),
+                preset.command.clone(),
+                preset.update_command.clone(),
+                layout,
+            ));
+        }
+        self.db
+            .with_connection(|conn| {
+                for (id, name, command, update_command, layout) in rows {
+                    conn.execute(
+                        "INSERT OR IGNORE INTO agents \
+                         (id, name, acp_command, acp_args, env, command, update_command, \
+                          layout_profile, model, reasoning_effort, active, use_proxy) \
+                         VALUES (?1, ?2, '', '[]', '{}', ?3, ?4, ?5, '', '', 1, 0)",
+                        params![id, name, command, update_command, layout.as_deref()],
+                    )?;
+                }
+                Ok(())
+            })
+            .map_err(SettingsError::from)?;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -462,7 +820,9 @@ mod tests {
         record.detached_from = Some("parent".to_string());
         record.enabled = false;
         repo.insert(&record).expect("insert");
-        let stored = repo.get("rule").expect("get").expect("stored rule");
+        let stored = RestrictionRulesRepository::get(&repo, "rule")
+            .expect("get")
+            .expect("stored rule");
         assert_eq!(stored.id, record.id);
         assert_eq!(stored.scope, record.scope);
         assert_eq!(stored.target_id, record.target_id);
@@ -485,14 +845,18 @@ mod tests {
         let repo = repository();
         repo.insert(&rule("rule", RestrictionScope::Global))
             .expect("insert");
-        let mut stored = repo.get("rule").unwrap().unwrap();
+        let mut stored = RestrictionRulesRepository::get(&repo, "rule")
+            .unwrap()
+            .unwrap();
         stored.title = "Updated".to_string();
         stored.action = RestrictionAction::Deny;
         stored.enabled = false;
         stored.excluded = vec!["project".to_string()];
         stored.updated_at.clear();
-        repo.update(&stored).expect("update");
-        let updated = repo.get("rule").unwrap().unwrap();
+        RestrictionRulesRepository::update(&repo, &stored).expect("update");
+        let updated = RestrictionRulesRepository::get(&repo, "rule")
+            .unwrap()
+            .unwrap();
         assert_eq!(updated.title, "Updated");
         assert_eq!(updated.action, RestrictionAction::Deny);
         assert!(!updated.enabled);
@@ -503,11 +867,15 @@ mod tests {
         let mut missing = rule("missing", RestrictionScope::Global);
         missing.created_at = "2026-01-01 00:00:00".to_string();
         missing.updated_at = "2026-01-01 00:00:00".to_string();
-        let error = repo.update(&missing).expect_err("missing update");
+        let error =
+            RestrictionRulesRepository::update(&repo, &missing).expect_err("missing update");
         assert!(matches!(error, SettingsError::NotFound { .. }));
         assert!(!repo.delete("missing").expect("delete missing"));
         assert!(repo.delete("rule").expect("delete"));
-        assert_eq!(repo.get("rule").unwrap(), None);
+        assert_eq!(
+            RestrictionRulesRepository::get(&repo, "rule").unwrap(),
+            None
+        );
     }
 
     #[test]
@@ -517,7 +885,9 @@ mod tests {
         record.created_at = "2026-01-01 00:00:00".to_string();
         record.updated_at = "2026-01-02 00:00:00".to_string();
         repo.insert(&record).expect("insert");
-        let stored = repo.get("rule").unwrap().unwrap();
+        let stored = RestrictionRulesRepository::get(&repo, "rule")
+            .unwrap()
+            .unwrap();
         assert_eq!(stored.created_at, "2026-01-01 00:00:00");
         assert_eq!(stored.updated_at, "2026-01-02 00:00:00");
     }
@@ -536,12 +906,15 @@ mod tests {
             .expect_err("missing parent must fail");
         assert!(matches!(error, SettingsError::Internal { .. }));
         assert_eq!(
-            repo.get("child").unwrap(),
+            RestrictionRulesRepository::get(&repo, "child").unwrap(),
             None,
             "the child insert is rolled back with the failed parent update"
         );
         assert_eq!(
-            repo.get("parent").unwrap().unwrap().excluded,
+            RestrictionRulesRepository::get(&repo, "parent")
+                .unwrap()
+                .unwrap()
+                .excluded,
             Vec::<String>::new()
         );
 
@@ -551,9 +924,13 @@ mod tests {
         child.detached_from = Some("parent".to_string());
         repo.detach_rule(&updated_parent, &child)
             .expect("successful detach");
-        let stored_parent = repo.get("parent").unwrap().unwrap();
+        let stored_parent = RestrictionRulesRepository::get(&repo, "parent")
+            .unwrap()
+            .unwrap();
         assert_eq!(stored_parent.excluded, vec!["project".to_string()]);
-        let stored_child = repo.get("child").unwrap().unwrap();
+        let stored_child = RestrictionRulesRepository::get(&repo, "child")
+            .unwrap()
+            .unwrap();
         assert_eq!(stored_child.detached_from.as_deref(), Some("parent"));
         assert_eq!(stored_child.scope, RestrictionScope::Project);
         assert!(!stored_child.created_at.is_empty());

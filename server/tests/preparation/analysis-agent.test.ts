@@ -11,7 +11,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 test('analyst MCP, plan references and execution material selection', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'plangent-analysis-agent-'));
   process.env.PLANGENT_DATA_DIR = root;
-  const { initializeAgentPresets } = await import('../../core-services').then(() => import('../../core/agents/catalog/seed'));
+  const { initializeAgentPresets } = await import('../../core-services').then(() => import('../../core/settings'));
   initializeAgentPresets();
   const { getDb } = await import('../../infrastructure/db/schema');
   const { createProject } = await import('../../core-services').then(() => import('../../core/projects'));

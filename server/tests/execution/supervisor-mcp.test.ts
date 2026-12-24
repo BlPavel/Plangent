@@ -23,12 +23,11 @@ test('queue supervisor MCP tools route decisions and stay restricted to the orch
   const deviations = await import('../../core/execution/deviations');
   const { callTool, allowed } = await import('../../api/mcp/server');
   const { isPlangentToolCall } = await import('../../api/mcp/plangent-tools');
-  const { killProcessTree } = await import('../../infrastructure/terminal/adapter');
   const { Orchestrator, QueueSupervisor, getOrchestrator } = execution;
   const { createAgentSession, history, addEvent } = agents;
   agents.initSessions();
   execution.initQueues();
-  agents.configureSessionHost({ mcp: () => [], terminate: killProcessTree });
+  agents.configureSessionHost({ mcp: () => [] });
 
   const repo = path.join(temporary, 'repo');
   fs.mkdirSync(repo);

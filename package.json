@@ -40,7 +40,6 @@
     "test:client": "node --test \"client/tests/*.test.cjs\""
   },
   "dependencies": {
-    "@agentclientprotocol/sdk": "^2.7.0",
     "@modelcontextprotocol/sdk": "^1.32.1",
     "better-sqlite3": "^12.0.0",
     "cors": "^2.8.5",

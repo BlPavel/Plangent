@@ -25,11 +25,16 @@ The detach endpoint accepts optional `changes`: manual editing creates and saves
 the copy in this single operation, rather than detaching and updating separately.
 
 Operations combine a synchronous database transaction with the file journal in
-`file-transaction.ts`. Content, overrides, installed files, managed main-file
-sections and Git exclude files touched by synchronization are recorded before
-mutation. Failed writes, synchronization or database commits roll back metadata
-and restore file bytes. Restoration failures are reported alongside the original
-error. This compensates synchronous failures; it is not a crash recovery log.
+`file-transaction.ts`. Content and override writes are journaled in Node, and
+each native synchronization call returns the original snapshot of every file it
+changed as `FileBackupEntry[]`; the journal accumulates both. Failed writes,
+synchronization or database commits roll back metadata and call
+`rollbackFiles` from `plangent-agent-instructions` to restore file bytes in
+reverse order. Restoration failures are reported alongside the original error.
+Each Rust write or delete operation also restores its own earlier mutations when
+a later file fails inside the same call, so a partial failure leaves no modified
+file on disk even before the outer transaction rolls back. This compensates
+synchronous failures; it is not a crash recovery log.
 `library_changed` is emitted after successful commit. Proposal conflict checks
 and status changes remain in `proposals.ts`; its callback sets `applied` in the
 save transaction after synchronization, before commit. Failed saves stay pending.
@@ -65,7 +70,21 @@ are rejected using the shared registry.
 
 Only ordinary skills, commands and main sections are installed in agent
 directories. Internal Plangent texts and review skills retain their existing
-runtime consumers; built-in texts and file synchronization stay on the server.
+runtime consumers; built-in texts stay on the server. Their file layout belongs
+to the Rust crate `plangent-agent-instructions` (Level 1, no database): it
+renders `SKILL.md` frontmatter, merges marker sections while preserving line
+endings, cleans only `plangent-*` files, updates the managed
+`# >>> plangent` / `# <<< plangent` block in `.git/info/exclude` through the
+`GitExcludeUpdater` trait and manages temporary review-worktree overlays with
+their `<root>.instructions.json` manifest. `core/library/syncer.ts` and
+`core/library/review-workspace.ts` only map library items, agents and projects
+to the Rust contract; `infrastructure/agent-instructions/adapter.ts` is the
+single consumer of the native `NativeAgentInstructions` class from
+`plangent-node`. The Git exclude bridge is backed by
+`plangent-git::Repository::update_excludes`: plain folders outside Git are
+skipped without error, while real Git and I/O failures are propagated. Review
+worktrees still return `Conflict` when installed instruction files were changed
+outside Plangent, and their overlay is restored by `restoreReviewLibrary`.
 
 Adding, updating or deleting an agent resynchronizes the library. Files under
 the layouts of inactive or deleted agents are removed while their directories

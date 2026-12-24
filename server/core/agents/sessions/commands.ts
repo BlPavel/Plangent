@@ -1,4 +1,4 @@
-import type { ContentBlock } from '../../../infrastructure/acp/types';
+import type { ContentBlock } from '../../../models/acp';
 import type { AgentSession } from './types';
 import { interviewFocus } from '../../library';
 

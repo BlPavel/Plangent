@@ -63,8 +63,7 @@ test('multitask stale tracking, approval guards and manual synchronization', asy
     const workspaces = await import('../../core/workspaces');
     const execution = await import('../../core/execution');
     const workSync = await import('../../core/work/multitask-sync');
-    const host = await import('../../core/agents/sessions/acp-host');
-    const { killProcessTree } = await import('../../infrastructure/terminal/adapter');
+    const host = await import('../../core/agents/sessions/host');
     const { onBroadcast } = await import('../../core/shared');
     const { createReviewService } = await import('../../core/review/code/reviews');
     const { createCodeReviewRepository } = await import('../../infrastructure/db/repositories/review/code/service-repository');
@@ -76,7 +75,7 @@ test('multitask stale tracking, approval guards and manual synchronization', asy
 
     agents.initSessions();
     execution.initQueues();
-    host.configureSessionHost({ mcp: () => [], terminate: killProcessTree });
+    host.configureSessionHost({ mcp: () => [] });
 
     const mockPath = path.resolve('server/tests/support/mock-acp-agent.mjs');
     const plainAgent = agents.createAgent({

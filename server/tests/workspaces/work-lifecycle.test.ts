@@ -10,7 +10,7 @@ import { once } from 'node:events';
 test('work lifecycle, default viewing, recovery and notifications', async t => {
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'plangent-work-lifecycle-'));
   process.env.PLANGENT_DATA_DIR = path.join(temporary, 'data');
-  const { initializeAgentPresets } = await import('../../core-services').then(() => import('../../core/agents/catalog/seed'));
+  const { initializeAgentPresets } = await import('../../core-services').then(() => import('../../core/settings'));
   initializeAgentPresets();
   // Git mutations are confined to the disposable fixture, never the active project.
   const git = (cwd: string, ...args: string[]) => {
@@ -27,7 +27,7 @@ test('work lifecycle, default viewing, recovery and notifications', async t => {
   const { workEntry, workAttention } = await import('../../core-services').then(() => import('../../core/work'));
   const { initWorkEvents } = await import('../../core-services').then(() => import('../../core/work/events'));
   const { onBroadcast } = await import('../../core-services').then(() => import('../../core/shared/events'));
-  const { sessionSignals } = await import('../../core-services').then(() => import('../../core/agents/sessions/acp-host'));
+  const { sessionSignals } = await import('../../core-services').then(() => import('../../core/agents/sessions/host'));
   const { completeAgentWork, getSession } = await import('../../core-services').then(() => import('../../core/agents'));
   const { recoverWorkspaces } = await import('../../core-services').then(() => import('../../core/workspaces/recovery'));
   const { setViewing, viewing } = await import('../../core-services').then(() => import('../../core/workspaces/viewing'));

@@ -18,6 +18,8 @@ crate-type = ["cdylib"]
 async-trait = "0.1"
 napi = { version = "3", default-features = false, features = ["napi8", "async", "serde-json", "dyn-symbols"] }
 napi-derive = "3"
+plangent-agent-instructions = { path = "../plangent-agent-instructions" }
+plangent-agents = { path = "../plangent-agents" }
 plangent-commands = { path = "../plangent-commands" }
 plangent-files = { path = "../plangent-files" }
 plangent-git = { path = "../plangent-git" }

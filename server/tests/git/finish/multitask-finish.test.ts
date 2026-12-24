@@ -36,7 +36,7 @@ test('multitask finish: guards, ordered chain, pause/continue, skip finalization
   let restoreMocks: (() => void) | undefined;
   try {
     await import('../../../core-services');
-    const { initializeAgentPresets } = await import('../../../core/agents/catalog/seed');
+    const { initializeAgentPresets } = await import('../../../core/settings');
     initializeAgentPresets();
     const schema = await import('../../../infrastructure/db/schema');
     closeDb = schema.closeDb;

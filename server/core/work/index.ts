@@ -72,3 +72,4 @@ export function workAttention() {
 export { withWorkStart } from './start';
 export { closeWork, closeCheck, closeMultitaskRepo } from './actions';
 export * from './multitask-sync';
+export { completeAgentWork, publishWorkCompletion, markAgentWorkFinished, requestAgentHelp } from './completion';

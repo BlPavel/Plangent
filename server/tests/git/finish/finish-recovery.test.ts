@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 test('finish recovers from rejected commits, rewriting hooks, changed files and lost tasks', async () => {
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'plangent-finish-recovery-'));
   process.env.PLANGENT_DATA_DIR = path.join(folder, 'data');
-  const { initializeAgentPresets } = await import('../../../core-services').then(() => import('../../../core/agents/catalog/seed'));
+  const { initializeAgentPresets } = await import('../../../core-services').then(() => import('../../../core/settings'));
   initializeAgentPresets();
   const { getDb } = await import('../../../infrastructure/db/schema');
   const { initSessions, updateSession } = await import('../../../core-services').then(() => import('../../../core/agents/sessions/sessions'));

@@ -16,7 +16,7 @@ test('branch review agent: the review ends with the turn, «Новое ревь�
   const agent = await import('../../../core-services').then(() => import('../../../core/review/branch/brief'));
   const q = await import('../../../core-services').then(() => import('../../../core/review/branch/questions'));
   const { remarks } = await import('../../../core-services').then(() => import('../../../core/review/branch/remarks'));
-  const { sessionSignals } = await import('../../../core-services').then(() => import('../../../core/agents/sessions/acp-host'));
+  const { sessionSignals } = await import('../../../core-services').then(() => import('../../../core/agents/sessions/host'));
   const { initSessions, initializeAgentPresets, listAgents, createAgentSession: createSession, updateSession } = await import('../../../core/agents');
   initSessions();
   initializeAgentPresets();

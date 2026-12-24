@@ -11,8 +11,8 @@ test('reviewer MCP and planner delivery preserve scoped cards, decisions, histor
   process.env.PLANGENT_DATA_DIR = root;
   const { getDb } = await import('../../../infrastructure/db/schema');
   const sessions = await import('../../../core-services').then(() => import('../../../core/agents/sessions/sessions'));
-  const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/acp-host'));
-  const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents/catalog'));
+  const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/host'));
+  const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents'));
   const { createProject, updateProject } = await import('../../../core-services').then(() => import('../../../core/projects'));
   const { createTask } = await import('../../../core-services').then(() => import('../../../core/tasks'));
   const { createPlan } = await import('../../../core-services').then(() => import('../../../core/preparation/plans'));
@@ -24,9 +24,8 @@ test('reviewer MCP and planner delivery preserve scoped cards, decisions, histor
   const { candidates, deliver } = await import('../../../core-services').then(() => import('../../../core/review/plan/planner-transport'));
   const { mcpRouter, sessionMcpConfig, allowed } = await import('../../../core-services').then(() => import('../../../api/mcp/server'));
   const { agentSessionsRouter } = await import('../../../api/http/routes/agent-sessions');
-  const { killProcessTree } = await import('../../../infrastructure/terminal/adapter');
   sessions.initSessions(); initQueues();
-  host.configureSessionHost({ mcp: () => [], terminate: killProcessTree });
+  host.configureSessionHost({ mcp: () => [] });
   const agent = createAgent({ name: 'Mock', acp_command: process.execPath, acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs')] });
   const project = createProject({ name: 'Review', repo_path: root });
   updateProject(project.id, { default_agent_id: agent.id });
@@ -134,7 +133,7 @@ test('reviewer MCP and planner delivery preserve scoped cards, decisions, histor
     await assert.rejects(deliver(project.id, task.id, opened.review.id, {}), /frozen/);
     getDb().prepare('DELETE FROM task_queues WHERE task_id=?').run(task.id);
     // Delivery failure leaves cards available to retry, and does not mark developer messages sent.
-    const bad = createAgent({ name: 'Unavailable' });
+    const bad = createAgent({ name: 'Unavailable', acp_command: 'plangent-missing-command' });
     const failing = service.create(project.id, task.id);
     const card = service.addRemark(project.id, task.id, failing.review.id, { steps: [], kind: 'risk', text: 'Retry' });
     service.decision(project.id, task.id, failing.review.id, card.id, { status: 'accepted', comment: 'Question' });
@@ -145,7 +144,7 @@ test('reviewer MCP and planner delivery preserve scoped cards, decisions, histor
     const other = createTask({ project_id: project.id, key: 'OTHER' });
     await assert.rejects(deliver(project.id, other.id, failing.review.id, {}), /not found/i);
 
-    const holdingAgent = createAgent({ name: 'Holding reviewer', acp_command: process.execPath,
+    const holdingAgent = createAgent({ name: 'Holding reviewer', command: process.execPath, acp_command: process.execPath,
       acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs'), '--hold-plan-review'] });
     const active = await launch(project.id, task.id, { agent_id: holdingAgent.id });
     assert.equal(sessions.getSession(active.session_id).status, 'thinking');

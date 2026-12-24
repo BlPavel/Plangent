@@ -6,4 +6,7 @@ export function addAgentDeletion(db: Database.Database): void {
   if (!columns.some(column => column.name === 'deleted_at')) {
     db.exec('ALTER TABLE agents ADD COLUMN deleted_at TEXT');
   }
+  if (!columns.some(column => column.name === 'deletion_cleaned')) {
+    db.exec('ALTER TABLE agents ADD COLUMN deletion_cleaned INTEGER NOT NULL DEFAULT 0');
+  }
 }

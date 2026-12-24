@@ -14,8 +14,8 @@ test('code fixer rounds, MCP isolation, developer decisions and instruction inhe
   process.env.PLANGENT_DATA_DIR = path.join(root, 'data');
   const { getDb } = await import('../../../infrastructure/db/schema');
   const sessions = await import('../../../core-services').then(() => import('../../../core/agents/sessions/sessions'));
-  const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/acp-host'));
-  const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents/catalog'));
+  const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/host'));
+  const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents'));
   const { createProject } = await import('../../../core-services').then(() => import('../../../core/projects'));
   const { permissionDecision } = await import('../../../core-services').then(() => import('../../../core/agents/sessions/permissions'));
   const { createReviewService } = await import('../../../core-services').then(() => import('../../../core/review/code/reviews'));
@@ -28,11 +28,10 @@ test('code fixer rounds, MCP isolation, developer decisions and instruction inhe
   const { writeItemContent } = await import('../../../core-services').then(() => import('../../../core/library/library-manager'));
   const { syncItem } = await import('../../../core-services').then(() => import('../../../core/library/syncer'));
   const { addEventsClient } = await import('../../../core-services').then(() => import('../../../core/shared/events'));
-  const { killProcessTree } = await import('../../../infrastructure/terminal/adapter');
   // Load the test tooling before changing cwd: its persistent worker otherwise locks this folder on Windows.
   process.chdir(root);
   sessions.initSessions();
-  host.configureSessionHost({ mcp: () => [], terminate: killProcessTree });
+  host.configureSessionHost({ mcp: () => [] });
   const events: Record<string, unknown>[] = [];
   const ws = Object.assign(new EventEmitter(), { readyState: 1, send: (data: string) => events.push(JSON.parse(data)) });
   addEventsClient(ws as unknown as WebSocket);
@@ -219,7 +218,7 @@ test('code fixer rounds, MCP isolation, developer decisions and instruction inhe
     assert.equal(host.snapshot(other.id).streaming, null, 'agents from earlier rounds also stop');
     assert.ok(sessions.history(id).length, 'finishing preserves chat history');
     // Deleting a chat retains its items and clears only the round's session pointer.
-    sessions.deleteSession(id);
+    await sessions.deleteSession(id);
     assert.equal(store.getItem(item.id)!.status, 'rejected');
     assert.equal(store.listRounds(review.id)[0].session_id, null);
     await service.removeReview(project.id, review.id);

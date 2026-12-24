@@ -11,7 +11,7 @@
  * `DomainError` for a missing role agent, `SecretVaultError` for an unavailable
  * vault and plain `Error` for validation and other failures.
  */
-import type { GitSettings } from '@contracts';
+import type { Agent, AgentPreset, GitSettings, LayoutProfile } from '@contracts';
 import type { AgentProxySettings, ProxyConnection } from '../../models/agent-proxy';
 import { DomainError } from '../../models/domain-error';
 import { ProjectError } from '../../models/project-error';
@@ -61,6 +61,9 @@ export interface SavedAgentProxy {
   settings: AgentProxySettings;
   connection: ProxyConnection | null;
 }
+
+export type AgentInput = Partial<Omit<Agent, 'id' | 'created_at'>> & { name: string };
+export type AgentPatch = Partial<Omit<Agent, 'id' | 'created_at'>>;
 
 export type RestrictionScope = 'global' | 'group' | 'project';
 export type RestrictionKind = 'command' | 'read_file' | 'write_file';
@@ -156,6 +159,7 @@ function restoreError(failure: NativeError | null | undefined, mode: RestoreMode
     status: 500,
   };
   if (error.code === 'agent_not_configured') return new DomainError(error.message, error.status || 400);
+  if (error.code === 'conflict') return new DomainError(error.message, error.status || 409);
   if (error.code === 'vault_unavailable') return new SecretVaultError();
   if (mode.projectCodes?.includes(error.code)) return new ProjectError(error.message);
   return Object.assign(new Error(error.message), { code: error.code, status: error.status });
@@ -224,6 +228,89 @@ export function effectiveGitSettings(projectId: string): ResolvedGitSettings {
     settingsRuntime().effectiveGitSettings(projectId),
     { projectCodes: ['validation', 'not_found'] },
   );
+}
+
+// ---------------------------------------------------------------------------
+// Agent catalog and presets
+
+function normalizeLayoutProfile(profile: LayoutProfile | null | undefined): LayoutProfile | null {
+  if (!profile) return null;
+  const slot = (value: LayoutProfile['skills']) => {
+    if (!value) return undefined;
+    return {
+      ...value,
+      ...(value.asSkill ? { asSkill: true } : {}),
+      ...(value.asMerged ? { asMerged: true } : {}),
+    };
+  };
+  const skills = slot(profile.skills);
+  const commands = slot(profile.commands);
+  return {
+    ...(skills ? { skills } : {}),
+    ...(commands ? { commands } : {}),
+    ...(profile.main ? { main: profile.main } : {}),
+  };
+}
+
+function normalizeAgent(record: Agent): Agent {
+  return {
+    ...record,
+    layout_profile: normalizeLayoutProfile(record.layout_profile),
+  };
+}
+
+export function agentPresets(): Record<string, AgentPreset> {
+  const presets = decode<Array<AgentPreset & { id: string }>>(native().agentPresets());
+  const result: Record<string, AgentPreset> = {};
+  for (const entry of presets) {
+    const { id, ...preset } = entry;
+    result[id] = {
+      name: preset.name,
+      acp_command: preset.acp_command,
+      acp_args: preset.acp_args,
+      ...(preset.env && Object.keys(preset.env).length ? { env: preset.env } : {}),
+      command: preset.command,
+      update_command: preset.update_command,
+      layout_profile: normalizeLayoutProfile(preset.layout_profile),
+    };
+  }
+  return result;
+}
+
+/** Preset of a seeded built-in agent id (`agent-claude`, `agent-codex`). */
+export function presetForAgentId(agentId: string): AgentPreset | undefined {
+  const key = agentId === 'agent-claude' ? 'claude' : agentId === 'agent-codex' ? 'codex' : undefined;
+  return key ? agentPresets()[key] : undefined;
+}
+
+export function initializeAgentPresets(): void {
+  decode<null>(settingsRuntime().initializeAgentPresets());
+}
+
+export function listAgents(activeOnly = false): Agent[] {
+  return decode<Agent[]>(settingsRuntime().listAgents(activeOnly)).map(normalizeAgent);
+}
+
+/** Includes soft-deleted rows so library sync can clean files installed for old layouts. */
+export function listAllAgents(): Agent[] {
+  return decode<Agent[]>(settingsRuntime().listAllAgents()).map(normalizeAgent);
+}
+
+export function getAgent(id: string): Agent | null {
+  return decode<Agent | null>(settingsRuntime().getAgent(id));
+}
+
+export function createAgent(input: AgentInput): Agent {
+  return normalizeAgent(decode<Agent>(settingsRuntime().createAgent(payload(input))));
+}
+
+export async function updateAgent(id: string, patch: AgentPatch): Promise<Agent | null> {
+  const updated = decode<Agent | null>(await settingsRuntime().updateAgent(id, payload(patch)));
+  return updated ? normalizeAgent(updated) : null;
+}
+
+export async function deleteAgent(id: string): Promise<boolean> {
+  return decode<boolean>(await settingsRuntime().deleteAgent(id));
 }
 
 // ---------------------------------------------------------------------------
@@ -337,3 +424,5 @@ export function detachRestrictionRule(
   const overridesJson = overrides === undefined ? null : JSON.stringify(overrides);
   return decode(settingsRuntime().detachRestrictionRule(ruleId, projectId, overridesJson));
 }
+
+export { restoreError as restoreSettingsError };

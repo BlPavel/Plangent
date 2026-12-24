@@ -11,8 +11,8 @@ test('QA review: round, cards on Q4, delivery to the QA author, its reply, outda
   process.env.PLANGENT_DATA_DIR = root;
   const { getDb } = await import('../../../infrastructure/db/schema');
   const sessions = await import('../../../core-services').then(() => import('../../../core/agents/sessions/sessions'));
-  const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/acp-host'));
-  const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents/catalog'));
+  const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/host'));
+  const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents'));
   const { createProject, updateProject } = await import('../../../core-services').then(() => import('../../../core/projects'));
   const { createTask } = await import('../../../core-services').then(() => import('../../../core/tasks'));
   const { initQueues } = await import('../../../core-services').then(() => import('../../../core/execution/queue'));
@@ -24,10 +24,9 @@ test('QA review: round, cards on Q4, delivery to the QA author, its reply, outda
   const { launch } = await import('../../../core-services').then(() => import('../../../core/review/plan/overview'));
   const { candidates, deliver } = await import('../../../core-services').then(() => import('../../../core/review/plan/planner-transport'));
   const { mcpRouter, sessionMcpConfig, allowed } = await import('../../../core-services').then(() => import('../../../api/mcp/server'));
-  const { killProcessTree } = await import('../../../infrastructure/terminal/adapter');
   sessions.initSessions(); initQueues();
-  host.configureSessionHost({ mcp: () => [], terminate: killProcessTree });
-  const agent = createAgent({ name: 'Mock', acp_command: process.execPath, acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs')] });
+  host.configureSessionHost({ mcp: () => [] });
+  const agent = createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath, acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs')] });
   const project = createProject({ name: 'Review', repo_path: root });
   updateProject(project.id, { default_agent_id: agent.id });
   const task = createTask({ project_id: project.id, key: 'QAREV' });

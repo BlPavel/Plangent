@@ -1,5 +1,5 @@
 import { createSession, history, updateSession } from './sessions';
-import { closeSession } from './acp-host';
+import { closeSession } from './host';
 import { runAgentWork, waitForAgentTurn } from '../work';
 export interface OneShotAgent { agentId: string; model?: string; effort?: string }
 export interface OneShotOptions { title?: string; workspaceId?: string }

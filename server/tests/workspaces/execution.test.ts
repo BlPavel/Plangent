@@ -17,10 +17,9 @@ test('execution roots, errands, task chats and independent review rounds', async
   const { getDb } = await import('../../infrastructure/db/schema');
   const projects = await import('../../core-services').then(() => import('../../core/projects'));
   const tasks = await import('../../core-services').then(() => import('../../core/tasks'));
-  const { createAgent } = await import('../../core-services').then(() => import('../../core/agents/catalog'));
+  const { createAgent } = await import('../../core-services').then(() => import('../../core/agents'));
   const sessions = await import('../../core-services').then(() => import('../../core/agents/sessions/sessions'));
-  const host = await import('../../core-services').then(() => import('../../core/agents/sessions/acp-host'));
-  const { killProcessTree } = await import('../../infrastructure/terminal/adapter');
+  const host = await import('../../core-services').then(() => import('../../core/agents/sessions/host'));
   const workspaces = await import('../../core-services').then(() => import('../../core/workspaces/index'));
   const { prepareWork } = await import('../../core-services').then(() => import('../../core/work/start'));
   const { createErrand, retryErrandPreparation } = await import('../../core-services').then(() => import('../../core/work/errands'));
@@ -36,7 +35,7 @@ test('execution roots, errands, task chats and independent review rounds', async
   const { workRouter } = await import('../../core-services').then(() => import('../../api/http/routes/work'));
   const { sessionMcpConfig, allowed, mcpRouter } = await import('../../core-services').then(() => import('../../api/mcp/server'));
   sessions.initSessions(); queues.initQueues();
-  host.configureSessionHost({ mcp: sessionMcpConfig, terminate: killProcessTree });
+  host.configureSessionHost({ mcp: sessionMcpConfig });
   const agent = createAgent({ name: 'Workflow fixture', command: process.execPath, acp_command: process.execPath,
     acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs'), '--inspect-workspace', '--hold-task-review'] });
   const completionAgent = createAgent({ name: 'Completion fixture', command: process.execPath, acp_command: process.execPath,

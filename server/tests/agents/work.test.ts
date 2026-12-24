@@ -11,11 +11,11 @@ test('agent API centralizes selection, preferences, turn listeners and tool fail
   const { getDb } = await import('../../infrastructure/db/schema');
   const { createProject } = await import('../../core-services').then(() => import('../../core/projects'));
   const { saveGlobalGitSettings } = await import('../../core-services').then(() => import('../../core/settings'));
-  const { sessionSignals } = await import('../../core-services').then(() => import('../../core/agents/sessions/acp-host'));
+  const { sessionSignals } = await import('../../core-services').then(() => import('../../core/agents/sessions/host'));
   const { callTool } = await import('../../core-services').then(() => import('../../api/mcp/server'));
   try {
     api.initSessions();
-    const agents = ['project', 'purpose', 'saved', 'explicit'].map(name => api.createAgent({ name }));
+    const agents = ['project', 'purpose', 'saved', 'explicit'].map(name => api.createAgent({ name, acp_command: 'node' }));
     const project = createProject({ name: 'Test', repo_path: temp, default_agent_id: agents[0].id });
     saveGlobalGitSettings({ git_agent_id: agents[1].id });
     assert.equal(api.selectAgent(project.id)?.id, agents[0].id);

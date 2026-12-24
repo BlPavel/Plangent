@@ -54,16 +54,15 @@ test('multitask orchestrator: two-phase start, lazy links, parallel stage, step 
     const execution = await import('../../core/execution');
     const deviations = await import('../../core/execution/deviations');
     const agents = await import('../../core/agents');
-    const host = await import('../../core/agents/sessions/acp-host');
+    const host = await import('../../core/agents/sessions/host');
     const permissions = await import('../../core/agents/sessions/permissions');
     const taskReview = await import('../../core/review/code/task-review');
     const { sessionMcpConfig, mcpRouter } = await import('../../api/mcp/server');
     const { orchestratorRouter } = await import('../../api/http/routes/orchestrator');
-    const { killProcessTree } = await import('../../infrastructure/terminal/adapter');
     const { getDb } = schema;
     agents.initSessions();
     execution.initQueues();
-    host.configureSessionHost({ mcp: sessionMcpConfig, terminate: killProcessTree });
+    host.configureSessionHost({ mcp: sessionMcpConfig });
 
     const app = express();
     app.use(express.json());

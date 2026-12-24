@@ -1,10 +1,10 @@
 //! Public facade of the settings domain.
 //!
 //! [`Settings`] assembles the app-wide settings, the hierarchical Git
-//! settings, agent selection and the agent-proxy configuration over a
-//! caller-provided `app_settings` repository, secret vault and project slice.
-//! It contains no business logic and no SQL: every method delegates to
-//! `services/`.
+//! settings, the agent catalog and presets, agent selection and the
+//! agent-proxy configuration over caller-provided repositories, a secret vault
+//! and a project slice. It contains no business logic and no SQL: every method
+//! delegates to `services/`.
 
 use std::sync::Arc;
 
@@ -13,25 +13,77 @@ use plangent_platform::secrets::SecretVault;
 use serde_json::Value;
 
 use crate::models::{
-    AgentChoice, AgentChoiceInput, AgentProxySettings, AppSetting, ExplicitAgentOverride,
-    GitSettings, PartialGitSettings, ProxyConnection, ResolvedGitSettings, ResolvedRestrictionRule,
-    RestrictionRuleInput, RestrictionRuleOverrides, RestrictionRuleRecord, RestrictionScope,
-    SavedAgentProxy, SettingsResult, WorkspacePort,
+    AgentChoice, AgentChoiceInput, AgentInput, AgentPatch, AgentPreset, AgentProxySettings,
+    AgentRecord, AppSetting, ExplicitAgentOverride, GitSettings, PartialGitSettings,
+    ProxyConnection, ResolvedGitSettings, ResolvedRestrictionRule, RestrictionRuleInput,
+    RestrictionRuleOverrides, RestrictionRuleRecord, RestrictionScope, SavedAgentProxy,
+    SettingsError, SettingsResult, WorkspacePort,
 };
 use crate::repositories::sqlite::{init_sqlite_schema, SqliteSettingsRepository};
-use crate::repositories::{ProjectSettingsLookup, RestrictionRulesRepository, SettingsRepository};
+use crate::repositories::{
+    AgentRuntimeGuard, AgentsRepository, NoopAgentRuntimeGuard, NoopProjectAgentCleaner,
+    ProjectAgentCleaner, ProjectSettingsLookup, RestrictionRulesRepository, SettingsRepository,
+};
 use crate::services;
 
 /// Fully assembled settings domain.
 pub struct Settings {
     repo: Arc<dyn SettingsRepository>,
     restrictions: Arc<dyn RestrictionRulesRepository>,
+    agents: Arc<dyn AgentsRepository>,
     vault: Arc<dyn SecretVault>,
     projects: Arc<dyn ProjectSettingsLookup>,
+    runtime_guard: Arc<dyn AgentRuntimeGuard>,
+    project_cleaner: Arc<dyn ProjectAgentCleaner>,
+}
+
+/// Placeholder used only by the legacy separate-repository constructor until
+/// the caller installs an agents repository through
+/// [`Settings::with_agents_repository`].
+struct EmptyAgentsRepository;
+
+impl AgentsRepository for EmptyAgentsRepository {
+    fn list(&self, _active_only: bool) -> SettingsResult<Vec<AgentRecord>> {
+        Ok(Vec::new())
+    }
+
+    fn list_all_including_deleted(&self) -> SettingsResult<Vec<AgentRecord>> {
+        Ok(Vec::new())
+    }
+
+    fn get(&self, _id: &str) -> SettingsResult<Option<AgentRecord>> {
+        Ok(None)
+    }
+
+    fn create(&self, _input: &AgentInput) -> SettingsResult<AgentRecord> {
+        Err(SettingsError::Internal {
+            message: "Agent catalog repository is not configured".to_string(),
+        })
+    }
+
+    fn update(&self, _id: &str, _patch: &AgentPatch) -> SettingsResult<Option<AgentRecord>> {
+        Ok(None)
+    }
+
+    fn soft_delete(&self, _id: &str) -> SettingsResult<Option<AgentRecord>> {
+        Ok(None)
+    }
+
+    fn pending_deletion(&self, _id: &str) -> SettingsResult<Option<String>> {
+        Ok(None)
+    }
+
+    fn finish_deletion(&self, _id: &str) -> SettingsResult<()> {
+        Ok(())
+    }
+
+    fn seed_presets(&self, _presets: &[AgentPreset]) -> SettingsResult<()> {
+        Ok(())
+    }
 }
 
 impl Settings {
-    /// Builds the facade for a repository implementing both settings storage
+    /// Builds the facade for a repository implementing all settings storage
     /// contracts, a vault and a project lookup (SQLite and the Node-owned
     /// vault today; mocks and PostgreSQL later).
     pub fn new<R>(
@@ -40,11 +92,18 @@ impl Settings {
         projects: Arc<dyn ProjectSettingsLookup>,
     ) -> Self
     where
-        R: SettingsRepository + RestrictionRulesRepository + 'static,
+        R: SettingsRepository + RestrictionRulesRepository + AgentsRepository + 'static,
     {
         let settings_repo: Arc<dyn SettingsRepository> = repo.clone();
-        let restrictions_repo: Arc<dyn RestrictionRulesRepository> = repo;
-        Self::with_repositories(settings_repo, restrictions_repo, vault, projects)
+        let restrictions_repo: Arc<dyn RestrictionRulesRepository> = repo.clone();
+        let agents_repo: Arc<dyn AgentsRepository> = repo;
+        Self::assemble(
+            settings_repo,
+            restrictions_repo,
+            agents_repo,
+            vault,
+            projects,
+        )
     }
 
     /// Builds the facade from separate storage contracts.
@@ -54,12 +113,50 @@ impl Settings {
         vault: Arc<dyn SecretVault>,
         projects: Arc<dyn ProjectSettingsLookup>,
     ) -> Self {
+        Self::assemble(
+            repo,
+            restrictions,
+            Arc::new(EmptyAgentsRepository),
+            vault,
+            projects,
+        )
+    }
+
+    fn assemble(
+        repo: Arc<dyn SettingsRepository>,
+        restrictions: Arc<dyn RestrictionRulesRepository>,
+        agents: Arc<dyn AgentsRepository>,
+        vault: Arc<dyn SecretVault>,
+        projects: Arc<dyn ProjectSettingsLookup>,
+    ) -> Self {
         Self {
             repo,
             restrictions,
+            agents,
             vault,
             projects,
+            runtime_guard: Arc::new(NoopAgentRuntimeGuard),
+            project_cleaner: Arc::new(NoopProjectAgentCleaner),
         }
+    }
+
+    /// Installs an explicit agent catalog repository (used with separate
+    /// storage contracts and in-memory tests).
+    pub fn with_agents_repository(mut self, agents: Arc<dyn AgentsRepository>) -> Self {
+        self.agents = agents;
+        self
+    }
+
+    /// Installs the runtime guard used for catalog and proxy mutations.
+    pub fn with_runtime_guard(mut self, guard: Arc<dyn AgentRuntimeGuard>) -> Self {
+        self.runtime_guard = guard;
+        self
+    }
+
+    /// Installs the project cleaner invoked when an agent is deleted.
+    pub fn with_project_cleaner(mut self, cleaner: Arc<dyn ProjectAgentCleaner>) -> Self {
+        self.project_cleaner = cleaner;
+        self
     }
 
     /// Convenience factory for the standard SQLite storage.
@@ -71,10 +168,70 @@ impl Settings {
         Self::new(Arc::new(SqliteSettingsRepository::new(db)), vault, projects)
     }
 
-    /// Applies the minimal DDL of `app_settings` (standalone SQLite tests
+    /// Applies the minimal DDL of the settings tables (standalone SQLite tests
     /// only; Node owns production migrations).
     pub fn init_sqlite_schema(db: &SqliteDatabase) -> SettingsResult<()> {
         init_sqlite_schema(db)
+    }
+
+    // Agent catalog (`agents`) and presets
+
+    /// All built-in agent presets in stable declaration order.
+    pub fn agent_presets() -> Vec<AgentPreset> {
+        services::agent_presets::agent_presets()
+    }
+
+    /// Preset of a seeded built-in agent id (`agent-claude`, `agent-codex`).
+    pub fn preset_for_agent_id(agent_id: &str) -> Option<AgentPreset> {
+        services::agent_presets::preset_for_agent_id(agent_id)
+    }
+
+    /// Seeds built-in agents without overwriting existing or deleted rows.
+    pub fn initialize_agent_presets(&self) -> SettingsResult<()> {
+        services::agent_presets::initialize_agent_presets(self.agents.as_ref())
+    }
+
+    /// Lists non-deleted agents; `active_only` hides inactive agents too.
+    pub fn list_agents(&self, active_only: bool) -> SettingsResult<Vec<AgentRecord>> {
+        services::agents::list_agents(self.agents.as_ref(), active_only)
+    }
+
+    /// Lists every agent row, including soft-deleted records.
+    pub fn list_all_agents(&self) -> SettingsResult<Vec<AgentRecord>> {
+        services::agents::list_all_agents(self.agents.as_ref())
+    }
+
+    /// Reads one non-deleted agent.
+    pub fn get_agent(&self, id: &str) -> SettingsResult<Option<AgentRecord>> {
+        services::agents::get_agent(self.agents.as_ref(), id)
+    }
+
+    /// Validates and inserts a new agent.
+    pub fn create_agent(&self, input: AgentInput) -> SettingsResult<AgentRecord> {
+        services::agents::create_agent(self.agents.as_ref(), input)
+    }
+
+    /// Updates an agent; `use_proxy` changes are coordinated with the runtime
+    /// guard while other fields do not block active turns.
+    pub async fn update_agent(
+        &self,
+        id: &str,
+        patch: AgentPatch,
+    ) -> SettingsResult<Option<AgentRecord>> {
+        services::agents::update_agent(self.agents.as_ref(), self.runtime_guard.as_ref(), id, patch)
+            .await
+    }
+
+    /// Coordinates soft-deletion with the runtime guard, project defaults and
+    /// session history cleanup.
+    pub async fn delete_agent(&self, id: &str) -> SettingsResult<bool> {
+        services::agents::delete_agent(
+            self.agents.as_ref(),
+            self.runtime_guard.as_ref(),
+            self.project_cleaner.as_ref(),
+            id,
+        )
+        .await
     }
 
     // General app settings (`app_settings`)
@@ -241,7 +398,12 @@ impl Settings {
     /// Validates, encrypts and stores the proxy settings using the facade's
     /// vault.
     pub fn save_agent_proxy(&self, input: &Value) -> SettingsResult<SavedAgentProxy> {
-        services::agent_proxy::save_agent_proxy(self.repo.as_ref(), self.vault.as_ref(), input)
+        services::agent_proxy::save_agent_proxy(
+            self.repo.as_ref(),
+            self.vault.as_ref(),
+            self.runtime_guard.as_ref(),
+            input,
+        )
     }
 
     /// Validates, encrypts and stores the proxy settings using an explicitly
@@ -251,7 +413,12 @@ impl Settings {
         input: &Value,
         vault: &dyn SecretVault,
     ) -> SettingsResult<SavedAgentProxy> {
-        services::agent_proxy::save_agent_proxy(self.repo.as_ref(), vault, input)
+        services::agent_proxy::save_agent_proxy(
+            self.repo.as_ref(),
+            vault,
+            self.runtime_guard.as_ref(),
+            input,
+        )
     }
 
     // Agent restriction rules (`restriction_rules`)
@@ -354,7 +521,9 @@ mod tests {
         AgentPurpose, RestrictionAction, RestrictionMatchMode, RestrictionRuleKind, SettingSource,
         SettingsError,
     };
-    use crate::test_support::{record, StubProjects};
+    use crate::test_support::{
+        record, MockAgentRuntimeGuard, MockProjectAgentCleaner, StubProjects,
+    };
     use plangent_platform::secrets::InMemoryVault;
     use serde_json::json;
 
@@ -555,6 +724,122 @@ mod tests {
             .expect("explicit vault");
         assert_eq!(saved_with.settings.username, "bob");
         assert_eq!(saved_with.connection.unwrap().password, "other");
+    }
+
+    #[test]
+    fn notifies_runtime_guard_when_proxy_is_saved_and_cleared() {
+        let (settings, _) = facade();
+        let guard = Arc::new(MockAgentRuntimeGuard::new());
+        let settings = settings.with_runtime_guard(guard.clone());
+        let saved = settings
+            .save_agent_proxy(&json!({
+                "url": "http://proxy.example:3128",
+                "username": "alice",
+                "password": "secret",
+            }))
+            .expect("save");
+        assert!(saved.connection.is_some());
+        let calls = guard.proxy_calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].as_ref().unwrap().url, "http://proxy.example:3128");
+
+        let cleared = settings
+            .save_agent_proxy(&json!({ "url": "" }))
+            .expect("clear");
+        assert_eq!(cleared.connection, None);
+        let calls = guard.proxy_calls();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[1], None);
+    }
+
+    #[tokio::test]
+    async fn delegates_agent_catalog_with_runtime_coordination() {
+        let (settings, _) = facade();
+        let guard = Arc::new(MockAgentRuntimeGuard::new());
+        let cleaner = Arc::new(MockProjectAgentCleaner::new());
+        let settings = settings
+            .with_runtime_guard(guard.clone())
+            .with_project_cleaner(cleaner.clone());
+
+        assert_eq!(Settings::agent_presets().len(), 10);
+        assert_eq!(
+            Settings::preset_for_agent_id("agent-claude").map(|preset| preset.id),
+            Some("claude".to_string())
+        );
+        assert!(Settings::preset_for_agent_id("unknown").is_none());
+
+        settings.initialize_agent_presets().expect("seed");
+        let seeded = settings.list_agents(false).expect("list");
+        assert_eq!(seeded.len(), 2);
+        assert_eq!(seeded[0].id, "agent-claude");
+        assert_eq!(seeded[1].id, "agent-codex");
+        settings
+            .initialize_agent_presets()
+            .expect("seed idempotent");
+        assert_eq!(settings.list_agents(false).expect("list").len(), 2);
+        assert!(settings.get_agent("agent-codex").expect("get").is_some());
+
+        let created = settings
+            .create_agent(AgentInput {
+                name: "API agent".to_string(),
+                acp_command: "npx".to_string(),
+                acp_args: vec!["adapter".to_string()],
+                ..AgentInput::default()
+            })
+            .expect("create");
+        assert_eq!(created.name, "API agent");
+        assert!(!settings.list_agents(true).expect("active").is_empty());
+        assert!(!settings.list_all_agents().expect("all").is_empty());
+
+        guard.mark_busy(&created.id);
+        let error = settings
+            .update_agent(
+                &created.id,
+                AgentPatch {
+                    use_proxy: Some(true),
+                    ..AgentPatch::default()
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.status(), 409);
+        assert!(matches!(error, SettingsError::Conflict { .. }));
+
+        guard.clear_busy(&created.id);
+        let updated = settings
+            .update_agent(
+                &created.id,
+                AgentPatch {
+                    use_proxy: Some(true),
+                    model: Some("next".to_string()),
+                    ..AgentPatch::default()
+                },
+            )
+            .await
+            .expect("update")
+            .unwrap();
+        assert!(updated.use_proxy);
+        assert_eq!(updated.model, "next");
+        assert_eq!(
+            guard.updated_calls().last().unwrap(),
+            &(created.id.clone(), true, false)
+        );
+
+        assert!(settings.delete_agent(&created.id).await.expect("delete"));
+        assert_eq!(cleaner.cleared_agents(), vec![created.id.clone()]);
+        assert_eq!(
+            guard.deleted_calls(),
+            vec![(created.id.clone(), "API agent".to_string())]
+        );
+        assert!(!settings.delete_agent(&created.id).await.expect("missing"));
+        assert!(settings.get_agent(&created.id).expect("get").is_none());
+        assert_eq!(
+            settings
+                .update_agent(&created.id, AgentPatch::default())
+                .await
+                .expect("update missing"),
+            None
+        );
     }
 
     fn restriction_input(scope: RestrictionScope, target_id: Option<&str>) -> RestrictionRuleInput {

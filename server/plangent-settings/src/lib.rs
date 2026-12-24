@@ -1,10 +1,14 @@
 //! Settings domain module of the Plangent server.
 //!
-//! The crate owns application settings, the hierarchical Git settings,
-//! agent selection by role and the agent-proxy configuration. It stores
-//! values in the `app_settings` table and never applies them at runtime:
-//! the loopback proxy, the command-slot queue and the agent launcher stay in
-//! Node.js.
+//! The crate owns application settings, the hierarchical Git settings, the
+//! agent catalog and presets, agent selection by role and the agent-proxy
+//! configuration. It stores values in `app_settings`, `restriction_rules` and
+//! `agents` and never applies them at runtime: the loopback proxy, the
+//! command-slot queue and the agent launcher stay in Node.js / the agent
+//! runtime. Catalog mutations are coordinated with the runtime through the
+//! [`repositories::AgentRuntimeGuard`] and
+//! [`repositories::ProjectAgentCleaner`] traits implemented at the
+//! composition level.
 //!
 //! Layers follow the standard database-domain layout: `models/` (data types
 //! and errors), `services/` (business rules), `repositories/` (storage) and
@@ -25,9 +29,11 @@ mod test_support;
 
 pub use api::Settings;
 pub use models::{
-    AgentChoice, AgentChoiceInput, AgentProxySettings, AgentPurpose, AppSetting,
-    ExplicitAgentOverride, GitSettings, PartialGitSettings, ProjectSettingsRecord, ProxyConnection,
+    AgentChoice, AgentChoiceInput, AgentInput, AgentPatch, AgentPreset, AgentProxySettings,
+    AgentPurpose, AgentRecord, AppSetting, ExplicitAgentOverride, GitSettings, LayoutProfile,
+    LayoutSlot, MainLayout, PartialGitSettings, ProjectSettingsRecord, ProxyConnection,
     ResolvedGitSettings, ResolvedRestrictionRule, RestrictionAction, RestrictionMatchMode,
     RestrictionRuleInput, RestrictionRuleKind, RestrictionRuleOverrides, RestrictionRuleRecord,
     RestrictionScope, SavedAgentProxy, SettingSource, SettingsError, SettingsResult, WorkspacePort,
 };
+pub use repositories::{AgentRuntimeGuard, AgentsRepository, ProjectAgentCleaner};

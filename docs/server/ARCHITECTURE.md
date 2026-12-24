@@ -71,9 +71,9 @@ The server moves to Rust module by module. A module owns its domain entirely and
 exposes a typed public API; the Node.js server keeps routes, roles,
 confirmations, database migrations and UI contracts.
 
-Local Cargo dependencies follow three levels; `npm run check:rust`
-(`scripts/check-rust.cjs`) enforces the rule for every dependency kind,
-including dev, build and optional ones:
+Local Cargo dependencies follow four levels; `npm run check:rust`
+(`scripts/check-rust.cjs`) enforces that every local dependency of any kind,
+including dev, build and optional ones, targets a strictly lower level:
 
 - Level 0 — `server/plangent-platform/`, the platform crate: no local
   dependencies and no domain logic. `db` defines the shared `DbError` and
@@ -89,20 +89,27 @@ including dev, build and optional ones:
   (`paths`), `@key` slugification (`slugify`) and user regular-expression
   validation (`regex`) for domains that need neither the database nor secret
   storage.
-- Level 1 — the domain crates `server/plangent-commands/`,
+- Level 1 — the domain crates `server/plangent-agent-instructions/`,
+  `server/plangent-agents/`, `server/plangent-commands/`,
   `server/plangent-files/`, `server/plangent-git/`,
   `server/plangent-integrations/`, `server/plangent-projects/`,
   `server/plangent-settings/` and `server/plangent-terminals/`. Each may depend
   locally only on Level 0 crates (`plangent-platform`, `plangent-utils`);
-  domain ↔ domain links are forbidden.
-- Level 2 — `server/plangent-node/`, the shared Node-API module
+  domain ↔ domain links are forbidden. Cross-domain operations arrive as
+  arguments or through compact traits implemented at the composition level.
+- Level 2 — reserved for future Rust orchestrators (chats, task execution,
+  review and preparation) that may depend on Level 0 and Level 1 crates. Links
+  between Level 2 crates are forbidden by default and allowed only through an
+  explicit exception in `scripts/check-rust.cjs`. In the current task the
+  orchestrators stay in Node.js.
+- Level 3 — `server/plangent-node/`, the shared Node-API module
   (`server/native/plangent-node.node`, loaded by `infrastructure/native/addon.ts`).
-  It converts the requests, results and errors of every section across the
-  boundary, carries progress and cancellation, and hosts what only the
-  composition level may know: the process-wide `NativeRuntime` composing
-  settings, projects and integrations over one SQLite connection and secret
-  vault, the JS secret-vault bridge (synchronous and threadsafe callbacks),
-  cross-domain checks such as `ProjectsUsageChecker` and
+  It may depend on Levels 0–2. It converts the requests, results and errors of
+  every section across the boundary, carries progress and cancellation, and
+  hosts what only the composition level may know: the process-wide
+  `NativeRuntime` composing settings, projects and integrations over one SQLite
+  connection and secret vault, the JS secret-vault bridge (synchronous and
+  threadsafe callbacks), cross-domain checks such as `ProjectsUsageChecker` and
   `ProcessTreeTerminatorBridge` over `plangent-terminals`. It also exports the
   process-wide `NativeCommands`, `NativeSettings` and `NativeProjects` handles
   over those facades.
@@ -125,6 +132,19 @@ command runner and project launch-command discovery.
   `Git` interfaces, never the CLI or Git metadata.
 - `server/plangent-terminals/` — the terminals module: PTY sessions, event
   delivery and process trees behind the typed `Terminals` interfaces.
+- `server/plangent-agents/` — the agent runtime module: the authenticated
+  loopback proxy gateway, ACP client/adapter pool and probes, session storage
+  and lifecycle, CLI/pinned adapter management and subscription limits. It is a
+  pure runtime engine that knows nothing about Plangent tasks, roles or
+  briefings; cross-domain configuration, process termination and review
+  cleanup arrive through traits implemented in `plangent-node`.
+- `server/plangent-agent-instructions/` — the agent instruction layout module
+  without database access: it synchronizes `skill`, `command` and `main`
+  instructions according to each agent's `LayoutProfile` (`SKILL.md` with YAML
+  frontmatter, marker sections with preserved line endings, cleanup of
+  `plangent-*` files and the `.git/info/exclude` block through
+  `GitExcludeUpdater`) and prepares/restores temporary workspace overlays. It
+  depends locally only on `plangent-utils`.
 - `server/plangent-integrations/` — the integrations module: organizations,
   accounts, connections, encrypted login sessions, presets, validation and the
   authenticated HTTP client (`reqwest` with rustls and system roots, manual

@@ -38,7 +38,7 @@ test('workspace migration on fresh and existing databases', async () => {
 });
 
 test('workspace lifecycle, preparation, roots, permissions and library', async t => {
-  const { initializeAgentPresets } = await import('../../core-services').then(() => import('../../core/agents/catalog/seed'));
+  const { initializeAgentPresets } = await import('../../core-services').then(() => import('../../core/settings'));
   initializeAgentPresets();
   // All mutating Git commands in this test are confined to disposable repositories.
   const git = (cwd: string, ...args: string[]) => {
@@ -252,7 +252,7 @@ test('workspace lifecycle, preparation, roots, permissions and library', async t
       assert.equal(fs.readFileSync(path.join(created.path, 'setup.txt'), 'utf8'), 'configured');
       assert.match(created.setup_log, /setup complete/);
       assert.match(created.setup_log, /Copied/);
-      const { listAgents } = await import('../../core-services').then(() => import('../../core/agents/catalog'));
+      const { listAgents } = await import('../../core-services').then(() => import('../../core/agents'));
       const session = createSession({ project_id: project.id, task_id: task.id, agent_id: listAgents()[0].id, role: 'executor', policy: 'allow-edits' });
       assert.equal(await workspaces.rootForSession(session), created.path);
       // An errand has no task files: a missing folder is not offered to the agent (it would refuse to start).

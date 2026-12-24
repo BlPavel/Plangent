@@ -12,7 +12,7 @@ import type { Workspace } from '../../models';
 test('work roots: task numbering, HTTP, subscriptions, review, baseline and parallel finish', async t => {
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'plangent-workflow-'));
   process.env.PLANGENT_DATA_DIR = path.join(temporary, 'data');
-  const { initializeAgentPresets } = await import('../../core-services').then(() => import('../../core/agents/catalog/seed'));
+  const { initializeAgentPresets } = await import('../../core-services').then(() => import('../../core/settings'));
   initializeAgentPresets();
   // Git mutations are confined to this disposable fixture.
   const git = (cwd: string, ...args: string[]) => {
@@ -136,16 +136,15 @@ test('work roots: task numbering, HTTP, subscriptions, review, baseline and para
       assert.deepEqual(seen, [{ workspaceId: workspaces[0].id }, { workspaceId: workspaces[0].id }]);
     });
     await t.test('executor, preflight and task review use the work root and the absolute main plan', async () => {
-      const { createAgent } = await import('../../core-services').then(() => import('../../core/agents/catalog'));
-      const host = await import('../../core-services').then(() => import('../../core/agents/sessions/acp-host'));
-      const { killProcessTree } = await import('../../infrastructure/terminal/adapter');
+      const { createAgent } = await import('../../core-services').then(() => import('../../core/agents'));
+      const host = await import('../../core-services').then(() => import('../../core/agents/sessions/host'));
       const queues = await import('../../core-services').then(() => import('../../core/execution/queue'));
       const { Orchestrator } = await import('../../core-services').then(() => import('../../core/execution/orchestrator'));
       const { createPlan } = await import('../../core-services').then(() => import('../../core/preparation/plans'));
       const { getPlanFilePath } = await import('../../core-services').then(() => import('../../core/tasks/task-files'));
       const { stopWatchPlanFile } = await import('../../core-services').then(() => import('../../core/preparation/plan-file'));
       const { taskReviewBrief, addTaskRemark, submitTaskReview } = await import('../../core-services').then(() => import('../../core/review/code/task-review'));
-      queues.initQueues(); host.configureSessionHost({ mcp: () => [], terminate: killProcessTree });
+      queues.initQueues(); host.configureSessionHost({ mcp: () => [] });
       const inspector = createAgent({ name: 'Root inspector', command: process.execPath, acp_command: process.execPath,
         acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs'), '--inspect-workspace', '--hold-task-review'] });
       createPlan({ task_id: first.id, content: '- [ ] (p1) Implement' });

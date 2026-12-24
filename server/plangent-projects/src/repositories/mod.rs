@@ -124,6 +124,8 @@ pub trait ProjectsRepository: Send + Sync {
     fn delete(&self, id: &str) -> ProjectsResult<bool>;
     /// Whether any project or source still references the connection.
     fn is_connection_in_use(&self, connection_id: &str) -> ProjectsResult<bool>;
+    /// Clears `default_agent_id` on every row that still points at the agent.
+    fn clear_default_agent(&self, agent_id: &str) -> ProjectsResult<()>;
 }
 
 /// Validation and normalization of `git_settings` (implemented over
