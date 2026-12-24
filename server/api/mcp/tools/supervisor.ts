@@ -1,5 +1,5 @@
 import type { AgentSession } from '../../../core/agents';
-import { getOrchestrator } from '../../../core/execution';
+import { getOrchestrator, resolveDeviation } from '../../../core/execution';
 import type { DeviationInput, QueueSupervisor, SupervisorDecision } from '../../../core/execution';
 import { DomainError } from '../../../models/domain-error';
 import { defineTools } from './types';
@@ -70,6 +70,20 @@ const definitions = {
       options: { type: 'array', items: { type: 'string' }, description: 'Concrete next steps for the developer.' },
     },
   },
+  resolve_deviation: {
+    description: 'Close an active deviation as superseded, obsolete or fixed with a reason. Works in an incident or during a developer conversation.',
+    fields: {
+      deviation_id: { type: 'string', description: 'ID of the task deviation.' },
+      reason: { type: 'string', description: 'Why the deviation is no longer actual or how it was fixed.' },
+    },
+  },
+  send_deviation_fix: {
+    description: 'Pass the developer\'s fix request for a disputed deviation to the executor chat and mark it assigned.',
+    fields: {
+      deviation_id: { type: 'string', description: 'ID of the disputed deviation.' },
+      message: { type: 'string', description: 'Optional explanation or concrete instruction for the executor.' },
+    },
+  },
 };
 
 function activeSupervisor(session: AgentSession): QueueSupervisor {
@@ -91,6 +105,22 @@ async function apply(supervisor: QueueSupervisor, orchestratorSessionId: string,
 }
 
 async function handle(name: keyof typeof definitions, session: AgentSession, args: Record<string, unknown>) {
+  if (name === 'resolve_deviation') {
+    const taskId = session.task_id;
+    if (!taskId) throw new DomainError('Task not found', 404);
+    return resolveDeviation(taskId, String(args.deviation_id), {
+      reason: String(args.reason),
+      resolvedBy: 'orchestrator',
+      resolvedSessionId: session.id,
+    });
+  }
+  if (name === 'send_deviation_fix') {
+    const taskId = session.task_id;
+    if (!taskId) throw new DomainError('Task not found', 404);
+    const orchestrator = getOrchestrator(taskId);
+    if (!orchestrator) throw new DomainError('Оркестратор очереди не запущен', 409);
+    return orchestrator.requestDeviationFix(String(args.deviation_id), typeof args.message === 'string' ? args.message : undefined);
+  }
   const supervisor = activeSupervisor(session);
   const stepSessionId = String(args.session_id);
   if (name === 'get_queue_step_log') {
@@ -142,4 +172,6 @@ export const tools = defineTools(definitions, {
   restart_queue_step: { roles: { 'queue-orchestrator': 5 }, required: ['session_id', 'reason'], validateStrings: ['session_id', 'reason'] },
   skip_queue_step: { roles: { 'queue-orchestrator': 6 }, required: ['session_id', 'reason', 'deviation'], validateStrings: ['session_id', 'reason'] },
   escalate_to_developer: { roles: { 'queue-orchestrator': 7 }, required: ['session_id', 'summary'], validateStrings: ['session_id', 'summary'] },
+  resolve_deviation: { roles: { 'queue-orchestrator': 8 }, required: ['deviation_id', 'reason'], validateStrings: ['deviation_id', 'reason'] },
+  send_deviation_fix: { roles: { 'queue-orchestrator': 9 }, required: ['deviation_id'], validateStrings: ['deviation_id'] },
 }, handle);

@@ -8,15 +8,18 @@ import { getAgent } from '../agents';
 import { getLatestPlan, createPlan, parsePlanSteps, setStepDone, updatePlan } from '../preparation';
 import { updateTask } from '../tasks';
 import { resolvePlanTemplate } from '../library';
-import { buildPrompt, EXECUTION_REPORT } from '../preparation';
+import { buildPrompt, EXECUTION_REPORT, EXECUTION_REPORT_WITH_ORCHESTRATOR } from '../preparation';
 import { captureTaskBaseCommit } from '../git';
 import { createAgentSession as createChat, getSession as getChat, updateSession as updateChat } from '../agents';
+import type { AgentSession } from '../agents';
 import { runAgentWork, closeSession, cancelSession as cancelChat, enableExecution, onAgentEvent, waitForSessionTurnEnd } from '../agents';
 import { getPlanFilePath } from '../tasks';
 import { materializePlanFile, watchPlanFile, stopWatchPlanFile } from '../preparation';
 import { archiveFinished, archiveOrchestratorSession, isActive, repeatReview, saveQueue } from './queue';
 import { QueueSupervisor } from './supervisor';
-import { countRunDeviations, supersedeDeviationsForSteps } from './deviations';
+import { countRunDeviations, getTaskDeviation, listActiveTaskDeviations, markDeviationFix, recordTaskDeviations, supersedeDeviationsForSteps } from './deviations';
+import type { DeviationInput } from './deviations';
+import type { TaskDeviation } from '../../models';
 import { broadcast } from '../shared';
 import { DomainError } from '../../models/domain-error';
 import type { launchTaskReview, taskReviewCount } from '../review';
@@ -119,8 +122,6 @@ export class Orchestrator {
       Object.assign(s, { points: pending, status: 'queued', reason: undefined });
     }
     archiveFinished(this.queue);
-    archiveOrchestratorSession(this.queue);
-    this.queue.orchestratorSessionId = undefined;
     if (this.supervisor) await this.supervisor.dispose();
     this.runStepSessionIds = [];
     this.supervisor = new QueueSupervisor(this);
@@ -202,10 +203,45 @@ export class Orchestrator {
     await this.skipStep(session.id, reason);
   }
 
-  /** Orchestrator decision: hand the step to the developer with a structured summary. */
+  /** Orchestrator decision: hand the step to the developer in the orchestrator chat. */
   escalate(session: OrchestratorQueueSession, summary: string, options?: string[]): void {
     const reason = options?.length ? `${summary}\n${options.map(option => `- ${option}`).join('\n')}` : summary;
-    this.waitForDeveloper(session, reason);
+    session.status = 'waiting_for_developer';
+    session.reason = reason;
+    this.save();
+  }
+
+  emitOrchestratorWaiting(sessionId: string, orchestratorSessionId: string, message: string): void {
+    this.emit({ type: 'orchestrator_waiting', sessionId, orchestratorSessionId, message });
+  }
+
+  /** Hand a developer's disagreement with a deviation to the orchestrator chat. */
+  async handleDeviationDispute(deviation: TaskDeviation): Promise<void> {
+    await this.supervisor?.notifyDeviationDispute(deviation);
+  }
+
+  /** Orchestrator tool: pass a fix request to the step's executor chat. */
+  async requestDeviationFix(deviationId: string, message?: string): Promise<TaskDeviation> {
+    const deviation = getTaskDeviation(this.queue.taskId, deviationId);
+    if (!deviation) throw new DomainError('Deviation not found', 404);
+    if (deviation.status === 'superseded') throw new DomainError('Отклонение уже снято', 409);
+    if (!['running', 'paused'].includes(this.queue.status)) throw new DomainError('Очередь не запущена', 409);
+    const session = this.sessions().find(item => item.sessionId && item.sessionId === deviation.stepSessionId)
+      ?? this.sessions().find(item => (item.points ?? []).some(point => (deviation.stepIds ?? []).includes(point)));
+    if (!session?.sessionId) throw new DomainError('Чат исполнителя не найден', 409);
+    try { getChat(session.sessionId); } catch { throw new DomainError('Чат исполнителя не найден', 409); }
+    const comment = deviation.disputeComment?.trim() || 'переделать без этого отклонения';
+    const extra = typeof message === 'string' && message.trim() ? `${message.trim()}\n` : '';
+    const text = `Разработчик не согласен с отклонением «${deviation.summary}» (${deviation.id}).\n${extra}Что переделать: ${comment}.\nКогда закончишь, вызови Plangent MCP tool report_deviation_fix с deviation_id "${deviation.id}" и outcome "fixed" или "cannot_fix" (и коротким comment, если не можешь исправить).`;
+    markDeviationFix(this.queue.taskId, deviation.id, 'assigned');
+    try {
+      await waitForSessionTurnEnd(session.sessionId);
+      await runAgentWork(session.sessionId, [{ type: 'text', text }]);
+    } catch (error) {
+      markDeviationFix(this.queue.taskId, deviation.id, 'needs_human', { resolution: error instanceof Error ? error.message : String(error) });
+      throw error;
+    }
+    return getTaskDeviation(this.queue.taskId, deviation.id)!;
   }
 
   /** Retry the orchestrator for a step waiting for the developer (for example, after switchAgent). */
@@ -225,6 +261,7 @@ export class Orchestrator {
     }
     const agentId = existingAgentId ?? this.supervisor.agentChoice().agentId;
     if (!getAgent(agentId)) throw new DomainError('Агент оркестратора не найден', 400);
+    this.supervisor.cancelStepIncident(session.id);
     await this.supervisor.handleIncident(session, 'manual_retry', 'Повторный разбор шага оркестратором');
   }
 
@@ -322,8 +359,15 @@ export class Orchestrator {
       purpose,
     });
 
+    const orchestratorOn = !!this.supervisor?.isOrchestratorEnabled();
+    const activeDeviations = listActiveTaskDeviations(taskId);
+    const deviationNote = activeDeviations.length
+      ? '\n\n# Active deviations from the plan\n' + activeDeviations.map(item => `- ${item.id} [${item.source}/${item.status}] steps ${item.stepIds.join(', ') || '—'}: ${item.summary} — ${item.reason}`).join('\n')
+      : '';
+    const report = session.queueMode === 'review_first' ? '' : orchestratorOn ? EXECUTION_REPORT_WITH_ORCHESTRATOR : EXECUTION_REPORT;
+
 const chat = createChat({ project_id: projectId, task_id: taskId, // Plangent's protocol and task context go as a hidden briefing; the chat shows only the short request.
-      metadata: { queue_step: true, reasoningEffort: agent.reasoning_effort, briefing: prompt + (session.queueMode === 'review_first' ? '' : EXECUTION_REPORT) },
+      metadata: { queue_step: true, reasoningEffort: agent.reasoning_effort, briefing: prompt + report + deviationNote },
       agent_id: agent.id, model: agent.model, step_ids: points, role: 'executor',
       policy: session.queueMode === 'review_first' ? 'read-only' : session.permissionPolicy, title: `${task.key} · ${points.join(', ')}` });
     session.sessionId = chat.id;
@@ -484,6 +528,10 @@ const chat = createChat({ project_id: projectId, task_id: taskId, // Plangent's 
     this.stopWatching();
     await Promise.all(live.map(s => this.killSessionProcess(s)));
     for (const s of live) markChatsStopped(s, 'Очередь остановлена');
+    // The orchestrator chat stays available for discussion even while the unfinished queue is stopped.
+    if (this.queue.orchestratorSessionId) {
+      try { updateChat(this.queue.orchestratorSessionId, { status: 'ready', reason: '' }); } catch { /* deleted chat */ }
+    }
   }
 
   // Once every session of the stage is done, go on — or pause if the stage asks for it.
@@ -517,6 +565,7 @@ const chat = createChat({ project_id: projectId, task_id: taskId, // Plangent's 
     await this.supervisor?.dispose();
     Object.assign(this.queue, { status: 'finished', pauseRequested: false, reason: undefined, stageIndex: 0 });
     archiveFinished(this.queue);
+    archiveOrchestratorSession(this.queue);
     this.save();
     this.stopWatching();
     this.emit({ type: 'queue_finished', failed, remarks, deviations });
@@ -529,4 +578,38 @@ const chat = createChat({ project_id: projectId, task_id: taskId, // Plangent's 
       this.emit({ type: 'run_failed', reason });
     });
   }
+}
+
+/**
+ * Executor asks the queue orchestrator to allow a deviation from the plan. Without an active
+ * orchestrator (or outside a live queue step) the executor itself decides and records it.
+ */
+export async function requestQueueDeviation(
+  session: AgentSession,
+  proposal: DeviationInput,
+): Promise<{ pending?: boolean; recorded?: boolean; message: string; deviation?: TaskDeviation }> {
+  const summary = typeof proposal?.summary === 'string' ? proposal.summary.trim() : '';
+  const reason = typeof proposal?.reason === 'string' ? proposal.reason.trim() : '';
+  if (!summary || !reason) throw new DomainError('Deviation requires non-empty summary and reason');
+  const taskId = session.task_id;
+  if (!taskId) throw new DomainError('Task not found', 404);
+  const orch = active.get(taskId);
+  const step = orch?.sessions().find(item => item.sessionId === session.id);
+  const canArbitrate = !!orch && !!step && orch.supervisor?.isOrchestratorEnabled()
+    && step.status === 'running' && (step.kind ?? 'steps') === 'steps' && step.queueMode !== 'review_first';
+  if (!canArbitrate) {
+    const [deviation] = recordTaskDeviations({
+      taskId,
+      stepIds: session.step_ids ?? [],
+      planVersion: getLatestPlan(taskId)?.version ?? null,
+      source: 'executor',
+      decidedBy: 'executor',
+      stepSessionId: session.id,
+      items: [{ summary, reason }],
+    });
+    return { recorded: true, deviation, message: 'The deviation is recorded. Continue the work.' };
+  }
+  await orch!.supervisor.handleIncident(step!, 'deviation_request', `Executor asks to deviate: ${summary} — ${reason}`, { summary, reason });
+  try { updateChat(session.id, { status: 'waiting', reason: `Оркестратор рассматривает отклонение: ${summary}` }); } catch { /* chat deleted */ }
+  return { pending: true, message: 'The request was sent to the queue orchestrator. End your turn and wait for its decision before departing from the plan.' };
 }

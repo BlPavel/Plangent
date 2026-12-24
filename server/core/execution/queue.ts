@@ -23,7 +23,7 @@ export function initQueues(): void {
       }
     }
     if (queue.orchestratorSessionId && queries.initQueuesSelectAgentSessions(queue.orchestratorSessionId)) {
-      updateSession(queue.orchestratorSessionId, { status: 'complete', reason: 'Очередь остановлена: приложение перезапущено' });
+      updateSession(queue.orchestratorSessionId, { status: 'ready', reason: 'Очередь остановлена: приложение перезапущено' });
     }
     saveQueue(queue, false);
   }
@@ -64,7 +64,8 @@ export function archiveFinished(queue: TaskQueue): void {
   if (!done.length) return;
   queue.stages = queue.stages.filter(st => !done.includes(st));
   const run: QueueRun = { id: uuidv4(), finishedAt: new Date().toISOString(), stages: done };
-  if (queue.orchestratorSessionId) {
+  // The orchestrator chat belongs to the current unfinished work; only a fully completed run archives it.
+  if (queue.orchestratorSessionId && queue.stages.length === 0) {
     run.orchestratorSessionId = queue.orchestratorSessionId;
     queue.orchestratorSessionId = undefined;
   }

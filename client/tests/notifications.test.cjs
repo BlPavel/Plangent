@@ -228,6 +228,10 @@ test('queue waiting events raise a system notification while the app is unfocuse
     assert.match(notifications[0][0], /TASK-1/)
     assert.match(notifications[0][1], /решение/)
     assert.equal(notifications[0][2], '/task/t1?project=p1')
+    listener({ type: 'orchestrator_waiting', taskId: 't1', projectId: 'p1', taskKey: 'TASK-1', sessionId: 's1', orchestratorSessionId: 'orch-chat', message: 'Оркестратор ждёт решения по отклонению' })
+    assert.equal(notifications.length, 2)
+    assert.match(notifications[1][1], /отклонению/)
+    assert.equal(notifications[1][2], '/task/t1?project=p1&session=orch-chat')
   } finally {
     global.document = prevDocument
   }

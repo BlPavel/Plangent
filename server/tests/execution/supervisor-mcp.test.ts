@@ -315,6 +315,88 @@ test('queue supervisor MCP tools route decisions and stay restricted to the orch
       await stopOrchestrator(withOptions.orch);
     });
 
+    await t.test('executor deviation requests go through the orchestrator and resolve_deviation closes records', async () => {
+      const task = tasks.createTask({ project_id: project.id, title: 'Deviation request flow' });
+      preparation.createPlan({ task_id: task.id, content: '- [ ] (p1) Implement' });
+      const queue = execution.replaceStages(execution.getQueue(task.id, project.id), [{
+        sessions: [{ agentId: plainAgent.id, points: ['p1'] }],
+      }]);
+      queue.status = 'running';
+      queue.stageIndex = 0;
+      const step = queue.stages[0].sessions[0];
+      step.status = 'running';
+      const execChat = createAgentSession({
+        project_id: project.id, task_id: task.id, step_ids: ['p1'],
+        agent_id: plainAgent.id, role: 'executor', policy: 'allow-all',
+      });
+      step.sessionId = execChat.id;
+      execution.saveQueue(queue);
+      const orch = new Orchestrator(queue);
+      orch.supervisor = new QueueSupervisor(orch);
+      orchestrators.push(orch);
+      agents.updateSession(execChat.id, { status: 'thinking' });
+      await new Promise(resolve => setTimeout(resolve, 50));
+
+      const requested = await callTool(execChat.id, 'request_deviation', { summary: 'Skip flaky test', reason: 'Unrelated module' });
+      assert.equal(requested.isError, undefined);
+      const requestBody = JSON.parse(requested.content[0].text) as { pending?: boolean };
+      assert.equal(requestBody.pending, true);
+      assert.equal(step.status, 'orchestrating');
+      await until(() => !!orch.queue.orchestratorSessionId);
+      const chatId = orch.queue.orchestratorSessionId!;
+      await until(() => history(chatId).some(event => event.type === 'user' && String(event.payload.text).includes('Skip flaky test')));
+      const logResult = await callTool(chatId, 'get_queue_step_log', { session_id: step.id });
+      assert.equal(JSON.parse(logResult.content[0].text).trigger, 'deviation_request');
+
+      const approval = await callTool(chatId, 'reply_to_step', {
+        session_id: step.id, message: 'Approved, continue',
+        deviation: { summary: 'Skip flaky test', reason: 'Unrelated module' },
+      });
+      assert.equal(approval.isError, undefined);
+      await until(() => deviations.listTaskDeviations(task.id).length === 1);
+      const [saved] = deviations.listTaskDeviations(task.id);
+      assert.equal(saved.decidedBy, 'orchestrator');
+      assert.equal(saved.status, 'open');
+      assert.equal(saved.stepSessionId, execChat.id);
+      assert.equal(step.status, 'running');
+
+      // A developer disagreement is passed to the executor chat, and the executor reports the outcome.
+      deviations.disputeDeviation(task.id, saved.id, 'Redo without the skip');
+      const fix = await callTool(chatId, 'send_deviation_fix', { deviation_id: saved.id, message: 'Сделай тест зелёным без пропуска' });
+      assert.equal(fix.isError, undefined);
+      assert.equal((JSON.parse(fix.content[0].text) as { fixState?: string }).fixState, 'assigned');
+      await until(() => history(execChat.id).some(event => event.type === 'user' && String(event.payload.text).includes('Сделай тест зелёным без пропуска')));
+      await until(() => ['thinking', 'waiting'].includes(agents.getSession(execChat.id).status));
+      const cannotFix = await callTool(execChat.id, 'report_deviation_fix', {
+        deviation_id: saved.id, outcome: 'cannot_fix', comment: 'Нужно решение разработчика',
+      });
+      assert.equal(cannotFix.isError, undefined);
+      assert.equal((JSON.parse(cannotFix.content[0].text) as { fixState?: string }).fixState, 'needs_human');
+
+      // Without an active orchestrator the executor records the deviation itself.
+      const soloTask = tasks.createTask({ project_id: project.id, title: 'Solo deviation' });
+      preparation.createPlan({ task_id: soloTask.id, content: '- [ ] (p1) Implement' });
+      const soloChat = createAgentSession({
+        project_id: project.id, task_id: soloTask.id, step_ids: ['p1'],
+        agent_id: plainAgent.id, role: 'executor', policy: 'allow-all',
+      });
+      agents.updateSession(soloChat.id, { status: 'thinking' });
+      const solo = await callTool(soloChat.id, 'request_deviation', { summary: 'Local choice', reason: 'No orchestrator' });
+      assert.equal(solo.isError, undefined);
+      const soloBody = JSON.parse(solo.content[0].text) as { recorded?: boolean; deviation?: { decidedBy?: string } };
+      assert.equal(soloBody.recorded, true);
+      assert.equal(soloBody.deviation?.decidedBy, 'executor');
+      assert.equal(deviations.listTaskDeviations(soloTask.id).length, 1);
+
+      const resolved = await callTool(chatId, 'resolve_deviation', { deviation_id: saved.id, reason: 'No longer needed' });
+      assert.equal(resolved.isError, undefined);
+      const resolvedBody = JSON.parse(resolved.content[0].text) as { status: string; resolvedBy: string; resolution: string };
+      assert.equal(resolvedBody.status, 'superseded');
+      assert.equal(resolvedBody.resolvedBy, 'orchestrator');
+      assert.equal(resolvedBody.resolution, 'No longer needed');
+      await stopOrchestrator(orch);
+    });
+
     await t.test('tools are restricted to queue-orchestrator and recognized when optional fields are omitted', async () => {
       const orchestrator = createAgentSession({
         project_id: project.id, agent_id: plainAgent.id, role: 'queue-orchestrator', policy: 'read-only',

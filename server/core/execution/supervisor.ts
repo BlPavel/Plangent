@@ -7,6 +7,7 @@ import type {
   OrchestratorSessionStatus,
   QueueSessionMode,
   TaskDeviation,
+  TaskQueue,
 } from '../../models';
 import {
   cancelSession as cancelChat,
@@ -17,18 +18,86 @@ import {
   markAgentWorkFinished,
   onAgentEvent,
   runAgentWork,
+  sessionTurnActive,
+  updateSession,
 } from '../agents';
 import { resolveQueueOrchestratorInstruction } from '../library';
 import { getLatestPlan, parsePlanSteps } from '../preparation';
 import { effectiveGitSettings, orchestratorAgent } from '../settings';
 import { getTask } from '../tasks';
-import { countRunDeviations, listTaskDeviations, recordTaskDeviations } from './deviations';
+import { saveQueue } from './queue';
+import { countRunDeviations, listActiveTaskDeviations, markDeviationFix, recordTaskDeviations } from './deviations';
 import type { DeviationInput } from './deviations';
 import type { Orchestrator } from './orchestrator';
 
 export const MAX_INTERVENTIONS_PER_STEP = 3;
 
-export type IncidentTrigger = 'request_help' | 'turn_end_no_report' | 'agent_error' | 'manual_retry';
+export type IncidentTrigger = 'request_help' | 'turn_end_no_report' | 'agent_error' | 'manual_retry' | 'deviation_request' | 'developer_reply';
+
+export function orchestratorEnabledForQueue(queue: { projectId: string; orchestrator?: TaskQueue['orchestrator'] }): boolean {
+  const configured = queue.orchestrator?.enabled;
+  if (typeof configured === 'boolean') return configured;
+  try {
+    return effectiveGitSettings(queue.projectId).values.orchestrator_enabled === true;
+  } catch {
+    return false;
+  }
+}
+
+export function orchestratorAgentChoice(queue: { projectId: string; orchestrator?: TaskQueue['orchestrator'] }): { agentId: string; model: string; effort: string } {
+  const config = queue.orchestrator;
+  return orchestratorAgent(queue.projectId, config
+    ? { agentId: config.agentId, model: config.model, effort: config.reasoningEffort }
+    : undefined);
+}
+
+export function deviationDisputeText(deviation: TaskDeviation): string {
+  const comment = deviation.disputeComment?.trim() || 'переделать без этого отклонения';
+  return [
+    `Разработчик не согласен с отклонением «${deviation.summary}» (${deviation.id}).`,
+    `Что переделать: ${comment}.`,
+    'Разбери запрос: если исправление реально, передай задачу исполнителю через send_deviation_fix; если отклонение было вынужденным или неактуальным, объясни разработчику или закрой его через resolve_deviation.',
+  ].join('\n');
+}
+
+export function orchestratorBriefing(taskId: string, projectId: string): string {
+  const instruction = resolveQueueOrchestratorInstruction(projectId);
+  const deviations = listActiveTaskDeviations(taskId);
+  const journal = deviations.length
+    ? deviations.map(item => {
+      const note = item.disputeComment ? ` | developer asks to redo: ${item.disputeComment}` : '';
+      return `- ${item.id} [${item.source}/${item.status}] steps ${item.stepIds.join(', ') || '—'}: ${item.summary} — ${item.reason}${note}`;
+    }).join('\n')
+    : 'No active deviations.';
+  return `${instruction}\n\n# Active deviations from the plan\n${journal}`;
+}
+
+/** Get or create the run's orchestrator chat, including for a stopped unfinished run. */
+export function ensureOrchestratorChatForQueue(queue: TaskQueue): string {
+  const existing = queue.orchestratorSessionId;
+  if (existing) {
+    try {
+      getSession(existing);
+      return existing;
+    } catch { /* deleted chat: create a new one */ }
+  }
+  const choice = orchestratorAgentChoice(queue);
+  if (!getAgent(choice.agentId)) throw new DomainError('Агент оркестратора не найден');
+  const task = getTask(queue.taskId);
+  const chat = createChat({
+    project_id: queue.projectId,
+    task_id: queue.taskId,
+    agent_id: choice.agentId,
+    model: choice.model,
+    role: 'queue-orchestrator',
+    policy: 'read-only',
+    title: `${task?.key ?? queue.taskId} · Оркестратор очереди`,
+    metadata: { reasoningEffort: choice.effort, briefing: orchestratorBriefing(queue.taskId, queue.projectId) },
+  });
+  queue.orchestratorSessionId = chat.id;
+  saveQueue(queue);
+  return chat.id;
+}
 
 export type SupervisorDecision =
   | { kind: 'reply'; message: string; deviation?: DeviationInput }
@@ -73,8 +142,24 @@ interface Incident {
   decisionApplied: boolean;
   /** Exact prompt text of the incident turn; used to bind events to its actual start. */
   prompt?: string;
+  /** A deviation the executor asks the orchestrator to allow. */
+  proposal?: DeviationInput;
   finished: Promise<void>;
   resolveFinished: () => void;
+}
+
+interface Escalation {
+  sessionId: string;
+  orchestratorSessionId: string;
+  summary: string;
+  options?: string[];
+  reason: string;
+  humanTouched: boolean;
+  turn?: Incident;
+}
+
+function escalationText(summary: string, options?: string[]): string {
+  return options?.length ? `${summary}\n${options.map(option => `- ${option}`).join('\n')}` : summary;
 }
 
 function errorMessage(error: unknown): string {
@@ -134,6 +219,7 @@ function validateDecision(decision: SupervisorDecision): void {
 export class QueueSupervisor {
   private incidents: Incident[] = [];
   private activeIncident?: Incident;
+  private escalations = new Map<string, Escalation>();
   private incidentTurnActive = false;
   private draining = false;
   private disposed = false;
@@ -160,24 +246,41 @@ export class QueueSupervisor {
   }
 
   isOrchestratorEnabled(): boolean {
-    const configured = this.queue.orchestrator?.enabled;
-    if (typeof configured === 'boolean') return configured;
-    try {
-      return effectiveGitSettings(this.queue.projectId).values.orchestrator_enabled === true;
-    } catch {
-      return false;
-    }
+    return orchestratorEnabledForQueue(this.queue);
   }
 
   /** The orchestrator agent and model choice: the queue override, then the project cascade. */
   agentChoice(): { agentId: string; model: string; effort: string } {
-    const config = this.queue.orchestrator;
-    return orchestratorAgent(this.queue.projectId, config
-      ? { agentId: config.agentId, model: config.model, effort: config.reasoningEffort }
-      : undefined);
+    return orchestratorAgentChoice(this.queue);
   }
 
-  async handleIncident(session: OrchestratorQueueSession, trigger: IncidentTrigger, reason: string): Promise<void> {
+  private waitingEscalation(chatId?: string): Escalation | undefined {
+    if (!chatId) return undefined;
+    return [...this.escalations.values()].find(escalation => escalation.orchestratorSessionId === chatId);
+  }
+
+  private dropEscalation(sessionId: string): void {
+    this.escalations.delete(sessionId);
+  }
+
+  private markOrchestratorWaiting(chatId: string, reason: string): void {
+    try { updateSession(chatId, { status: 'waiting', reason }); } catch { /* chat deleted */ }
+  }
+
+  private scheduleOrchestratorWaiting(chatId: string): void {
+    const tryMark = () => {
+      if (this.disposed) return;
+      const escalation = this.waitingEscalation(chatId);
+      if (!escalation) return;
+      let turnActive = false;
+      try { turnActive = sessionTurnActive(chatId) || getSession(chatId).status === 'thinking'; } catch { return; }
+      if (turnActive) { setTimeout(tryMark, 10); return; }
+      this.markOrchestratorWaiting(chatId, escalation.reason);
+    };
+    setTimeout(tryMark, 0);
+  }
+
+  async handleIncident(session: OrchestratorQueueSession, trigger: IncidentTrigger, reason: string, proposal?: DeviationInput): Promise<void> {
     if (this.disposed) return;
     if ((session.kind ?? 'steps') !== 'steps' || session.queueMode === 'review_first') {
       this.orchestrator.waitForDeveloper(session, reason);
@@ -191,6 +294,7 @@ export class QueueSupervisor {
     if (this.incidents.some(incident => incident.session.id === session.id && ['queued', 'active'].includes(incident.state))) return;
     this.orchestrator.setOrchestrating(session);
     const incident = makeIncident(session, trigger, reason);
+    if (proposal) incident.proposal = proposal;
     this.incidents.push(incident);
     void this.drain();
   }
@@ -198,7 +302,7 @@ export class QueueSupervisor {
   async applyDecision(orchestratorSessionId: string, stepSessionId: string, decision: SupervisorDecision): Promise<void> {
     validateDecision(decision);
     const incident = this.activeIncident;
-    if (this.disposed || !incident || incident.state !== 'active' || !this.incidentTurnActive
+    if (this.disposed || !incident || incident.state !== 'active' || incident.decisionApplied
       || incident.session.id !== stepSessionId
       || !this.configuredOrchestratorSessionId || orchestratorSessionId !== this.configuredOrchestratorSessionId) {
       throw new DomainError('Нет активного инцидента для этого шага');
@@ -207,6 +311,8 @@ export class QueueSupervisor {
     incident.state = 'applying';
     incident.decisionApplied = true;
     const session = incident.session;
+    const escalation = this.escalations.get(session.id);
+    const humanDecision = !!escalation?.humanTouched;
     const deviation = 'deviation' in decision ? decision.deviation : undefined;
     try {
       if (deviation) {
@@ -215,6 +321,8 @@ export class QueueSupervisor {
           stepIds: session.points ?? [],
           planVersion: getLatestPlan(this.queue.taskId)?.version ?? null,
           source: 'orchestrator',
+          decidedBy: humanDecision ? 'developer' : 'orchestrator',
+          humanDecision,
           ...(session.sessionId ? { stepSessionId: session.sessionId } : {}),
           orchestratorSessionId,
           items: [deviation],
@@ -227,8 +335,22 @@ export class QueueSupervisor {
         case 'complete': await this.orchestrator.complete(session, decision.summary); break;
         case 'restart': await this.orchestrator.restart(session, decision.reason); break;
         case 'skip': await this.orchestrator.skip(session, decision.reason); break;
-        case 'escalate': this.orchestrator.escalate(session, decision.summary, decision.options); break;
+        case 'escalate': {
+          this.orchestrator.escalate(session, decision.summary, decision.options);
+          const reason = escalationText(decision.summary, decision.options);
+          this.escalations.set(session.id, {
+            sessionId: session.id,
+            orchestratorSessionId,
+            summary: decision.summary,
+            options: decision.options,
+            reason,
+            humanTouched: escalation?.humanTouched ?? false,
+          });
+          this.orchestrator.emitOrchestratorWaiting(session.id, orchestratorSessionId, reason);
+          break;
+        }
       }
+      if (decision.kind !== 'escalate') this.dropEscalation(session.id);
       incident.state = 'done';
     } catch (error) {
       incident.state = 'failed';
@@ -238,23 +360,27 @@ export class QueueSupervisor {
       this.incidentTurnActive = false;
       if (this.activeIncident === incident) this.activeIncident = undefined;
       incident.resolveFinished();
+      if (decision.kind !== 'escalate' || incident.state !== 'done') void this.drain();
     }
   }
 
   recordIncidentDeviation(orchestratorSessionId: string, stepSessionId: string, deviation: DeviationInput): TaskDeviation {
     const incident = this.activeIncident;
-    if (this.disposed || !incident || incident.state !== 'active' || !this.incidentTurnActive
+    if (this.disposed || !incident || incident.state !== 'active' || incident.decisionApplied
       || incident.session.id !== stepSessionId
       || !this.configuredOrchestratorSessionId || orchestratorSessionId !== this.configuredOrchestratorSessionId) {
       throw new DomainError('Нет активного инцидента для этого шага');
     }
     validateDeviationInput(deviation, 'record_deviation');
     const session = incident.session;
+    const humanDecision = !!this.escalations.get(session.id)?.humanTouched;
     const [recorded] = recordTaskDeviations({
       taskId: this.queue.taskId,
       stepIds: session.points ?? [],
       planVersion: getLatestPlan(this.queue.taskId)?.version ?? null,
       source: 'orchestrator',
+      decidedBy: humanDecision ? 'developer' : 'orchestrator',
+      humanDecision,
       ...(session.sessionId ? { stepSessionId: session.sessionId } : {}),
       orchestratorSessionId,
       items: [deviation],
@@ -295,11 +421,16 @@ export class QueueSupervisor {
       },
       ...(incident ? { trigger: incident.trigger, reason: incident.reason } : {}),
       events,
-      deviations: listTaskDeviations(this.queue.taskId, { status: 'open' }),
+      deviations: listActiveTaskDeviations(this.queue.taskId),
     };
   }
 
   cancelStepIncident(stepQueueId: string): void {
+    const escalation = this.escalations.get(stepQueueId);
+    this.dropEscalation(stepQueueId);
+    if (escalation) {
+      try { updateSession(escalation.orchestratorSessionId, { status: 'ready', reason: '' }); } catch { /* chat deleted */ }
+    }
     const cancelled = this.incidents.filter(incident => incident.session.id === stepQueueId
       && (incident.state === 'queued' || incident.state === 'active'));
     for (const incident of cancelled) {
@@ -325,6 +456,7 @@ export class QueueSupervisor {
       incident.resolveFinished();
     }
     this.incidents = [];
+    this.escalations.clear();
     this.activeIncident = undefined;
     this.incidentTurnActive = false;
     const chatId = this.configuredOrchestratorSessionId;
@@ -364,6 +496,7 @@ export class QueueSupervisor {
     this.draining = true;
     try {
       while (!this.disposed) {
+        if (this.escalations.size > 0) return;
         const incident = this.incidents.find(item => item.state === 'queued');
         if (!incident) return;
         await this.processIncident(incident);
@@ -408,41 +541,24 @@ export class QueueSupervisor {
     if (incident.state === 'active' && !this.disposed) await incident.finished;
   }
 
-  private async ensureOrchestratorChat(): Promise<string> {
-    const existing = this.queue.orchestratorSessionId;
-    if (existing) {
-      try {
-        getSession(existing);
-        this.currentOrchestratorSessionId = existing;
-        return existing;
-      } catch { /* deleted chat: create a new one */ }
-    }
-    const choice = this.agentChoice();
-    if (!getAgent(choice.agentId)) throw new DomainError('Агент оркестратора не найден');
-    const task = getTask(this.queue.taskId);
-    const chat = createChat({
-      project_id: this.queue.projectId,
-      task_id: this.queue.taskId,
-      agent_id: choice.agentId,
-      model: choice.model,
-      role: 'queue-orchestrator',
-      policy: 'read-only',
-      title: `${task?.key ?? this.queue.taskId} · Оркестратор очереди`,
-      metadata: { reasoningEffort: choice.effort, briefing: this.orchestratorBriefing() },
-    });
-    this.currentOrchestratorSessionId = chat.id;
-    this.queue.orchestratorSessionId = chat.id;
-    this.orchestrator.save();
-    return chat.id;
+  async ensureOrchestratorChat(): Promise<string> {
+    const chatId = ensureOrchestratorChatForQueue(this.queue);
+    this.currentOrchestratorSessionId = chatId;
+    return chatId;
   }
 
-  private orchestratorBriefing(): string {
-    const instruction = resolveQueueOrchestratorInstruction(this.queue.projectId);
-    const deviations = listTaskDeviations(this.queue.taskId, { status: 'open' });
-    const journal = deviations.length
-      ? deviations.map(item => `- ${item.id} [${item.source}] steps ${item.stepIds.join(', ') || '—'}: ${item.summary} — ${item.reason}`).join('\n')
-      : 'No open deviations.';
-    return `${instruction}\n\n# Open deviations from the plan\n${journal}`;
+  /** Wake the orchestrator chat with a developer request about a disputed deviation. */
+  async notifyDeviationDispute(deviation: TaskDeviation): Promise<void> {
+    if (this.disposed) return;
+    const chatId = await this.ensureOrchestratorChat();
+    if (this.waitingEscalation(chatId)) return;
+    await this.waitForChatIdle(chatId);
+    if (this.disposed) return;
+    try {
+      await runAgentWork(chatId, [{ type: 'text', text: deviationDisputeText(deviation) }]);
+    } catch (error) {
+      try { markDeviationFix(this.queue.taskId, deviation.id, 'needs_human', { resolution: errorMessage(error) }); } catch { /* keep original */ }
+    }
   }
 
   private incidentPrompt(incident: Incident): string {
@@ -457,6 +573,12 @@ export class QueueSupervisor {
       stepList ? `Steps:\n${stepList}` : '',
       `Trigger: ${incident.trigger}`,
       `Reason: ${incident.reason}`,
+      ...(incident.proposal ? [
+        `The executor asks to allow a deviation from the plan:`,
+        `Summary: ${incident.proposal.summary}`,
+        `Reason: ${incident.proposal.reason}`,
+        'Evaluate the proposal against the plan and materials. Approve it by replying to the step and passing this deviation (reply_to_step with deviation), reject it with reply_to_step without a deviation and an explanation, or escalate_to_developer if it needs a human decision.',
+      ] : []),
       `Intervention ${(session.orchestratorAttempts ?? 0) + 1} of ${MAX_INTERVENTIONS_PER_STEP}.`,
       'Investigate in read-only mode and apply exactly one terminal supervisor action for this step session ID.',
     ].filter(Boolean).join('\n');
@@ -485,8 +607,21 @@ export class QueueSupervisor {
     const chatId = this.configuredOrchestratorSessionId;
     if (!chatId || id !== chatId) return;
     const incident = this.activeIncident;
-    if (!incident || incident.state !== 'active' || incident.decisionApplied || !incident.prompt || text !== incident.prompt) return;
+    if (incident && incident.state === 'active' && !incident.decisionApplied && incident.prompt && text === incident.prompt) {
+      this.incidentTurnActive = true;
+      return;
+    }
+    if (incident && incident.state === 'active' && incident.trigger === 'developer_reply') return;
+    const escalation = this.waitingEscalation(chatId);
+    if (!escalation) return;
+    const session = this.orchestrator.sessions().find(item => item.id === escalation.sessionId);
+    if (!session) return;
+    const synthetic = makeIncident(session, 'developer_reply', escalation.reason);
+    synthetic.state = 'active';
+    this.activeIncident = synthetic;
     this.incidentTurnActive = true;
+    escalation.humanTouched = true;
+    escalation.turn = synthetic;
   }
 
   private onOrchestratorEvent(id: string, kind: 'turn_end' | 'error-state', reason?: string): void {
@@ -494,12 +629,25 @@ export class QueueSupervisor {
     const chatId = this.configuredOrchestratorSessionId;
     if (!chatId || id !== chatId) return;
     const incident = this.activeIncident;
-    if (!this.incidentTurnActive || !incident || incident.state !== 'active' || incident.decisionApplied) return;
-    this.incidentTurnActive = false;
-    const detail = kind === 'error-state'
-      ? (reason?.trim() || 'неизвестная ошибка агента')
-      : 'агент завершил ход без терминального действия';
-    this.failFast(incident, `Ошибка оркестратора: ${detail}`);
+    if (this.incidentTurnActive && incident && incident.state === 'active' && !incident.decisionApplied) {
+      this.incidentTurnActive = false;
+      if (incident.trigger === 'developer_reply') {
+        if (this.activeIncident === incident) this.activeIncident = undefined;
+        const escalation = this.waitingEscalation(chatId);
+        if (escalation) {
+          escalation.turn = undefined;
+          this.scheduleOrchestratorWaiting(chatId);
+        }
+        return;
+      }
+      const detail = kind === 'error-state'
+        ? (reason?.trim() || 'неизвестная ошибка агента')
+        : 'агент завершил ход без терминального действия';
+      this.failFast(incident, `Ошибка оркестратора: ${detail}`);
+      return;
+    }
+    const escalation = this.waitingEscalation(chatId);
+    if (escalation) this.scheduleOrchestratorWaiting(chatId);
   }
 
   private failFast(current: Incident, message: string): void {

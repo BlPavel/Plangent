@@ -6,6 +6,7 @@ const signatures = Object.entries(plangentTools).filter(([name]) => name !== 'gi
 const supervisorTools = [
   'get_queue_step_log', 'record_deviation', 'reply_to_step', 'complete_queue_step',
   'restart_queue_step', 'skip_queue_step', 'escalate_to_developer',
+  'resolve_deviation', 'send_deviation_fix', 'request_deviation', 'report_deviation_fix',
 ] as const;
 
 const MCP_WRAPPER_KEYS = new Set(['server', 'tool', 'arguments', 'ServerName', 'ToolName', 'Arguments', 'serverName', 'toolName']);

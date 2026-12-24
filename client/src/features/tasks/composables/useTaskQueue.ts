@@ -214,6 +214,33 @@ export function useTaskQueue(projectId: Ref<string | undefined>, taskId: Ref<str
     return result
   }
 
+  async function disputeDeviation(id: string, comment?: string) {
+    const target = params()
+    return run(async () => {
+      const updated = await tasksEndpoints.disputeDeviation({ params: { ...target, deviationId: id }, body: comment?.trim() ? { comment: comment.trim() } : {} })
+      if (updated && target.taskId === taskId.value && target.projectId === projectId.value) {
+        deviations.value = deviations.value.map(d => d.id === updated.id ? updated : d)
+      }
+      return updated
+    })
+  }
+
+  async function addDeviationMessage(id: string, text: string) {
+    const target = params()
+    return run(async () => {
+      const updated = await tasksEndpoints.deviationMessage({ params: { ...target, deviationId: id }, body: { text } })
+      if (updated && target.taskId === taskId.value && target.projectId === projectId.value) {
+        deviations.value = deviations.value.map(d => d.id === updated.id ? updated : d)
+      }
+      return updated
+    })
+  }
+
+  async function ensureOrchestratorChat() {
+    const target = params()
+    return run(() => tasksEndpoints.orchestratorChat({ params: target }))
+  }
+
   function applyEvent(event: { type: string; taskId?: unknown; queue?: unknown; deviations?: unknown }) {
     if (event.taskId !== taskId.value) return
     if (event.type === 'queue_updated') queue.value = event.queue as TaskQueue
@@ -226,6 +253,7 @@ export function useTaskQueue(projectId: Ref<string | undefined>, taskId: Ref<str
     addSessions, addFromPlan, removeSession, removeStage, updateSession, updateStage, moveSession, mergeStages, splitSession, clearFinished, clearAll,
     start, stop, pauseAfterStage, resume, clearHistory, sessionAction,
     setOrchestratorConfig, reorchestrate, acknowledgeDeviation, acknowledgeStaleDeviations,
+    disputeDeviation, addDeviationMessage, ensureOrchestratorChat,
   }
 }
 

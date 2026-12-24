@@ -11,7 +11,17 @@ export interface QueueOrchestratorConfig {
     reasoningEffort?: string;
 }
 export type DeviationSource = 'orchestrator' | 'executor';
-export type DeviationStatus = 'open' | 'acknowledged' | 'superseded';
+export type DeviationStatus = 'open' | 'acknowledged' | 'superseded' | 'disputed';
+export type DeviationDecider = 'orchestrator' | 'executor' | 'developer';
+export type DeviationResolver = DeviationDecider | 'plan';
+export type DeviationFixState = 'requested' | 'assigned' | 'fixed' | 'needs_human';
+export interface DeviationMessage {
+    id: string;
+    deviationId: string;
+    author: 'developer';
+    text: string;
+    createdAt: string;
+}
 export interface TaskDeviation {
     id: string;
     taskId: string;
@@ -23,6 +33,21 @@ export interface TaskDeviation {
     summary: string;
     reason: string;
     status: DeviationStatus;
+    /** Who allowed the deviation. */
+    decidedBy?: DeviationDecider;
+    /** The deviation was allowed by the developer's explicit decision. */
+    humanDecision?: boolean;
+    /** Why the deviation was superseded or what happened with the requested fix. */
+    resolution?: string;
+    resolvedBy?: DeviationResolver;
+    resolvedSessionId?: string;
+    supersededById?: string;
+    /** The developer's «Не согласен» request: what to redo. */
+    disputeComment?: string;
+    /** Progress of a developer-requested fix while the queue is active. */
+    fixState?: DeviationFixState;
+    /** Developer notes attached to the deviation card. */
+    messages?: DeviationMessage[];
     createdAt: string;
     updatedAt: string;
 }
@@ -136,6 +161,12 @@ export type OrchestratorPOSTDeviationsAcknowledgeStaleBody = {
 export type OrchestratorPOSTDeviationsAcknowledgeStaleResponse = {
     "updated": number;
 };
+export type OrchestratorPOSTDeviationsDisputeBody = {
+    "comment"?: string;
+};
+export type OrchestratorPOSTDeviationsMessagesBody = {
+    "text": string;
+};
 export interface QueueEndpoints {
     "GET /api/queues/blocked": Endpoint<"GET /api/queues/blocked", never, OrchestratorGETBlockedResponse, Record<string, never>, "json", never>;
     "GET /api/queues/active": Endpoint<"GET /api/queues/active", never, OrchestratorGETActiveResponse, Record<string, never>, "json", never>;
@@ -155,6 +186,9 @@ export interface QueueEndpoints {
         "status"?: DeviationStatus;
     }, "json", never>;
     "POST /api/projects/:projectId/tasks/:taskId/deviations/:deviationId/acknowledge": Endpoint<"POST /api/projects/:projectId/tasks/:taskId/deviations/:deviationId/acknowledge", never, C.TaskDeviation, Record<string, never>, "json", never>;
+    "POST /api/projects/:projectId/tasks/:taskId/deviations/:deviationId/dispute": Endpoint<"POST /api/projects/:projectId/tasks/:taskId/deviations/:deviationId/dispute", OrchestratorPOSTDeviationsDisputeBody, C.TaskDeviation, Record<string, never>, "json", never>;
+    "POST /api/projects/:projectId/tasks/:taskId/deviations/:deviationId/messages": Endpoint<"POST /api/projects/:projectId/tasks/:taskId/deviations/:deviationId/messages", OrchestratorPOSTDeviationsMessagesBody, C.TaskDeviation, Record<string, never>, "json", never>;
+    "POST /api/projects/:projectId/tasks/:taskId/queue/orchestrator-chat": Endpoint<"POST /api/projects/:projectId/tasks/:taskId/queue/orchestrator-chat", never, { "sessionId": string }, Record<string, never>, "json", never>;
     "POST /api/projects/:projectId/tasks/:taskId/deviations/acknowledge-stale": Endpoint<"POST /api/projects/:projectId/tasks/:taskId/deviations/acknowledge-stale", OrchestratorPOSTDeviationsAcknowledgeStaleBody, OrchestratorPOSTDeviationsAcknowledgeStaleResponse, Record<string, never>, "json", never>;
     "POST /api/projects/:projectId/tasks/:taskId/done": Endpoint<"POST /api/projects/:projectId/tasks/:taskId/done", never, null | C.Task, Record<string, never>, "json", never>;
 }

@@ -8,6 +8,7 @@ import { migrateDangerousCommands } from './023-migrate-dangerous-commands';
 import { addAgentSessionsSchema } from './024-agent-sessions-schema';
 import { addCodeReviewExternal } from './025-code-review-external';
 import { addConflictWorkflow } from './026-conflict-workflow';
+import { addDeviationWorkflow } from './027-deviation-workflow';
 import { addBranchQuestionRemark } from './012-branch-question-remark';
 import { addWorkspacePortSlot } from './013-workspace-port-slot';
 import { addTaskReviewAgent } from './014-task-review-agent';
@@ -291,5 +292,6 @@ export function migrate(db: Database.Database): void {
   addAgentSessionsSchema(db);
   addCodeReviewExternal(db);
   addConflictWorkflow(db);
+  addDeviationWorkflow(db);
 }
 

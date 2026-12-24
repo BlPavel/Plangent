@@ -59,6 +59,13 @@ export function startQueueNotifications() {
       case 'session_waiting':
         alert('нужна помощь', event.message, 'warning')
         break
+      case 'orchestrator_waiting': {
+        const chatTarget = taskTarget(event.taskId, event.projectId, event.orchestratorSessionId)
+        const shortBody = compactNotificationText(event.message, 110)
+        if (focused()) app.toast(`${key}: ${shortBody}`, 'warning', actionFor(chatTarget, 'Открыть чат оркестратора'))
+        platform.notify?.(compactNotificationText(`${key}: нужна помощь`, 60), shortBody, chatTarget)
+        break
+      }
       case 'session_ready_for_execution':
         alert('шаг ждёт команды', event.message, 'warning')
         break

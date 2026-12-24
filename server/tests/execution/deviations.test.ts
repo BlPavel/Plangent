@@ -27,10 +27,13 @@ test('deviation journal: storage, lifecycle, remap and task context', async () =
       migrate(memory);
       const columns = (memory.prepare('PRAGMA table_info(task_deviations)').all() as { name: string }[]).map(column => column.name);
       for (const name of ['id', 'task_id', 'step_ids', 'plan_version', 'source', 'step_session_id',
-        'orchestrator_session_id', 'summary', 'reason', 'status', 'created_at', 'updated_at']) {
+        'orchestrator_session_id', 'summary', 'reason', 'status', 'decided_by', 'human_decision',
+        'resolution', 'resolved_by', 'resolved_session_id', 'superseded_by', 'dispute_comment',
+        'fix_state', 'created_at', 'updated_at']) {
         assert.ok(columns.includes(name), `missing column ${name}`);
       }
       assert.ok(memory.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='task_deviations_task_status'").get());
+      assert.ok(memory.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='task_deviation_messages'").get());
     } finally {
       memory.close();
     }
@@ -176,6 +179,61 @@ test('deviation journal: storage, lifecycle, remap and task context', async () =
     assert.equal(deviations.countRunDeviations(countTask.id, [], 'orch-1'), 1);
     assert.equal(deviations.countRunDeviations(countTask.id, [], undefined), 0);
 
+    // Developer workflow: disagreement, thread notes, fix progress and resolution.
+    const workflowTask = makeTask('Workflow');
+    const [humanDeviation] = deviations.recordTaskDeviations({
+      taskId: workflowTask.id, stepIds: ['p1'], planVersion: 1, source: 'orchestrator',
+      decidedBy: 'developer', humanDecision: true,
+      items: [{ summary: 'Human decision', reason: 'Allowed by developer' }],
+    });
+    assert.equal(humanDeviation.decidedBy, 'developer');
+    assert.equal(humanDeviation.humanDecision, true);
+    const [workflowDeviation] = deviations.recordTaskDeviations({
+      taskId: workflowTask.id, stepIds: ['p1'], planVersion: 1, source: 'executor',
+      items: [{ summary: 'Compromise', reason: 'Temporary' }],
+    });
+    assert.equal(workflowDeviation.decidedBy, 'executor');
+    const disputed = deviations.disputeDeviation(workflowTask.id, workflowDeviation.id, 'Переделай без обходного пути');
+    assert.equal(disputed.status, 'disputed');
+    assert.equal(disputed.fixState, 'requested');
+    assert.equal(disputed.disputeComment, 'Переделай без обходного пути');
+    assert.ok(deviations.listActiveTaskDeviations(workflowTask.id).some(item => item.id === disputed.id));
+    const withMessage = deviations.addDeviationMessage(workflowTask.id, workflowDeviation.id, 'Почему так вышло?');
+    assert.equal(withMessage.messages?.length, 1);
+    assert.equal(withMessage.messages?.[0].text, 'Почему так вышло?');
+    const needsHuman = deviations.markDeviationFix(workflowTask.id, workflowDeviation.id, 'needs_human', { resolution: 'Не могу исправить' });
+    assert.equal(needsHuman.fixState, 'needs_human');
+    assert.equal(needsHuman.status, 'disputed');
+    assert.equal(needsHuman.resolution, 'Не могу исправить');
+    const resolved = deviations.resolveDeviation(workflowTask.id, workflowDeviation.id, {
+      reason: 'Исправлено', resolvedBy: 'executor', resolvedSessionId: 'fix-chat', fixState: 'fixed',
+    });
+    assert.equal(resolved.status, 'superseded');
+    assert.equal(resolved.resolvedBy, 'executor');
+    assert.equal(resolved.resolvedSessionId, 'fix-chat');
+    assert.equal(resolved.resolution, 'Исправлено');
+    assert.equal(resolved.fixState, 'fixed');
+    assert.ok(!deviations.listActiveTaskDeviations(workflowTask.id).some(item => item.id === workflowDeviation.id));
+    assert.throws(() => deviations.disputeDeviation(workflowTask.id, workflowDeviation.id, 'again'), /уже снято/i);
+
+    // Plan edits supersede deviations attached to rewritten or removed steps, keeping unrelated records.
+    const planDeviationTask = makeTask('Plan changes');
+    const addPlanDeviation = (stepIds: string[]) => deviations.recordTaskDeviations({
+      taskId: planDeviationTask.id, stepIds, planVersion: 1, source: 'executor',
+      items: [{ summary: 'Plan deviation', reason: 'Reason' }],
+    })[0];
+    const changedStepDeviation = addPlanDeviation(['p1']);
+    const removedStepDeviation = addPlanDeviation(['p2']);
+    const untouchedStepDeviation = addPlanDeviation(['p3']);
+    assert.equal(deviations.reconcileDeviationsWithPlan(planDeviationTask.id, { changed: ['p1'], removed: ['p2'] }), 2);
+    const afterPlan = new Map(deviations.listTaskDeviations(planDeviationTask.id).map(item => [item.id, item]));
+    assert.equal(afterPlan.get(changedStepDeviation.id)?.status, 'superseded');
+    assert.equal(afterPlan.get(changedStepDeviation.id)?.resolvedBy, 'plan');
+    assert.match(afterPlan.get(changedStepDeviation.id)?.resolution ?? '', /План изменён/);
+    assert.equal(afterPlan.get(removedStepDeviation.id)?.status, 'superseded');
+    assert.match(afterPlan.get(removedStepDeviation.id)?.resolution ?? '', /удалён/);
+    assert.equal(afterPlan.get(untouchedStepDeviation.id)?.status, 'open');
+
     // Remapping steps updates the queue and the deviations, even without a stored queue.
     const queueTask = makeTask('Queue remap');
     queues.saveQueue(queues.replaceStages(queues.getQueue(queueTask.id, project.id), [
@@ -229,7 +287,7 @@ test('deviation journal: storage, lifecycle, remap and task context', async () =
     assert.equal(deviations.listTaskDeviations(deleteTaskItem.id).length, 0);
     assert.equal((getDb().prepare('SELECT count(*) AS count FROM task_deviations WHERE task_id=?').get(deleteTaskItem.id) as { count: number }).count, 0);
 
-    // Task context exposes only open deviations.
+    // Task context exposes active (open and disputed) deviations.
     const contextTask = makeTask('Context');
     const [openDeviation] = deviations.recordTaskDeviations({
       taskId: contextTask.id, stepIds: ['p1'], planVersion: 1, source: 'executor',
@@ -241,7 +299,7 @@ test('deviation journal: storage, lifecycle, remap and task context', async () =
     });
     deviations.acknowledgeDeviation(contextTask.id, closedDeviation.id);
     const context = await taskContextFor(contextTask.id);
-    assert.deepEqual(context.deviations, [openDeviation]);
+    assert.deepEqual(context.deviations.map(item => item.id), [openDeviation.id]);
   } finally {
     stopEvents?.();
     closeDb();

@@ -229,15 +229,25 @@ export async function submitPlan(task: Task, repoPath: string, content: string, 
   validateAnalysisLinks(task.id, content);
   const previous = getLatestPlan(task.id);
   const known = new Set(parsePlanSteps(previous?.content ?? '').map(s => s.id?.toLowerCase()).filter(Boolean));
+  const signature = (step: { text: string; parallelGroup?: string; analysisLinks?: string[] }) =>
+    JSON.stringify([step.text.trim(), step.parallelGroup ?? '', step.analysisLinks ?? []]);
+  const previousSteps = new Map(parsePlanSteps(previous?.content ?? '').filter(s => s.id).map(s => [s.id!.toLowerCase(), s]));
   let cleaned = content.replace(/\r\n/g, '\n').split('\n')
     .map(line => line.replace(/^(\s*-\s*\[[ x]\]\s+)\((p\d+)\)\s+/i, (whole, head: string, id: string) => (known.has(id.toLowerCase()) ? whole : head)))
     .join('\n');
   if (!parsePlanSteps(cleaned).length) throw new Error('The plan has no steps. A step is a line "- [ ] step text".');
-  const submitted = new Set(parsePlanSteps(cleaned).map(s => s.id?.toLowerCase()));
+  const currentSteps = parsePlanSteps(cleaned);
+  const submitted = new Set(currentSteps.map(s => s.id?.toLowerCase()));
   const removed = [...known].filter(id => !submitted.has(id)) as string[];
+  const changed = currentSteps.filter(step => {
+    if (!step.id) return false;
+    const before = previousSteps.get(step.id.toLowerCase());
+    return before !== undefined && signature(before) !== signature(step);
+  }).map(step => step.id!.toLowerCase());
   // With nothing executing yet, ids follow the order of the steps; otherwise they must stay put.
   let idMap: Record<string, string> = {};
   if (renumber) ({ content: cleaned, idMap } = renumberSteps(cleaned));
+  moduleDependencies.execution.reconcileDeviationsWithPlan(task.id, { changed, removed });
   moduleDependencies.execution.remapQueuePoints(task.id, idMap);
 
   const dirWatcher = dirWatchers.get(task.id);

@@ -4,18 +4,19 @@ import { Router, Request, Response } from 'express';
 import { prepareWork, withWorkStart } from '../../../core/work/start';
 import { ensureWorkspaceSetup } from '../../../core/workspaces';
 import { readReviewAgent } from '../../../core/work/place';
-import { listSessions, updateSession } from '../../../core/agents';
+import { listSessions, updateSession, runAgentWork } from '../../../core/agents';
 import { closeSession } from '../../../core/agents';
 import { getTask, updateTask } from '../../../core/tasks';
 import { getProject } from '../../../core/projects';
 import { getAgent } from '../../../core/settings';
 import { Orchestrator, getOrchestrator } from '../../../core/execution/orchestrator';
+import { ensureOrchestratorChatForQueue, orchestratorEnabledForQueue, deviationDisputeText } from '../../../core/execution/supervisor';
 import { getQueue, saveQueue, replaceStages, repeatReview, isFrozen, blockedQueues, activeQueues, StageInput } from '../../../core/execution/queue';
 import { deletePlanFile, materializePlanFile } from '../../../core/preparation/plan-file';
 import { materializeTaskAnalysis } from '../../../core/preparation/analysis';
 import { getLatestPlan, parsePlanSteps } from '../../../core/preparation/plans';
 import { broadcast } from '../../../core/shared/events';
-import { listTaskDeviations, acknowledgeDeviation, acknowledgeStaleDeviations } from '../../../core/execution/deviations';
+import { listTaskDeviations, acknowledgeDeviation, acknowledgeStaleDeviations, disputeDeviation, addDeviationMessage, markDeviationFix } from '../../../core/execution/deviations';
 import { DomainError } from '../../../models/domain-error';
 import type { DeviationStatus, QueueOrchestratorConfig } from '../../../models';
 
@@ -35,7 +36,7 @@ function taskQueue(req: Request, res: ErrorResponse) {
   return getOrchestrator(taskId)?.queue ?? getQueue(taskId, projectId);
 }
 
-const DEVIATION_STATUSES: DeviationStatus[] = ['open', 'acknowledged', 'superseded'];
+const DEVIATION_STATUSES: DeviationStatus[] = ['open', 'acknowledged', 'superseded', 'disputed'];
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -183,6 +184,66 @@ orchestratorRouterRoutes.json('POST /api/projects/:projectId/tasks/:taskId/devia
   const queue = taskQueue(req, res);
   if (!queue) return;
   try { res.json(acknowledgeDeviation(req.params.taskId, req.params.deviationId)); }
+  catch (error) { res.status(error instanceof DomainError ? error.status : 400).json({ error: errorText(error) }); }
+});
+
+// POST /projects/:projectId/tasks/:taskId/queue/orchestrator-chat — get or create the orchestrator chat for discussion
+orchestratorRouterRoutes.json('POST /api/projects/:projectId/tasks/:taskId/queue/orchestrator-chat', (req, res) => {
+  const queue = taskQueue(req, res);
+  if (!queue) return;
+  if (!orchestratorEnabledForQueue(queue)) return res.status(409).json({ error: 'Оркестратор очереди выключен' });
+  if (!['running', 'paused', 'stopped', 'failed'].includes(queue.status)) return res.status(409).json({ error: 'Очередь не запущена' });
+  try {
+    const sessionId = ensureOrchestratorChatForQueue(queue);
+    res.json({ sessionId });
+  } catch (error) {
+    res.status(error instanceof DomainError ? error.status : 400).json({ error: errorText(error) });
+  }
+});
+
+// POST /projects/:projectId/tasks/:taskId/deviations/:deviationId/dispute
+orchestratorRouterRoutes.json('POST /api/projects/:projectId/tasks/:taskId/deviations/:deviationId/dispute', async (req, res) => {
+  const queue = taskQueue(req, res);
+  if (!queue) return;
+  const comment = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? (req.body as { comment?: unknown }).comment : undefined;
+  if (comment !== undefined && typeof comment !== 'string') return res.status(400).json({ error: 'Invalid comment' });
+  if (typeof comment === 'string' && comment.length > 4000) return res.status(400).json({ error: 'Comment is too long' });
+  try {
+    const updated = disputeDeviation(req.params.taskId, req.params.deviationId, comment);
+    const taskId = req.params.taskId;
+    if (queue.status === 'running' || queue.status === 'paused') {
+      const orch = getOrchestrator(taskId);
+      if (orch?.supervisor?.isOrchestratorEnabled()) {
+        void orch.handleDeviationDispute(updated).catch(() => {
+          try { markDeviationFix(taskId, updated.id, 'needs_human'); } catch { /* keep dispute */ }
+        });
+      } else if (orch) {
+        void orch.requestDeviationFix(updated.id).catch(() => {
+          try { markDeviationFix(taskId, updated.id, 'needs_human'); } catch { /* keep dispute */ }
+        });
+      }
+    } else if (['stopped', 'failed'].includes(queue.status) && orchestratorEnabledForQueue(queue)) {
+      try {
+        const chatId = ensureOrchestratorChatForQueue(queue);
+        void runAgentWork(chatId, [{ type: 'text', text: deviationDisputeText(updated) }]).catch(() => {
+          try { markDeviationFix(taskId, updated.id, 'needs_human'); } catch { /* keep dispute */ }
+        });
+      } catch { /* keep dispute as a thread */ }
+    }
+    res.json(updated);
+  } catch (error) {
+    res.status(error instanceof DomainError ? error.status : 400).json({ error: errorText(error) });
+  }
+});
+
+// POST /projects/:projectId/tasks/:taskId/deviations/:deviationId/messages — developer note in the deviation thread
+orchestratorRouterRoutes.json('POST /api/projects/:projectId/tasks/:taskId/deviations/:deviationId/messages', (req, res) => {
+  const queue = taskQueue(req, res);
+  if (!queue) return;
+  const raw = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? (req.body as { text?: unknown }).text : undefined;
+  if (typeof raw !== 'string' || !raw.trim()) return res.status(400).json({ error: 'Message text is required' });
+  if (raw.length > 4000) return res.status(400).json({ error: 'Message is too long' });
+  try { res.json(addDeviationMessage(req.params.taskId, req.params.deviationId, raw)); }
   catch (error) { res.status(error instanceof DomainError ? error.status : 400).json({ error: errorText(error) }); }
 });
 

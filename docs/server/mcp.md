@@ -11,6 +11,16 @@ APIs instead of accessing persistence or external providers.
 
 `get_task_context` (`tools/execution.ts`, `core/work/task-context.ts`) gives a task's follow-up agent (`task-chat`) the task, plan,
 analysis, executors' reports and changed files on demand; its briefing is only a pointer to the tool.
+It returns active deviations (`open` and `disputed`) as well.
+
+The queue supervisor exposes incident and deviation actions to its role:
+`get_queue_step_log`, `record_deviation`, `reply_to_step`, `complete_queue_step`,
+`restart_queue_step`, `skip_queue_step`, `escalate_to_developer`, `resolve_deviation`
+(close an obsolete/fixed deviation with a reason, also from a developer conversation) and
+`send_deviation_fix` (pass a developer fix request to the executor chat). Executors have
+`request_deviation` (ask the active orchestrator to allow a departure, or record it when no
+orchestrator is active) and `report_deviation_fix` (`fixed` or `cannot_fix` for a requested
+fix). The deviation and fix tools check task ownership and the session's own deviation.
 
 `run_command` and `command_output` (`tools/commands.ts`) are given to the chat, task-chat, errand, executor and code-fixer
 roles, never to read-only profiles or private MR reviews. Closing the MCP request cancels a pending approval or a running

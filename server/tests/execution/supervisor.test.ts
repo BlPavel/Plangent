@@ -472,9 +472,9 @@ test('queue supervisor: incidents, orchestration chat, decisions and fail-fast',
       await stopOrchestrator(failedApply.orch);
     });
 
-    await t.test('a developer turn in the orchestrator chat does not trigger a false fail-fast', async () => {
+    await t.test('a developer turn in the orchestrator chat handles the escalation and records human decisions', async () => {
       configureOrchestrator();
-      const { sessions, orch, supervisor } = await directTask({
+      const { task, sessions, orch, supervisor } = await directTask({
         title: 'Developer turn',
         sessions: [{ agentId: holdIncidentAgent.id }],
       });
@@ -483,24 +483,33 @@ test('queue supervisor: incidents, orchestration chat, decisions and fail-fast',
       await until(() => !!orch.queue.orchestratorSessionId);
       const chatId = orch.queue.orchestratorSessionId!;
       await until(() => history(chatId).filter(event => event.type === 'user').length === 1);
-      await supervisor.applyDecision(chatId, session.id, { kind: 'escalate', summary: 'Send to developer' });
+      await supervisor.applyDecision(chatId, session.id, { kind: 'escalate', summary: 'Send to developer', options: ['Allow', 'Rework'] });
       assert.equal(session.status, 'waiting_for_developer');
+      assert.match(session.reason ?? '', /Allow/);
+      assert.ok(broadcastEvents.some(event => event.type === 'orchestrator_waiting' && event.taskId === task.id && event.orchestratorSessionId === chatId));
       await host.cancelSession(chatId);
-      await until(() => getSession(chatId).status === 'ready');
+      await until(() => getSession(chatId).status === 'waiting', 'orchestrator chat waits for the developer');
 
+      // A developer note wakes the orchestrator as part of the waiting escalation; ending without a tool keeps it waiting.
       await host.sendPrompt(chatId, [{ type: 'text', text: 'Developer note' }]);
-      await until(() => getSession(chatId).status === 'thinking');
-      await supervisor.handleIncident(session, 'manual_retry', 'retry');
-      await until(() => {
-        const userTurns = history(chatId).filter(event => event.type === 'user').length;
-        return userTurns >= 3 || session.status === 'waiting_for_developer';
-      }, 'incident prompt after the developer turn');
-      const userTexts = history(chatId).filter(event => event.type === 'user').map(event => String(event.payload.text ?? ''));
-      assert.equal(userTexts.length, 3);
-      assert.match(userTexts[1], /Developer note/);
-      assert.match(userTexts[2], /An incident occurred in queue step session/);
-      assert.equal(session.status, 'orchestrating');
-      assert.equal(session.reason, undefined);
+      await until(() => history(chatId).filter(event => event.type === 'user').length === 2);
+      await until(() => history(chatId).filter(event => event.type === 'turn_end').length >= 2);
+      await until(() => getSession(chatId).status === 'waiting', 'orchestrator chat waits for the developer after a note');
+      assert.equal(session.status, 'waiting_for_developer');
+      assert.doesNotMatch(session.reason ?? '', /Ошибка оркестратора/);
+
+      // The developer's next turn can apply a terminal decision and approve a deviation as a human decision.
+      await host.sendPrompt(chatId, [{ type: 'text', text: 'Allow this local deviation' }]);
+      await until(() => history(chatId).filter(event => event.type === 'user').length === 3);
+      await until(() => (supervisor as unknown as { activeIncident?: { trigger?: string } }).activeIncident?.trigger === 'developer_reply');
+      await supervisor.applyDecision(chatId, session.id, {
+        kind: 'complete', summary: 'Accepted after developer decision',
+        deviation: { summary: 'Local deviation', reason: 'Developer allowed it' },
+      });
+      await until(() => session.status === 'complete');
+      const [recorded] = deviations.listTaskDeviations(task.id);
+      assert.equal(recorded.decidedBy, 'developer');
+      assert.equal(recorded.humanDecision, true);
       await stopOrchestrator(orch);
     });
 
@@ -540,9 +549,9 @@ test('queue supervisor: incidents, orchestration chat, decisions and fail-fast',
       await stopOrchestrator(errorRun.orch);
     });
 
-    await t.test('a new start archives the previous run orchestrator chat and initQueues stops orchestrating steps', async () => {
+    await t.test('a new start keeps the unfinished run orchestrator chat and initQueues stops orchestrating steps', async () => {
       configureOrchestrator();
-      const task = tasks.createTask({ project_id: project.id, title: 'Archived orchestrator chat' });
+      const task = tasks.createTask({ project_id: project.id, title: 'Kept orchestrator chat' });
       preparation.createPlan({ task_id: task.id, content: '- [ ] (p1) Implement' });
       const queue = execution.replaceStages(execution.getQueue(task.id, project.id), [{
         sessions: [{ points: ['p1'], agentId: requestHelpAgent.id }],
@@ -561,9 +570,8 @@ test('queue supervisor: incidents, orchestration chat, decisions and fail-fast',
 
       const second = new Orchestrator(stopped);
       await second.start();
-      assert.equal(second.queue.history?.[0].orchestratorSessionId, oldChatId);
-      assert.deepEqual(second.queue.history?.[0].stages, []);
-      assert.notEqual(second.queue.orchestratorSessionId, oldChatId);
+      assert.equal(second.queue.orchestratorSessionId, oldChatId, 'unfinished work keeps its orchestrator chat across stop and start');
+      assert.notEqual(second.queue.history?.[0]?.orchestratorSessionId, oldChatId);
       await second.stop();
 
       const restartTask = tasks.createTask({ project_id: project.id, title: 'Restart cleanup' });
@@ -584,7 +592,7 @@ test('queue supervisor: incidents, orchestration chat, decisions and fail-fast',
       assert.equal(afterRestart.status, 'stopped');
       assert.match(afterRestart.reason ?? '', /перезапущено/);
       assert.equal(afterRestart.stages[0].sessions[0].status, 'stopped');
-      assert.equal(getSession(orchestratorChat.id).status, 'complete');
+      assert.equal(getSession(orchestratorChat.id).status, 'ready');
       assert.match(getSession(orchestratorChat.id).reason, /перезапущено/);
     });
 

@@ -4,7 +4,7 @@ import { getProject } from '../projects';
 import { getLatestPlan, analysisToolContext } from '../preparation';
 import { repositoryInfo, taskWorktreeChanges } from '../../infrastructure/git/operations';
 import { rootForTask } from '../workspaces';
-import { listTaskDeviations } from '../execution';
+import { listActiveTaskDeviations } from '../execution';
 import { DomainError } from '../../models/domain-error';
 
 /**
@@ -21,7 +21,7 @@ export async function taskContextFor(taskId: string) {
     task, plan: getLatestPlan(taskId)?.content ?? '', analysis: analysisToolContext(taskId, project.repo_path, task.key),
     executor_reports: listSessions(project.id).filter(s => s.task_id === taskId && s.role === 'executor').reverse()
       .map(s => ({ steps: s.step_ids, status: s.status, summary: s.reason })),
-    deviations: listTaskDeviations(taskId, { status: 'open' }),
+    deviations: listActiveTaskDeviations(taskId),
     changes,
   };
 }

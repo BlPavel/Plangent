@@ -14,7 +14,7 @@
         </ul>
       </div>
       <div class="detail-actions">
-        <AppButton v-if="orchestratorJournalId" variant="blue" size="sm" :title="'Журнал оркестратора: полный лог агента — рассуждения, команды, настройки модели'" :data-orchestrator-chat="orchestratorJournalId" @click="emit('open-chat', orchestratorJournalId)">Журнал</AppButton>
+        <AppButton v-if="orchestratorJournalId" variant="blue" size="sm" :title="'Чат оркестратора очереди'" :data-orchestrator-chat="orchestratorJournalId" @click="emit('open-chat', orchestratorJournalId)">Оркестратор</AppButton>
         <AppButton v-if="canReorchestrate" variant="blue" size="sm" :disabled="reorchestrating" title="Передать шаг оркестратору очереди для автоматического разбора" @click="reorchestrate">Разобрать оркестратором</AppButton>
         <AppButton v-if="session.status === 'ready_for_execution'" variant="primary" size="sm" @click="queue.sessionAction(session.id, 'execute')">Приступить к выполнению</AppButton>
         <AppMenu v-if="state.live" :items="menu" />
@@ -57,7 +57,7 @@ const menu = computed(() => liveSessionMenu(queue, props.session!))
 const chatId = computed(() => props.session?.sessionId)
 const openDeviations = computed(() => {
   const points = new Set(props.session?.points ?? [])
-  return (queue.deviations?.value ?? []).filter(d => d.status === 'open' && (d.stepIds ?? []).some(id => points.has(id)))
+  return (queue.deviations?.value ?? []).filter(d => (d.status === 'open' || d.status === 'disputed') && (d.stepIds ?? []).some(id => points.has(id)))
 })
 const openDeviationTitle = computed(() => openDeviations.value.map(d => d.summary).join('\n') || 'Есть отклонения от плана')
 const orchestratorOn = computed(() => props.orchestratorEnabled ?? queue.queue.value?.orchestrator?.enabled ?? false)

@@ -60,6 +60,26 @@ function setup(initial = {}) {
       devs = devs.map(item => item.id === updated.id ? updated : item)
       return clone(updated)
     },
+    disputeDeviation: async ({ params, body }) => {
+      calls.push({ method: 'disputeDeviation', params, body })
+      const current = devs.find(item => item.id === params.deviationId)
+      const updated = { ...current, status: 'disputed', fixState: 'requested', ...(body?.comment ? { disputeComment: body.comment } : {}) }
+      devs = devs.map(item => item.id === updated.id ? updated : item)
+      return clone(updated)
+    },
+    deviationMessage: async ({ params, body }) => {
+      calls.push({ method: 'deviationMessage', params, body })
+      const current = devs.find(item => item.id === params.deviationId)
+      const messages = [...(current.messages ?? []), { id: 'm' + ((current.messages?.length ?? 0) + 1), deviationId: current.id, author: 'developer', text: body.text, createdAt: '2026-12-15T11:00:00.000Z' }]
+      const updated = { ...current, messages }
+      devs = devs.map(item => item.id === updated.id ? updated : item)
+      return clone(updated)
+    },
+    orchestratorChat: async ({ params }) => {
+      calls.push({ method: 'orchestratorChat', params })
+      storedQueue = { ...storedQueue, orchestratorSessionId: storedQueue.orchestratorSessionId ?? 'orch-current' }
+      return { sessionId: storedQueue.orchestratorSessionId }
+    },
     acknowledgeStaleDeviations: async ({ params, body }) => {
       calls.push({ method: 'acknowledgeStaleDeviations', params, body })
       let updated = 0
@@ -188,6 +208,7 @@ test('DeviationsPanel filters current/all deviations, links chats and acknowledg
   const { TaskQueueKey } = ctx.load('client/src/features/tasks/composables/useTaskQueue.ts')
   const Panel = ctx.load('client/src/features/tasks/components/DeviationsPanel.vue').default
   const queue = ctx.queue()
+  queue.queue.value = queueValue({ status: 'running' })
   queue.deviations.value = [
     deviation({ id: 'd1', planVersion: 1, stepSessionId: 'exec-chat', orchestratorSessionId: undefined }),
     deviation({ id: 'd2', planVersion: 2, source: 'orchestrator', stepSessionId: undefined, orchestratorSessionId: 'orch-chat', summary: 'Перезапущен шаг', status: 'acknowledged' }),
@@ -195,7 +216,7 @@ test('DeviationsPanel filters current/all deviations, links chats and acknowledg
   ]
   ctx.setDevs(queue.deviations.value)
   const emitted = []
-  const view = mount(Panel, { planVersion: 2 }, TaskQueueKey, queue, { onOpenChat: (...args) => emitted.push(args) })
+  const view = mount(Panel, { planVersion: 2, orchestratorEnabled: false }, TaskQueueKey, queue, { onOpenChat: (...args) => emitted.push(args) })
   try {
     await flush()
     assert.match(view.root.textContent, /Отклонения от плана \(3\)/)
@@ -210,12 +231,11 @@ test('DeviationsPanel filters current/all deviations, links chats and acknowledg
     assert.ok(view.root.querySelector('[data-deviation-id="d2"]'))
     assert.match(view.root.querySelector('[data-deviation-id="d2"]').textContent, /Принято/)
 
-    const execLink = [...view.root.querySelector('[data-deviation-id="d1"]').querySelectorAll('button')].find(item => item.textContent.trim() === 'Чат исполнителя')
-    assert.ok(execLink)
-    execLink.click()
-    const orchLink = [...view.root.querySelector('[data-deviation-id="d3"]').querySelectorAll('button')].find(item => item.textContent.trim() === 'Журнал оркестратора')
-    assert.ok(orchLink)
-    orchLink.click()
+    const discuss = id => [...view.root.querySelector(`[data-deviation-id="${id}"]`).querySelectorAll('button')].find(item => item.textContent.trim() === 'Обсудить')
+    discuss('d1').click()
+    await flush()
+    discuss('d3').click()
+    await flush()
     assert.deepEqual(emitted, [['exec-chat'], ['orch-chat']])
 
     const accept = [...view.root.querySelector('[data-deviation-id="d1"]').querySelectorAll('button')].find(item => item.textContent.trim() === 'Принять')
@@ -225,14 +245,78 @@ test('DeviationsPanel filters current/all deviations, links chats and acknowledg
     assert.ok(ctx.calls.some(call => call.method === 'acknowledgeDeviation' && call.params.deviationId === 'd1'))
     assert.equal(queue.deviations.value.find(item => item.id === 'd1').status, 'acknowledged')
 
+    // «Не согласен» asks what to redo (or sends empty) and marks the deviation disputed.
+    button('Актуальные', view.root).click()
+    await flush()
+    const disagree = [...view.root.querySelector('[data-deviation-id="d3"]').querySelectorAll('button')].find(item => item.textContent.trim() === 'Не согласен')
+    assert.ok(disagree)
+    disagree.click()
+    await flush()
+    const disputeArea = view.root.querySelector('[data-deviation-id="d3"] textarea')
+    assert.ok(disputeArea)
+    disputeArea.value = 'Сделай без обходного пути'
+    disputeArea.dispatchEvent(new window.Event('input'))
+    await flush()
+    button('Отправить', view.root).click()
+    await flush()
+    const disputeCall = ctx.calls.find(call => call.method === 'disputeDeviation')
+    assert.ok(disputeCall)
+    assert.equal(disputeCall.params.deviationId, 'd3')
+    assert.equal(disputeCall.body.comment, 'Сделай без обходного пути')
+    assert.equal(queue.deviations.value.find(item => item.id === 'd3').status, 'disputed')
+    assert.match(view.root.querySelector('[data-deviation-id="d3"]').textContent, /Что переделать: Сделай без обходного пути/)
+    assert.match(view.root.querySelector('[data-deviation-id="d3"]').textContent, /Передано исполнителю/)
+
     button('Принять устаревшие', view.root).click()
     await flush()
     assert.ok(ctx.calls.some(call => call.method === 'acknowledgeStaleDeviations'))
-    assert.equal(queue.deviations.value.find(item => item.id === 'd3').status, 'acknowledged')
 
-    button('Актуальные', view.root).click()
-    await flush()
-    assert.equal(view.root.querySelector('[data-deviation-id="d1"]'), null)
+    // With the orchestrator enabled the discuss action opens (and creates) the orchestrator chat.
+    const orchCtx = setup({ currentPlanVersion: 2 })
+    const orchQueueModule = orchCtx.load('client/src/features/tasks/composables/useTaskQueue.ts')
+    const OrchPanel = orchCtx.load('client/src/features/tasks/components/DeviationsPanel.vue').default
+    const orchQueue = orchQueueModule.useTaskQueue(ref('project'), ref('task'))
+    orchQueue.queue.value = queueValue({ status: 'paused' })
+    orchQueue.deviations.value = [deviation({ id: 'd1', status: 'open' })]
+    orchCtx.setDevs(orchQueue.deviations.value)
+    const orchEmitted = []
+    const orchView = mount(OrchPanel, { planVersion: 2, orchestratorEnabled: true }, orchQueueModule.TaskQueueKey, orchQueue, { onOpenChat: (...args) => orchEmitted.push(args) })
+    try {
+      await flush()
+      const openChatButton = [...orchView.root.querySelectorAll('button')].find(item => item.textContent.trim() === 'Обсудить')
+      assert.ok(openChatButton)
+      openChatButton.click()
+      await flush()
+      assert.ok(orchCtx.calls.some(call => call.method === 'orchestratorChat' && call.params.taskId === 'task'))
+      assert.deepEqual(orchEmitted, [['orch-current']])
+    } finally { orchView.unmount() }
+
+    // A finished queue turns discuss into a plain thread of notes attached to the card.
+    const threadCtx = setup({ currentPlanVersion: 2 })
+    const threadModule = threadCtx.load('client/src/features/tasks/composables/useTaskQueue.ts')
+    const ThreadPanel = threadCtx.load('client/src/features/tasks/components/DeviationsPanel.vue').default
+    const threadQueue = threadModule.useTaskQueue(ref('project'), ref('task'))
+    threadQueue.queue.value = queueValue({ status: 'finished' })
+    threadQueue.deviations.value = [deviation({ id: 'd1', status: 'open' })]
+    threadCtx.setDevs(threadQueue.deviations.value)
+    const threadView = mount(ThreadPanel, { planVersion: 2, orchestratorEnabled: true }, threadModule.TaskQueueKey, threadQueue)
+    try {
+      await flush()
+      const discussButton = [...threadView.root.querySelectorAll('button')].find(item => item.textContent.trim() === 'Обсудить')
+      discussButton.click()
+      await flush()
+      const area = threadView.root.querySelector('[data-deviation-id="d1"] textarea')
+      assert.ok(area)
+      area.value = 'Почему так вышло?'
+      area.dispatchEvent(new window.Event('input'))
+      await flush()
+      button('Добавить', threadView.root).click()
+      await flush()
+      const messageCall = threadCtx.calls.find(call => call.method === 'deviationMessage')
+      assert.ok(messageCall)
+      assert.equal(messageCall.body.text, 'Почему так вышло?')
+      assert.match(threadView.root.querySelector('[data-deviation-id="d1"]').textContent, /Почему так вышло\?/)
+    } finally { threadView.unmount() }
   } finally { view.unmount() }
 })
 
@@ -270,7 +354,7 @@ test('ExecutionQueue prefills orchestrator settings, opens orchestrator chats an
 
     const currentChat = view.root.querySelector('[data-orchestrator-chat="orch-current"]')
     assert.ok(currentChat)
-    assert.equal(currentChat.textContent.trim(), 'Журнал')
+    assert.equal(currentChat.textContent.trim(), 'Оркестратор')
     currentChat.click()
     await flush()
 
@@ -278,7 +362,7 @@ test('ExecutionQueue prefills orchestrator settings, opens orchestrator chats an
     await flush()
     const historyChat = view.root.querySelector('[data-orchestrator-chat="orch-history"]')
     assert.ok(historyChat)
-    assert.match(view.root.querySelector('.history-run').textContent, /Журнал/)
+    assert.match(view.root.querySelector('.history-run').textContent, /Оркестратор/)
     historyChat.click()
     assert.deepEqual(emitted, [['orch-current'], ['orch-history']])
 
@@ -307,7 +391,7 @@ test('ExecutionQueue prefills orchestrator settings, opens orchestrator chats an
     assert.match(detail.root.textContent, /Оркестратор/)
     assert.doesNotMatch(detail.root.textContent, /Нужна помощь/)
     detailEmitted.length = 0
-    button('Журнал', detail.root).click()
+    button('Оркестратор', detail.root).click()
     await flush()
     assert.deepEqual(detailEmitted, [['orch-current']])
 

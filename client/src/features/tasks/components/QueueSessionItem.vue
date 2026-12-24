@@ -132,7 +132,7 @@ const canDrag = computed(() => props.editable && props.session.status !== 'compl
 
 const openDeviations = computed(() => {
   const points = new Set(props.session.points ?? [])
-  return (queue.deviations?.value ?? []).filter(d => d.status === 'open' && (d.stepIds ?? []).some(id => points.has(id)))
+  return (queue.deviations?.value ?? []).filter(d => (d.status === 'open' || d.status === 'disputed') && (d.stepIds ?? []).some(id => points.has(id)))
 })
 const openDeviationTitle = computed(() => openDeviations.value.map(d => d.summary).join('\n') || 'Есть отклонения от плана')
 const orchestratorOn = computed(() => props.orchestratorEnabled ?? queue.queue.value?.orchestrator?.enabled ?? false)

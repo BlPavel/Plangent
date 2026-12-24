@@ -16,6 +16,9 @@ production migrations even for domains whose SQL lives in Rust; for example
 to project-level confirmation rules and removes the migrated config field in
 one transaction. Existing project rules with the same command substring take
 precedence.
+`027-deviation-workflow.ts` rebuilds `task_deviations` with the developer
+decision/fix fields and `disputed` status while preserving rows, and adds
+`task_deviation_messages` for developer notes on deviation cards.
 
 SQL belongs in the repository of the domain that owns the table. For domains
 still implemented in TypeScript it lives in

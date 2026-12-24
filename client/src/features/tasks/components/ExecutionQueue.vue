@@ -7,7 +7,7 @@
         <span v-if="summary" class="queue-summary">{{ summary }}</span>
       </div>
       <div class="queue-controls">
-        <AppButton v-if="currentOrchestratorChat" size="sm" variant="subtle" title="Журнал оркестратора: полный лог агента — рассуждения, команды, настройки модели" :data-orchestrator-chat="currentOrchestratorChat" @click="$emit('open-chat', currentOrchestratorChat)">Журнал</AppButton>
+        <AppButton v-if="currentOrchestratorChat" size="sm" variant="subtle" title="Чат оркестратора очереди" :data-orchestrator-chat="currentOrchestratorChat" @click="$emit('open-chat', currentOrchestratorChat)">Оркестратор</AppButton>
         <template v-if="status === 'running'">
           <AppButton
             size="sm"
@@ -42,7 +42,7 @@
     <div class="orchestrator-config" data-orchestrator-config>
       <div class="orchestrator-head">
         <AppSwitch :model-value="orchestratorConfig.enabled" :disabled="!editable" @update:model-value="setOrchestratorEnabled">Оркестратор очереди</AppSwitch>
-        <span class="orchestrator-hint">Подключается к шагам, только когда у исполнителя возникла проблема</span>
+        <span class="orchestrator-hint">Все вопросы шагов и согласование отклонений идут через его чат</span>
       </div>
       <div class="orchestrator-controls">
         <AppSelect :popup-max-width="220" size="sm" :disabled="!editable" heading="Агент оркестратора очереди" :model-value="orchestratorConfig.agentId" :options="orchestratorAgentOptions" placeholder="Агент из настроек проекта" @update:model-value="setOrchestratorAgent" />
@@ -51,7 +51,7 @@
       </div>
     </div>
 
-    <DeviationsPanel :plan-version="planVersion ?? null" @open-chat="$emit('open-chat', $event)" />
+    <DeviationsPanel :plan-version="planVersion ?? null" :orchestrator-enabled="resolvedOrchestratorEnabled" @open-chat="$emit('open-chat', $event)" />
 
     <div v-if="!stages.length" class="queue-empty">
       <template v-if="history.length">Предыдущая очередь выполнена — она в истории ниже. Добавьте шаги, чтобы собрать новую.</template>
@@ -142,7 +142,7 @@
         <div v-for="run in history" :key="run.id" class="history-run">
           <div class="history-date">
             <span>{{ formatDate(run.finishedAt) }}</span>
-            <AppButton v-if="run.orchestratorSessionId" variant="link" size="xs" title="Журнал оркестратора: полный лог агента — рассуждения, команды, настройки модели" :data-orchestrator-chat="run.orchestratorSessionId" @click="$emit('open-chat', run.orchestratorSessionId!)">Журнал</AppButton>
+            <AppButton v-if="run.orchestratorSessionId" variant="link" size="xs" title="Чат оркестратора очереди этого запуска" :data-orchestrator-chat="run.orchestratorSessionId" @click="$emit('open-chat', run.orchestratorSessionId!)">Оркестратор</AppButton>
           </div>
           <template v-for="(stage, i) in run.stages" :key="stage.id">
             <QueueSessionItem

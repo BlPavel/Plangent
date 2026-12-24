@@ -25,6 +25,11 @@ export type OrchestratorEvent = QueueEventBase & ({
     sessionId: string;
     message: string;
 } | {
+    type: 'orchestrator_waiting';
+    sessionId: string;
+    orchestratorSessionId: string;
+    message: string;
+} | {
     type: 'session_failed';
     sessionId: string;
     reason: string;

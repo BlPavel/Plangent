@@ -6,7 +6,15 @@ import { DomainError } from '../../models/domain-error';
 import { completeAgentWork, getSession, publishWorkCompletion } from '../agents';
 import type { AgentSession } from '../agents';
 import { getLatestPlan } from '../preparation';
-import type { DeviationSource, DeviationStatus, TaskDeviation } from '../../models';
+import type {
+  DeviationDecider,
+  DeviationFixState,
+  DeviationMessage,
+  DeviationResolver,
+  DeviationSource,
+  DeviationStatus,
+  TaskDeviation,
+} from '../../models';
 
 export { runDeviationsTransaction };
 
@@ -21,7 +29,18 @@ function parseStepIds(value: string): string[] {
   }
 }
 
-function toDeviation(row: records.DeviationRow): TaskDeviation {
+function toMessage(row: records.DeviationMessageRow): DeviationMessage {
+  return {
+    id: row.id,
+    deviationId: row.deviation_id,
+    author: row.author as DeviationMessage['author'],
+    text: row.text,
+    createdAt: row.created_at,
+  };
+}
+
+function toDeviation(row: records.DeviationRow, messages?: DeviationMessage[]): TaskDeviation {
+  const decidedBy = (row.decided_by || row.source) as DeviationDecider;
   return {
     id: row.id,
     taskId: row.task_id,
@@ -33,6 +52,15 @@ function toDeviation(row: records.DeviationRow): TaskDeviation {
     summary: row.summary,
     reason: row.reason,
     status: row.status as DeviationStatus,
+    ...(decidedBy ? { decidedBy } : {}),
+    ...(row.human_decision === 1 ? { humanDecision: true } : {}),
+    ...(row.resolution ? { resolution: row.resolution } : {}),
+    ...(row.resolved_by ? { resolvedBy: row.resolved_by as DeviationResolver } : {}),
+    ...(row.resolved_session_id ? { resolvedSessionId: row.resolved_session_id } : {}),
+    ...(row.superseded_by ? { supersededById: row.superseded_by } : {}),
+    ...(row.dispute_comment ? { disputeComment: row.dispute_comment } : {}),
+    ...(row.fix_state ? { fixState: row.fix_state as DeviationFixState } : {}),
+    ...(messages?.length ? { messages } : {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -60,8 +88,32 @@ function publishDeviations(taskId: string): TaskDeviation[] {
   return deviations;
 }
 
-export function listTaskDeviations(taskId: string, filter?: { status?: DeviationStatus }): TaskDeviation[] {
-  return records.rowsSelectDeviations(taskId, filter?.status).map(toDeviation);
+function messagesByDeviation(taskId: string): Map<string, DeviationMessage[]> {
+  const result = new Map<string, DeviationMessage[]>();
+  for (const row of records.rowsSelectDeviationMessages(taskId)) {
+    const list = result.get(row.deviation_id) ?? [];
+    list.push(toMessage(row));
+    result.set(row.deviation_id, list);
+  }
+  return result;
+}
+
+export function listTaskDeviations(taskId: string, filter?: { status?: DeviationStatus; statuses?: DeviationStatus[] }): TaskDeviation[] {
+  const status = filter?.statuses ?? filter?.status;
+  const messages = messagesByDeviation(taskId);
+  return records.rowsSelectDeviations(taskId, status).map(row => toDeviation(row, messages.get(row.id)));
+}
+
+/** Open and disputed deviations: what the task context, reviewers and orchestrator must see. */
+export function listActiveTaskDeviations(taskId: string): TaskDeviation[] {
+  return listTaskDeviations(taskId, { statuses: ['open', 'disputed'] });
+}
+
+export function getTaskDeviation(taskId: string, deviationId: string): TaskDeviation | undefined {
+  const row = records.rowSelectTaskDeviation(taskId, deviationId);
+  if (!row) return undefined;
+  const messages = messagesByDeviation(taskId).get(row.id);
+  return toDeviation(row, messages);
 }
 
 interface DeviationRecordInput {
@@ -69,12 +121,17 @@ interface DeviationRecordInput {
   stepIds: string[];
   planVersion: number | null;
   source: DeviationSource;
+  decidedBy?: DeviationDecider;
+  humanDecision?: boolean;
   stepSessionId?: string;
   orchestratorSessionId?: string;
 }
 
 function insertValidatedItems(input: DeviationRecordInput, items: DeviationInput[]): TaskDeviation[] {
   const stepIds = normalizeStepIds(input.stepIds);
+  const decidedBy = input.decidedBy ?? input.source;
+  if (!['orchestrator', 'executor', 'developer'].includes(decidedBy)) throw new DomainError('Invalid deviation decision');
+  const humanDecision = input.humanDecision ?? decidedBy === 'developer';
   const inserted = records.insertDeviations(items.map(item => ({
     id: uuidv4(),
     task_id: input.taskId,
@@ -85,8 +142,10 @@ function insertValidatedItems(input: DeviationRecordInput, items: DeviationInput
     orchestrator_session_id: input.orchestratorSessionId ?? null,
     summary: item.summary,
     reason: item.reason,
+    decided_by: decidedBy,
+    human_decision: humanDecision ? 1 : 0,
   })));
-  return inserted.map(toDeviation);
+  return inserted.map(row => toDeviation(row));
 }
 
 export function recordTaskDeviations(input: DeviationRecordInput & { items: DeviationInput[] }): TaskDeviation[] {
@@ -118,6 +177,7 @@ export function completeStepWithDeviations(session: AgentSession, summary: strin
       stepIds: session.step_ids ?? [],
       planVersion: getLatestPlan(taskId)?.version ?? null,
       source: 'executor',
+      decidedBy: 'executor',
       stepSessionId: session.id,
     }, items));
   }
@@ -144,11 +204,76 @@ export function completeStepWithDeviations(session: AgentSession, summary: strin
 export function acknowledgeDeviation(taskId: string, deviationId: string): TaskDeviation {
   const row = records.rowSelectTaskDeviation(taskId, deviationId);
   if (!row) throw new DomainError('Deviation not found', 404);
-  if (row.status !== 'open') return toDeviation(row);
+  if (row.status !== 'open') return getTaskDeviation(taskId, deviationId)!;
   records.updateOpenDeviationsStatus([deviationId], 'acknowledged');
-  const updated = records.rowSelectTaskDeviation(taskId, deviationId)!;
   publishDeviations(taskId);
-  return toDeviation(updated);
+  return getTaskDeviation(taskId, deviationId)!;
+}
+
+export function disputeDeviation(taskId: string, deviationId: string, comment?: string): TaskDeviation {
+  const row = records.rowSelectTaskDeviation(taskId, deviationId);
+  if (!row) throw new DomainError('Deviation not found', 404);
+  if (row.status === 'superseded') throw new DomainError('Отклонение уже снято', 409);
+  const text = typeof comment === 'string' ? comment.trim() : '';
+  records.updateDeviation(deviationId, {
+    status: 'disputed',
+    dispute_comment: text,
+    fix_state: 'requested',
+  });
+  publishDeviations(taskId);
+  return getTaskDeviation(taskId, deviationId)!;
+}
+
+export interface ResolveDeviationInput {
+  reason: string;
+  resolvedBy: DeviationResolver;
+  resolvedSessionId?: string;
+  supersededById?: string;
+  fixState?: DeviationFixState;
+  humanDecision?: boolean;
+}
+
+export function resolveDeviation(taskId: string, deviationId: string, input: ResolveDeviationInput): TaskDeviation {
+  const row = records.rowSelectTaskDeviation(taskId, deviationId);
+  if (!row) throw new DomainError('Deviation not found', 404);
+  const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
+  if (!reason) throw new DomainError('Deviation resolution requires a reason');
+  if (!['orchestrator', 'executor', 'developer', 'plan'].includes(input.resolvedBy)) throw new DomainError('Invalid deviation resolver');
+  if (row.status === 'superseded') return getTaskDeviation(taskId, deviationId)!;
+  records.updateDeviation(deviationId, {
+    status: 'superseded',
+    resolution: reason,
+    resolved_by: input.resolvedBy,
+    ...(input.resolvedSessionId ? { resolved_session_id: input.resolvedSessionId } : {}),
+    ...(input.supersededById ? { superseded_by: input.supersededById } : {}),
+    ...(input.fixState ? { fix_state: input.fixState } : {}),
+    ...(input.humanDecision ? { decided_by: 'developer', human_decision: 1 } : {}),
+  });
+  publishDeviations(taskId);
+  return getTaskDeviation(taskId, deviationId)!;
+}
+
+export function markDeviationFix(taskId: string, deviationId: string, fixState: DeviationFixState, options: { resolution?: string; humanDecision?: boolean } = {}): TaskDeviation {
+  const row = records.rowSelectTaskDeviation(taskId, deviationId);
+  if (!row) throw new DomainError('Deviation not found', 404);
+  if (row.status === 'superseded') throw new DomainError('Отклонение уже снято', 409);
+  records.updateDeviation(deviationId, {
+    fix_state: fixState,
+    ...(options.resolution !== undefined ? { resolution: options.resolution.trim() } : {}),
+    ...(options.humanDecision ? { decided_by: 'developer', human_decision: 1 } : {}),
+  });
+  publishDeviations(taskId);
+  return getTaskDeviation(taskId, deviationId)!;
+}
+
+export function addDeviationMessage(taskId: string, deviationId: string, text: string): TaskDeviation {
+  const row = records.rowSelectTaskDeviation(taskId, deviationId);
+  if (!row) throw new DomainError('Deviation not found', 404);
+  const body = typeof text === 'string' ? text.trim() : '';
+  if (!body) throw new DomainError('Message text is required');
+  records.insertDeviationMessage({ id: uuidv4(), deviation_id: deviationId, author: 'developer', text: body });
+  publishDeviations(taskId);
+  return getTaskDeviation(taskId, deviationId)!;
 }
 
 export function acknowledgeStaleDeviations(taskId: string, currentPlanVersion: number | null): number {
@@ -171,7 +296,33 @@ export function supersedeDeviationsForSteps(taskId: string, completedStepIds: st
     return stepIds.length > 0 && stepIds.every(id => completed.has(id.toLowerCase()));
   });
   if (!matches.length) return 0;
-  const updated = records.updateOpenDeviationsStatus(matches.map(row => row.id), 'superseded');
+  const updated = records.updateOpenDeviationsStatus(matches.map(row => row.id), 'superseded', {
+    resolution: 'Шаг выполнен заново без отклонения',
+    resolved_by: 'executor',
+  });
+  if (updated > 0) publishDeviations(taskId);
+  return updated;
+}
+
+/** A plan edit closed deviations attached to removed or rewritten steps. History stays in the journal. */
+export function reconcileDeviationsWithPlan(taskId: string, changes: { changed?: string[]; removed?: string[] }): number {
+  const changed = new Set((changes.changed ?? []).map(id => String(id).toLowerCase()));
+  const removed = new Set((changes.removed ?? []).map(id => String(id).toLowerCase()));
+  if (!changed.size && !removed.size) return 0;
+  const rows = records.rowsSelectDeviations(taskId).filter(row => ['open', 'disputed'].includes(row.status));
+  let updated = 0;
+  for (const row of rows) {
+    const stepIds = parseStepIds(row.step_ids).map(id => id.toLowerCase());
+    const removedId = stepIds.find(id => removed.has(id));
+    const changedId = removedId ? undefined : stepIds.find(id => changed.has(id));
+    if (!removedId && !changedId) continue;
+    updated += records.updateDeviation(row.id, {
+      status: 'superseded',
+      resolution: removedId ? `Шаг ${removedId} удалён или заменён в плане` : `План изменён: шаг ${changedId}`,
+      resolved_by: 'plan',
+      ...(row.fix_state ? { fix_state: 'fixed' } : {}),
+    });
+  }
   if (updated > 0) publishDeviations(taskId);
   return updated;
 }

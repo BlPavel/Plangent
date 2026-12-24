@@ -113,7 +113,7 @@
             :orchestrator-enabled="orchestratorEnabled"
             :review-agent-id="queueReviewAgentId"
             @select="selectQueueSession"
-            @open="selectQueueSession"
+            @open="openQueueItem"
             @open-chat="openTaskChat"
             @start="startQueue"
           />
@@ -506,6 +506,15 @@ function selectQueueSession(id: string) {
   selectedOrchestratorId.value = null
   selectedQueueId.value = id
 }
+function openQueueItem(id: string) {
+  const session = queue.sessions.value.find(s => s.id === id)
+  const orchestratorChat = queue.queue.value?.orchestratorSessionId
+  if (session && orchestratorEnabled.value && session.status === 'waiting_for_developer' && (session.orchestratorAttempts ?? 0) > 0 && orchestratorChat) {
+    openTaskChat(orchestratorChat)
+    return
+  }
+  selectQueueSession(id)
+}
 function openTaskChat(chatId: string) {
   const s = queue.allSessions.value.find(x => x.sessionId === chatId)
   if (s) { selectQueueSession(s.id); activeTab.value = 'exec'; return }
@@ -697,6 +706,9 @@ async function handleEvent(event: OrchestratorEvent) {
       } else {
         plan.value = { ...plan.value, steps: event.steps as PlanStep[] }
       }
+      break
+    case 'orchestrator_waiting':
+      if (task.value && event.orchestratorSessionId) openTaskChat(event.orchestratorSessionId)
       break
     case 'queue_finished':
       await loadPlan()

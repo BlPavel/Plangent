@@ -9,6 +9,7 @@ import { getProject } from '../../../core/projects';
 import { getAgent } from '../../../core/settings';
 import { findings } from '../../../core/review';
 import { getTask } from '../../../core/tasks';
+import { orchestratorBriefing } from '../../../core/execution/supervisor';
 import { rootForWorkspace } from '../../../core/workspaces/roots';
 import { broadcast } from '../../../core/shared/events';
 
@@ -56,6 +57,10 @@ agentSessionsRouterRoutes.json('POST /api/agent-sessions/:id/:action', async (re
         if (!Array.isArray(content) || !content.length || JSON.stringify(content).length > 20_000_000 ||
             content.some(c => !c || !['text', 'image', 'resource', 'resource_link'].includes(c.type))) throw new Error('Некорректное сообщение');
         if (req.body.gitForTurn === true && (!['chat', 'task-chat', 'errand'].includes(session.role) || getProject(session.project_id)?.kind !== 'project')) throw new Error('Git permission is unavailable for this session');
+        if (session.role === 'queue-orchestrator' && session.task_id) {
+          const briefing = orchestratorBriefing(session.task_id, session.project_id);
+          if (briefing !== session.metadata.briefing) updateSession(id, { metadata: { ...session.metadata, briefing, briefed: false } });
+        }
         await runAgentWork(id, content, req.body.gitForTurn === true); break;
       }
       case 'cancel':

@@ -415,3 +415,23 @@ project/group default agent. Already queued steps keep the agent chosen on the s
 queue orchestrator keeps its separate `orchestrator_agent_*` settings, `orchestrator_enabled`
 switch and the `queue-orchestrator-instruction` text, collected with the queue execution
 agent on the settings page «Очередь».
+
+The queue orchestrator owns a developer-facing chat for the unfinished run (running, paused
+or stopped), keeping the same chat across stop/start; it is archived only when the run
+finishes. When enabled, executor questions and errors go through the orchestrator; a serious
+proposal waits for the developer in the orchestrator chat (`orchestrator_waiting`). A
+developer message there resumes the waiting incident as a human-decided turn, and terminal
+supervisor tools apply the decision to the step. When the orchestrator is disabled, out of
+interventions or fails, questions fall back to the executor chat where they arose.
+
+Deviations are informational and never block the queue. `request_deviation` asks the active
+orchestrator to allow a departure (without an active orchestrator the executor records it);
+the journal stores who proposed and decided it, including explicit human decisions.
+Developers can acknowledge a deviation, discuss it in the responsible chat, or dispute it
+(`disputed`, with what to redo). While the queue runs or pauses, a dispute is handed to the
+orchestrator (or directly to the executor when the orchestrator is disabled), which can pass
+the fix request with `send_deviation_fix`; the executor reports `report_deviation_fix` as
+`fixed` or `cannot_fix` (the card then asks for a human decision). A finished queue turns
+discussions into plain developer threads on the card. Obsolete deviations are closed as
+`superseded` with a reason by `resolve_deviation` (or an executor without an orchestrator),
+and plan edits supersede deviations attached to rewritten or removed steps. History is kept.

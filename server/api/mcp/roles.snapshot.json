@@ -17,7 +17,9 @@
     "complete_queue_step",
     "restart_queue_step",
     "skip_queue_step",
-    "escalate_to_developer"
+    "escalate_to_developer",
+    "resolve_deviation",
+    "send_deviation_fix"
   ],
   "branch-review": [
     "get_review_brief",
@@ -63,7 +65,9 @@
     "request_help",
     "report_progress",
     "run_command",
-    "command_output"
+    "command_output",
+    "request_deviation",
+    "report_deviation_fix"
   ],
   "executor-readonly": [
     "get_step_context",

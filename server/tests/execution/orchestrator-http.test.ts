@@ -303,6 +303,59 @@ test('queue orchestrator HTTP endpoints: config, reorchestration and deviation j
       assert.equal(deviations.listTaskDeviations(staleTask.id).find(item => item.id === oldBeforeLatest.id)?.status, 'acknowledged');
       assert.equal(deviations.listTaskDeviations(staleTask.id).find(item => item.id === current.id)?.status, 'open');
     });
+
+    await t.test('deviation dispute, thread notes and orchestrator chat endpoints', async () => {
+      const task = makeTask('Deviation workflow HTTP');
+      const deviationsPath = taskUrl(task.id, '/deviations');
+      const [deviation] = deviations.recordTaskDeviations({
+        taskId: task.id, stepIds: ['p1'], planVersion: 1, source: 'executor',
+        items: [{ summary: 'Workaround', reason: 'Temporary' }],
+      });
+      assert.equal((await get(deviationsPath + '?status=disputed')).status, 200);
+      for (const invalid of [{ comment: 42 }, { comment: 'x'.repeat(4001) }]) {
+        assert.equal((await post(`${deviationsPath}/${deviation.id}/dispute`, invalid)).status, 400);
+      }
+      const disputedResponse = await post(`${deviationsPath}/${deviation.id}/dispute`, { comment: 'Переделай без обходного пути' });
+      assert.equal(disputedResponse.status, 200);
+      const disputed = await disputedResponse.json() as TaskDeviation;
+      assert.equal(disputed.status, 'disputed');
+      assert.equal(disputed.fixState, 'requested');
+      assert.equal(disputed.disputeComment, 'Переделай без обходного пути');
+      assert.equal(disputed.decidedBy, 'executor');
+      assert.equal(disputed.humanDecision, undefined);
+
+      for (const invalid of [{}, { text: '   ' }, { text: 42 }]) {
+        assert.equal((await post(`${deviationsPath}/${deviation.id}/messages`, invalid)).status, 400);
+      }
+      const messageResponse = await post(`${deviationsPath}/${deviation.id}/messages`, { text: 'Почему так вышло?' });
+      assert.equal(messageResponse.status, 200);
+      const withMessage = await messageResponse.json() as TaskDeviation;
+      assert.equal(withMessage.messages?.length, 1);
+      assert.equal(withMessage.messages?.[0].text, 'Почему так вышло?');
+      assert.equal(withMessage.messages?.[0].author, 'developer');
+      assert.equal((await post(`${deviationsPath}/missing/dispute`, { comment: 'x' })).status, 404);
+      assert.equal((await post(`${deviationsPath}/missing/messages`, { text: 'x' })).status, 404);
+      assert.equal((await post(taskUrl(task.id, `/deviations/${deviation.id}/dispute`, 'wrong-project'), {})).status, 404);
+      assert.equal((await post(taskUrl(task.id, `/deviations/${deviation.id}/messages`, 'wrong-project'), { text: 'x' })).status, 404);
+
+      // A running unfinished queue can open or create its orchestrator chat; a disabled orchestrator is refused.
+      const running = createActiveOrchestrator({ title: 'Orchestrator chat HTTP', sessions: [{ status: 'running', points: ['p1'] }] });
+      const chatResponse = await post(taskUrl(running.task.id, '/queue/orchestrator-chat'));
+      assert.equal(chatResponse.status, 200);
+      const { sessionId } = await chatResponse.json() as { sessionId: string };
+      assert.ok(sessionId);
+      assert.equal(execution.getQueue(running.task.id, project.id).orchestratorSessionId, sessionId);
+      const second = await post(taskUrl(running.task.id, '/queue/orchestrator-chat'));
+      assert.equal(second.status, 200);
+      assert.deepEqual(await second.json(), { sessionId });
+      const disabled = createActiveOrchestrator({
+        title: 'Orchestrator disabled HTTP', sessions: [{ status: 'running', points: ['p1'] }],
+        orchestrator: { enabled: false, agentId: orchestratorAgent.id },
+      });
+      assert.equal((await post(taskUrl(disabled.task.id, '/queue/orchestrator-chat'))).status, 409);
+      await stopOrchestrator(running.orch);
+      await stopOrchestrator(disabled.orch);
+    });
   } finally {
     for (const orch of orchestrators) await stopOrchestrator(orch);
     await agents.shutdownSessions().catch(() => {});
