@@ -1724,8 +1724,10 @@ pub struct WorktreeInfo {
 pub enum WorktreeSource {
     /// Checks out an existing local branch.
     Existing { branch: String },
-    /// Creates a new local branch at `base`. `base` is a local branch name or
-    /// an `origin/` branch; a fetched `origin/` branch wins over the local one.
+    /// Creates a new local branch at `base`. `base` is a local branch name, an
+    /// `origin/` branch, or a full `refs/heads/` / `refs/remotes/origin/` ref.
+    /// A plain name uses the local branch when present and otherwise falls back
+    /// to the fetched `origin/` branch; an explicit `origin/` prefers remote.
     New { branch: String, base: String },
     /// Checks out a remote-tracking branch as its local tracking branch.
     Tracking { reference: String },

@@ -64,3 +64,12 @@ test('restarts keep an existing workspace; new branches keep the normal creation
   assert.equal(fresh.calls[0].branch, 'feature/new')
   assert.equal(fresh.task.branch_name, 'feature/new')
 })
+
+test('a new branch keeps the exact local or origin base reference', async () => {
+  for (const base of ['feature/current', 'origin/feature/current']) {
+    const f = fixture()
+    await f.start({ place: 'new', branch_name: 'feature/new', base_branch: base })
+    assert.equal(f.calls[0].base, base)
+    assert.equal(f.task.base_branch, base)
+  }
+})

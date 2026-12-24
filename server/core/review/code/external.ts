@@ -22,6 +22,30 @@ export interface ExternalThreads {
   threads: ExternalThread[];
 }
 
+/** Only open threads whose last word is not ours are imported as new review cards. */
+export function shouldImportThread(thread: ExternalThread): boolean {
+  return !thread.resolved && thread.notes.at(-1)?.mine !== true;
+}
+
+/** Notes that appeared in the hosting thread since the card was last synchronized. */
+export function newExternalNotes(previous: ExternalNote[], thread: ExternalThread): ExternalNote[] {
+  const known = new Set(previous.map(note => note.id));
+  return thread.notes.filter(note => !known.has(note.id));
+}
+
+/** Initial card text: the colleague's remarks, or the whole thread when only our notes remain. */
+export function externalThreadText(thread: ExternalThread): string {
+  const colleagues = thread.notes.filter(note => !note.mine).map(note => note.body.trim()).filter(Boolean);
+  const all = thread.notes.map(note => note.body.trim()).filter(Boolean);
+  return (colleagues.length ? colleagues : all).join('\n\n') || 'Комментарий из МР GitLab';
+}
+
+/** Text queued in the card so the agent sees new colleague comments in the next round. */
+export function externalColleagueText(notes: ExternalNote[]): string {
+  const body = notes.map(note => `**${note.author}:** ${note.body}`).join('\n\n');
+  return `${notes.length > 1 ? 'Новые комментарии из GitLab' : 'Новый комментарий из GitLab'}:\n\n${body}`;
+}
+
 export function toThread(d: HostDiscussion, me?: number): ExternalThread | null {
   const notes = d.notes.filter(n => !n.system);
   if (!notes.length) return null;

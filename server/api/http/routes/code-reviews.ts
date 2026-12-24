@@ -49,6 +49,7 @@ const routerRoutes = typedRoutes(router, '/api/projects/:projectId/code-reviews'
   });
   // Colleagues' discussions on the current branch's merge request; replies go to the hosting after confirmation.
   routerRoutes.json('GET /api/projects/:projectId/code-reviews/external', async (req, res) => { try { return res.json(await externalThreads(req.query.workspace as string | undefined).pull(req.params.projectId)); } catch (routeError) { return handleRouteError(routeError, res); } });
+  routerRoutes.json('POST /api/projects/:projectId/code-reviews/external/import', async (req, res) => { try { return res.json(await scoped(req).importExternal(req.params.projectId)); } catch (routeError) { return handleRouteError(routeError, res); } });
   routerRoutes.json('POST /api/projects/:projectId/code-reviews/external/:discussionId/reply', async (req, res) => { try { 
     const { body: text, confirmed } = body(req);
     res.json(await externalThreads(req.query.workspace as string | undefined).reply(req.params.projectId, req.params.discussionId, text, confirmed));
@@ -80,6 +81,19 @@ const routerRoutes = typedRoutes(router, '/api/projects/:projectId/code-reviews'
    } catch (routeError) { return handleRouteError(routeError, res); } });
   routerRoutes.json('POST /api/projects/:projectId/code-reviews/:reviewId/items/:itemId/close', async (req, res) => { try { return res.json(await scoped(req).closeItem(
     req.params.projectId, req.params.reviewId, req.params.itemId, String(body(req).resolution))); } catch (routeError) { return handleRouteError(routeError, res); } });
+  routerRoutes.json('PATCH /api/projects/:projectId/code-reviews/:reviewId/items/:itemId/external-reply', async (req, res) => { try {
+    const data = body(req);
+    const draft = 'external_reply_draft' in data ? data.external_reply_draft : data.body;
+    res.json(await scoped(req).updateExternalReply(req.params.projectId, req.params.reviewId, req.params.itemId, draft));
+   } catch (routeError) { return handleRouteError(routeError, res); } });
+  routerRoutes.json('POST /api/projects/:projectId/code-reviews/:reviewId/items/:itemId/external-reply/send', async (req, res) => { try {
+    const data = body(req);
+    res.json(await scoped(req).sendExternalReply(req.params.projectId, req.params.reviewId, req.params.itemId, { body: data.body, resolve: data.resolve, confirmed: data.confirmed }));
+   } catch (routeError) { return handleRouteError(routeError, res); } });
+  routerRoutes.json('POST /api/projects/:projectId/code-reviews/:reviewId/external-replies/send', async (req, res) => { try {
+    const data = body(req);
+    res.json(await scoped(req).sendExternalReplies(req.params.projectId, req.params.reviewId, { items: data.items, confirmed: data.confirmed }));
+   } catch (routeError) { return handleRouteError(routeError, res); } });
   routerRoutes.json('PUT /api/projects/:projectId/code-reviews/current/viewed', async (req, res) => { try { 
     const { path, viewed, origin = 'project', origin_id = req.params.projectId } = body(req);
     if (typeof path !== 'string' || typeof viewed !== 'boolean') throw new DomainError('Invalid viewed file');

@@ -5,9 +5,9 @@ const definitions = {
 get_review: { description: 'Read the review threads waiting for you (assigned, each with its whole thread), the rules (protocol) and other items as context (history). Call first in every round.', fields: {} },
 start_review_item: { description: 'Say which assigned item you start working on, before reading or changing code for it; permission requests then show in that item.', fields: { id: { type: 'string' } } },
 reply_review_item: {
-    description: 'Reply in an assigned item\'s thread; the thread then waits for the developer. kind: answer (plain reply), options (discuss approaches as a numbered list in text, marking your recommendation), questions (clarifying questions in text), change (you changed code: say what, list files), disagree (you will not do it: give arguments). The developer replies in their own words; all suggestions belong in text.',
+    description: 'Reply in an assigned item\'s thread; the thread then waits for the developer. kind: answer (plain reply), options (discuss approaches as a numbered list in text, marking your recommendation), questions (clarifying questions in text), change (you changed code: say what, list files), disagree (you will not do it: give arguments). The developer replies in their own words; all suggestions belong in text. For a GitLab MR remark (external_source=gitlab), put a short, polite, ready-to-send reply to the colleague in external_reply and give the analysis for the developer in text.',
     fields: { id: { type: 'string' }, kind: { type: 'string', enum: ['answer', 'options', 'questions', 'change', 'disagree'] }, text: { type: 'string' },
-      files: { type: 'array', items: { type: 'string' } } },
+      files: { type: 'array', items: { type: 'string' } }, external_reply: { type: 'string' } },
   }
 };
 

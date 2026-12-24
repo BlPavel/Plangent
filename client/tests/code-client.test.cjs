@@ -167,7 +167,7 @@ test('removed-line questions and remarks use the actual diff base, including HEA
   const { reactive } = require('vue')
   const file = 'client/src/features/code/views/CodeTab.vue'
   const source = fs.readFileSync(file, 'utf8')
-  const anchors = source.slice(source.indexOf('const shownDiffBase ='), source.indexOf('const locatedExternal ='))
+  const anchors = source.slice(source.indexOf('const shownDiffBase ='), source.indexOf('const visibility ='))
   const store = reactive({ selectedPath: 'a.ts', head: 'head', effectiveBase: 'head', diffEnds: null, items: [
     { id: 'question', file: 'a.ts', side: 'old', kind: 'question', comparison_base: 'head' },
     { id: 'fix', file: 'a.ts', side: 'old', kind: 'fix', comparison_base: 'head' },

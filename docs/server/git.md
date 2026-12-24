@@ -47,6 +47,9 @@ gets a `port_slot`; `workspaceEnv` shifts `workspace_ports` by slot × 10 for it
 terminals, setup command and agents.
 
 Workspace creation records preparation before fetching, including Git's diagnostic output on failure.
+New task branches keep the selected base reference: a local branch name starts from that local branch,
+while `origin/<name>` starts from the fetched remote-tracking branch; a plain name falls back to
+`origin/<name>` when no local branch exists.
 Errands keep their agent choices and requested place in the session until preparation succeeds;
 `POST .../tasks/:taskId/retry-preparation` retries the same errand after network/VPN access is restored.
 It also recovers older stranded errands without a session using the project's defaults.

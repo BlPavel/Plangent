@@ -6,7 +6,7 @@ import { subscribeCodeProject } from '../events'
 import { codeApi, codeReviewsApi } from '../api'
 import { countUnresolved, screenState } from '../utils/screen-state'
 import { deleteTreeLevel, readTreeCache, writeTreeLevel } from '../utils/tree-cache'
-import type { CodeFile, TreeEntry, RepositoryInfo, GitChange, LineStat, CurrentReview, ReviewDetail, ReviewHistory, ReviewDraft, DraftPatch, DiffOptions, SearchOptions, SearchEvent, BaseChanges, CodeReviewItem } from '../types'
+import type { CodeFile, TreeEntry, RepositoryInfo, GitChange, LineStat, CurrentReview, ReviewDetail, ReviewHistory, ReviewDraft, DraftPatch, DiffOptions, SearchOptions, SearchEvent, BaseChanges, CodeReviewItem, ExternalThreads } from '../types'
 
 export type CompareBase = 'head' | 'agent' | 'review' | 'remote'
 /** «Продолжить» on the commit banner is remembered per review until HEAD moves again. */
@@ -45,6 +45,7 @@ export const useCodeStore = (instance = 'main') => defineStore(instance === 'mai
   const remoteRef = ref('')
   const baseRound = ref<string | null>(null)
   const baseData = ref<BaseChanges | null>(null)
+  const externalMr = ref<ExternalThreads['mr']>(null)
   const continuedHead = ref<string | null>(null)
   const dismissedOtherReviews = ref(new Set<string>())
   const loading = ref(false)
@@ -286,6 +287,7 @@ export const useCodeStore = (instance = 'main') => defineStore(instance === 'mai
     selectedPath.value = null; file.value = null; current.value = null
     openedReviewId.value = null; openedReview.value = null; history.value = []
     base.value = 'head'; remoteRef.value = ''; baseRound.value = null; baseData.value = null; continuedHead.value = null
+    externalMr.value = null
     matches.value = []; searchSummary.value = null; error.value = null; watchError.value = null; searchError.value = null
   }
   async function start(p: string, workspace?: string, options: { quick?: boolean } = {}) {
@@ -429,6 +431,50 @@ export const useCodeStore = (instance = 'main') => defineStore(instance === 'mai
   }
   const removeMessage = (r: string, i: string, m: string) => mutate(p => codeReviewsApi.removeMessage(p, r, i, m, workspaceId.value))
   const closeItem = (r: string, i: string, resolution: 'accept' | 'answered' | 'reject' | 'reopen') => mutate(p => codeReviewsApi.closeItem(p, r, i, resolution, workspaceId.value))
+  function putItem(item: CodeReviewItem) {
+    for (const snapshot of [current.value, openedReview.value]) {
+      if (snapshot?.review?.id === item.review_id) rememberItem(snapshot, item, false)
+    }
+  }
+  async function importExternal() {
+    const p = projectId.value
+    if (!p) throw new Error('No project selected')
+    const active = lifecycle
+    const result = await codeReviewsApi.importExternal(p, workspaceId.value)
+    if (projectId.value !== p || lifecycle !== active) return result
+    externalMr.value = result.mr
+    await refresh()
+    return result
+  }
+  async function updateExternalReply(r: string, i: string, draft: string | null) {
+    const p = projectId.value
+    if (!p) throw new Error('No project selected')
+    const active = lifecycle
+    const result = await codeReviewsApi.updateExternalReply(p, r, i, draft, workspaceId.value)
+    if (projectId.value !== p || lifecycle !== active) return result
+    putItem(result)
+    return result
+  }
+  async function sendExternalReply(r: string, i: string, body: string, resolve: boolean) {
+    const p = projectId.value
+    if (!p) throw new Error('No project selected')
+    const active = lifecycle
+    const result = await codeReviewsApi.sendExternalReply(p, r, i, body, resolve, workspaceId.value)
+    if (projectId.value !== p || lifecycle !== active) return result
+    putItem(result)
+    void refresh()
+    return result
+  }
+  async function sendExternalReplies(r: string, items: { item_id: string; body: string; resolve?: boolean }[]) {
+    const p = projectId.value
+    if (!p) throw new Error('No project selected')
+    const active = lifecycle
+    const result = await codeReviewsApi.sendExternalReplies(p, r, items, workspaceId.value)
+    if (projectId.value !== p || lifecycle !== active) return result
+    for (const entry of result.results) if (entry.ok && entry.item) putItem(entry.item)
+    void refresh()
+    return result
+  }
   const sendRound = (r: string, sessionId: string, note?: string, itemIds?: string[]) => mutate(p => codeReviewsApi.sendRound(p, r, sessionId, note, itemIds, workspaceId.value))
   /** Stops the review's agent; threads it left without a reply return to the queue. */
   const stopAgent = (r: string) => mutate(p => codeReviewsApi.stop(p, r, workspaceId.value))
@@ -445,7 +491,8 @@ export const useCodeStore = (instance = 'main') => defineStore(instance === 'mai
   }
   onScopeDispose(stop)
   return { projectId, workspaceId, repository, head, branch, changes, stats, trees, files, includeIgnored, selectedPath, file, current, openedReviewId, openedReview, review, items, rounds, readOnly, history, loading, error, watchError,
-    base, remoteRef, baseRound, baseData, screen, unresolved, liveReview, agentWorking, effectiveBase, shownChanges, shownStats, diffEnds, commitBannerShown, otherReview, dismissOtherReview, runningElsewhere, setBase, continueReview,
+    base, remoteRef, baseRound, baseData, externalMr, screen, unresolved, liveReview, agentWorking, effectiveBase, shownChanges, shownStats, diffEnds, commitBannerShown, otherReview, dismissOtherReview, runningElsewhere, setBase, continueReview,
     matches, searchSummary, searching, searchError, start, stop, refresh, loadTree, selectFile, openReview, loadHistory, setIncludeIgnored, search, cancelSearch, clearSearch, diff,
-    messages, addDraft, updateDraft, removeItem, makeGeneral, addMessage, removeMessage, closeItem, sendRound, stopAgent, finish, removeReview }
+    messages, addDraft, updateDraft, removeItem, makeGeneral, addMessage, removeMessage, closeItem, sendRound, stopAgent, finish, removeReview,
+    importExternal, updateExternalReply, sendExternalReply, sendExternalReplies }
 })()

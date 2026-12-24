@@ -1,4 +1,4 @@
-import type { Agent } from './index';
+import type { Agent, ExternalNote } from './index';
 export interface CodeReviewerChoice {
     agent_id?: string;
     model?: string;
@@ -66,6 +66,18 @@ export interface CodeReviewItem {
     outdated: boolean;
     /** The developer closed the thread (accepted, answered or rejected); writing to it reopens it. */
     closed: boolean;
+    /** Colleague's discussion imported from a GitLab merge request. */
+    external_source: 'gitlab' | null;
+    external_discussion_id: string | null;
+    external_mr_iid: number | null;
+    external_mr_url: string | null;
+    /** Original GitLab position, kept even when the card is file- or general-scoped. */
+    external_path: string | null;
+    external_line: number | null;
+    external_notes: ExternalNote[];
+    external_resolved: boolean;
+    /** Draft of the developer's reply to the GitLab discussion. */
+    external_reply_draft: string | null;
     carried_from_item_id: string | null;
     created_at: string;
     updated_at: string;
@@ -135,6 +147,48 @@ export type CodeReviewsPUTExternalDiscussionIdResolvedBody = {
 };
 export type CodeReviewsPUTExternalDiscussionIdNotesNoteIdBody = {
     body: string;
+};
+export type CodeReviewsPOSTExternalImportResponse = {
+    mr: null | {
+        iid: number;
+        title: string;
+        url: string;
+        state: string;
+    };
+    review: null | C.CodeReview;
+    stats: {
+        added: number;
+        updated: number;
+        closed: number;
+    };
+    added: number;
+    updated: number;
+    closed: number;
+};
+export type CodeReviewsPATCHReviewIdItemsItemIdExternalReplyBody = {
+    external_reply_draft: string | null;
+};
+export type CodeReviewsPOSTReviewIdItemsItemIdExternalReplySendBody = {
+    body: string;
+    resolve?: boolean;
+    confirmed: boolean;
+};
+export type CodeReviewsPOSTReviewIdItemsItemIdExternalReplySendResponse = C.CodeReviewItem;
+export type CodeReviewsPOSTReviewIdExternalRepliesSendBody = {
+    items: {
+        item_id: string;
+        body: string;
+        resolve?: boolean;
+    }[];
+    confirmed: boolean;
+};
+export type CodeReviewsPOSTReviewIdExternalRepliesSendResponse = {
+    results: {
+        item_id: string;
+        ok: boolean;
+        error: null | string;
+        item: null | C.CodeReviewItem;
+    }[];
 };
 export type CodeReviewsGETAttentionResponse = ({
     "project_id": string;
@@ -282,6 +336,9 @@ export interface CodeReviewsEndpoints {
     "GET /api/projects/:projectId/code-reviews/external": Endpoint<"GET /api/projects/:projectId/code-reviews/external", never, CodeReviewsGETExternalResponse, {
         "workspace"?: string;
     }, "json", never>;
+    "POST /api/projects/:projectId/code-reviews/external/import": Endpoint<"POST /api/projects/:projectId/code-reviews/external/import", never, CodeReviewsPOSTExternalImportResponse, {
+        "workspace"?: string;
+    }, "json", never>;
     "POST /api/projects/:projectId/code-reviews/external/:discussionId/reply": Endpoint<"POST /api/projects/:projectId/code-reviews/external/:discussionId/reply", CodeReviewsPOSTExternalDiscussionIdReplyBody, CodeReviewsGETExternalResponse, {
         "workspace"?: string;
     }, "json", never>;
@@ -311,6 +368,15 @@ export interface CodeReviewsEndpoints {
         "workspace"?: string;
     }, "empty", never>;
     "POST /api/projects/:projectId/code-reviews/:reviewId/items/:itemId/close": Endpoint<"POST /api/projects/:projectId/code-reviews/:reviewId/items/:itemId/close", CodeReviewsPOSTReviewIdItemsItemIdCloseBody, C.CodeReviewItem, {
+        "workspace"?: string;
+    }, "json", never>;
+    "PATCH /api/projects/:projectId/code-reviews/:reviewId/items/:itemId/external-reply": Endpoint<"PATCH /api/projects/:projectId/code-reviews/:reviewId/items/:itemId/external-reply", CodeReviewsPATCHReviewIdItemsItemIdExternalReplyBody, C.CodeReviewItem, {
+        "workspace"?: string;
+    }, "json", never>;
+    "POST /api/projects/:projectId/code-reviews/:reviewId/items/:itemId/external-reply/send": Endpoint<"POST /api/projects/:projectId/code-reviews/:reviewId/items/:itemId/external-reply/send", CodeReviewsPOSTReviewIdItemsItemIdExternalReplySendBody, CodeReviewsPOSTReviewIdItemsItemIdExternalReplySendResponse, {
+        "workspace"?: string;
+    }, "json", never>;
+    "POST /api/projects/:projectId/code-reviews/:reviewId/external-replies/send": Endpoint<"POST /api/projects/:projectId/code-reviews/:reviewId/external-replies/send", CodeReviewsPOSTReviewIdExternalRepliesSendBody, CodeReviewsPOSTReviewIdExternalRepliesSendResponse, {
         "workspace"?: string;
     }, "json", never>;
     "PUT /api/projects/:projectId/code-reviews/current/viewed": Endpoint<"PUT /api/projects/:projectId/code-reviews/current/viewed", CodeReviewsPUTCurrentViewedBody, CodeReviewsPUTCurrentViewedResponse, {

@@ -58,7 +58,7 @@ export interface WorkPlace { place: ErrandPlace; baseBranch: string; branchName:
  * on the developer's `branch` (or the main folder when that branch is open there); `main` — the project's main folder.
  */
 export async function readWorkPlace(project: Project, input: WorkPlaceInput): Promise<WorkPlace> {
-  const baseBranch = optional(input.base_branch, 'base_branch').replace(/^origin\//, ''), branchName = optional(input.branch_name, 'branch_name');
+  const baseBranch = optional(input.base_branch, 'base_branch'), branchName = optional(input.branch_name, 'branch_name');
   let place: ErrandPlace = input.place ?? 'new';
   const branch = optional(input.branch, 'branch').replace(/^origin\//, '');
   if (!['new', 'existing', 'main'].includes(place)) throw new DomainError('Invalid place');

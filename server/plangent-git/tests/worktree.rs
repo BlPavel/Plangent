@@ -191,6 +191,71 @@ async fn creates_existing_new_tracking_and_detached_worktrees() {
 }
 
 #[tokio::test]
+async fn new_worktree_resolves_local_and_origin_base_branches() {
+    let repository = Repository::init();
+    let git = Git::new(context());
+    let worktrees = git.worktrees(context());
+    let repo = repository.repo();
+    let initial = repository.head();
+
+    repository.git(&["switch", "-q", "-c", "feature"]);
+    std::fs::write(repository.root.join("file.txt"), "local\n").expect("local change");
+    repository.git(&["add", "file.txt"]);
+    repository.git(&["commit", "-q", "-m", "local base"]);
+    let local = repository.head();
+    repository.git(&["update-ref", "refs/remotes/origin/feature", &initial]);
+
+    worktrees
+        .create(
+            &repo,
+            CreateWorktree::new(
+                repository.sibling("from-local"),
+                WorktreeSource::new("task/from-local", "feature"),
+            ),
+        )
+        .await
+        .expect("local base worktree");
+    assert_eq!(
+        repository.git(&["rev-parse", "refs/heads/task/from-local"]),
+        local,
+        "a plain branch name starts from the local branch"
+    );
+
+    worktrees
+        .create(
+            &repo,
+            CreateWorktree::new(
+                repository.sibling("from-origin"),
+                WorktreeSource::new("task/from-origin", "origin/feature"),
+            ),
+        )
+        .await
+        .expect("origin base worktree");
+    assert_eq!(
+        repository.git(&["rev-parse", "refs/heads/task/from-origin"]),
+        initial,
+        "an explicit origin branch starts from the fetched remote branch"
+    );
+
+    repository.git(&["update-ref", "refs/remotes/origin/remote-only", &initial]);
+    worktrees
+        .create(
+            &repo,
+            CreateWorktree::new(
+                repository.sibling("from-remote-only"),
+                WorktreeSource::new("task/from-remote-only", "remote-only"),
+            ),
+        )
+        .await
+        .expect("remote-only fallback worktree");
+    assert_eq!(
+        repository.git(&["rev-parse", "refs/heads/task/from-remote-only"]),
+        initial,
+        "a missing local branch falls back to its origin branch"
+    );
+}
+
+#[tokio::test]
 async fn rejects_an_invalid_new_branch_without_side_effects() {
     let repository = Repository::init();
     let git = Git::new(context());

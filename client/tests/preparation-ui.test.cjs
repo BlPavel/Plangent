@@ -36,6 +36,7 @@ const compiled = (async () => {
       export { default as WorkPreparing } from './client/src/features/tasks/components/WorkPreparing.vue'
       export { default as ExecutionBranch } from './client/src/features/tasks/components/ExecutionBranch.vue'
       export { default as ChangeWorkBranch } from './client/src/features/tasks/components/ChangeWorkBranch.vue'
+      export { default as WhereToWork } from './client/src/features/tasks/components/WhereToWork.vue'
       export { default as StepPicker } from './client/src/features/tasks/components/StepPicker.vue'
       export { TaskQueueKey } from './client/src/features/tasks/composables/useTaskQueue'
       export { default as MaterialPanel } from './client/src/features/tasks/components/MaterialPanel.vue'
@@ -755,5 +756,41 @@ test('a rejected branch change keeps the creation popover and chosen branch for 
     await click('Переключить')
     assert.deepEqual(view.events, [['changed', updated]])
     assert.equal(document.querySelector('[role="dialog"]'), null)
+  } finally { view.unmount(); delete global.fetch }
+})
+
+test('new work branch picker offers local and origin bases and sends their exact names', async () => {
+  const { WhereToWork } = await compiled
+  const updates = []
+  global.fetch = async url => {
+    const text = String(url)
+    if (text.includes('/git/settings')) return Response.json({ branch_prefixes: ['feature'], base_branch: 'feature/current' })
+    if (text.includes('/git/repository')) return Response.json({ branch: 'feature/current' })
+    if (text.includes('/git/branches')) return Response.json([
+      { name: 'feature/current', ref: 'refs/heads/feature/current', remote: false },
+      { name: 'origin/feature/current', ref: 'refs/remotes/origin/feature/current', remote: true },
+      { name: 'main', ref: 'refs/heads/main', remote: false },
+    ])
+    return Response.json([])
+  }
+  const view = mount(WhereToWork, {
+    modelValue: { place: 'new', branch_name: 'feature/new', base_branch: '', branch: '' },
+    projectId: 'project', ordinary: true, taken: {},
+    'onUpdate:modelValue': value => updates.push(value),
+  })
+  try {
+    await flush()
+    assert.equal(updates.at(-1)?.base_branch, 'feature/current', 'the project local base branch stays selected')
+    document.querySelector('button[aria-haspopup="dialog"]').click(); await flush()
+    const input = document.querySelector('input[aria-label="Базовая ветка"]')
+    input.dispatchEvent(new window.Event('focus')); await flush()
+    const options = [...document.querySelectorAll('[role="option"]')].map(option => option.textContent)
+    assert.ok(options.includes('feature/current'))
+    assert.ok(options.includes('origin/feature/current'))
+    ;[...document.querySelectorAll('[role="option"]')].find(option => option.textContent === 'feature/current').click(); await flush()
+    assert.equal(updates.at(-1)?.base_branch, 'feature/current')
+    input.dispatchEvent(new window.Event('focus')); await flush()
+    ;[...document.querySelectorAll('[role="option"]')].find(option => option.textContent === 'origin/feature/current').click(); await flush()
+    assert.equal(updates.at(-1)?.base_branch, 'origin/feature/current')
   } finally { view.unmount(); delete global.fetch }
 })

@@ -192,8 +192,12 @@ pub(crate) async fn create(
         }
         WorktreeSource::New { branch, base } => {
             validate_branch_name(root, branch, context).await?;
-            let base = base.strip_prefix("origin/").unwrap_or(base);
-            validate_branch_name(root, base, context).await?;
+            let base_name = base
+                .strip_prefix("refs/heads/")
+                .or_else(|| base.strip_prefix("refs/remotes/origin/"))
+                .or_else(|| base.strip_prefix("origin/"))
+                .unwrap_or(base);
+            validate_branch_name(root, base_name, context).await?;
             if ref_exists(root, &format!("{MAIN_BRANCH_PREFIX}{branch}"), context).await? {
                 return Err(GitError::invalid_input(format!(
                     "Branch already exists: {branch}"
@@ -259,16 +263,30 @@ pub(crate) async fn create(
         })
 }
 
-/// Resolves the base revision of a new branch: the fetched `origin/` branch of
-/// the same name wins over the local one.
+/// Resolves the base revision of a new branch. A plain name uses the local
+/// branch when it exists, otherwise the fetched `origin/` branch. An explicit
+/// `origin/` reference prefers the fetched remote branch, while `refs/heads/`
+/// selects the local branch only.
 async fn resolve_base(root: &Path, base: &str, context: &GitContext) -> GitResult<String> {
-    let remote = format!("{REMOTE_PREFIX}{ORIGIN}/{base}");
-    if ref_exists(root, &remote, context).await? {
-        return Ok(remote);
-    }
-    let local = format!("{MAIN_BRANCH_PREFIX}{base}");
-    if ref_exists(root, &local, context).await? {
+    let explicit_local = base.strip_prefix("refs/heads/");
+    let explicit_remote = base
+        .strip_prefix("refs/remotes/origin/")
+        .or_else(|| base.strip_prefix("origin/"));
+    let name = explicit_local.or(explicit_remote).unwrap_or(base);
+    let local = format!("{MAIN_BRANCH_PREFIX}{name}");
+    let remote = format!("{REMOTE_PREFIX}{ORIGIN}/{name}");
+    let use_remote = base.starts_with("origin/") || base.starts_with("refs/remotes/origin/");
+    if use_remote {
+        if ref_exists(root, &remote, context).await? {
+            return Ok(remote);
+        }
+        if ref_exists(root, &local, context).await? {
+            return Ok(local);
+        }
+    } else if ref_exists(root, &local, context).await? {
         return Ok(local);
+    } else if !base.starts_with("refs/heads/") && ref_exists(root, &remote, context).await? {
+        return Ok(remote);
     }
     Err(GitError::invalid_input(format!(
         "Base branch not found: {base}"

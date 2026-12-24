@@ -1,9 +1,10 @@
 <template>
-  <div class="it" :class="[displayState, item.status, displayState === 'draft' && decision ? 'decision-' + decision : '', { open, outdated: item.outdated, working, embedded }]">
+  <div class="it" :class="[displayState, item.status, displayState === 'draft' && decision ? 'decision-' + decision : '', { open, outdated: item.outdated, working, embedded, external: isExternal }]">
     <div class="it-head" role="button" tabindex="0" :aria-expanded="open" @click="open = !open" @keydown.enter.self.prevent="open = !open" @keydown.space.self.prevent="open = !open">
       <span class="it-dot" :title="label" />
       <span v-if="location" class="it-loc">{{ location }}</span>
-      <span v-if="item.author === 'agent' || permissions.length || kindLabel" class="it-flags">
+      <span v-if="item.author === 'agent' || permissions.length || kindLabel || isExternal" class="it-flags">
+        <AppBadge v-if="isExternal" tone="progress" title="Замечание коллеги из МР GitLab">GitLab</AppBadge>
         <span v-if="kindLabel" class="it-kind">{{ kindLabel }}</span>
         <span v-if="item.author === 'agent'" class="it-flag">агент</span>
         <span v-if="permissions.length" class="it-flag" title="Агент ждёт вашего разрешения">разрешение</span>
@@ -16,11 +17,22 @@
       <pre v-if="item.code_snippet && (item.outdated || (showLocation && item.scope === 'line' && item.side === 'old'))" class="it-snippet" title="Код, к которому относился пункт">{{ item.code_snippet }}</pre>
       <div v-if="item.outdated" class="it-note">Код изменился, строка не найдена. Удалите пункт или превратите его в общий.</div>
 
-      <div class="it-msg" :class="item.author">
+      <div v-if="!isExternal" class="it-msg" :class="item.author">
         <div class="it-msg-head">{{ item.author === 'agent' ? 'Агент' : 'Вы' }} · {{ item.kind === 'question' ? 'вопрос' : 'замечание' }}</div>
         <MessageMarkdown :text="itemText" />
         <div v-if="item.refs.length" class="it-refs">
           <AppButton variant="link" size="xs" v-for="target in item.refs" :key="target" type="button"  :title="'Открыть: ' + target" @click="emit('open-ref', target)">@{{ target }}</AppButton>
+        </div>
+      </div>
+      <div v-else class="it-external-notes">
+        <div v-if="showExternalOrigin" class="it-external-place" :title="externalPlace">{{ externalPlace }}</div>
+        <div v-for="note in externalNotes" :key="note.id" class="it-msg" :class="note.mine ? 'developer' : 'external'">
+          <div class="it-msg-head">{{ note.author }}<template v-if="note.mine"> · вы</template> · GitLab</div>
+          <MessageMarkdown :text="note.body" />
+        </div>
+        <div v-if="!externalNotes.length" class="it-msg" :class="item.author">
+          <div class="it-msg-head">Замечание из GitLab</div>
+          <MessageMarkdown :text="itemText" />
         </div>
       </div>
 
@@ -97,17 +109,32 @@
         </div>
         <AppErrorNotice :message="error" />
       </form>
+
+      <div v-if="isExternal && !readOnly && !item.closed" class="it-external-reply">
+        <div class="it-msg-head">Ответ в GitLab</div>
+        <AppTextarea
+          v-model="externalDraft" block rows="3" spellcheck="false"
+          placeholder="Короткий ответ коллеге в GitLab…" :disabled="externalSending"
+          @input="externalInput" @blur="persistExternalDraft"
+          @keydown.ctrl.enter.prevent="sendExternal" @keydown.meta.enter.prevent="sendExternal"
+        />
+        <div class="it-external-actions">
+          <AppCheckbox v-model="externalResolve" label="Пометить решённым в GitLab" />
+          <AppButton size="xs" variant="blue" type="button" :disabled="!externalDraft.trim() || actionBusy" @click="sendExternal">{{ externalSending ? 'Отправка…' : 'Отправить в GitLab' }}</AppButton>
+        </div>
+      </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import AppErrorNotice from '@shared/ui/AppErrorNotice.vue'
+import AppBadge from '@shared/ui/AppBadge.vue'
 import AppTextarea from '@shared/ui/AppTextarea.vue'
-import { AppChip, AppInput } from '@shared/ui'
+import { AppChip, AppCheckbox, AppInput } from '@shared/ui'
 import { useReviewAttachments } from '../composables/useReviewAttachments'
 import { useDraft } from '@core/composables/useDraft'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { SuggestMenu, useMentionFiles, type SuggestItem } from '@features/agent-chat'
 import AppButton from '@shared/ui/AppButton.vue'
 import { IconCode as UIIconCode, IconAttach as UIIconAttach } from '@shared/ui/icons'
@@ -148,19 +175,85 @@ const emit = defineEmits<{
   permission: [permissionId: string, optionId: string]
   'stop-discussing': []
   'open-ref': [ref: string]
+  'save-external-reply': [body: string, complete: (success: boolean) => void]
+  'send-external-reply': [body: string, resolve: boolean, complete: (success: boolean) => void]
 }>()
 
 const KIND_LABELS: Record<string, string> = {
   implement: 'сделать', options: 'варианты', questions: 'уточняющие вопросы', change: 'изменил код', disagree: 'не согласен',
 }
 const pending = ref<'reply' | 'close' | null>(null)
-const actionBusy = computed(() => props.busy || pending.value !== null || uploading.value)
+const externalSending = ref(false)
+const externalSaving = ref(false)
+const actionBusy = computed(() => props.busy || pending.value !== null || uploading.value || externalSending.value || externalSaving.value)
+const isExternal = computed(() => props.item.external_source === 'gitlab')
+const externalNotes = computed(() => props.item.external_notes ?? [])
+const externalPlace = computed(() => props.item.external_path
+  ? props.item.external_path + (props.item.external_line != null ? ':' + props.item.external_line : '') : '')
+const showExternalOrigin = computed(() => isExternal.value && !!externalPlace.value
+  && (props.item.scope !== 'line' || props.item.file !== props.item.external_path || props.item.line_start !== props.item.external_line))
 const permissions = computed(() => props.permissions ?? [])
 // Collapsed by default: the developer opens a thread themselves. Only a permission request opens it, since the agent is blocked on it.
 const open = ref(permissions.value.length > 0)
 watch(() => permissions.value.length > 0, value => { if (value) open.value = true })
 watch(() => props.item.closed, closed => { if (closed) open.value = false })
 const text = useDraft(() => props.draftKey ?? `code-review:${props.item.review_id}:item:${props.item.id}:text`, () => '')
+const externalDraft = useDraft(() => `${props.draftKey ?? `code-review:${props.item.review_id}:item:${props.item.id}`}:external-reply`, () => props.item.external_reply_draft ?? '')
+const externalResolve = ref(false)
+let externalTimer: ReturnType<typeof setTimeout> | undefined
+let externalDirty = false
+let externalLastSynced = props.item.external_reply_draft ?? ''
+watch(() => props.item.external_reply_draft ?? '', value => {
+  if (value === externalLastSynced) return
+  const previous = externalLastSynced
+  externalLastSynced = value
+  if (!externalDirty && !externalSaving.value) externalDraft.value = value
+  else if (externalDraft.value === previous) { externalDraft.value = value; externalDirty = false }
+})
+watch(() => props.item.id, () => {
+  clearTimeout(externalTimer); externalTimer = undefined
+  externalDirty = false; externalSending.value = false; externalSaving.value = false; externalResolve.value = false
+  externalLastSynced = props.item.external_reply_draft ?? ''
+  externalDraft.value = externalLastSynced
+})
+watch(() => props.item.closed, closed => { if (closed) { clearTimeout(externalTimer); externalTimer = undefined; externalDirty = false } })
+onBeforeUnmount(() => { clearTimeout(externalTimer); externalTimer = undefined })
+function externalInput() {
+  externalDirty = true
+  clearTimeout(externalTimer)
+  externalTimer = setTimeout(() => { externalTimer = undefined; persistExternalDraft() }, 600)
+}
+function persistExternalDraft() {
+  clearTimeout(externalTimer); externalTimer = undefined
+  if (!externalDirty || externalSaving.value || externalSending.value || props.readOnly || props.item.closed) return
+  const value = externalDraft.value
+  const owner = props.item.id
+  externalSaving.value = true
+  emit('save-external-reply', value, success => {
+    externalSaving.value = false
+    if (props.item.id !== owner) return
+    if (success) {
+      externalLastSynced = value
+      if (externalDraft.value === value) externalDirty = false
+      else if (externalDirty) externalInput()
+    } else externalDirty = true
+  })
+}
+function sendExternal() {
+  if (!externalDraft.value.trim() || actionBusy.value) return
+  clearTimeout(externalTimer); externalTimer = undefined
+  const body = externalDraft.value.trim()
+  const resolve = externalResolve.value
+  const owner = props.item.id
+  externalDirty = false
+  externalSending.value = true
+  emit('send-external-reply', body, resolve, success => {
+    externalSending.value = false
+    if (props.item.id !== owner) return
+    if (!success) { externalDirty = true; return }
+    externalDraft.value = ''; externalLastSynced = ''; externalDirty = false; externalResolve.value = false
+  })
+}
 const { files, uploading, attachError, onPaste, picked, attachedText } = useReviewAttachments(() => `${props.draftKey ?? `code-review:${props.item.review_id}:item:${props.item.id}:text`}:files`)
 const fileInput = ref<InstanceType<typeof AppInput>>()
 const hasReply = computed(() => !!text.value.trim() || files.value.length > 0)
@@ -315,6 +408,12 @@ function sendReply(message: string, kind: 'text' | 'implement' = 'text') {
 .it.waiting.done { border-left-color: var(--accent-hover); }
 .it.closed { border-left-color: var(--border-strong); opacity: 0.75; }
 .it.outdated { border-style: dashed; }
+.it.external { border-top-color: var(--warning-soft); border-right-color: var(--warning-soft); border-bottom-color: var(--warning-soft); }
+.it-external-notes { display: flex; flex-direction: column; gap: 6px; }
+.it-external-place { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-muted); overflow-wrap: anywhere; }
+.it-external-reply { display: flex; flex-direction: column; gap: 4px; padding-top: 8px; border-top: 1px solid var(--border); }
+.it-external-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.it-msg.external { border-left: 2px solid var(--warning-text); }
 /* The review agent's drafts: the developer sees at a glance which still wait for a decision and which are accepted and wait to be sent. */
 .it.decision-pending { border-left-color: var(--warning-text); }
 .it.decision-pending .it-dot, .it.decision-pending .it-status { color: var(--warning-text); }

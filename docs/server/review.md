@@ -123,3 +123,17 @@ same transaction as saving the reply. Ordinary discussion replies preserve the q
 Successfully finishing a code review immediately closes the agent processes referenced by its
 rounds, including earlier agents, and awaits shutdown before returning. Review and chat history
 remain stored. Validation failures leave the agents running.
+
+Colleagues' GitLab merge request discussions are synchronized into the current branch's open code
+review (created on first import if needed) as ordinary `question` cards marked
+`external_source: 'gitlab'`. New imports skip resolved threads and threads whose last note belongs
+to the connected account. A card is bound to its working-copy line, file or general scope while
+keeping the original MR path, line, author comments and resolution; repeated imports match by
+`external_discussion_id`, auto-close cards when the thread is resolved or last answered by us,
+queue new colleague comments into the thread for the next agent round, and reopen closed cards when
+the colleague writes again. The edited `external_reply_draft` is stored on the card. The review
+agent receives MR cards in the normal batch with the colleague's comment history; it gives the
+developer analysis in `text` and a ready-to-send reply to the colleague in `external_reply`, which
+`reply_review_item` saves as the draft. Sending a single reply or selected drafts in bulk goes
+through the code host, optionally resolves the discussion, refreshes notes and closes answered
+cards; bulk sending keeps already sent results when another reply fails.

@@ -22,6 +22,7 @@ export const CODE_FIXER_PROTOCOL = [
   'Choosing is asking: when the developer picks one of the options you offered or agrees with the approach you recommended («согласен с 1 вариантом», «давай так», «ок, делай»), that is the request to implement it. Make the change and reply change. Only if the chosen option changes nothing in the code, reply answer.',
   'When the developer rejects your options and describes their own approach, that approach is their decision: never offer it back as one of new options. If they ask to do it, implement it; otherwise reply answer that you will do it so, and add your concerns only if there are real ones (disagree if it is mistaken). Offer options again only for a new open question their approach leaves.',
   'Items in history are context only; do not reply to them.',
+  'Items with external_source=gitlab are colleagues\' remarks from the merge request (MR) in GitLab: read their comment history in external_notes with authors. In text, analyze for the developer: whether the colleague is right, whether the code should change, and what exactly is proposed. In external_reply, offer a short, polite, ready-to-send reply to the colleague in GitLab — give a reasoned explanation when no change is needed; after doing a change (kind=change), briefly report what was fixed.',
 ];
 
 /** Hidden first-message briefing: the role, where the items are, then the developer's rules. */

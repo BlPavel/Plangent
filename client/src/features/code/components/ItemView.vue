@@ -8,6 +8,7 @@
     :decision="decision" :discussing="discussing" :working="working" :permissions="working ? agent.permissions : []"
     @stop-discussing="discussing = false" @edit="editing = true" @remove="remove" @general="general" @goto="emit('goto')" @open-ref="emit('open-ref', $event)"
     @reply="reply" @remove-message="removeMessage" @close="close"
+    @save-external-reply="saveExternalReply" @send-external-reply="sendExternalReply"
     @permission="(permission, option) => agent.answerPermission(permission, option)"
   >
     <!-- A draft the review agent wrote: accept it (it goes out with «Отправить» to be fixed) or talk it over first, like a question. -->
@@ -80,4 +81,13 @@ const reply = async (text: string, complete: (success: boolean) => void, kind: '
 }
 const removeMessage = (id: string) => run(() => store.removeMessage(props.item.review_id, props.item.id, id), 'Не удалось убрать ответ')
 const close = async (resolution: 'accept' | 'answered' | 'reject' | 'reopen', complete: (success: boolean) => void) => complete(await run(() => store.closeItem(props.item.review_id, props.item.id, resolution), 'Не удалось изменить статус'))
+const saveExternalReply = (body: string, complete: (success: boolean) => void) => {
+  void run(async () => {
+    if (props.item.closed) return
+    await store.updateExternalReply(props.item.review_id, props.item.id, body.trim() ? body : null)
+  }, 'Не удалось сохранить черновик ответа').then(success => complete(success))
+}
+const sendExternalReply = async (body: string, resolve: boolean, complete: (success: boolean) => void) => {
+  complete(await run(() => store.sendExternalReply(props.item.review_id, props.item.id, body, resolve), 'Не удалось отправить ответ в GitLab'))
+}
 </script>

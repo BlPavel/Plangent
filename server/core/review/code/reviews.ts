@@ -16,6 +16,13 @@ import { captureRound } from './rounds';
 import type { AgentSession } from '../../agents';
 import { broadcast } from '../../shared';
 import { CODE_FIXER_PROTOCOL } from '../../library';
+import {
+  externalColleagueText, externalThreadText, newExternalNotes, shouldImportThread, toThread,
+  type ExternalNote, type ExternalThread,
+} from './external';
+import { resolveCodeHost } from '../../git';
+import { IntegrationError } from '../../integrations';
+import type { CodeHost, HostNote } from '../../../models/code-host';
 
 type Draft = { comparison_ref?: string } & Omit<CreateCodeReviewItem, 'review_id' | 'round_id' | 'author' | 'status' | 'answer' | 'carried_from_item_id' | 'outdated'>;
 type AgentRound = { reviewId: string; roundId: string; sessionId: string };
@@ -23,6 +30,21 @@ type CloseMode = 'require_resolved' | 'carry' | 'close';
 const unresolved = (item: CodeReviewItem) => !item.closed;
 /** The agent replied and the thread waits for the developer (no reply of theirs queued yet). */
 const waiting = (item: CodeReviewItem) => !item.closed && ['done', 'answered', 'needs_decision'].includes(item.status);
+const sameExternalNotes = (a: ExternalNote[], b: ExternalNote[]) => a.length === b.length
+  && a.every((note, index) => note.id === b[index].id && note.author === b[index].author
+    && note.body === b[index].body && note.mine === b[index].mine);
+function appendSentNote(notes: ExternalNote[], sent: HostNote | undefined, body: string): ExternalNote[] {
+  if (sent && notes.some(note => note.id === sent.id)) return notes;
+  if (!sent && notes.some(note => note.mine && note.body === body)) return notes;
+  if (!sent && notes.some(note => note.body === body)) return notes;
+  const maxId = notes.reduce((max, note) => Math.max(max, Number.isFinite(note.id) ? note.id : 0), 0);
+  return [...notes, {
+    id: sent?.id ?? maxId + 1,
+    author: sent?.author?.name || sent?.author?.username || 'Вы',
+    body: sent?.body ?? body,
+    mine: true,
+  }];
+}
 const projectLocks = new WeakMap<object, Map<string, Promise<unknown>>>();
 const noGitHead = ''; // Non-null identity reserved for projects without Git; never a Git revision.
 const missingHash = 'missing'; // Viewed mark of a file that is absent from the worktree (a deletion).
@@ -34,11 +56,13 @@ export function createReviewService(records = createCodeReviewRepository(), depe
   cancelSession?: (id: string) => Promise<void>;
   startSession?: (id: string) => Promise<unknown>;
   sendPrompt?: (id: string, content: { type: 'text'; text: string }[]) => Promise<void>;
+  resolveHost?: (projectId: string) => Promise<{ host: CodeHost }>;
 } = {}, workspaceId?: string, taskId?: string) {
   const { store } = records;
   const queries = records;
   const repository = dependencies.repository ?? repositoryInfo;
   const branches = dependencies.branches ?? localBranches;
+  const resolveHost = dependencies.resolveHost ?? resolveCodeHost;
   const locks = projectLocks.get(records.identity) ?? new Map<string, Promise<unknown>>();
   projectLocks.set(records.identity, locks);
   // All lifecycle mutations for a project share a queue, including first-draft creation.
@@ -135,6 +159,35 @@ export function createReviewService(records = createCodeReviewRepository(), depe
     const result = lines.slice(data.line_start! - 1, end).join('\n');
     if (!result) throw new DomainError('Empty line snippet');
     return result;
+  }
+  async function bindExternalThread(root: string, info: RepositoryInfo | null, thread: ExternalThread) {
+    const empty = { scope: 'general' as const, file: null, line_start: null, line_end: null, side: thread.side, code_snippet: '' };
+    if (!thread.path) return empty;
+    let rel: string;
+    try { rel = filePath(root, thread.path); } catch { return empty; }
+    let exists = false, diskContent: string | null = null;
+    try {
+      const file = await readCodeFile(root, rel);
+      exists = true;
+      if (typeof file.content === 'string') diskContent = file.content;
+    } catch { exists = false; }
+    const line = Number.isSafeInteger(thread.line) && thread.line! >= 1 ? thread.line! : null;
+    let snippet: string | null = null;
+    if (line !== null) {
+      let content: string | null = null;
+      if (thread.side === 'new') content = diskContent;
+      else {
+        try { content = await oldFile(root, rel, info?.head ?? 'HEAD'); } catch { content = null; }
+      }
+      if (content !== null) {
+        const lines = content.replace(/\r\n/g, '\n').split('\n');
+        if (line <= lines.length) snippet = lines.slice(line - 1, line).join('\n');
+      }
+    }
+    if (line !== null && snippet !== null)
+      return { scope: 'line' as const, file: rel, line_start: line, line_end: line, side: thread.side, code_snippet: snippet };
+    if (exists) return { scope: 'file' as const, file: rel, line_start: null, line_end: null, side: thread.side, code_snippet: '' };
+    return empty;
   }
   async function ensureSame(root: string, info: RepositoryInfo | null) {
     if (JSON.stringify(await repository(root)) !== JSON.stringify(info)) throw new DomainError('Repository changed; retry', 409);
@@ -355,10 +408,29 @@ export function createReviewService(records = createCodeReviewRepository(), depe
     const mine = new Set(rounds.filter(round => round.session_id === session.id).map(round => round.id));
     const roundOf = new Map(rounds.map(round => [round.id, round.n]));
     const messages = store.listMessages(review.id).filter(m => m.sent);
-    const brief = (item: CodeReviewItem) => ({ id: item.id, round: item.round_id ? roundOf.get(item.round_id) : null,
+    const brief = (item: CodeReviewItem) => ({
+      id: item.id, round: item.round_id ? roundOf.get(item.round_id) : null,
       kind: item.kind, scope: item.scope, file: item.file, line_start: item.line_start, line_end: item.line_end,
       side: item.side, text: item.text, refs: item.refs, code_snippet: item.code_snippet, status: item.status,
       closed: item.closed, outdated: item.outdated,
+      ...(item.external_source === 'gitlab' ? {
+        external_source: item.external_source,
+        external_discussion_id: item.external_discussion_id,
+        external_mr_iid: item.external_mr_iid,
+        external_mr_url: item.external_mr_url,
+        external_path: item.external_path,
+        external_line: item.external_line,
+        external_resolved: item.external_resolved,
+        external_notes: item.external_notes,
+        external_reply_draft: item.external_reply_draft,
+        external: {
+          source: 'gitlab', discussion_id: item.external_discussion_id,
+          mr_iid: item.external_mr_iid, mr_url: item.external_mr_url,
+          path: item.external_path, line: item.external_line,
+          resolved: item.external_resolved, notes: item.external_notes,
+          reply_draft: item.external_reply_draft,
+        },
+      } : {}),
       thread: messages.filter(m => m.item_id === item.id).map(m => ({ author: m.author, kind: m.kind, text: m.text,
         ...(m.options.length ? { options: m.options } : {}), ...(m.choice !== null ? { choice: m.choice } : {}),
         ...(m.files.length ? { files: m.files } : {}) })) });
@@ -388,7 +460,7 @@ export function createReviewService(records = createCodeReviewRepository(), depe
   }
   const REPLY_STATUS: Record<string, CodeReviewItem['status']> = { change: 'done', answer: 'answered', options: 'answered', questions: 'answered', disagree: 'needs_decision' };
   /** reply_review_item: the agent's message in the item's thread; the thread then waits for the developer. */
-  async function replyItem(session: AgentSession, itemId: string, input: { kind?: unknown; text?: unknown; options?: unknown; files?: unknown }) {
+  async function replyItem(session: AgentSession, itemId: string, input: { kind?: unknown; text?: unknown; options?: unknown; files?: unknown; external_reply?: unknown }) {
     if (session.role === 'task-reviewer' && input.kind === 'change') throw new DomainError('Reviewers can only discuss findings', 403);
     return exclusive(session.project_id, async () => {
       const { review, item } = assignedItem(session, itemId);
@@ -402,12 +474,19 @@ export function createReviewService(records = createCodeReviewRepository(), depe
       }) : [];
       if (kind === 'options' && options.length > 0 && options.length < 2) throw new DomainError('options needs at least two options');
       const files = Array.isArray(input.files) ? input.files.filter((file): file is string => typeof file === 'string' && !!file.trim()) : [];
+      let externalReply: string | null | undefined;
+      if (input.external_reply !== undefined) {
+        if (typeof input.external_reply !== 'string') throw new DomainError('Invalid external_reply');
+        if (input.external_reply.length > 100000) throw new DomainError('external_reply is too long');
+        externalReply = input.external_reply.trim() || null;
+      }
       // A question changes code only after the developer has replied in its thread; the agent reads their request.
       if (kind === 'change' && item.kind === 'question' && !store.listMessages(review.id, item.id).some(m => m.author === 'developer' && m.sent))
         throw new DomainError('Do not change code for a question until the developer asks for it in the thread; answer it or offer options', 409);
       const updated = records.transaction(() => {
         store.createMessage({ item_id: item.id, author: 'agent', kind: kind as CodeReviewMessageKind, text, options, files, round_id: item.round_id, sent: true });
-        return store.updateItem(item.id, { status: REPLY_STATUS[kind], answer: text, closed: item.closed })!;
+        return store.updateItem(item.id, { status: REPLY_STATUS[kind], answer: text, closed: item.closed,
+          ...(item.external_source === 'gitlab' && externalReply !== undefined ? { external_reply_draft: externalReply } : {}) })!;
       });
       notify(review.id, updated);
       return updated;
@@ -761,8 +840,228 @@ export function createReviewService(records = createCodeReviewRepository(), depe
     }
     return addDraft(projectId, data, taskId ? 'task' : 'project', taskId ?? projectId, 'agent', agentRound);
   }
+  /** Pull open colleague discussions of the current branch's MR into the current review as regular cards. */
+  async function importExternal(projectId: string) {
+    return exclusive(projectId, async () => {
+      const { root, info } = await context(projectId);
+      const branch = info?.branch ?? null;
+      if (!branch) throw new DomainError('Выберите локальную рабочую ветку');
+      const { host } = await resolveHost(projectId);
+      const mr = await host.findMergeRequestForBranch(branch);
+      if (!mr) {
+        const review = openCurrent(projectId, info);
+        return { mr: null, review, stats: { added: 0, updated: 0, closed: 0 }, added: 0, updated: 0, closed: 0 };
+      }
+      const [discussions, me] = await Promise.all([
+        host.listDiscussions(mr.iid),
+        host.currentUser().then(user => user.id, () => undefined),
+      ]);
+      const threads = discussions.map(discussion => toThread(discussion, me)).filter((thread): thread is ExternalThread => !!thread);
+      const existingReview = openCurrent(projectId, info);
+      const existingItems = existingReview ? store.listItems(existingReview.id) : [];
+      const externalItems = new Map(existingItems
+        .filter(item => item.external_source === 'gitlab' && !!item.external_discussion_id)
+        .map(item => [item.external_discussion_id!, item]));
+      const additions: { thread: ExternalThread; binding: Awaited<ReturnType<typeof bindExternalThread>>; text: string }[] = [];
+      for (const thread of threads) {
+        if (externalItems.has(thread.id) || !shouldImportThread(thread)) continue;
+        additions.push({ thread, binding: await bindExternalThread(root, info, thread), text: externalThreadText(thread) });
+      }
+      if (!existingReview && !additions.length)
+        return { mr: { iid: mr.iid, title: mr.title, url: mr.web_url, state: mr.state }, review: null,
+          stats: { added: 0, updated: 0, closed: 0 }, added: 0, updated: 0, closed: 0 };
+      await ensureSame(root, info);
+      const stats = { added: 0, updated: 0, closed: 0 };
+      const review = records.transaction(() => {
+        const currentReview = existingReview ?? createCurrent(projectId, info, 'project', projectId);
+        for (const { thread, binding, text } of additions) {
+          store.createItem({
+            review_id: currentReview.id, author: 'developer', scope: binding.scope, file: binding.file,
+            line_start: binding.line_start, line_end: binding.line_end, side: binding.side,
+            kind: 'question', text, refs: [], code_snippet: binding.code_snippet,
+            status: 'draft', answer: null, outdated: false, closed: false,
+            origin: currentReview.origin, origin_id: currentReview.origin_id,
+            external_source: 'gitlab', external_discussion_id: thread.id,
+            external_mr_iid: mr.iid, external_mr_url: mr.web_url,
+            external_path: thread.path, external_line: thread.line,
+            external_notes: thread.notes, external_resolved: thread.resolved, external_reply_draft: null,
+          });
+          stats.added++;
+        }
+        for (const thread of threads) {
+          const item = externalItems.get(thread.id);
+          if (!item) continue;
+          const patch: UpdateCodeReviewItem = {};
+          let changed = false;
+          const previousNotes = item.external_notes ?? [];
+          if (!sameExternalNotes(previousNotes, thread.notes)) { patch.external_notes = thread.notes; changed = true; }
+          if (item.external_resolved !== thread.resolved) { patch.external_resolved = thread.resolved; changed = true; }
+          if (item.external_mr_iid !== mr.iid || item.external_mr_url !== mr.web_url
+            || item.external_path !== thread.path || item.external_line !== thread.line) {
+            patch.external_mr_iid = mr.iid; patch.external_mr_url = mr.web_url;
+            patch.external_path = thread.path; patch.external_line = thread.line; changed = true;
+          }
+          const last = thread.notes.at(-1);
+          const closes = thread.resolved || last?.mine === true;
+          let newlyClosed = false;
+          if (closes && !item.closed) { patch.closed = true; newlyClosed = true; changed = true; }
+          const colleagueNotes = newExternalNotes(previousNotes, thread).filter(note => !note.mine);
+          if (!closes && colleagueNotes.length > 0 && last?.mine !== true) {
+            store.createMessage({ item_id: item.id, author: 'developer', kind: 'text', text: externalColleagueText(colleagueNotes) });
+            if (item.closed) {
+              patch.closed = false;
+              if (item.status === 'rejected') patch.status = 'answered';
+            }
+            changed = true;
+          }
+          if (changed) {
+            store.updateItem(item.id, patch);
+            stats.updated++;
+            if (newlyClosed) stats.closed++;
+          }
+        }
+        return currentReview;
+      });
+      if (stats.added || stats.updated) notify(review.id);
+      return { mr: { iid: mr.iid, title: mr.title, url: mr.web_url, state: mr.state }, review, stats,
+        added: stats.added, updated: stats.updated, closed: stats.closed };
+    });
+  }
+  /** Save the developer's draft reply to a GitLab discussion. */
+  async function updateExternalReply(projectId: string, reviewId: string, itemId: string, draft: unknown) {
+    return exclusive(projectId, async () => {
+      const { info } = await context(projectId);
+      editable(reviewFor(projectId, reviewId), info);
+      const item = itemFor(reviewId, itemId);
+      if (item.external_source !== 'gitlab') throw new DomainError('Not a GitLab review item', 409);
+      if (item.closed) throw new DomainError('Review item is closed', 409);
+      if (draft !== null && typeof draft !== 'string') throw new DomainError('Invalid external reply draft');
+      if (typeof draft === 'string' && draft.length > 100000) throw new DomainError('External reply draft is too long');
+      return store.updateItem(itemId, { external_reply_draft: draft })!;
+    });
+  }
+  /** Send one card's reply to GitLab and close the card as answered. */
+  async function sendExternalReply(projectId: string, reviewId: string, itemId: string, input: { body?: unknown; resolve?: unknown; confirmed?: unknown }) {
+    return exclusive(projectId, async () => {
+      if (input?.confirmed !== true) throw new DomainError('Подтвердите отправку ответа в GitLab');
+      const text = typeof input?.body === 'string' ? input.body : '';
+      if (!text.trim() || text.length > 100000) throw new DomainError('Введите текст ответа');
+      if (input.resolve !== undefined && typeof input.resolve !== 'boolean') throw new DomainError('Invalid resolve');
+      const resolve = input.resolve === true;
+      const { info } = await context(projectId);
+      const review = reviewFor(projectId, reviewId);
+      editable(review, info);
+      const item = itemFor(reviewId, itemId);
+      if (item.external_source !== 'gitlab' || !item.external_discussion_id) throw new DomainError('Not a GitLab review item', 409);
+      if (item.closed) throw new DomainError('Review item is closed', 409);
+      const branch = info?.branch ?? null;
+      if (!branch) throw new DomainError('Выберите локальную рабочую ветку');
+      const { host } = await resolveHost(projectId);
+      const mr = await host.findMergeRequestForBranch(branch);
+      if (!mr) throw new IntegrationError('Для текущей ветки нет МР', 'not_found', 404);
+      const discussionId = item.external_discussion_id;
+      if (!(await host.listDiscussions(mr.iid)).some(discussion => discussion.id === discussionId))
+        throw new DomainError('Обсуждение не найдено в МР текущей ветки. Подтяните замечания заново.', 404);
+      const sent = await host.replyToDiscussion(mr.iid, discussionId, text);
+      if (resolve) await host.resolveDiscussion(mr.iid, discussionId, true);
+      let notes = appendSentNote(item.external_notes ?? [], sent, text);
+      let resolved = resolve || item.external_resolved;
+      try {
+        const [fresh, me] = await Promise.all([
+          host.listDiscussions(mr.iid),
+          host.currentUser().then(user => user.id, () => undefined),
+        ]);
+        const thread = fresh.map(discussion => toThread(discussion, me))
+          .find((candidate): candidate is ExternalThread => !!candidate && candidate.id === discussionId);
+        if (thread) {
+          notes = appendSentNote(thread.notes.map(note => sent && note.id === sent.id ? { ...note, mine: true } : note), sent, text);
+          resolved = resolve || thread.resolved;
+        }
+      } catch { /* keep the reply we know was sent */ }
+      const updated = store.updateItem(item.id, {
+        closed: true, status: item.status === 'draft' ? 'answered' : item.status,
+        external_reply_draft: null, external_notes: notes, external_resolved: resolved,
+      })!;
+      notify(review.id, updated);
+      return updated;
+    });
+  }
+  /** Send several card replies to GitLab one by one, keeping successes visible on partial errors. */
+  async function sendExternalReplies(projectId: string, reviewId: string, input: { items?: unknown; confirmed?: unknown }) {
+    return exclusive(projectId, async () => {
+      if (input?.confirmed !== true) throw new DomainError('Подтвердите отправку ответов в GitLab');
+      if (!Array.isArray(input.items) || !input.items.length || input.items.length > 500) throw new DomainError('Invalid items');
+      const { info } = await context(projectId);
+      const review = reviewFor(projectId, reviewId);
+      editable(review, info);
+      const branch = info?.branch ?? null;
+      if (!branch) throw new DomainError('Выберите локальную рабочую ветку');
+      const { host } = await resolveHost(projectId);
+      const mr = await host.findMergeRequestForBranch(branch);
+      if (!mr) throw new IntegrationError('Для текущей ветки нет МР', 'not_found', 404);
+      const initial = await host.listDiscussions(mr.iid).catch(() => null);
+      const known = initial ? new Set(initial.map(discussion => discussion.id)) : null;
+      const results: { item_id: string; ok: boolean; error: string | null; item: CodeReviewItem | null }[] = [];
+      const successful: { index: number; itemId: string; discussionId: string; text: string; resolve: boolean; sent: HostNote | undefined }[] = [];
+      for (const raw of input.items as unknown[]) {
+        const entry = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+        const itemId = typeof entry.item_id === 'string' ? entry.item_id : '';
+        const result = { item_id: itemId, ok: false, error: null as string | null, item: null as CodeReviewItem | null };
+        try {
+          if (!itemId) throw new DomainError('Invalid item_id');
+          const text = typeof entry.body === 'string' ? entry.body : '';
+          if (!text.trim() || text.length > 100000) throw new DomainError('Введите текст ответа');
+          if (entry.resolve !== undefined && typeof entry.resolve !== 'boolean') throw new DomainError('Invalid resolve');
+          const item = store.getItem(itemId);
+          if (!item || item.review_id !== reviewId) throw new DomainError('Item not found', 404);
+          if (item.external_source !== 'gitlab' || !item.external_discussion_id) throw new DomainError('Not a GitLab review item', 409);
+          if (item.closed) throw new DomainError('Review item is closed', 409);
+          if (known && !known.has(item.external_discussion_id))
+            throw new DomainError('Обсуждение не найдено в МР текущей ветки. Подтяните замечания заново.', 404);
+          const sent = await host.replyToDiscussion(mr.iid, item.external_discussion_id, text);
+          if (entry.resolve === true) await host.resolveDiscussion(mr.iid, item.external_discussion_id, true);
+          const notes = appendSentNote(item.external_notes ?? [], sent, text);
+          const updated = store.updateItem(item.id, {
+            closed: true, status: item.status === 'draft' ? 'answered' : item.status,
+            external_reply_draft: null, external_notes: notes, external_resolved: entry.resolve === true || item.external_resolved,
+          })!;
+          result.ok = true;
+          result.item = updated;
+          successful.push({ index: results.length, itemId: item.id, discussionId: item.external_discussion_id, text, resolve: entry.resolve === true, sent });
+        } catch (error) {
+          result.error = error instanceof Error ? error.message : String(error);
+        }
+        results.push(result);
+      }
+      if (successful.length) {
+        try {
+          const [fresh, me] = await Promise.all([
+            host.listDiscussions(mr.iid),
+            host.currentUser().then(user => user.id, () => undefined),
+          ]);
+          const threads = new Map(fresh.map(discussion => toThread(discussion, me))
+            .filter((thread): thread is ExternalThread => !!thread).map(thread => [thread.id, thread]));
+          for (const success of successful) {
+            const thread = threads.get(success.discussionId);
+            if (!thread) continue;
+            const item = store.getItem(success.itemId);
+            if (!item) continue;
+            const notes = appendSentNote(thread.notes.map(note => success.sent && note.id === success.sent.id ? { ...note, mine: true } : note), success.sent, success.text);
+            const updated = store.updateItem(item.id, {
+              external_notes: notes,
+              external_resolved: success.resolve || thread.resolved,
+            })!;
+            results[success.index].item = updated;
+          }
+        } catch { /* sent replies are already recorded and closed */ }
+        notify(reviewId);
+      }
+      return { results };
+    });
+  }
   return { startAgentRound, addAgentDraft, addDraft, updateDraft, removeItem, makeGeneral, finish, markViewed, openFile, current,
-    history, detail, reviewDiff, remoteComparison, baseChanges, removeReview, markViewedCurrent, sendRound, stop, getAgentReview, focusItem, replyItem, addMessage, removeMessage, closeItem, attention };
+    history, detail, reviewDiff, remoteComparison, baseChanges, removeReview, markViewedCurrent, sendRound, stop, getAgentReview, focusItem, replyItem, addMessage, removeMessage, closeItem, attention,
+    importExternal, updateExternalReply, sendExternalReply, sendExternalReplies };
 }
 
 let service: ReturnType<typeof createReviewService> | undefined;

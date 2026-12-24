@@ -65,9 +65,16 @@ const existingOptions = computed(() => {
     return [{ value: name, label: name + note, disabled: !!busy(name) || !!props.workspaceId && name === current.value }]
   })
 })
-const baseOptions = computed(() => props.workspaceId
-  ? branches.value.filter(b => plain(b.name) !== 'HEAD').map(b => ({ value: b.name, label: b.name }))
-  : [...new Set(branches.value.filter(b => b.remote).map(b => plain(b.name)))].filter(n => n !== 'HEAD').map(n => ({ value: n, label: 'origin/' + n })))
+/** All local branches and fetched origin branches as exact references, local first. */
+const baseOptions = computed(() => {
+  const seen = new Set<string>()
+  return [...branches.value.filter(b => !b.remote), ...branches.value.filter(b => b.remote)].flatMap(b => {
+    const name = b.name
+    if (!name || plain(name) === 'HEAD' || seen.has(name)) return []
+    seen.add(name)
+    return [{ value: name, label: name }]
+  })
+})
 const invalid = computed(() => props.modelValue.place === 'new' ? !props.modelValue.branch_name.trim() || props.modelValue.branch_name.endsWith('/') : !props.modelValue.branch)
 const label = computed(() => {
   const v = props.modelValue
@@ -87,9 +94,10 @@ watch(() => [props.projectId, props.ordinary, props.workspaceId], async () => {
     branches.value = refs; prefixes.value = settings.branch_prefixes
     current.value = repository?.detached ? '' : repository?.branch ?? ''
     dirty.value = changes.length > 0
-    const remote = refs.filter(b => b.remote).map(b => plain(b.name))
+    const names = new Set(refs.map(b => b.name))
+    const fallbackBase = ['main', 'master'].flatMap(name => [name, 'origin/' + name]).find(name => names.has(name)) || ''
     const patch: Partial<WorkPlace> = {}
-    if (!props.modelValue.base_branch) patch.base_branch = workspaceId ? current.value : settings.base_branch || ['main', 'master'].find(n => remote.includes(n)) || ''
+    if (!props.modelValue.base_branch) patch.base_branch = workspaceId ? current.value : settings.base_branch || current.value || fallbackBase
     if (!props.modelValue.branch_name && settings.branch_prefixes[0]) patch.branch_name = settings.branch_prefixes[0] + '/'
     if (Object.keys(patch).length) set(patch)
   } catch (cause) { error.value = 'Не удалось получить ветки: ' + (cause instanceof Error ? cause.message : String(cause)) }

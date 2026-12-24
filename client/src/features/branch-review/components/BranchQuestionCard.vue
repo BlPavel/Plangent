@@ -47,7 +47,9 @@ const item = computed<CodeReviewItem>(() => ({
   id: props.question.id, review_id: props.reviewId, round_id: null, author: 'developer', scope: general.value ? 'general' : 'line',
   file: props.question.path || null, line_start: props.question.line || null, line_end: props.question.line || null, side: props.question.side,
   kind: 'question', text: first.value?.text ?? '', refs: [], code_snippet: '', status: status.value, answer: null, outdated: false,
-  closed: props.question.closed, carried_from_item_id: null, created_at: props.question.created_at, updated_at: props.question.created_at,
+  closed: props.question.closed, external_source: null, external_discussion_id: null, external_mr_iid: null, external_mr_url: null,
+  external_path: null, external_line: null, external_notes: [], external_resolved: false, external_reply_draft: null,
+  carried_from_item_id: null, created_at: props.question.created_at, updated_at: props.question.created_at,
 }))
 const thread = computed<CodeReviewMessage[]>(() => props.messages.slice(1).map(m => ({
   id: m.id, item_id: props.question.id, author: m.author, kind: m.kind as CodeReviewMessage['kind'], text: m.text, options: [], choice: null,

@@ -7,11 +7,19 @@ import type {
   CreateCodeReviewItem, UpdateCodeReviewItem,
 } from '../../../../models/code-review';
 
-type ItemRow = Omit<CodeReviewItem, 'refs' | 'outdated' | 'closed'> & { refs: string; outdated: number; closed: number };
+type ItemRow = Omit<CodeReviewItem, 'refs' | 'outdated' | 'closed' | 'external_notes' | 'external_resolved'>
+  & { refs: string; outdated: number; closed: number; external_notes: string; external_resolved: number };
 type MessageRow = Omit<CodeReviewMessage, 'options' | 'files' | 'sent'> & { options: string; files: string; sent: number };
 
 function parseItem(row: ItemRow): CodeReviewItem {
-  return { ...row, refs: JSON.parse(row.refs), outdated: row.outdated === 1, closed: row.closed === 1 };
+  return {
+    ...row,
+    refs: JSON.parse(row.refs),
+    outdated: row.outdated === 1,
+    closed: row.closed === 1,
+    external_notes: row.external_notes ? JSON.parse(row.external_notes) : [],
+    external_resolved: row.external_resolved === 1,
+  };
 }
 function parseMessage(row: MessageRow): CodeReviewMessage {
   return { ...row, options: JSON.parse(row.options), files: JSON.parse(row.files), sent: row.sent === 1 };
@@ -143,13 +151,18 @@ export function createReviewStore(db: Database.Database = getDb()) {
       const id = randomUUID();
       db.prepare(`INSERT INTO code_review_item(
         id,review_id,round_id,author,scope,file,line_start,line_end,side,kind,text,refs,
-        code_snippet,status,answer,outdated,carried_from_item_id,closed,comparison_base,origin,origin_id,task_key
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+        code_snippet,status,answer,outdated,carried_from_item_id,closed,comparison_base,origin,origin_id,task_key,
+        external_source,external_discussion_id,external_mr_iid,external_mr_url,external_path,external_line,
+        external_notes,external_resolved,external_reply_draft
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
         id, data.review_id, data.round_id ?? null, data.author ?? 'developer',
         data.scope, data.file ?? null, data.line_start ?? null, data.line_end ?? null,
         data.side ?? 'new', data.kind, data.text, encodeRefs(data.refs ?? []),
         data.code_snippet ?? '', data.status ?? 'draft', data.answer ?? null,
-        data.outdated ? 1 : 0, data.carried_from_item_id ?? null, data.closed ? 1 : 0, data.comparison_base ?? null, data.origin ?? 'project', data.origin_id ?? null, data.task_key ?? null);
+        data.outdated ? 1 : 0, data.carried_from_item_id ?? null, data.closed ? 1 : 0, data.comparison_base ?? null, data.origin ?? 'project', data.origin_id ?? null, data.task_key ?? null,
+        data.external_source ?? null, data.external_discussion_id ?? null, data.external_mr_iid ?? null,
+        data.external_mr_url ?? null, data.external_path ?? null, data.external_line ?? null,
+        JSON.stringify(data.external_notes ?? []), data.external_resolved ? 1 : 0, data.external_reply_draft ?? null);
       return getItem(id)!;
     })();
   }
@@ -161,7 +174,9 @@ export function createReviewStore(db: Database.Database = getDb()) {
       // Only declared mutable fields enter SQL; ids and timestamps cannot be overwritten by callers.
       const u = { ...current };
       const keys = ['round_id','author','scope','file','line_start','line_end','side','kind','text',
-        'refs','code_snippet','status','answer','outdated','carried_from_item_id','closed'] as const;
+        'refs','code_snippet','status','answer','outdated','carried_from_item_id','closed',
+        'external_source','external_discussion_id','external_mr_iid','external_mr_url','external_path',
+        'external_line','external_notes','external_resolved','external_reply_draft'] as const;
       for (const key of keys) {
         if (data[key] !== undefined) Object.assign(u, { [key]: data[key] });
       }
@@ -169,10 +184,15 @@ export function createReviewStore(db: Database.Database = getDb()) {
       if (u.carried_from_item_id === id) throw new Error('An item cannot carry itself');
       db.prepare(`UPDATE code_review_item SET round_id=?,author=?,scope=?,file=?,line_start=?,line_end=?,
         side=?,kind=?,text=?,refs=?,code_snippet=?,status=?,answer=?,outdated=?,carried_from_item_id=?,
-        closed=?,updated_at=datetime('now') WHERE id=?`).run(
+        closed=?,external_source=?,external_discussion_id=?,external_mr_iid=?,external_mr_url=?,
+        external_path=?,external_line=?,external_notes=?,external_resolved=?,external_reply_draft=?,
+        updated_at=datetime('now') WHERE id=?`).run(
         u.round_id, u.author, u.scope, u.file, u.line_start, u.line_end, u.side,
         u.kind, u.text, encodeRefs(u.refs), u.code_snippet, u.status, u.answer,
-        u.outdated ? 1 : 0, u.carried_from_item_id, u.closed ? 1 : 0, id);
+        u.outdated ? 1 : 0, u.carried_from_item_id, u.closed ? 1 : 0,
+        u.external_source ?? null, u.external_discussion_id ?? null, u.external_mr_iid ?? null,
+        u.external_mr_url ?? null, u.external_path ?? null, u.external_line ?? null,
+        JSON.stringify(u.external_notes ?? []), u.external_resolved ? 1 : 0, u.external_reply_draft ?? null, id);
       return getItem(id);
     })();
   }

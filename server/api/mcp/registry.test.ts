@@ -30,6 +30,7 @@ test('tool requirements and events remain owned by their module', () => {
   assert.deepEqual(tools.add_review_remark.required, ['text']);
   assert.deepEqual(tools.get_queue_step_log.required, ['session_id']);
   assert.deepEqual(tools.skip_queue_step.required, ['session_id', 'reason', 'deviation']);
+  assert.ok('external_reply' in tools.reply_review_item.fields);
 });
 
 test('queue supervisor tools belong only to the queue-orchestrator role', () => {

@@ -107,9 +107,6 @@
           </template>
           <template #widget="{ line, side }">
             <div class="ct-widget">
-              <AppClosedItemNotice v-for="t in externalAt(line, side)" :key="'external:' + t.id" :notice="visibility.notice('external:' + t.id, t.resolved)" @reveal="visibility.reveal('external:' + t.id)">
-                <ExternalThreadCard :thread="t" :can-discuss="canDiscuss" @discuss="discussExternal" />
-              </AppClosedItemNotice>
               <AppClosedItemNotice v-for="item in itemsAt(line, side)" :key="item.id" :notice="visibility.notice(item.id, item.closed)" @reveal="visibility.reveal(item.id)">
                 <ItemView :item="item" embedded :read-only="reviewReadOnly" @open-ref="openRef" @show-change="showChange" />
               </AppClosedItemNotice>
@@ -133,8 +130,6 @@
           <ConflictPanel :project-id="projectId" :default-agent-id="defaultAgentId" @open="path => open(path, 'diff')" />
         </div>
         <template v-if="rightTab === 'remarks'">
-          <!-- A work ends with its МР: the MR's discussions belong to «Код», not to the work's Проверка. -->
-          <ExternalThreadsPanel v-if="!work" :can-discuss="canDiscuss" @goto="gotoExternal" @discuss="discussExternal" />
           <div class="ct-pane">
             <ReviewPanel :project-id="projectId" :origin="origin" :default-agent-id="defaultAgentId" :agent-review="agentReview" @goto="goto" @open-ref="openRef" @show-change="showChange" />
           </div>
@@ -197,10 +192,7 @@ import { useCodeLinkStore } from '../stores/links'
 import HistoryMenu from '../components/HistoryMenu.vue'
 import ItemComposer from '../components/ItemComposer.vue'
 import ItemView from '../components/ItemView.vue'
-import ExternalThreadCard from '../components/ExternalThreadCard.vue'
-import ExternalThreadsPanel from '../components/ExternalThreadsPanel.vue'
-import { useExternalThreadsStore } from '../stores/external'
-import type { ExternalThread, WorkAgentReview } from '../types'
+import type { WorkAgentReview } from '../types'
 import PaneRail from '../components/PaneRail.vue'
 import QuickOpen from '../components/QuickOpen.vue'
 import ReviewBanners from '../components/ReviewBanners.vue'
@@ -230,8 +222,6 @@ const props = defineProps<{
 const emit = defineEmits<{ back: []; 'close-work': [] }>()
 
 const git = useGitStore()
-const external = useExternalThreadsStore()
-watch(() => [props.projectId, props.workspaceId] as const, ([id]) => external.reset(id, props.workspaceId ?? undefined), { immediate: true })
 const pathsOf = (list: GitChange[]) => list.flatMap(c => [c.path, ...(c.originalPath ? [c.originalPath] : [])])
 async function stageMany(list: GitChange[], stage: boolean) { try { await git.run(stage ? 'stage' : 'unstage', { paths: pathsOf(list) }); await store.refresh() } catch { /* git error displayed in the branch bar */ } }
 const toggleStage = (change: GitChange) => stageMany([change], change.status === 'U' || ['.', ' ', '?'].includes(change.indexStatus))
@@ -356,17 +346,12 @@ const locatedItems = computed(() => store.items.filter(item => {
   // Items without a saved base are relocated against HEAD by the server.
   return shownDiffBase.value != null && (item.comparison_base ?? store.head) === shownDiffBase.value
 }))
-const locatedExternal = computed(() => (external.data?.threads ?? []).filter(t => t.path === store.selectedPath))
-const visibility = useRemarkVisibility(() => `${store.projectId}:${store.workspaceId}:${store.review?.id}:${store.selectedPath}`, () => [
-  ...locatedItems.value.map(item => ({ id: item.id, closed: item.closed })),
-  ...locatedExternal.value.map(t => ({ id: 'external:' + t.id, closed: t.resolved })),
-])
+const visibility = useRemarkVisibility(() => `${store.projectId}:${store.workspaceId}:${store.review?.id}:${store.selectedPath}`, () =>
+  locatedItems.value.map(item => ({ id: item.id, closed: item.closed })),
+)
 const currentItems = computed(() => locatedItems.value.filter(item => visibility.visible(item.id, item.closed)))
 const fileNotes = computed(() => currentItems.value.filter(item => item.scope === 'file'))
 const endLine = (item: CodeReviewItem) => item.line_end ?? item.line_start ?? 0
-// Colleagues' threads of the branch's MR, shown on their lines beside the review items.
-const externalHere = computed(() => locatedExternal.value.filter(t => visibility.visible('external:' + t.id, t.resolved)))
-const externalAt = (line: number, side: CodeSide) => externalHere.value.filter(t => t.line === line && t.side === side)
 const markers = computed(() => {
   const result: Record<CodeSide, LineMarker[]> = { new: [], old: [] }
   for (const item of currentItems.value) {
@@ -376,18 +361,11 @@ const markers = computed(() => {
     if (found) found.count = (found.count ?? 1) + 1
     else list.push({ line: item.line_start, count: 1, title: 'Замечания к строке' })
   }
-  for (const t of externalHere.value) {
-    if (t.line == null) continue
-    const found = result[t.side].find(m => m.line === t.line)
-    if (found) found.count = (found.count ?? 1) + 1
-    else result[t.side].push({ line: t.line, count: 1, title: 'Комментарий из МР' })
-  }
   return result
 })
 const widgets = computed(() => {
   const result: Record<CodeSide, Set<number>> = { new: new Set(), old: new Set() }
   for (const item of currentItems.value) if (item.scope === 'line') result[item.side].add(endLine(item))
-  for (const t of externalHere.value) if (t.line != null) result[t.side].add(t.line)
   const c = composing.value
   if (c?.scope === 'line') result[c.side].add(c.end)
   return { new: [...result.new], old: [...result.old] }
@@ -515,34 +493,15 @@ async function showInTree(path: string, select = false) {
 async function goto(item: CodeReviewItem) {
   if (!item.file) return
   const changed = store.changes.some(c => c.path === item.file)
-  const as = item.side === 'old' || (changed && store.selectedPath !== item.file) ? 'diff' : store.selectedPath === item.file ? mode.value : 'file'
+  const as = changed
+    ? (item.side === 'old' || store.selectedPath !== item.file ? 'diff' : mode.value)
+    : 'file'
   await open(item.file, as)
   if (store.selectedPath !== item.file) return
-  if (item.side === 'old' && !locatedItems.value.some(candidate => candidate.id === item.id)) return
+  if (item.side === 'old' && changed && !locatedItems.value.some(candidate => candidate.id === item.id)) return
   visibility.reveal(item.id)
   await nextTick()
   if (item.scope === 'line' && item.line_start) await viewer.value?.scrollToLine(item.line_start, item.side)
-}
-async function gotoExternal(t: ExternalThread) {
-  if (!t.path) return
-  const changed = store.changes.some(c => c.path === t.path)
-  await open(t.path, t.side === 'old' || changed ? 'diff' : 'file')
-  if (store.selectedPath !== t.path) return
-  visibility.reveal('external:' + t.id)
-  await nextTick()
-  if (t.line) await viewer.value?.scrollToLine(t.line, t.side)
-}
-/** «Разобрать с агентом»: the colleague's comment becomes an ordinary review item, discussed in its thread. */
-const canDiscuss = computed(() => !!store.repository && !reviewReadOnly.value)
-async function discussExternal(t: ExternalThread) {
-  const quote = t.notes.map(n => '> **' + n.author + ':** ' + n.body.replace(/\r?\n/g, '\n> ')).join('\n>\n')
-  const text = 'Комментарий из МР:\n\n' + quote + '\n\nРазберись, прав ли коллега.'
-  try {
-    await store.addDraft(t.path && t.line != null && store.changes.some(c => c.path === t.path)
-      ? { scope: 'line', file: t.path, side: t.side, line_start: t.line, line_end: t.line, kind: 'question', text, refs: [] }
-      : { scope: 'general', kind: 'question', text, refs: [] }, origin.value.type, origin.value.id)
-    app.toast('Комментарий добавлен в замечания', 'success')
-  } catch (cause) { app.toast(cause instanceof Error ? cause.message : 'Не удалось добавить пункт', 'error') }
 }
 // --- right panel: the review and its agent ---------------------------------------
 const attention = computed(() => store.items.filter(item => threadState(item, store.messages) === 'waiting').length)

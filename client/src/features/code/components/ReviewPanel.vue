@@ -67,6 +67,11 @@
         </div>
       </section>
       <div v-else class="rp-actions">
+        <template v-if="externalEnabled">
+          <AppButton size="xs" variant="ghost" :disabled="externalImporting || readOnly" :title="readOnly ? 'Ревью только для чтения' : 'Подтянуть открытые обсуждения МР текущей ветки в замечания'" @click="importFromMr">{{ externalImporting ? 'Загрузка…' : externalLoaded ? 'Обновить из МР' : 'Подтянуть из МР' }}</AppButton>
+          <a v-if="externalMr" class="rp-mr-link" :href="externalMr.url" target="_blank" rel="noreferrer" :title="externalMr.title || 'Открыть МР в GitLab'">!{{ externalMr.iid }}</a>
+          <AppButton v-if="externalDraftItems.length" size="xs" variant="blue" :disabled="externalSending || readOnly" :title="`Отправить ответы в GitLab: ${externalDraftItems.length}`" @click="openExternalSend">Отправить в GitLab ({{ externalDraftItems.length }})</AppButton>
+        </template>
         <AppButton size="xs" variant="ghost" :disabled="readOnly || composing" title="Замечание не к конкретной строке: структура, несколько файлов, общее впечатление" @click="composing = true">+ Общее</AppButton>
         <AppButton
           v-if="!readOnly" size="xs" variant="blue" :disabled="!pending || agent.busy || agent.sending"
@@ -119,6 +124,25 @@
         </template>
       </div>
     </template>
+
+    <AppModal v-model="externalSendOpen" title="Отправить ответы в GitLab">
+      <p v-if="!externalSendRows.length" class="rp-muted">Нет черновиков для отправки.</p>
+      <div v-for="row in externalSendRows" :key="row.item_id" class="rp-ext-row">
+        <div class="rp-ext-head">
+          <span class="rp-ext-loc" :title="row.location">{{ row.location }}</span>
+          <AppCheckbox v-model="row.send" label="отправить" />
+        </div>
+        <AppTextarea v-model="row.body" block rows="3" placeholder="Ответ в обсуждение GitLab" spellcheck="false" />
+        <div class="rp-ext-actions">
+          <AppCheckbox v-model="row.resolve" label="Решено в GitLab" />
+          <AppErrorNotice v-if="row.error" :message="row.error" @dismiss="row.error = ''" />
+        </div>
+      </div>
+      <template #actions>
+        <AppButton size="sm" variant="ghost" :disabled="externalSending" @click="externalSendOpen = false">Отмена</AppButton>
+        <AppButton size="sm" variant="blue" :disabled="!externalSelectedCount || externalSending" @click="submitExternalSend">{{ externalSending ? 'Отправка…' : `Отправить выбранные (${externalSelectedCount})` }}</AppButton>
+      </template>
+    </AppModal>
   </section>
 </template>
 
@@ -130,7 +154,10 @@ import AppClosedItemsToggle from '@shared/ui/AppClosedItemsToggle.vue'
 import { useDraftsStore } from '@core/stores/drafts'
 import { computed, ref } from 'vue'
 import AppButton from '@shared/ui/AppButton.vue'
+import AppCheckbox from '@shared/ui/AppCheckbox.vue'
+import AppModal from '@shared/ui/AppModal.vue'
 import AppTabs from '@shared/ui/AppTabs.vue'
+import AppTextarea from '@shared/ui/AppTextarea.vue'
 import AppSegmented from '@shared/ui/AppSegmented.vue'
 import { useAppStore } from '@core/stores/app'
 import { permissionPolicy, useAgentsStore } from '@features/agents'
@@ -138,7 +165,7 @@ import { ChatView, ReviewAgentBar, UsageMeter, statusLabel, type ReviewAgentPick
 import { useReviewAgentChoice } from '@features/projects'
 import { useCodeStore } from '../stores/code'
 import { useReviewAgentStore } from '../stores/review-agent'
-import type { CodeReviewItem } from '../types'
+import type { CodeReviewItem, ExternalThreads } from '../types'
 import { isSendable } from '../utils/accepted'
 import { STATE_ORDER, threadState, type ThreadState } from '../utils/thread'
 import FinishReview from './FinishReview.vue'
@@ -248,6 +275,81 @@ const shown = computed(() => {
 /** Permissions not attached to a card: the agent did not say which item it works on. */
 const loosePermissions = computed(() => (agent.focusItem && items.value.some(i => i.id === agent.focusItem) ? [] : agent.permissions))
 
+// --- GitLab MR remarks: pull into cards and send reply drafts in bulk ---
+const externalImporting = ref(false)
+const externalSending = ref(false)
+const externalSendOpen = ref(false)
+const externalSendRows = ref<{ item_id: string; location: string; body: string; send: boolean; resolve: boolean; error: string }[]>([])
+const externalEnabled = computed(() => props.origin.type === 'project')
+const firstExternalItem = computed(() => items.value.find(item => item.external_source === 'gitlab' && item.external_mr_iid && item.external_mr_url))
+const externalMr = computed<ExternalThreads['mr']>(() => store.externalMr
+  ?? (firstExternalItem.value
+    ? { iid: firstExternalItem.value.external_mr_iid!, title: '', url: firstExternalItem.value.external_mr_url!, state: '' }
+    : null))
+const externalLoaded = computed(() => !!externalMr.value || items.value.some(item => item.external_source === 'gitlab'))
+const externalDraftItems = computed(() => items.value.filter(item =>
+  item.external_source === 'gitlab' && !item.closed && !!item.external_reply_draft?.trim()))
+const externalSelectedCount = computed(() => externalSendRows.value.filter(row => row.send && row.body.trim()).length)
+
+function externalLocation(item: CodeReviewItem) {
+  if (item.external_path) return item.external_path + (item.external_line != null ? ':' + item.external_line : '')
+  const { file, line_start, line_end, scope, side } = item
+  if (scope === 'general' || !file) return 'общее'
+  const name = file.slice(file.lastIndexOf('/') + 1)
+  if (scope === 'file') return name
+  return `${name}:${line_start}${line_end && line_end !== line_start ? '–' + line_end : ''}${side === 'old' ? ' (удалённые строки)' : ''}`
+}
+
+async function importFromMr() {
+  if (externalImporting.value || readOnly.value) return
+  externalImporting.value = true
+  try {
+    const result = await store.importExternal()
+    if (!result.mr) app.toast('Для текущей ветки нет МР', 'info')
+    else app.toast(`Из МР !${result.mr.iid}: добавлено ${result.stats.added}, обновлено ${result.stats.updated}, закрыто ${result.stats.closed}`, 'success')
+  } catch (cause) {
+    app.toast(cause instanceof Error ? cause.message : 'Не удалось подтянуть замечания из МР', 'error')
+  } finally { externalImporting.value = false }
+}
+
+function openExternalSend() {
+  externalSendRows.value = externalDraftItems.value.map(item => ({
+    item_id: item.id,
+    location: externalLocation(item),
+    body: item.external_reply_draft ?? '',
+    send: true,
+    resolve: false,
+    error: '',
+  }))
+  externalSendOpen.value = true
+}
+
+async function submitExternalSend() {
+  const current = store.review
+  if (!current || externalSending.value) return
+  const chosen = externalSendRows.value.filter(row => row.send && row.body.trim())
+  if (!chosen.length) return
+  externalSending.value = true
+  try {
+    const result = await store.sendExternalReplies(current.id, chosen.map(row => ({
+      item_id: row.item_id, body: row.body.trim(), resolve: row.resolve,
+    })))
+    for (const row of externalSendRows.value) {
+      const outcome = result.results.find(entry => entry.item_id === row.item_id)
+      row.error = outcome && !outcome.ok ? (outcome.error || 'Не удалось отправить') : ''
+    }
+    const sent = result.results.filter(entry => entry.ok).length
+    const failed = result.results.filter(entry => !entry.ok).length
+    if (failed) app.toast(`Отправлено в GitLab: ${sent}, ошибок: ${failed}`, sent ? 'warning' : 'error')
+    else {
+      app.toast(`Отправлено в GitLab: ${sent}`, 'success')
+      externalSendOpen.value = false
+    }
+  } catch (cause) {
+    app.toast(cause instanceof Error ? cause.message : 'Не удалось отправить ответы в GitLab', 'error')
+  } finally { externalSending.value = false }
+}
+
 async function saveGeneral(value: { kind: 'fix' | 'question'; text: string; refs: string[] }) {
   busy.value = true; error.value = ''
   try {
@@ -284,6 +386,13 @@ async function saveGeneral(value: { kind: 'fix' | 'question'; text: string; refs
 .rp-setup-foot { display: flex; justify-content: flex-end; gap: 6px; }
 .rp-link { padding: 0; font: inherit; font-size: var(--fs-sm); font-weight: 400; color: var(--blue-hover); background: none; border: none; cursor: pointer; }
 .rp-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-shrink: 0; padding: 8px 12px 4px; }
+.rp-mr-link { font-size: var(--fs-xs); color: var(--blue-hover); text-decoration: none; white-space: nowrap; }
+.rp-mr-link:hover { text-decoration: underline; }
+.rp-ext-row { display: flex; flex-direction: column; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+.rp-ext-row:last-of-type { border-bottom: 0; padding-bottom: 0; }
+.rp-ext-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.rp-ext-loc { min-width: 0; font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-muted); overflow-wrap: anywhere; }
+.rp-ext-actions { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .rp-finish { margin-left: auto; }
 .rp-error { margin: 0 12px 4px; }
 .rp-permission { margin: 4px 12px; padding: 6px 8px; font-size: var(--fs-sm); border: 1px solid var(--blue); border-radius: var(--radius-sm); background: var(--blue-soft); }

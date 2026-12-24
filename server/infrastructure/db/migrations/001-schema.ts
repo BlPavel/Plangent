@@ -6,6 +6,7 @@ import { addPlanReviewClosed } from './021-plan-review-closed';
 import { addRestrictionRules } from './022-restriction-rules';
 import { migrateDangerousCommands } from './023-migrate-dangerous-commands';
 import { addAgentSessionsSchema } from './024-agent-sessions-schema';
+import { addCodeReviewExternal } from './025-code-review-external';
 import { addBranchQuestionRemark } from './012-branch-question-remark';
 import { addWorkspacePortSlot } from './013-workspace-port-slot';
 import { addTaskReviewAgent } from './014-task-review-agent';
@@ -280,5 +281,6 @@ export function migrate(db: Database.Database): void {
   addRestrictionRules(db);
   migrateDangerousCommands(db);
   addAgentSessionsSchema(db);
+  addCodeReviewExternal(db);
 }
 
