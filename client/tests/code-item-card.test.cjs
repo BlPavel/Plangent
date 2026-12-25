@@ -521,6 +521,7 @@ test('closing a review item with a written reply uses its existing resolution wi
 test('GitLab remark keeps the existing reply field and allows publishing after a decision to leave code unchanged', async () => {
   const Card = await component('client/src/features/code/components/ItemCard.vue')
   const events = []
+  const published = []
   const props = reactive({
     item: { id: 'gitlab-decision', review_id: 'review', status: 'needs_decision', kind: 'question', text: 'Review this', refs: [], closed: false,
       external_source: 'gitlab', external_reply_draft: null },
@@ -536,6 +537,7 @@ test('GitLab remark keeps the existing reply field and allows publishing after a
       props.state = 'closed'
       complete(true)
     },
+    onSendExternalReply: (body, resolve, complete) => { published.push([body, resolve]); complete(true) },
   }) })
   app.mount('#app')
   async function expand() {
@@ -556,6 +558,13 @@ test('GitLab remark keeps the existing reply field and allows publishing after a
     await expand()
     assert.equal(document.querySelector('.it-external-reply textarea').value, '')
     assert.equal([...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Опубликовать в GitLab').disabled, true)
+    assert.equal(document.querySelector('.it-external-actions input[type="checkbox"]').hasAttribute('checked'), true)
+    const externalReply = document.querySelector('.it-external-reply textarea')
+    externalReply.value = 'Спасибо, поправил'
+    externalReply.dispatchEvent(new window.Event('input', { bubbles: true }))
+    await nextTick()
+    await click('Опубликовать в GitLab')
+    assert.deepEqual(published, [['Спасибо, поправил', true]])
   } finally { app.unmount() }
 })
 

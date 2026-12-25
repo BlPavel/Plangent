@@ -324,7 +324,7 @@ function openExternalSend() {
     location: externalLocation(item),
     body: item.external_reply_draft ?? '',
     send: true,
-    resolve: false,
+    resolve: true,
     error: '',
   }))
   externalSendOpen.value = true

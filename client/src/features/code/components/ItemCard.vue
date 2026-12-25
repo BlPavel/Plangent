@@ -205,7 +205,7 @@ watch(() => permissions.value.length > 0, value => { if (value) open.value = tru
 watch(() => props.item.closed, closed => { if (closed) open.value = false })
 const text = useDraft(() => props.draftKey ?? `code-review:${props.item.review_id}:item:${props.item.id}:text`, () => '')
 const externalDraft = useDraft(() => `${props.draftKey ?? `code-review:${props.item.review_id}:item:${props.item.id}`}:external-reply`, () => props.item.external_reply_draft ?? '')
-const externalResolve = ref(false)
+const externalResolve = ref(true)
 let externalTimer: ReturnType<typeof setTimeout> | undefined
 let externalDirty = false
 let externalLastSynced = props.item.external_reply_draft ?? ''
@@ -218,7 +218,7 @@ watch(() => props.item.external_reply_draft ?? '', value => {
 })
 watch(() => props.item.id, () => {
   clearTimeout(externalTimer); externalTimer = undefined
-  externalDirty = false; externalSending.value = false; externalSaving.value = false; externalResolve.value = false
+  externalDirty = false; externalSending.value = false; externalSaving.value = false; externalResolve.value = true
   externalLastSynced = props.item.external_reply_draft ?? ''
   externalDraft.value = externalLastSynced
 })
@@ -257,7 +257,7 @@ function sendExternal() {
     externalSending.value = false
     if (props.item.id !== owner) return
     if (!success) { externalDirty = true; return }
-    externalDraft.value = ''; externalLastSynced = ''; externalDirty = false; externalResolve.value = false
+    externalDraft.value = ''; externalLastSynced = ''; externalDirty = false; externalResolve.value = true
   })
 }
 const { files, uploading, attachError, onPaste, picked, attachedText } = useReviewAttachments(() => `${props.draftKey ?? `code-review:${props.item.review_id}:item:${props.item.id}:text`}:files`)

@@ -111,7 +111,7 @@ async function importSetup(discussions: HostDiscussion[], mr: MergeRequest | nul
   await fs.writeFile(path.join(root, 'code.ts'), 'first line\nsecond line\nthird line\n');
   git('add', '.'); git('commit', '-m', 'Initial');
   const state = { discussions: structuredClone(discussions), mr };
-  const control = { fail: null as string | null, nextNoteId: 100 };
+  const control = { fail: null as string | null, failResolve: null as string | null, nextNoteId: 100 };
   const calls = { replies: [] as unknown[][], resolutions: [] as unknown[][] };
   const host = {
     findMergeRequestForBranch: async (branch: string) => branch === 'feature' ? state.mr : null,
@@ -124,6 +124,7 @@ async function importSetup(discussions: HostDiscussion[], mr: MergeRequest | nul
       return note;
     },
     resolveDiscussion: async (iid: number, discussionId: string, resolved: boolean) => {
+      if (control.failResolve === discussionId) throw new Error('GitLab недоступен');
       calls.resolutions.push([iid, discussionId, resolved]);
       for (const note of state.discussions.find(discussion => discussion.id === discussionId)?.notes ?? [])
         (note as HostNote & { resolved?: boolean }).resolved = resolved;
@@ -416,5 +417,85 @@ test('external replies send singly and in bulk, close answered cards and keep pa
     s.state.mr = null;
     await assert.rejects(s.service.sendExternalReplies('project', review.id, { confirmed: true, items: [{ item_id: third.id, body: 'x' }] }), /нет МР/);
     await assert.rejects(s.service.sendExternalReply('project', review.id, third.id, { body: 'x', confirmed: true }), /нет МР/);
+  } finally { await s.cleanup(); }
+});
+
+test('finishing a review resolves linked GitLab discussions', async () => {
+  const s = await importSetup([
+    { id: 'd1', notes: [hostNote(1, 'Первый вопрос', { position: onLine('code.ts', 2) })] },
+    { id: 'd2', notes: [hostNote(2, 'Второй вопрос', { position: onLine('code.ts', 3) })] },
+  ]);
+  try {
+    const { review } = await s.service.importExternal('project');
+    const [first, second] = s.store.listItems(review!.id);
+    s.store.updateItem(first.id, { status: 'done' });
+    s.store.updateItem(second.id, { status: 'needs_decision' });
+    const finished = await s.service.finish('project', review!.id, 'close');
+    assert.equal(finished.review.status, 'closed');
+    assert.deepEqual(s.calls.resolutions.map(resolution => `${resolution[0]}:${resolution[1]}:${resolution[2]}`).sort(),
+      ['5:d1:true', '5:d2:true']);
+    for (const item of [first, second]) {
+      const stored = s.store.getItem(item.id)!;
+      assert.equal(stored.closed, true);
+      assert.equal(stored.status, 'rejected');
+      assert.equal(stored.external_resolved, true);
+    }
+    assert.ok(s.state.discussions.every(discussion =>
+      discussion.notes.every(note => (note as HostNote & { resolved?: boolean }).resolved === true)));
+  } finally { await s.cleanup(); }
+});
+
+test('finishing after replies sent without resolving still resolves GitLab discussions', async () => {
+  const s = await importSetup([{ id: 'd1', notes: [hostNote(1, 'Вопрос', { position: onLine('code.ts', 2) })] }]);
+  try {
+    const { review } = await s.service.importExternal('project');
+    const [item] = s.store.listItems(review!.id);
+    await s.service.sendExternalReply('project', review!.id, item.id, { body: 'Ответ', confirmed: true });
+    assert.equal(s.store.getItem(item.id)!.closed, true);
+    assert.equal(s.store.getItem(item.id)!.external_resolved, false);
+    assert.equal(s.calls.resolutions.length, 0);
+    const finished = await s.service.finish('project', review!.id, 'require_resolved');
+    assert.equal(finished.review.status, 'closed');
+    assert.deepEqual(s.calls.resolutions, [[5, 'd1', true]]);
+    assert.equal(s.store.getItem(item.id)!.external_resolved, true);
+  } finally { await s.cleanup(); }
+});
+
+test('carrying a review forward leaves linked GitLab discussions open', async () => {
+  const s = await importSetup([{ id: 'd1', notes: [hostNote(1, 'Вопрос', { position: onLine('code.ts', 2) })] }]);
+  try {
+    const { review } = await s.service.importExternal('project');
+    const carried = await s.service.finish('project', review!.id, 'carry');
+    assert.equal(carried.review.status, 'closed');
+    assert.ok(carried.next_review);
+    assert.equal(s.calls.resolutions.length, 0);
+    const next = s.store.listItems(carried.next_review!.id);
+    assert.equal(next.length, 1);
+    assert.equal(next[0].external_source, 'gitlab');
+    assert.equal(next[0].external_resolved, false);
+  } finally { await s.cleanup(); }
+});
+
+test('a GitLab resolution failure keeps the review open for retry', async () => {
+  const s = await importSetup([
+    { id: 'd1', notes: [hostNote(1, 'Первый вопрос', { position: onLine('code.ts', 2) })] },
+    { id: 'd2', notes: [hostNote(2, 'Второй вопрос', { position: onLine('code.ts', 3) })] },
+  ]);
+  try {
+    const { review } = await s.service.importExternal('project');
+    const [first, second] = s.store.listItems(review!.id);
+    const firstDiscussion = first.external_discussion_id!;
+    const failingDiscussion = second.external_discussion_id!;
+    s.control.failResolve = failingDiscussion;
+    await assert.rejects(s.service.finish('project', review!.id, 'close'), /GitLab недоступен/);
+    assert.equal(s.store.getReview(review!.id)!.status, 'open');
+    assert.ok(s.store.listItems(review!.id).every(item => !item.closed));
+    assert.deepEqual(s.calls.resolutions, [[5, firstDiscussion, true]]);
+    s.control.failResolve = null;
+    const retried = await s.service.finish('project', review!.id, 'close');
+    assert.equal(retried.review.status, 'closed');
+    assert.deepEqual(s.calls.resolutions.map(resolution => `${resolution[0]}:${resolution[1]}:${resolution[2]}`).sort(),
+      [`5:${firstDiscussion}:true`, `5:${failingDiscussion}:true`].sort());
+    assert.ok(s.store.listItems(review!.id).every(item => item.external_resolved && item.closed));
   } finally { await s.cleanup(); }
 });

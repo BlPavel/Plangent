@@ -141,9 +141,11 @@ developer analysis in `text` and a ready-to-send reply to the colleague in `exte
 `get_review` includes the effective `mr-reply-instruction` for `external_reply` only.
 Its built-in text requests replies in Russian. Git → «Ответы в GitLab» exposes the
 instruction in global, group and project settings. Sending a single reply or selected drafts in bulk goes
-through the code host, optionally resolves the discussion and refreshes notes. Publication
+through the code host, optionally resolves the discussion and refreshes notes; the reply UI resolves
+the linked discussion by default so the developer can opt out explicitly. Publication
 preserves pending developer decisions, and bulk sending keeps already sent results when
-another reply fails. A GitLab remark is assessed without code changes until the developer's
+another reply fails. Finishing a review without carrying items forward resolves all linked
+GitLab discussions that are still open. A GitLab remark is assessed without code changes until the developer's
 current round includes an explicit implementation request. The developer can close a pending
 remark as rejected to keep the code as is, then edit or publish the existing GitLab draft
 independently. Rejecting a remark does not generate a draft.

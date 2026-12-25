@@ -561,6 +561,33 @@ export function createReviewService(records = createCodeReviewRepository(), depe
       return updated;
     });
   }
+  /** Resolve linked GitLab discussions when a review is finished without carrying them forward. */
+  async function resolveFinishedExternal(projectId: string, review: CodeReview, mode: CloseMode): Promise<string[]> {
+    if (mode === 'carry' || review.status === 'abandoned') return [];
+    const targets = store.listItems(review.id).filter(item =>
+      item.external_source === 'gitlab' && !!item.external_discussion_id && item.external_mr_iid != null);
+    if (!targets.length) return [];
+    const { host } = await resolveHost(projectId);
+    const byMr = new Map<number, CodeReviewItem[]>();
+    for (const item of targets) {
+      const items = byMr.get(item.external_mr_iid!) ?? [];
+      items.push(item);
+      byMr.set(item.external_mr_iid!, items);
+    }
+    const resolved: string[] = [];
+    for (const [iid, items] of byMr) {
+      const discussions = await host.listDiscussions(iid);
+      const known = new Map(discussions.map(discussion => [discussion.id, discussion]));
+      for (const item of items) {
+        const discussionId = item.external_discussion_id!;
+        const discussion = known.get(discussionId);
+        if (!discussion) continue;
+        if (!toThread(discussion)?.resolved) await host.resolveDiscussion(iid, discussionId, true);
+        resolved.push(item.id);
+      }
+    }
+    return resolved;
+  }
   async function finish(projectId: string, reviewId: string, mode: CloseMode = 'require_resolved') {
     return exclusive(projectId, async () => {
       if (!['require_resolved', 'carry', 'close'].includes(mode)) throw new DomainError('Invalid close mode');
@@ -574,10 +601,13 @@ export function createReviewService(records = createCodeReviewRepository(), depe
       if (pending.length && mode === 'require_resolved') throw new DomainError('Unresolved review items', 409);
       if (mode === 'carry' && review.status === 'abandoned') throw new DomainError('Cannot carry from a missing branch', 409);
       await ensureSame(root, info);
+      const resolvedExternal = await resolveFinishedExternal(projectId, review, mode);
+      if (resolvedExternal.length) await ensureSame(root, info);
       const result = records.transaction(() => {
         // A deleted branch cannot be resolved: retain the last known review endpoint.
         const closed = store.updateReview(reviewId, { status: 'closed',
           head_end: review.status === 'abandoned' ? review.head_last || review.head_start : info?.head ?? noGitHead })!;
+        for (const id of resolvedExternal) store.updateItem(id, { external_resolved: true });
         let next: CodeReview | null = null;
         if (mode === 'carry' && pending.length) {
           next = createCurrent(projectId, info, review.origin, review.origin_id);
