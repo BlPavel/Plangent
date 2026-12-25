@@ -217,13 +217,13 @@ for (const existing of [false, true]) test(`a task review ${existing ? 'replaces
     assert.equal(chats.sessions[0].id, existing ? 'old-fixer' : 'auto-review')
     code.review = { id: 'review' }; await flush()
     assert.match(root.textContent, /Выбранный агент/)
-    button(root, 'Отправить 1').click(); await flush()
+    button(root, 'Отправить агенту 1').click(); await flush()
     assert.equal(requests.length, 1)
     assert.deepEqual({ ...requests[0].body }, { replace: true, agent_id: 'reviewer', model: 'model', reasoning_effort: 'high' })
     assert.deepEqual([...batches[0].slice(0, 3), [...batches[0][3]]], ['review', 'fixer', '', ['remark']])
     if (existing) {
       assert.match(root.textContent, /Ошибка отправки/)
-      button(root, 'Отправить 1').click(); await flush()
+      button(root, 'Отправить агенту 1').click(); await flush()
       assert.equal(requests.length, 1)
       assert.equal(batches[1][1], 'fixer')
     }

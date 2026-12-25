@@ -311,6 +311,7 @@ test('get_review describes GitLab remarks and reply_review_item saves external_r
     assert.equal(assigned.external_notes[0].author, 'Пётр');
     assert.equal(assigned.external.discussion_id, 'd1');
     assert.equal(assigned.external.mr_iid, 5);
+    await assert.rejects(service.replyItem(session, item.id, { kind: 'change', text: 'Правка' }), /explicit implementation request/);
     await assert.rejects(service.replyItem(session, item.id, { kind: 'answer', text: 'Ответ', external_reply: 'x'.repeat(100001) }), /too long/);
     assert.equal(store.getItem(item.id)!.status, 'sent');
     const updated = await service.replyItem(session, item.id, { kind: 'answer', text: 'Всё верно', external_reply: ' Спасибо, здесь всё корректно. ' });
@@ -319,7 +320,38 @@ test('get_review describes GitLab remarks and reply_review_item saves external_r
     assert.equal(store.getItem(item.id)!.external_reply_draft, 'Спасибо, здесь всё корректно.');
     const nextBrief = await service.getAgentReview(session);
     assert.doesNotMatch(nextBrief.protocol.join('\n'), /Write the GitLab reply in Russian/);
+    await service.addMessage('project', review.id, item.id, { kind: 'implement', text: 'Уточни обработку параметра' });
+    const nextRound = store.createRound({ review_id: review.id, snapshot_tree: '', session_id: session.id });
+    store.sendMessages(item.id, nextRound.id);
+    store.updateItem(item.id, { round_id: nextRound.id, status: 'sent' });
+    assert.equal((await service.replyItem(session, item.id, { kind: 'change', text: 'Правка внесена' })).status, 'done');
   } finally { db.close(); }
+});
+
+test('GitLab publication and leaving a remark unchanged are independent decisions', async () => {
+  const s = await importSetup([{ id: 'd1', notes: [hostNote(1, 'Проверьте', { position: onLine('code.ts', 2) })] }]);
+  try {
+    const { review } = await s.service.importExternal('project');
+    const [item] = s.store.listItems(review!.id);
+    s.store.updateItem(item.id, { status: 'needs_decision' });
+    const first = await s.service.sendExternalReply('project', review!.id, item.id, { body: 'Есть возражение', confirmed: true });
+    assert.equal(first.closed, false);
+    await s.service.importExternal('project');
+    assert.equal(s.store.getItem(item.id)?.closed, false);
+    const kept = await s.service.closeItem('project', review!.id, item.id, 'reject');
+    assert.equal(kept.status, 'rejected');
+    assert.equal(kept.closed, true);
+    assert.equal(kept.external_reply_draft, null);
+    assert.equal(s.calls.replies.length, 1);
+    await s.service.updateExternalReply('project', review!.id, item.id, 'Проверили оба случая');
+    const { results } = await s.service.sendExternalReplies('project', review!.id, {
+      confirmed: true, items: [{ item_id: item.id, body: 'Проверили оба случая' }],
+    });
+    assert.equal(results[0].item?.status, 'rejected');
+    assert.equal(results[0].item?.closed, true);
+    assert.equal(results[0].item?.external_reply_draft, null);
+    assert.equal(s.calls.resolutions.length, 0);
+  } finally { await s.cleanup(); }
 });
 
 test('external replies send singly and in bulk, close answered cards and keep partial results', async () => {

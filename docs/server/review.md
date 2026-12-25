@@ -131,7 +131,8 @@ review (created on first import if needed) as ordinary `question` cards marked
 `external_source: 'gitlab'`. New imports skip resolved threads and threads whose last note belongs
 to the connected account. A card is bound to its working-copy line, file or general scope while
 keeping the original MR path, line, author comments and resolution; repeated imports match by
-`external_discussion_id`, auto-close cards when the thread is resolved or last answered by us,
+`external_discussion_id`, auto-close cards when the thread is resolved or last answered by us
+unless the card is waiting for the developer's decision,
 queue new colleague comments into the thread for the next agent round, and reopen closed cards when
 the colleague writes again. The edited `external_reply_draft` is stored on the card. The review
 agent receives MR cards in the normal batch with the colleague's comment history; it gives the
@@ -140,5 +141,9 @@ developer analysis in `text` and a ready-to-send reply to the colleague in `exte
 `get_review` includes the effective `mr-reply-instruction` for `external_reply` only.
 Its built-in text requests replies in Russian. Git → «Ответы в GitLab» exposes the
 instruction in global, group and project settings. Sending a single reply or selected drafts in bulk goes
-through the code host, optionally resolves the discussion, refreshes notes and closes answered
-cards; bulk sending keeps already sent results when another reply fails.
+through the code host, optionally resolves the discussion and refreshes notes. Publication
+preserves pending developer decisions, and bulk sending keeps already sent results when
+another reply fails. A GitLab remark is assessed without code changes until the developer's
+current round includes an explicit implementation request. The developer can close a pending
+remark as rejected to keep the code as is, then edit or publish the existing GitLab draft
+independently. Rejecting a remark does not generate a draft.

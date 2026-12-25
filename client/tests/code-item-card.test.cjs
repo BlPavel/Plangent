@@ -518,6 +518,47 @@ test('closing a review item with a written reply uses its existing resolution wi
     } finally { app.unmount() }
   }
 })
+test('GitLab remark keeps the existing reply field and allows publishing after a decision to leave code unchanged', async () => {
+  const Card = await component('client/src/features/code/components/ItemCard.vue')
+  const events = []
+  const props = reactive({
+    item: { id: 'gitlab-decision', review_id: 'review', status: 'needs_decision', kind: 'question', text: 'Review this', refs: [], closed: false,
+      external_source: 'gitlab', external_reply_draft: null },
+    thread: [], state: 'waiting',
+  })
+  const app = createApp({ render: () => h(Card, {
+    ...props,
+    onReply: (text, complete, kind) => { events.push([kind, text]); complete(false) },
+    onClose: (resolution, complete) => {
+      events.push([resolution])
+      props.item.status = 'rejected'
+      props.item.closed = true
+      props.state = 'closed'
+      complete(true)
+    },
+  }) })
+  app.mount('#app')
+  async function expand() {
+    document.querySelector('[role="button"][aria-expanded]').dispatchEvent(new window.Event('click', { bubbles: true }))
+    await nextTick()
+  }
+  try {
+    await expand()
+    const agentReply = document.querySelector('.it-reply textarea')
+    agentReply.value = 'Уточни случай с первым параметром'
+    agentReply.dispatchEvent(new window.Event('input', { bubbles: true }))
+    await nextTick()
+    await click('Исправить')
+    assert.deepEqual(events, [['implement', 'Исправь: Уточни случай с первым параметром']])
+    await click('Оставить без изменений')
+    assert.deepEqual(events.at(-1), ['reject'])
+    assert.match(document.querySelector('.it-status').textContent, /Оставлено без изменений/)
+    await expand()
+    assert.equal(document.querySelector('.it-external-reply textarea').value, '')
+    assert.equal([...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Опубликовать в GitLab').disabled, true)
+  } finally { app.unmount() }
+})
+
 test('close is available on every open editable review item, including queued replies and active permissions', async () => {
   const Card = await component('client/src/features/code/components/ItemCard.vue')
   for (const [state, status] of [['queued', 'answered'], ['agent', 'sent'], ['waiting', 'done']]) {

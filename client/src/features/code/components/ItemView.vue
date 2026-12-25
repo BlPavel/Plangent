@@ -82,10 +82,8 @@ const reply = async (text: string, complete: (success: boolean) => void, kind: '
 const removeMessage = (id: string) => run(() => store.removeMessage(props.item.review_id, props.item.id, id), 'Не удалось убрать ответ')
 const close = async (resolution: 'accept' | 'answered' | 'reject' | 'reopen', complete: (success: boolean) => void) => complete(await run(() => store.closeItem(props.item.review_id, props.item.id, resolution), 'Не удалось изменить статус'))
 const saveExternalReply = (body: string, complete: (success: boolean) => void) => {
-  void run(async () => {
-    if (props.item.closed) return
-    await store.updateExternalReply(props.item.review_id, props.item.id, body.trim() ? body : null)
-  }, 'Не удалось сохранить черновик ответа').then(success => complete(success))
+  void run(() => store.updateExternalReply(props.item.review_id, props.item.id, body.trim() ? body : null),
+    'Не удалось сохранить черновик ответа').then(success => complete(success))
 }
 const sendExternalReply = async (body: string, resolve: boolean, complete: (success: boolean) => void) => {
   complete(await run(() => store.sendExternalReply(props.item.review_id, props.item.id, body, resolve), 'Не удалось отправить ответ в GitLab'))

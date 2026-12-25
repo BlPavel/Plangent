@@ -5,6 +5,7 @@
       <span v-if="location" class="it-loc">{{ location }}</span>
       <span v-if="item.author === 'agent' || permissions.length || kindLabel || isExternal" class="it-flags">
         <AppBadge v-if="isExternal" tone="progress" title="Замечание коллеги из МР GitLab">GitLab</AppBadge>
+        <AppBadge v-if="gitLabReplyLabel">{{ gitLabReplyLabel }}</AppBadge>
         <span v-if="kindLabel" class="it-kind">{{ kindLabel }}</span>
         <span v-if="item.author === 'agent'" class="it-flag">агент</span>
         <span v-if="permissions.length" class="it-flag" title="Агент ждёт вашего разрешения">разрешение</span>
@@ -69,7 +70,7 @@
           <SuggestMenu v-if="token" :anchor="area" title="Файлы и папки" :loading="loading" empty="Ничего не найдено" :items="suggestions" :active="active" @dismiss="dismissMentions" @pick="insertMention" @hover="active = $event" />
           <AppTextarea
             ref="areaComponent"
-            v-model="text" :disabled="actionBusy" block rows="2" :placeholder="state === 'draft' ? 'Что в этом замечании непонятно или с чем вы не согласны? Написанное встанет в очередь и уйдёт агенту вместе с остальным. Ctrl+Enter — в очередь' : state === 'closed' ? 'Написать агенту (пункт откроется снова)…' : 'Ответить агенту…'"
+            v-model="text" :disabled="actionBusy" block rows="2" :placeholder="replyPlaceholder"
             @input="updateToken" @click="updateToken" @keyup="mentionKeyUp" @keydown="replyKey" @paste="pasteFiles"
           />
         </div>
@@ -99,18 +100,18 @@
           </template>
           <template v-else-if="mode === 'typing'">
             <AppButton v-if="state === 'draft'" class="it-act" size="xs" variant="subtle" type="button" :disabled="actionBusy" @click="emit('stop-discussing')">Отмена</AppButton>
-            <AppButton v-if="item.kind === 'question' && !noImplement && state !== 'draft'" class="it-act" size="xs" variant="primary" type="button" :disabled="actionBusy" title="Написанное станет заданием: агент внесёт изменения в код" @click="requestChange">Исправить</AppButton>
-            <AppButton type="submit" class="it-act" size="xs" variant="blue" :disabled="actionBusy" title="Продолжить обсуждение: ответ уйдёт агенту со следующей отправкой">{{ item.kind === 'question' && state !== 'draft' ? 'Обсудить' : 'В очередь' }}</AppButton>
+            <AppButton v-if="canImplement" class="it-act" size="xs" :variant="keepWithoutChanges && item.status === 'needs_decision' ? 'ghost' : 'primary'" type="button" :disabled="actionBusy" title="Поставить исправление в очередь с текстом из поля выше" @click="requestChange">Исправить</AppButton>
+            <AppButton type="submit" class="it-act" size="xs" variant="blue" :disabled="actionBusy" title="Продолжить обсуждение: ответ уйдёт агенту со следующей отправкой">{{ (item.kind === 'question' || keepWithoutChanges) && state !== 'draft' ? 'Обсудить' : 'В очередь' }}</AppButton>
           </template>
           <template v-else-if="mode === 'idle'">
-            <AppButton v-if="item.kind === 'question' && !noImplement" class="it-act" size="xs" variant="primary" type="button" :disabled="actionBusy" title="Попросить агента внести в код то, о чём договорились (уйдёт со следующей отправкой)" @click="requestChange">Исправить</AppButton>
+            <AppButton v-if="canImplement" class="it-act" size="xs" :variant="keepWithoutChanges && item.status === 'needs_decision' ? 'ghost' : 'primary'" type="button" :disabled="actionBusy" title="Поставить исправление в очередь" @click="requestChange">Исправить</AppButton>
           </template>
           <slot name="extra-end" />
         </div>
         <AppErrorNotice :message="error" />
       </form>
 
-      <div v-if="isExternal && !readOnly && !item.closed" class="it-external-reply">
+      <div v-if="!readOnly && canReplyInGitLab(item)" class="it-external-reply">
         <div class="it-msg-head">Ответ в GitLab</div>
         <AppTextarea
           v-model="externalDraft" block rows="3" spellcheck="false"
@@ -120,7 +121,7 @@
         />
         <div class="it-external-actions">
           <AppCheckbox v-model="externalResolve" label="Пометить решённым в GitLab" />
-          <AppButton size="xs" variant="blue" type="button" :disabled="!externalDraft.trim() || actionBusy" @click="sendExternal">{{ externalSending ? 'Отправка…' : 'Отправить в GitLab' }}</AppButton>
+          <AppButton size="xs" variant="blue" type="button" :disabled="!externalDraft.trim() || actionBusy" @click="sendExternal">{{ externalSending ? 'Публикация…' : 'Опубликовать в GitLab' }}</AppButton>
         </div>
       </div>
     </div>
@@ -140,7 +141,7 @@ import AppButton from '@shared/ui/AppButton.vue'
 import { IconCode as UIIconCode, IconAttach as UIIconAttach } from '@shared/ui/icons'
 import { MessageMarkdown } from '@shared/markdown'
 import type { CodeReviewItem, CodeReviewMessage } from '../types'
-import { discussionText, stateLabel, type ThreadState } from '../utils/thread'
+import { canReplyInGitLab, discussionText, stateLabel, type ThreadState } from '../utils/thread'
 
 const props = defineProps<{
   projectId?: string | null
@@ -188,6 +189,11 @@ const externalSaving = ref(false)
 const actionBusy = computed(() => props.busy || pending.value !== null || uploading.value || externalSending.value || externalSaving.value)
 const isExternal = computed(() => props.item.external_source === 'gitlab')
 const externalNotes = computed(() => props.item.external_notes ?? [])
+const gitLabReplyLabel = computed(() => {
+  if (!isExternal.value) return ''
+  if (props.item.external_reply_draft?.trim()) return 'Черновик ответа'
+  return externalNotes.value.at(-1)?.mine ? 'Ответ опубликован' : ''
+})
 const externalPlace = computed(() => props.item.external_path
   ? props.item.external_path + (props.item.external_line != null ? ':' + props.item.external_line : '') : '')
 const showExternalOrigin = computed(() => isExternal.value && !!externalPlace.value
@@ -216,7 +222,7 @@ watch(() => props.item.id, () => {
   externalLastSynced = props.item.external_reply_draft ?? ''
   externalDraft.value = externalLastSynced
 })
-watch(() => props.item.closed, closed => { if (closed) { clearTimeout(externalTimer); externalTimer = undefined; externalDirty = false } })
+watch(() => canReplyInGitLab(props.item), allowed => { if (!allowed) { clearTimeout(externalTimer); externalTimer = undefined; externalDirty = false } })
 onBeforeUnmount(() => { clearTimeout(externalTimer); externalTimer = undefined })
 function externalInput() {
   externalDirty = true
@@ -225,7 +231,7 @@ function externalInput() {
 }
 function persistExternalDraft() {
   clearTimeout(externalTimer); externalTimer = undefined
-  if (!externalDirty || externalSaving.value || externalSending.value || props.readOnly || props.item.closed) return
+  if (!externalDirty || externalSaving.value || externalSending.value || props.readOnly || !canReplyInGitLab(props.item)) return
   const value = externalDraft.value
   const owner = props.item.id
   externalSaving.value = true
@@ -308,6 +314,14 @@ const summary = computed(() => itemText.value.replace(/\s+/g, ' ').trim())
 /** What the developer wrote and has not sent yet. */
 const queuedReplies = computed(() => props.thread.filter(m => m.author === 'developer' && !m.sent))
 const canReply = computed(() => !props.readOnly && (props.state !== 'draft' || props.discussing) && (props.item.closed || !queuedReplies.value.length))
+const keepWithoutChanges = computed(() => isExternal.value && !props.noImplement && props.state === 'waiting' && props.item.status !== 'done')
+const canImplement = computed(() => !props.noImplement && props.state !== 'draft' && (props.item.kind === 'question' || keepWithoutChanges.value))
+const replyPlaceholder = computed(() => {
+  if (props.state === 'draft') return 'Что в этом замечании непонятно или с чем вы не согласны? Написанное встанет в очередь и уйдёт агенту вместе с остальным. Ctrl+Enter — в очередь'
+  if (props.state === 'closed') return 'Написать агенту (пункт откроется снова)…'
+  if (keepWithoutChanges.value) return 'Уточните, что исправить, или напишите ответ агенту…'
+  return 'Ответить агенту…'
+})
 watch(() => [props.item.id, props.draftKey, props.projectId, props.workspaceId, open.value, canReply.value], dismissMentions)
 const canReopen = computed(() => !props.readOnly && props.item.closed)
 const canGoto = computed(() => !!props.showLocation && !!props.item.file && !props.item.outdated)
@@ -348,14 +362,15 @@ function reopenThread() {
     if (success) open.value = true
   })
 }
-/** The agent's fix is accepted in green; any other open discussion is simply closed. */
-const closeAction = computed(() => props.item.status === 'done'
-  ? { label: 'Принять', title: 'Принять исправление и закрыть обсуждение', variant: 'primary' as const }
-  : { label: 'Закрыть', title: 'Закрыть обсуждение этого пункта', variant: 'danger-ghost' as const })
+const closeAction = computed(() => {
+  if (keepWithoutChanges.value) return { label: 'Оставить без изменений', title: 'Завершить разбор замечания. Ответ в GitLab можно опубликовать отдельно.', variant: props.item.status === 'needs_decision' ? 'primary' as const : 'ghost' as const }
+  if (props.item.status === 'done') return { label: 'Принять', title: 'Принять исправление и закрыть обсуждение', variant: 'primary' as const }
+  return { label: 'Закрыть', title: 'Закрыть обсуждение этого пункта', variant: 'danger-ghost' as const }
+})
 function closeThread() {
   if (actionBusy.value) return
   pending.value = 'close'
-  emit('close', props.item.status === 'done' ? 'accept' : props.item.status === 'needs_decision' ? 'reject' : 'answered', success => {
+  emit('close', props.item.status === 'done' ? 'accept' : keepWithoutChanges.value || props.item.status === 'needs_decision' ? 'reject' : 'answered', success => {
     pending.value = null
     if (success) open.value = false
   })
@@ -367,7 +382,9 @@ function closeThread() {
 function requestChange() {
   if (actionBusy.value) return
   const written = text.value.trim()
-  sendReply(written ? 'Исправь: ' + written : 'Выполни то, о чём мы договорились в обсуждении: внеси изменения в код.', 'implement')
+  sendReply(written ? 'Исправь: ' + written : keepWithoutChanges.value
+    ? 'Внеси правку по замечанию из GitLab с учётом переписки выше.'
+    : 'Выполни то, о чём мы договорились в обсуждении: внеси изменения в код.', 'implement')
 }
 function submitText() {
   if (!hasReply.value || actionBusy.value) return
@@ -430,7 +447,7 @@ function sendReply(message: string, kind: 'text' | 'implement' = 'text') {
 .it-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 2px 6px; min-width: 0; max-width: 100%; padding: 5px 8px; cursor: pointer; outline: none; }
 .it-head:hover { background: var(--bg3); }
 .it-head:focus-visible { outline: var(--focus-outline); outline-offset: -2px; }
-.it-flags { display: flex; gap: 4px; flex: 0 1 auto; min-width: 0; }
+.it-flags { display: flex; flex-wrap: wrap; gap: var(--sp-1); flex: 0 1 auto; min-width: 0; }
 .it-loc { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: var(--lh-normal); color: var(--text-muted); }
 .it-summary { flex: 1 1 0; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-height: var(--lh-normal); color: var(--text); overflow-wrap: anywhere; }
 .it-summary.below { flex-basis: 100%; order: 2; }

@@ -30,6 +30,7 @@ type CloseMode = 'require_resolved' | 'carry' | 'close';
 const unresolved = (item: CodeReviewItem) => !item.closed;
 /** The agent replied and the thread waits for the developer (no reply of theirs queued yet). */
 const waiting = (item: CodeReviewItem) => !item.closed && ['done', 'answered', 'needs_decision'].includes(item.status);
+const canReplyInGitLab = (item: CodeReviewItem) => !item.closed || item.status === 'rejected' || item.status === 'done';
 const sameExternalNotes = (a: ExternalNote[], b: ExternalNote[]) => a.length === b.length
   && a.every((note, index) => note.id === b[index].id && note.author === b[index].author
     && note.body === b[index].body && note.mine === b[index].mine);
@@ -440,12 +441,17 @@ export function createReviewService(records = createCodeReviewRepository(), depe
     const protocol = session.role === 'task-reviewer'
       ? ['Discuss the assigned findings with the developer. Use reply_review_item to answer in each thread. Read files only and keep the code unchanged.']
       : CODE_FIXER_PROTOCOL;
-    const mrReplyInstruction = assigned.some(item => item.external_source === 'gitlab')
+    const hasGitLab = assigned.some(item => item.external_source === 'gitlab');
+    const mrReplyInstruction = hasGitLab
       ? resolveMrReplyInstruction(session.project_id).trim()
       : '';
-    return reviewBrief(mrReplyInstruction
-      ? [...protocol, 'Apply the following instruction only when drafting external_reply for an assigned item with external_source=gitlab:\n' + mrReplyInstruction]
-      : protocol, null, {
+    return reviewBrief([
+      ...protocol,
+      ...(hasGitLab ? [
+        'For GitLab items, assess or discuss the remark without editing code unless this round includes an implement message from the developer in that item. State your recommendation explicitly. Use answer when recommending a fix, disagree when recommending that the requested change be left unapplied, and answer for questions that only need an explanation.',
+      ] : []),
+      ...(mrReplyInstruction ? ['Apply the following instruction only when drafting external_reply for an assigned item with external_source=gitlab:\n' + mrReplyInstruction] : []),
+    ], null, {
       review: { id: review.id, number: review.number, branch: review.branch },
       assigned: assigned.map(brief),
       history: sent.filter(item => !isAssigned(item)).map(brief) });
@@ -488,6 +494,9 @@ export function createReviewService(records = createCodeReviewRepository(), depe
         externalReply = input.external_reply.trim() || null;
       }
       // A question changes code only after the developer has replied in its thread; the agent reads their request.
+      if (kind === 'change' && item.external_source === 'gitlab' && !store.listMessages(review.id, item.id)
+        .some(m => m.author === 'developer' && m.sent && m.round_id === item.round_id && m.kind === 'implement'))
+        throw new DomainError('A GitLab remark needs an explicit implementation request in this round', 409);
       if (kind === 'change' && item.kind === 'question' && !store.listMessages(review.id, item.id).some(m => m.author === 'developer' && m.sent))
         throw new DomainError('Do not change code for a question until the developer asks for it in the thread; answer it or offer options', 409);
       const updated = records.transaction(() => {
@@ -911,7 +920,7 @@ export function createReviewService(records = createCodeReviewRepository(), depe
           const last = thread.notes.at(-1);
           const closes = thread.resolved || last?.mine === true;
           let newlyClosed = false;
-          if (closes && !item.closed) { patch.closed = true; newlyClosed = true; changed = true; }
+          if (closes && !item.closed && !waiting(item)) { patch.closed = true; newlyClosed = true; changed = true; }
           const colleagueNotes = newExternalNotes(previousNotes, thread).filter(note => !note.mine);
           if (!closes && colleagueNotes.length > 0 && last?.mine !== true) {
             store.createMessage({ item_id: item.id, author: 'developer', kind: 'text', text: externalColleagueText(colleagueNotes) });
@@ -941,13 +950,13 @@ export function createReviewService(records = createCodeReviewRepository(), depe
       editable(reviewFor(projectId, reviewId), info);
       const item = itemFor(reviewId, itemId);
       if (item.external_source !== 'gitlab') throw new DomainError('Not a GitLab review item', 409);
-      if (item.closed) throw new DomainError('Review item is closed', 409);
+      if (!canReplyInGitLab(item)) throw new DomainError('Review item is closed', 409);
       if (draft !== null && typeof draft !== 'string') throw new DomainError('Invalid external reply draft');
       if (typeof draft === 'string' && draft.length > 100000) throw new DomainError('External reply draft is too long');
       return store.updateItem(itemId, { external_reply_draft: draft })!;
     });
   }
-  /** Send one card's reply to GitLab and close the card as answered. */
+  /** Send one card's reply to GitLab without clearing a pending developer decision. */
   async function sendExternalReply(projectId: string, reviewId: string, itemId: string, input: { body?: unknown; resolve?: unknown; confirmed?: unknown }) {
     return exclusive(projectId, async () => {
       if (input?.confirmed !== true) throw new DomainError('Подтвердите отправку ответа в GitLab');
@@ -960,7 +969,7 @@ export function createReviewService(records = createCodeReviewRepository(), depe
       editable(review, info);
       const item = itemFor(reviewId, itemId);
       if (item.external_source !== 'gitlab' || !item.external_discussion_id) throw new DomainError('Not a GitLab review item', 409);
-      if (item.closed) throw new DomainError('Review item is closed', 409);
+      if (!canReplyInGitLab(item)) throw new DomainError('Review item is closed', 409);
       const branch = info?.branch ?? null;
       if (!branch) throw new DomainError('Выберите локальную рабочую ветку');
       const { host } = await resolveHost(projectId);
@@ -986,7 +995,7 @@ export function createReviewService(records = createCodeReviewRepository(), depe
         }
       } catch { /* keep the reply we know was sent */ }
       const updated = store.updateItem(item.id, {
-        closed: true, status: item.status === 'draft' ? 'answered' : item.status,
+        closed: !waiting(item), status: item.status === 'draft' ? 'answered' : item.status,
         external_reply_draft: null, external_notes: notes, external_resolved: resolved,
       })!;
       notify(review.id, updated);
@@ -1022,14 +1031,14 @@ export function createReviewService(records = createCodeReviewRepository(), depe
           const item = store.getItem(itemId);
           if (!item || item.review_id !== reviewId) throw new DomainError('Item not found', 404);
           if (item.external_source !== 'gitlab' || !item.external_discussion_id) throw new DomainError('Not a GitLab review item', 409);
-          if (item.closed) throw new DomainError('Review item is closed', 409);
+          if (!canReplyInGitLab(item)) throw new DomainError('Review item is closed', 409);
           if (known && !known.has(item.external_discussion_id))
             throw new DomainError('Обсуждение не найдено в МР текущей ветки. Подтяните замечания заново.', 404);
           const sent = await host.replyToDiscussion(mr.iid, item.external_discussion_id, text);
           if (entry.resolve === true) await host.resolveDiscussion(mr.iid, item.external_discussion_id, true);
           const notes = appendSentNote(item.external_notes ?? [], sent, text);
           const updated = store.updateItem(item.id, {
-            closed: true, status: item.status === 'draft' ? 'answered' : item.status,
+            closed: !waiting(item), status: item.status === 'draft' ? 'answered' : item.status,
             external_reply_draft: null, external_notes: notes, external_resolved: entry.resolve === true || item.external_resolved,
           })!;
           result.ok = true;

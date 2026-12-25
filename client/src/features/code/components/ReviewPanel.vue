@@ -72,7 +72,7 @@
             <AppButton size="xs" variant="ghost" :disabled="externalImporting || readOnly" :title="readOnly ? 'Ревью только для чтения' : 'Подтянуть открытые обсуждения МР текущей ветки в замечания'" @click="importFromMr">{{ externalImporting ? 'Загрузка…' : externalLoaded ? 'Обновить из МР' : 'Подтянуть из МР' }}</AppButton>
             <AppButton v-if="externalMr" as="a" size="xs" variant="link" :href="externalMr.url" target="_blank" rel="noreferrer" :title="externalMr.title || 'Открыть МР в GitLab'">!{{ externalMr.iid }}</AppButton>
           </div>
-          <AppButton v-if="externalDraftItems.length" size="xs" variant="ghost" :disabled="externalSending || readOnly" :title="`Отправить ответы в GitLab: ${externalDraftItems.length}`" @click="openExternalSend">Отправить в GitLab ({{ externalDraftItems.length }})</AppButton>
+          <AppButton v-if="externalDraftItems.length" size="xs" variant="ghost" :disabled="externalSending || readOnly" :title="`Опубликовать ответы в GitLab: ${externalDraftItems.length}`" @click="openExternalSend">Ответы в GitLab ({{ externalDraftItems.length }})</AppButton>
         </div>
         <div class="rp-action-row" role="group" aria-label="Действия ревью">
           <AppButton size="xs" variant="ghost" :disabled="readOnly || composing" title="Замечание не к конкретной строке: структура, несколько файлов, общее впечатление" @click="composing = true">+ Общее</AppButton>
@@ -82,7 +82,7 @@
               size="xs" variant="blue" :disabled="!pending || agent.busy || agent.sending"
               :title="agent.busy ? 'Агент работает: дождитесь конца хода' : pending ? 'Отправить агенту новые пункты и ваши ответы в обсуждениях' : 'Нечего отправлять'"
               @click="send"
-            >{{ agent.sending ? 'Отправка…' : `Отправить${pending ? ' ' + pending : ''}` }}</AppButton>
+            >{{ agent.sending ? 'Отправка…' : `Отправить агенту${pending ? ' ' + pending : ''}` }}</AppButton>
           </div>
         </div>
       </div>
@@ -131,7 +131,7 @@
       </div>
     </template>
 
-    <AppModal v-model="externalSendOpen" title="Отправить ответы в GitLab">
+    <AppModal v-model="externalSendOpen" title="Опубликовать ответы в GitLab">
       <p v-if="!externalSendRows.length" class="rp-muted">Нет черновиков для отправки.</p>
       <div v-for="row in externalSendRows" :key="row.item_id" class="rp-ext-row">
         <div class="rp-ext-head">
@@ -173,7 +173,7 @@ import { useCodeContext } from '../stores/context'
 import { useReviewAgentStore } from '../stores/review-agent'
 import type { CodeReviewItem, ExternalThreads } from '../types'
 import { isSendable } from '../utils/accepted'
-import { STATE_ORDER, threadState, type ThreadState } from '../utils/thread'
+import { canReplyInGitLab, STATE_ORDER, threadState, type ThreadState } from '../utils/thread'
 import FinishReview from './FinishReview.vue'
 import ItemComposer from './ItemComposer.vue'
 import RecentReviews from './RecentReviews.vue'
@@ -294,7 +294,7 @@ const externalMr = computed<ExternalThreads['mr']>(() => store.externalMr
     : null))
 const externalLoaded = computed(() => !!externalMr.value || items.value.some(item => item.external_source === 'gitlab'))
 const externalDraftItems = computed(() => items.value.filter(item =>
-  item.external_source === 'gitlab' && !item.closed && !!item.external_reply_draft?.trim()))
+  canReplyInGitLab(item) && !!item.external_reply_draft?.trim()))
 const externalSelectedCount = computed(() => externalSendRows.value.filter(row => row.send && row.body.trim()).length)
 
 function externalLocation(item: CodeReviewItem) {
