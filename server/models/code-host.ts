@@ -1,5 +1,10 @@
 import type { HostCapabilities, MergeRequest, HostApprovals, MrVersion, MrDiff, HostDiscussion, ReviewNote, HostNote, HostUser, CreateMergeRequest, HostMember } from '@contracts';
 export type * from '@contracts';
+export interface UpdateMergeRequestInput {
+    title?: string;
+    description?: string;
+}
+
 export interface CodeHost {
     readonly capabilities: HostCapabilities;
     getMergeRequest(iid: number): Promise<MergeRequest>;
@@ -26,6 +31,8 @@ export interface CodeHost {
     approve(iid: number, sha: string): Promise<void>;
     unapprove(iid: number): Promise<void>;
     createMergeRequest(input: CreateMergeRequest): Promise<MergeRequest>;
+    /** Updates the title and/or description of an existing merge request. */
+    updateMergeRequest(iid: number, input: UpdateMergeRequestInput): Promise<MergeRequest>;
     listMembers(): Promise<HostMember[]>;
     findMergeRequestForBranch(branch: string): Promise<MergeRequest | null>;
     mergeRequestRef(iid: number): string;

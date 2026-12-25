@@ -21,7 +21,7 @@ test('shared chat lifecycle isolates permissions, idle release, close during a t
   api.initSessions();
   host.configureSessionHost({ mcp: session => [{ type: 'http', name: 'plangent', url: 'http://localhost/mcp',
     headers: [{ name: 'Authorization', value: session.id }] }] });
-  const agent = api.createAgent({ name: 'Shared mock', command: 'codex', acp_command: 'npx',
+  const agent = await api.createAgent({ name: 'Shared mock', command: 'codex', acp_command: 'npx',
     acp_args: ['--yes', '@agentclientprotocol/codex-acp@2.7.0'] });
   const project = createProject({ name: 'Shared', repo_path: root });
   const first = api.createAgentSession({ project_id: project.id, agent_id: agent.id, role: 'chat', policy: 'ask' });

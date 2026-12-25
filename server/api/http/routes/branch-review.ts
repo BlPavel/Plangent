@@ -5,7 +5,7 @@ import { localOrigin } from '../local-origin';
 import { DomainError } from '../../../models/domain-error';
 import { GitOperationError } from '../../../core/git/repo/operations';
 import { IntegrationError } from '../../../core/integrations';
-import { reviewSkills } from '../../../core/library/review-skill';
+import { reviewSkills } from '../../../core/settings';
 import * as review from '../../../core/review/branch';
 import * as questions from '../../../core/review/branch/questions';
 import * as agent from '../../../core/review/branch/brief';

@@ -4,7 +4,7 @@
 //! The process runs through the platform shell (`cmd.exe /D /S /C` on Windows,
 //! `/bin/sh -c` elsewhere). Stdout and stderr are streamed into the command's
 //! temporary log up to the byte cap. On timeout or cancellation the process
-//! tree is stopped through [`ProcessTreeTerminator::kill_process_tree`].
+//! tree is stopped through [`plangent_terminals::SystemProcessTree`].
 
 use std::io;
 use std::path::Path;
@@ -15,9 +15,10 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 
+use plangent_terminals::{ProcessTree, SystemProcessTree};
+
 use crate::models::{
     CommandCancellation, CommandRequest, CommandResult, CommandsError, CommandsResult,
-    ProcessTreeTerminator,
 };
 use crate::runner::logs::LogSink;
 use crate::runner::output_trim::trim_output;
@@ -131,12 +132,21 @@ fn finalize_result(
     })
 }
 
+async fn kill_tree(process_tree: &SystemProcessTree, pid: u32) -> CommandsResult<()> {
+    process_tree
+        .kill_process_tree(pid)
+        .await
+        .map_err(|error| CommandsError::Io {
+            message: error.to_string(),
+        })
+}
+
 /// Runs one command request into an already allocated log file.
 pub async fn execute(
     request: &CommandRequest,
     id: &str,
     log_path: &Path,
-    terminator: &dyn ProcessTreeTerminator,
+    process_tree: &SystemProcessTree,
     cancel: Arc<dyn CommandCancellation>,
 ) -> CommandsResult<CommandResult> {
     let started = Instant::now();
@@ -210,7 +220,7 @@ pub async fn execute(
             _ = &mut cancel_future, if !cancel_done => {
                 cancel_done = true;
                 cancelled = true;
-                if let Err(error) = terminator.kill_process_tree(pid).await {
+                if let Err(error) = kill_tree(process_tree, pid).await {
                     let _ = child.kill().await;
                     kill_error = Some(error);
                 }
@@ -219,7 +229,7 @@ pub async fn execute(
             _ = &mut timeout, if !timeout_done => {
                 timeout_done = true;
                 timed_out = true;
-                if let Err(error) = terminator.kill_process_tree(pid).await {
+                if let Err(error) = kill_tree(process_tree, pid).await {
                     let _ = child.kill().await;
                     kill_error = Some(error);
                 }
@@ -243,7 +253,7 @@ pub async fn execute(
             biased;
             _ = &mut cancel_future, if !cancel_done => {
                 cancelled = true;
-                if let Err(error) = terminator.kill_process_tree(pid).await {
+                if let Err(error) = kill_tree(process_tree, pid).await {
                     let _ = child.kill().await;
                     kill_error = Some(error);
                 }
@@ -252,7 +262,7 @@ pub async fn execute(
             }
             _ = &mut timeout, if !timeout_done => {
                 timed_out = true;
-                if let Err(error) = terminator.kill_process_tree(pid).await {
+                if let Err(error) = kill_tree(process_tree, pid).await {
                     let _ = child.kill().await;
                     kill_error = Some(error);
                 }

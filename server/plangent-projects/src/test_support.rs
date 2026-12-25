@@ -1,276 +1,35 @@
 //! Shared test fixtures: an assembled [`TestEnv`] with a temporary data
-//! directory, an in-memory SQLite `projects` table and stubs for every
-//! cross-domain trait.
+//! directory, an in-memory SQLite database, the real `plangent-integrations`
+//! and `plangent-git` facades, and stubs only for the temporary Node bridges.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::HashMap;
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
-use serde_json::Value;
-use url::Url;
+use plangent_git::Git;
+use plangent_integrations::Integrations;
+use plangent_platform::db::sqlite::SqliteDatabase;
+use plangent_platform::secrets::InMemoryVault;
+use serde_json::{json, Value};
 
 use crate::api::Projects;
-use crate::models::{ConnectionSummary, ParsedRemote, ProjectError, ProjectsResult};
-use crate::repositories::sqlite::{init_sqlite_schema, SqliteProjectsRepository};
-use crate::repositories::{
-    ActiveTasksCounter, ConnectionsLookup, DocsSourceHooks, GitSettingsValidator,
-    ProjectGitOperations,
+use crate::models::{
+    CreateFromFolderOptions, OutputCallback, Project, ProjectError, ProjectsResult,
 };
+use crate::repositories::sqlite::{init_sqlite_schema, SqliteProjectsRepository};
+use crate::repositories::{ActiveTasksCounter, CancellationToken, DocsSourceHooks};
 
-/// Integration connections lookup stub backed by an in-memory map.
-#[derive(Debug, Default)]
-pub struct StubConnections {
-    rows: Mutex<BTreeMap<String, ConnectionSummary>>,
-}
-
-impl StubConnections {
-    /// Creates an empty lookup.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Inserts a connection with the default host `https://git.example.com`.
-    pub fn insert(&self, id: &str) {
-        self.insert_with_base(id, "https://git.example.com");
-    }
-
-    /// Inserts or replaces a connection with an explicit base URL.
-    pub fn insert_with_base(&self, id: &str, base_url: &str) {
-        let mut rows = self.rows.lock().expect("connections mutex");
-        rows.insert(
-            id.to_string(),
-            ConnectionSummary {
-                id: id.to_string(),
-                base_url: base_url.to_string(),
-            },
-        );
-    }
-}
-
-impl ConnectionsLookup for StubConnections {
-    fn require_connection(&self, id: &str) -> ProjectsResult<()> {
-        let rows = self.rows.lock().expect("connections mutex");
-        if rows.contains_key(id) {
-            Ok(())
-        } else {
-            Err(ProjectError::Integration {
-                code: "not_found".to_string(),
-                message: format!("Connection not found: {id}"),
-                status: 404,
-            })
+fn validated_git_settings(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut validated = map.clone();
+            validated.insert("validated".to_string(), Value::Bool(true));
+            Value::Object(validated)
         }
-    }
-
-    fn list_connections(&self) -> ProjectsResult<Vec<ConnectionSummary>> {
-        let rows = self.rows.lock().expect("connections mutex");
-        Ok(rows.values().cloned().collect())
-    }
-}
-
-/// Git settings validator stub that marks every object with `validated: true`.
-#[derive(Debug, Default)]
-pub struct StubGitSettingsValidator;
-
-impl GitSettingsValidator for StubGitSettingsValidator {
-    fn validate(&self, value: &Value) -> ProjectsResult<Value> {
-        match value {
-            Value::Object(map) => {
-                let mut validated = map.clone();
-                validated.insert("validated".to_string(), Value::Bool(true));
-                Ok(Value::Object(validated))
-            }
-            other => Ok(other.clone()),
-        }
-    }
-}
-
-/// One call recorded by [`StubGit::clone_repo`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CloneCall {
-    /// Source passed to the clone.
-    pub source: String,
-    /// Destination folder passed to the clone.
-    pub destination: PathBuf,
-    /// Whether the cancellation token was already cancelled.
-    pub cancelled: bool,
-    /// Timeout passed to the clone.
-    pub timeout: Duration,
-}
-
-/// Git operations stub: parses generic HTTP(S)/SCP remotes, keeps
-/// per-folder discover/origin state and emulates a clone.
-#[derive(Debug, Default)]
-pub struct StubGit {
-    remotes: Mutex<BTreeMap<String, ParsedRemote>>,
-    discover: Mutex<BTreeMap<String, bool>>,
-    origins: Mutex<BTreeMap<String, Option<String>>>,
-    calls: Mutex<Vec<CloneCall>>,
-    clone_error: Mutex<Option<ProjectError>>,
-}
-
-impl StubGit {
-    /// Creates an empty stub.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Registers an exact remote payload returned by `parse_url`.
-    pub fn register(&self, raw: &str, remote: ParsedRemote) {
-        let mut remotes = self.remotes.lock().expect("git remotes mutex");
-        remotes.insert(raw.to_string(), remote);
-    }
-
-    /// Marks a folder as a repository or not, with an optional origin.
-    pub fn set_repo(&self, path: &Path, repository: bool, origin: Option<&str>) {
-        let key = path_key(path);
-        self.discover
-            .lock()
-            .expect("git discover mutex")
-            .insert(key.clone(), repository);
-        self.origins
-            .lock()
-            .expect("git origins mutex")
-            .insert(key, origin.map(str::to_string));
-    }
-
-    /// Sets the origin reported for a folder without changing discovery.
-    pub fn set_origin(&self, path: &Path, origin: Option<&str>) {
-        self.origins
-            .lock()
-            .expect("git origins mutex")
-            .insert(path_key(path), origin.map(str::to_string));
-    }
-
-    /// Makes the next clone fail with the given error (after writing a
-    /// partial file into the destination, so rollback must remove it too).
-    pub fn set_clone_error(&self, error: ProjectError) {
-        *self.clone_error.lock().expect("git clone error mutex") = Some(error);
-    }
-
-    /// All clone calls recorded so far.
-    pub fn clone_calls(&self) -> Vec<CloneCall> {
-        self.calls.lock().expect("git clone calls mutex").clone()
-    }
-}
-
-#[async_trait::async_trait]
-impl ProjectGitOperations for StubGit {
-    fn parse_url(&self, raw: &str) -> Option<ParsedRemote> {
-        if raw.is_empty() {
-            return None;
-        }
-        if let Some(remote) = self
-            .remotes
-            .lock()
-            .expect("git remotes mutex")
-            .get(raw)
-            .cloned()
-        {
-            return Some(remote);
-        }
-        let lower = raw.to_ascii_lowercase();
-        if lower.starts_with("http://") || lower.starts_with("https://") {
-            let url = Url::parse(raw).ok()?;
-            let host = url.host_str()?.to_ascii_lowercase();
-            let mut cleaned = url.clone();
-            let _ = cleaned.set_username("");
-            let _ = cleaned.set_password(None);
-            return Some(ParsedRemote {
-                public_url: cleaned.to_string(),
-                host,
-                project_path: normalize_project_path(url.path()),
-            });
-        }
-        if !raw.contains("://") {
-            if let Some((left, path)) = raw.split_once(':') {
-                if let Some((_user, host)) = left.rsplit_once('@') {
-                    if !host.is_empty() && !path.is_empty() {
-                        return Some(ParsedRemote {
-                            public_url: raw.to_string(),
-                            host: host.to_ascii_lowercase(),
-                            project_path: normalize_project_path(path),
-                        });
-                    }
-                }
-            }
-        }
-        None
-    }
-
-    fn same_url(&self, left: &str, right: &str) -> bool {
-        if left == right {
-            return true;
-        }
-        match (self.parse_url(left), self.parse_url(right)) {
-            (Some(left), Some(right)) => left.public_url == right.public_url,
-            _ => false,
-        }
-    }
-
-    async fn discover(&self, path: &Path) -> ProjectsResult<bool> {
-        Ok(self
-            .discover
-            .lock()
-            .expect("git discover mutex")
-            .get(&path_key(path))
-            .copied()
-            .unwrap_or(false))
-    }
-
-    async fn origin(&self, path: &Path) -> ProjectsResult<Option<String>> {
-        Ok(self
-            .origins
-            .lock()
-            .expect("git origins mutex")
-            .get(&path_key(path))
-            .cloned()
-            .flatten())
-    }
-
-    async fn clone_repo(
-        &self,
-        source: &str,
-        destination: &Path,
-        cancel: Option<crate::repositories::CancellationToken>,
-        timeout: Duration,
-        on_output: Option<crate::models::OutputCallback>,
-    ) -> ProjectsResult<()> {
-        let cancelled = cancel.as_ref().is_some_and(|token| token.is_cancelled());
-        self.calls
-            .lock()
-            .expect("git clone calls mutex")
-            .push(CloneCall {
-                source: source.to_string(),
-                destination: destination.to_path_buf(),
-                cancelled,
-                timeout,
-            });
-        let error = self
-            .clone_error
-            .lock()
-            .expect("git clone error mutex")
-            .take();
-        if error.is_some() || cancelled {
-            let _ = fs::write(destination.join("partial.tmp"), "partial clone");
-        }
-        if let Some(error) = error {
-            return Err(error);
-        }
-        let key = path_key(destination);
-        self.discover
-            .lock()
-            .expect("git discover mutex")
-            .insert(key.clone(), true);
-        self.origins
-            .lock()
-            .expect("git origins mutex")
-            .insert(key, Some(source.to_string()));
-        if let Some(callback) = on_output {
-            callback("Cloning into repository...\n");
-        }
-        Ok(())
+        other => other.clone(),
     }
 }
 
@@ -326,10 +85,11 @@ impl DocsSourceHooks for StubDocsHooks {
     }
 }
 
-/// Active task counter stub backed by an in-memory map.
+/// Active task counter stub backed by in-memory maps.
 #[derive(Debug, Default)]
 pub struct StubActiveTasks {
     counts: Mutex<HashMap<String, u64>>,
+    multitasks: Mutex<HashMap<String, Vec<(String, String)>>>,
 }
 
 impl StubActiveTasks {
@@ -345,16 +105,53 @@ impl StubActiveTasks {
             .expect("active tasks mutex")
             .insert(project_id.to_string(), count);
     }
+
+    /// Sets the open multitasks containing the project.
+    pub fn set_multitasks(&self, project_id: &str, multitasks: Vec<(String, String)>) {
+        self.multitasks
+            .lock()
+            .expect("active multitasks mutex")
+            .insert(project_id.to_string(), multitasks);
+    }
 }
 
 impl ActiveTasksCounter for StubActiveTasks {
     fn count_active_by_project(&self) -> ProjectsResult<HashMap<String, u64>> {
         Ok(self.counts.lock().expect("active tasks mutex").clone())
     }
+
+    fn active_multitasks_for_project(
+        &self,
+        project_id: &str,
+    ) -> ProjectsResult<Vec<(String, String)>> {
+        Ok(self
+            .multitasks
+            .lock()
+            .expect("active multitasks mutex")
+            .get(project_id)
+            .cloned()
+            .unwrap_or_default())
+    }
+}
+
+/// Runs a Git CLI command in `cwd`, panicking on failure.
+pub fn run_git(cwd: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(args)
+        .output()
+        .expect("run git");
+    assert!(
+        output.status.success(),
+        "git {:?} failed: {}",
+        args,
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 /// Fully assembled test environment with a temporary data directory,
-/// in-memory SQLite database and all cross-domain stubs.
+/// in-memory SQLite database, real Git and Integrations facades.
 pub struct TestEnv {
     _temp: tempfile::TempDir,
     /// Canonical temporary root; production services store canonical paths.
@@ -363,16 +160,14 @@ pub struct TestEnv {
     pub data_dir: PathBuf,
     /// Projects facade under test.
     pub projects: Projects,
-    /// Integration connections stub.
-    pub connections: Arc<StubConnections>,
-    /// Git operations stub.
-    pub git: Arc<StubGit>,
+    /// Real integrations facade over the shared in-memory database.
+    pub integrations: Arc<Integrations>,
+    /// Real Git facade passed to the projects domain.
+    pub git: Git,
     /// Docs hooks stub.
     pub docs: StubDocsHooks,
     /// Active tasks counter stub.
     pub active_tasks: Arc<StubActiveTasks>,
-    /// Git settings validator stub (exposed for `with_sqlite` tests).
-    pub git_settings: Arc<StubGitSettingsValidator>,
 }
 
 impl TestEnv {
@@ -384,19 +179,20 @@ impl TestEnv {
         );
         let data_dir = root.join("data");
         fs::create_dir_all(&data_dir).expect("data dir");
-        let db =
-            plangent_platform::db::sqlite::SqliteDatabase::open_in_memory().expect("open database");
-        init_sqlite_schema(&db).expect("schema");
-        let repo = Arc::new(SqliteProjectsRepository::new(db));
-        let connections = Arc::new(StubConnections::new());
-        let git = Arc::new(StubGit::new());
+        let db = SqliteDatabase::open_in_memory().expect("open database");
+        init_sqlite_schema(&db).expect("projects schema");
+        Integrations::init_sqlite_schema(&db).expect("integrations schema");
+        let repo = Arc::new(SqliteProjectsRepository::new(db.clone()));
+        let integrations = Arc::new(
+            Integrations::with_sqlite(db, Arc::new(InMemoryVault::new()))
+                .expect("integrations facade"),
+        );
+        let git = Git::default();
         let docs = StubDocsHooks::new();
         let active_tasks = Arc::new(StubActiveTasks::new());
-        let git_settings = Arc::new(StubGitSettingsValidator);
         let projects = Projects::new(
             repo,
-            git_settings.clone(),
-            connections.clone(),
+            integrations.clone(),
             git.clone(),
             active_tasks.clone(),
             data_dir.clone(),
@@ -406,12 +202,76 @@ impl TestEnv {
             root,
             data_dir,
             projects,
-            connections,
+            integrations,
             git,
             docs,
             active_tasks,
-            git_settings,
         }
+    }
+
+    /// Creates a project through the unchecked crate primitive with the test
+    /// validator marking `git_settings.validated = true`.
+    #[cfg(test)]
+    pub fn create_project(
+        &self,
+        input: &Value,
+        docs: &dyn DocsSourceHooks,
+    ) -> ProjectsResult<Project> {
+        let git_settings = validated_git_settings(
+            &input
+                .get("git_settings")
+                .cloned()
+                .unwrap_or_else(|| json!({})),
+        );
+        crate::unchecked::create_project(&self.projects, input, &git_settings, docs)
+    }
+
+    /// Updates a project through the unchecked crate primitive.
+    #[cfg(test)]
+    pub fn update_project(
+        &self,
+        id: &str,
+        input: &Value,
+        docs: &dyn DocsSourceHooks,
+    ) -> ProjectsResult<Option<Project>> {
+        let validated = input.get("git_settings").map(|value| {
+            let raw = if value.is_null() {
+                json!({})
+            } else {
+                value.clone()
+            };
+            validated_git_settings(&raw)
+        });
+        crate::unchecked::update_project(&self.projects, id, input, validated.as_ref(), docs)
+    }
+
+    /// Connects or clones a folder through the unchecked crate primitive.
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_project_from_folder(
+        &self,
+        input: &Value,
+        options: CreateFromFolderOptions,
+        docs: &dyn DocsSourceHooks,
+        cancel: Option<CancellationToken>,
+        on_output: Option<OutputCallback>,
+    ) -> ProjectsResult<Project> {
+        let git_settings = validated_git_settings(
+            &input
+                .get("git_settings")
+                .cloned()
+                .unwrap_or_else(|| json!({})),
+        );
+        crate::unchecked::create_project_from_folder(
+            &self.projects,
+            input,
+            &git_settings,
+            options,
+            docs,
+            cancel,
+            on_output,
+        )
+        .await
     }
 
     /// Creates (or reuses) a folder under the temp root and returns its path.
@@ -439,6 +299,53 @@ impl TestEnv {
             .into_owned()
     }
 
+    /// Saves a real integration connection with the default host.
+    pub fn insert_connection(&self, id: &str) {
+        self.insert_connection_with_base(id, "https://git.example.com");
+    }
+
+    /// Saves a real integration connection with an explicit base URL.
+    pub fn insert_connection_with_base(&self, id: &str, base_url: &str) {
+        self.integrations
+            .save_connection(
+                json!({
+                    "name": id,
+                    "base_url": base_url,
+                    "auth_strategy": "basic",
+                    "auth_config": { "check_path": "/api/v4/user" }
+                }),
+                Some(id),
+            )
+            .expect("insert connection");
+    }
+
+    /// Initializes a real Git repository in an existing or new folder.
+    pub fn init_repo(&self, path: &Path) {
+        fs::create_dir_all(path).expect("create repo folder");
+        run_git(path, &["init"]);
+    }
+
+    /// Initializes a real Git repository with an `origin` remote.
+    pub fn init_repo_with_origin(&self, path: &Path, origin: &str) {
+        self.init_repo(path);
+        run_git(path, &["remote", "add", "origin", origin]);
+    }
+
+    /// Creates a real Git repository with one commit and returns its path.
+    pub fn repo_with_commit(&self, name: &str) -> String {
+        let path = PathBuf::from(self.folder(name));
+        self.init_repo(&path);
+        run_git(&path, &["config", "user.name", "Human"]);
+        run_git(&path, &["config", "user.email", "human@example.invalid"]);
+        fs::write(path.join("file.txt"), "initial").expect("write file");
+        run_git(&path, &["add", "file.txt"]);
+        run_git(
+            &path,
+            &["-c", "commit.gpgsign=false", "commit", "-m", "initial"],
+        );
+        path.to_string_lossy().into_owned()
+    }
+
     /// Creates a directory symlink; returns `false` when the OS refuses
     /// (unprivileged Windows).
     pub fn symlink_dir(&self, target: &Path, link: &Path) -> bool {
@@ -456,34 +363,4 @@ impl TestEnv {
             false
         }
     }
-}
-
-/// Builds a parsed remote payload for [`StubGit::register`].
-pub fn git_remote(public_url: &str, host: &str, project_path: &str) -> ParsedRemote {
-    ParsedRemote {
-        public_url: public_url.to_string(),
-        host: host.to_string(),
-        project_path: project_path.to_string(),
-    }
-}
-
-fn path_key(path: &Path) -> String {
-    let text = path.to_string_lossy();
-    let stripped = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{rest}")
-    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
-        rest.to_string()
-    } else {
-        text.into_owned()
-    };
-    if cfg!(windows) {
-        stripped.to_lowercase()
-    } else {
-        stripped
-    }
-}
-
-fn normalize_project_path(path: &str) -> String {
-    let trimmed = path.trim_matches('/');
-    trimmed.strip_suffix(".git").unwrap_or(trimmed).to_string()
 }

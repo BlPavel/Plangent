@@ -1,36 +1,65 @@
 import type { LibraryItemType, LibraryScope } from '../contracts';
+import libraryTypeRules from './library-types.json';
 
-const levels: readonly LibraryScope[] = ['global', 'project'];
-const global: readonly LibraryScope[] = ['global'];
-function text(title: string, scopes = levels, editorTitle = title) { return { title, editorTitle, scopes, singlePerLevel: true, text: true as const }; }
-function item(title: string, formTitle = title, listTitle = formTitle, singlePerLevel = false) { return { title, formTitle, listTitle, scopes: levels, singlePerLevel, text: false as const }; }
+type LibraryTypeRule = { scopes: readonly LibraryScope[]; singlePerLevel: boolean; text: boolean };
+type LibraryTypeLabels = { title: string; editorTitle?: string; formTitle?: string; listTitle?: string };
+
+const rules = libraryTypeRules as Record<LibraryItemType, LibraryTypeRule>;
+
+/** UI labels only: validation policy (scopes, singlePerLevel, text) comes from library-types.json. */
+const labels = {
+  skill: { title: 'скилл', formTitle: 'Скилл', listTitle: 'Скиллы' },
+  command: { title: 'команда', formTitle: 'Команда', listTitle: 'Команды' },
+  main: { title: 'main', formTitle: 'Главный файл', listTitle: 'Главный файл' },
+  'instruction-guide': { title: 'руководство по инструкциям', editorTitle: 'Руководство по инструкциям' },
+  'code-fixer-instruction': { title: 'Агент доработки', editorTitle: 'Агент доработки' },
+  'commit-rules': { title: 'правила коммитов', editorTitle: 'Правила коммитов' },
+  'mr-rules': { title: 'правила МР', editorTitle: 'Правила МР' },
+  'plan-template': { title: 'шаблон плана', editorTitle: 'Шаблон плана' },
+  'plan-review-instruction': { title: 'ревью плана', editorTitle: 'Ревью плана' },
+  'mr-review-instruction': { title: 'ревью кода', editorTitle: 'Ревью кода' },
+  'interview-instruction': { title: 'Уточняющее интервью', editorTitle: 'Уточняющее интервью' },
+  'architecture-template': { title: 'Как писать архитектуру', editorTitle: 'Как писать архитектуру' },
+  'qa-template': { title: 'Как писать QA', editorTitle: 'Как писать QA' },
+  'architecture-review-instruction': { title: 'Ревью архитектуры', editorTitle: 'Ревью архитектуры' },
+  'qa-review-instruction': { title: 'Ревью QA', editorTitle: 'Ревью QA' },
+  'review-skill': { title: 'скилл ревью', formTitle: 'Скилл ревью', listTitle: 'Скиллы ревью' },
+  'plan-review-skill': { title: 'скилл ревью плана', formTitle: 'Ревью плана', listTitle: 'Ревью плана' },
+  'architecture-review-skill': { title: 'Ревью архитектуры', formTitle: 'Ревью архитектуры', listTitle: 'Ревью архитектуры' },
+  'qa-review-skill': { title: 'Ревью QA', formTitle: 'Ревью QA', listTitle: 'Ревью QA' },
+  'queue-orchestrator-instruction': { title: 'Оркестратор очереди', editorTitle: 'Оркестратор очереди' },
+} satisfies Record<LibraryItemType, LibraryTypeLabels>;
+
+type LibraryTypeLabelsMap = typeof labels;
 
 /** Shared policy only. Built-in content and installation belong to the server. */
-export const LIBRARY_TYPES = {
-  skill: item('скилл', 'Скилл', 'Скиллы'), command: item('команда', 'Команда', 'Команды'), main: item('main', 'Главный файл', 'Главный файл', true),
-  'instruction-guide': text('руководство по инструкциям', levels, 'Руководство по инструкциям'),
-  'code-fixer-instruction': text('Агент доработки'), 'commit-rules': text('правила коммитов', levels, 'Правила коммитов'),
-  'mr-rules': text('правила МР', levels, 'Правила МР'),
-  'plan-template': text('шаблон плана', levels, 'Шаблон плана'),
-  'plan-review-instruction': text('ревью плана', levels, 'Ревью плана'), 'mr-review-instruction': text('ревью кода', levels, 'Ревью кода'),
-  'interview-instruction': text('Уточняющее интервью', global),
-  'architecture-template': text('Как писать архитектуру'), 'qa-template': text('Как писать QA'),
-  'architecture-review-instruction': text('Ревью архитектуры'), 'qa-review-instruction': text('Ревью QA'),
-  'review-skill': item('скилл ревью', 'Скилл ревью', 'Скиллы ревью'), 'plan-review-skill': item('скилл ревью плана', 'Ревью плана'),
-  'architecture-review-skill': item('Ревью архитектуры'), 'qa-review-skill': item('Ревью QA'),
-  'queue-orchestrator-instruction': text('Оркестратор очереди'),
-} satisfies Record<LibraryItemType, { title: string; editorTitle?: string; formTitle?: string; listTitle?: string; scopes: readonly LibraryScope[]; singlePerLevel: boolean; text: boolean }>;
+export const LIBRARY_TYPES = Object.fromEntries(
+  (Object.keys(labels) as LibraryItemType[]).map(type => [type, { ...rules[type], ...labels[type] }]),
+) as { [K in LibraryItemType]: LibraryTypeLabelsMap[K] & LibraryTypeRule };
 
 /** The item form exposes lists/templates; other texts have dedicated editors. Order is UI order. */
 export const LIBRARY_FORM_TYPES: LibraryItemType[] = ['skill', 'command', 'main', 'plan-template', 'review-skill',
   'architecture-template', 'qa-template', 'architecture-review-skill', 'qa-review-skill', 'plan-review-skill'];
 export function libraryTypeLabel(type: LibraryItemType, usage: 'form' | 'list'): string {
-  const definition = LIBRARY_TYPES[type];
-  if ('formTitle' in definition) return usage === 'form' ? definition.formTitle : definition.listTitle;
-  return definition.editorTitle;
+  const definition: LibraryTypeLabels & LibraryTypeRule = LIBRARY_TYPES[type];
+  if (definition.formTitle) return usage === 'form' ? definition.formTitle : definition.listTitle ?? definition.formTitle;
+  return definition.editorTitle ?? definition.title;
 }
 
-export type TextInstructionType = { [K in LibraryItemType]: typeof LIBRARY_TYPES[K]['text'] extends true ? K : never }[LibraryItemType];
+export type TextInstructionType =
+  | 'instruction-guide'
+  | 'code-fixer-instruction'
+  | 'commit-rules'
+  | 'mr-rules'
+  | 'plan-template'
+  | 'plan-review-instruction'
+  | 'mr-review-instruction'
+  | 'interview-instruction'
+  | 'architecture-template'
+  | 'qa-template'
+  | 'architecture-review-instruction'
+  | 'qa-review-instruction'
+  | 'queue-orchestrator-instruction';
 export const TEXT_INSTRUCTION_TYPES = (Object.keys(LIBRARY_TYPES) as LibraryItemType[]).filter(type => LIBRARY_TYPES[type].text) as TextInstructionType[];
 export const isLibraryItemType = (type: string): type is LibraryItemType => Object.hasOwn(LIBRARY_TYPES, type);
 export const isTextInstructionType = (type: string): type is TextInstructionType => isLibraryItemType(type) && LIBRARY_TYPES[type].text;

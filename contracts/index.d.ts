@@ -3,6 +3,7 @@ export type * from './projects';
 export type * from './tasks';
 export type * from './work';
 export type * from './queue';
+export type * from './multitasks';
 export type * from './library';
 export type * from './integrations';
 export type * from './agent-sessions';

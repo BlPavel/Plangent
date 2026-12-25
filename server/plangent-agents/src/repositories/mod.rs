@@ -1,13 +1,13 @@
-//! Storage and cross-domain contracts of the agents domain.
+//! Storage and boundary contracts of the agents domain.
 //!
 //! `AgentSessionsRepository` owns the `agent_sessions`,
 //! `agent_session_events`, `agent_prompt_queue` and `agent_acp_options`
-//! tables; the SQLite implementation lives in [`sqlite`]. The other traits
-//! are compact cross-domain boundaries implemented at the composition level
-//! (`plangent-node`), so this Level 1 crate never links another domain crate:
-//! settings supplies agent and proxy configuration, terminals terminates
-//! process trees, review clears its session references, and the thin Node
-//! host receives events, signals and authorization requests.
+//! tables; the SQLite implementation lives in [`sqlite`]. Agent configuration
+//! and proxy settings are read directly through `plangent-settings`, and
+//! process-tree termination uses `plangent-terminals` directly. The remaining
+//! traits are compact Rust ↔ Node boundaries implemented at the composition
+//! level (`plangent-node`): review clears its session references, and the thin
+//! Node host receives events, signals and authorization requests.
 
 pub mod sqlite;
 
@@ -16,10 +16,9 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use crate::models::{
-    AgentRuntimeConfig, AgentSessionRecord, AgentsResult, CreateSessionInput, FollowUpDirective,
-    FollowUpQuery, FsAuthDecision, FsAuthRequest, PermissionAuthRequest, PermissionAuthResponse,
+    AgentSessionRecord, AgentsResult, CreateSessionInput, FollowUpDirective, FollowUpQuery,
+    FsAuthDecision, FsAuthRequest, PermissionAuthRequest, PermissionAuthResponse,
     QueuedPromptRecord, SessionEventRecord, SessionPatch, TurnLaunchContext, TurnSignal,
-    UpstreamProxyConfig,
 };
 
 /// Storage of agent sessions, events, prompt queues and cached ACP options.
@@ -104,29 +103,6 @@ pub trait AgentSessionsRepository: Send + Sync {
 
     /// Records `deletedAgentName` in the metadata of every session of the agent.
     fn set_deleted_agent_name(&self, agent_id: &str, display_name: &str) -> AgentsResult<()>;
-}
-
-/// Cross-domain lookup of agent configuration and mutation of updated ACP args.
-pub trait AgentConfigLookup: Send + Sync {
-    /// Reads the runtime configuration of a non-deleted agent.
-    fn get_agent_config(&self, agent_id: &str) -> AgentsResult<Option<AgentRuntimeConfig>>;
-
-    /// Persists updated ACP arguments after updating a pinned adapter.
-    fn update_agent_acp_args(&self, agent_id: &str, acp_args: Vec<String>) -> AgentsResult<()>;
-}
-
-/// Cross-domain lookup of the decrypted global upstream proxy configuration.
-pub trait ProxyConfigLookup: Send + Sync {
-    /// Returns the decrypted upstream proxy configuration, or a proxy error
-    /// when no proxy is configured or the secret vault is unavailable.
-    fn get_proxy_connection(&self) -> AgentsResult<UpstreamProxyConfig>;
-}
-
-/// Cross-domain termination of an adapter process tree.
-#[async_trait::async_trait]
-pub trait ProcessTreeTerminator: Send + Sync {
-    /// Stops the process tree rooted at `pid`.
-    async fn kill_process_tree(&self, pid: u32) -> AgentsResult<()>;
 }
 
 /// Temporary bridge that clears `code_review_round.session_id` on review tables

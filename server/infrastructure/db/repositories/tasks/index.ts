@@ -1,6 +1,6 @@
 import { getDb } from '../../schema';
 
-export const rowsSelectTasks = (...params: unknown[]) => getDb().prepare('SELECT * FROM tasks WHERE project_id = ? ORDER BY created_at DESC').all(...params);
+export const rowsSelectTasks = (...params: unknown[]) => getDb().prepare('SELECT * FROM tasks WHERE project_id = ? AND parent_task_id IS NULL ORDER BY created_at DESC').all(...params);
 export const rowSelectTasks = (...params: unknown[]) => getDb().prepare('SELECT * FROM tasks WHERE id = ?').get(...params);
 export const lastNumberSelectTasks = (...params: unknown[]) => getDb().prepare('SELECT key FROM tasks WHERE project_id=?').all(...params);
 export const externalKeyExistsTasks = (projectId: string, externalKey: string) =>
@@ -8,8 +8,8 @@ export const externalKeyExistsTasks = (projectId: string, externalKey: string) =
 export const externalKeyConflictTasks = (projectId: string, externalKey: string, excludeId: string) =>
   getDb().prepare('SELECT 1 FROM tasks WHERE project_id = ? AND external_key = ? AND id != ?').get(projectId, externalKey, excludeId);
 export const createTaskInsertTasks = (...params: unknown[]) => getDb().prepare(`
-      INSERT INTO tasks (id, project_id, key, title, description, jira_url, branch_name, kind, auto_review, closed_at, close_reason, origin_task_id, external_key, review_agent, review_reviewers, review_context)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO tasks (id, project_id, key, title, description, jira_url, branch_name, kind, auto_review, closed_at, close_reason, origin_task_id, external_key, review_agent, review_reviewers, review_context, parent_task_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(...params);
 export const createTaskUpdateTasks = (...params: unknown[]) => getDb().prepare('UPDATE tasks SET description=NULL, description_migrated=1 WHERE id=?').run(...params);
 export const updateTaskUpdateTasks = (...params: unknown[]) => getDb().prepare(`

@@ -1,5 +1,6 @@
 export { codeApi, codeReviewsApi } from './api'
 export { useCodeStore } from './stores/code'
+export { useCodeContext, useGitContext } from './stores/context'
 export { useCodeAttentionStore } from './stores/attention'
 export { codeTarget, requestCodeOpen, type CodeOpenRequest } from './navigation'
 export { resolveCodeLink, type CodeLinkResolution, type CodeLinkFile } from './utils/links'

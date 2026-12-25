@@ -7,7 +7,7 @@ import { getTask } from '../tasks';
 import { getProject } from '../projects';
 import { getLatestPlan } from './plans';
 import { selectAgent } from '../agents';
-import { resolvePlanTemplate } from '../library';
+import { resolvePlanTemplate } from '../settings';
 import { buildPrompt, EXECUTION_REPORT } from './prompts';
 import { createAgentSession as createChat, runAgentWork, onAgentEvent, getSession, markAgentWorkFinished } from '../agents';
 import { materializePlanFile, watchPlanFile, watchPlanDirForCreate } from './plan-file';

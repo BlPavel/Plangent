@@ -18,6 +18,7 @@
         <AppItemCard nested compact :accent="accentOf(d)">
           <template #title>
             <AppBadge :tone="toneOf(d)">{{ STATUS_LABELS[d.status] || d.status }}</AppBadge>
+            <AppBadge v-if="d.projectId" tone="info" :title="repoTitle(d.projectId)" :data-deviation-project="d.projectId">{{ repoLabel(d.projectId) }}</AppBadge>
             <span class="dev-source">{{ d.source === 'orchestrator' ? 'Оркестратор' : 'Исполнитель' }}</span>
             <AppBadge v-if="d.humanDecision || d.decidedBy === 'developer'" tone="info">Решение разработчика</AppBadge>
             <span v-else-if="d.decidedBy && d.decidedBy !== d.source" class="dev-source">решение: {{ DECIDER_LABELS[d.decidedBy] }}</span>
@@ -73,11 +74,11 @@ import AppSegmented from '@shared/ui/AppSegmented.vue'
 import AppTextarea from '@shared/ui/AppTextarea.vue'
 import { IconChevronRight as UIIconChevronRight } from '@shared/ui/icons'
 import { computed, inject, ref } from 'vue'
-import type { DeviationDecider, DeviationStatus, TaskDeviation } from '@contracts'
+import type { DeviationDecider, DeviationStatus, Project, TaskDeviation } from '@contracts'
 import { TaskQueueKey } from '../composables/useTaskQueue'
 import { pointsLabel } from '../utils/queue-status'
 
-const props = withDefaults(defineProps<{ planVersion?: number | null; orchestratorEnabled?: boolean }>(), { planVersion: null, orchestratorEnabled: false })
+const props = withDefaults(defineProps<{ planVersion?: number | null; orchestratorEnabled?: boolean; repos?: Project[] }>(), { planVersion: null, orchestratorEnabled: false, repos: () => [] })
 const emit = defineEmits<{ openChat: [sessionId: string] }>()
 
 const queue = inject(TaskQueueKey)!
@@ -105,6 +106,15 @@ const accentOf = (d: TaskDeviation) => d.status === 'open' ? 'warning'
   : d.status === 'disputed' ? 'danger'
     : d.status === 'acknowledged' ? 'success' : 'muted'
 const isOld = (d: TaskDeviation) => props.planVersion !== null && d.planVersion !== null && d.planVersion !== props.planVersion
+function repoLabel(projectId: string): string {
+  const repo = props.repos.find(item => item.id === projectId)
+  return repo?.name ?? projectId
+}
+function repoTitle(projectId: string): string {
+  const repo = props.repos.find(item => item.id === projectId)
+  if (!repo) return 'Репозиторий: ' + projectId
+  return 'Репозиторий: ' + repo.name + (repo.key ? ` (@${repo.key})` : '')
+}
 
 function fixProgress(d: TaskDeviation): string {
   if (d.fixState === 'needs_human') return 'Нужно решение человека'

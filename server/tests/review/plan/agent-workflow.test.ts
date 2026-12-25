@@ -26,9 +26,9 @@ test('reviewer MCP and planner delivery preserve scoped cards, decisions, histor
   const { agentSessionsRouter } = await import('../../../api/http/routes/agent-sessions');
   sessions.initSessions(); initQueues();
   host.configureSessionHost({ mcp: () => [] });
-  const agent = createAgent({ name: 'Mock', acp_command: process.execPath, acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs')] });
+  const agent = await createAgent({ name: 'Mock', acp_command: process.execPath, acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs')] });
   const project = createProject({ name: 'Review', repo_path: root });
-  updateProject(project.id, { default_agent_id: agent.id });
+  await updateProject(project.id, { default_agent_id: agent.id });
   const task = createTask({ project_id: project.id, key: 'TASK' });
   const service = planReviews();
   const app = express(); app.use(express.json()); app.use('/mcp', mcpRouter);
@@ -133,7 +133,7 @@ test('reviewer MCP and planner delivery preserve scoped cards, decisions, histor
     await assert.rejects(deliver(project.id, task.id, opened.review.id, {}), /frozen/);
     getDb().prepare('DELETE FROM task_queues WHERE task_id=?').run(task.id);
     // Delivery failure leaves cards available to retry, and does not mark developer messages sent.
-    const bad = createAgent({ name: 'Unavailable', acp_command: 'plangent-missing-command' });
+    const bad = await createAgent({ name: 'Unavailable', acp_command: 'plangent-missing-command' });
     const failing = service.create(project.id, task.id);
     const card = service.addRemark(project.id, task.id, failing.review.id, { steps: [], kind: 'risk', text: 'Retry' });
     service.decision(project.id, task.id, failing.review.id, card.id, { status: 'accepted', comment: 'Question' });
@@ -144,7 +144,7 @@ test('reviewer MCP and planner delivery preserve scoped cards, decisions, histor
     const other = createTask({ project_id: project.id, key: 'OTHER' });
     await assert.rejects(deliver(project.id, other.id, failing.review.id, {}), /not found/i);
 
-    const holdingAgent = createAgent({ name: 'Holding reviewer', command: process.execPath, acp_command: process.execPath,
+    const holdingAgent = await createAgent({ name: 'Holding reviewer', command: process.execPath, acp_command: process.execPath,
       acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs'), '--hold-plan-review'] });
     const active = await launch(project.id, task.id, { agent_id: holdingAgent.id });
     assert.equal(sessions.getSession(active.session_id).status, 'thinking');

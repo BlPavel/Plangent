@@ -11,15 +11,17 @@ description = "Projects domain module for Plangent"
 workspace = true
 
 [dependencies]
+plangent-git = { path = "../plangent-git" }
+plangent-integrations = { path = "../plangent-integrations" }
 plangent-platform = { path = "../plangent-platform" }
 plangent-utils = { path = "../plangent-utils" }
-async-trait = "0.1"
 regex = "1"
 rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
 same-file = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2"
+tokio = { version = "1", features = ["rt"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }

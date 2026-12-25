@@ -2,10 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { evaluatePermission, runCommand, readCommandLog } from '../../../infrastructure/commands/adapter';
 import { readSetting } from '../../settings';
-import { getProject, readOnlyRoots } from '../../projects';
+import { getProject } from '../../projects';
 import { isInside } from '../../shared';
 import { moduleDependencies } from '../dependencies';
-import { gitToolGuidance, restrictionRulesForProject, restrictionRejectedReason } from './permissions';
+import { gitToolGuidance, restrictionRulesForSession, readOnlyRootsForSession, restrictionRejectedReason } from './permissions';
 import { captureTurn, noteCommandToolUse, authorizeCommand, rejectedRestrictionRule, type RestrictionRuleSummary } from './host';
 import type { AgentSession } from './types';
 
@@ -35,10 +35,10 @@ async function authorize(
   const decision = evaluatePermission({
     policy: session.policy,
     toolCall: { kind: 'execute', title: 'Shell command', rawInput: { command } },
-    scope: { root, writable: await moduleDependencies.workspaces.writableRootsForSession(session), readOnly: readOnlyRoots() },
+    scope: { root, writable: await moduleDependencies.workspaces.writableRootsForSession(session), readOnly: readOnlyRootsForSession(session) },
     role: session.role,
     redirectCommands: false,
-    rules: restrictionRulesForProject(session.project_id),
+    rules: restrictionRulesForSession(session, cwd),
     cwd,
   });
   if (decision.outcome === 'allow') return;

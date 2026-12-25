@@ -21,7 +21,7 @@ import {
   sessionTurnActive,
   updateSession,
 } from '../agents';
-import { resolveQueueOrchestratorInstruction } from '../library';
+import { resolveQueueOrchestratorInstruction } from '../settings';
 import { getLatestPlan, parsePlanSteps } from '../preparation';
 import { effectiveGitSettings, orchestratorAgent } from '../settings';
 import { getTask } from '../tasks';
@@ -179,6 +179,9 @@ function validateDeviationInput(deviation: unknown, label: string): void {
     || typeof item.reason !== 'string' || !item.reason.trim()) {
     throw new DomainError(`${label} requires non-empty summary and reason`);
   }
+  if (item.projectId !== undefined && (typeof item.projectId !== 'string' || !item.projectId.trim())) {
+    throw new DomainError(`${label} project_id must be a non-empty string`);
+  }
 }
 
 function validateDecision(decision: SupervisorDecision): void {
@@ -227,6 +230,7 @@ export class QueueSupervisor {
   private readonly offTurnEnd: () => void;
   private readonly offErrorState: () => void;
   private readonly offTurnStart: () => void;
+  private handoff?: { chatId: string; parentTaskId: string; targetProjectIds: string[]; escalated?: string };
 
   constructor(private readonly orchestrator: Orchestrator) {
     this.offTurnStart = onAgentEvent('turn_start', (id: string, text: string) => this.onOrchestratorTurnStart(id, text));
@@ -235,6 +239,17 @@ export class QueueSupervisor {
   }
 
   private get queue() { return this.orchestrator.queue; }
+
+  beginHandoff(chatId: string, parentTaskId: string, targetProjectIds: string[]): void {
+    this.handoff = { chatId, parentTaskId, targetProjectIds };
+  }
+
+  endHandoff(chatId: string): { escalated?: string } | undefined {
+    const current = this.handoff;
+    if (!current || current.chatId !== chatId) return undefined;
+    this.handoff = undefined;
+    return { ...(current.escalated ? { escalated: current.escalated } : {}) };
+  }
 
   private get configuredOrchestratorSessionId(): string | undefined {
     return this.currentOrchestratorSessionId ?? this.queue.orchestratorSessionId;
@@ -301,6 +316,13 @@ export class QueueSupervisor {
 
   async applyDecision(orchestratorSessionId: string, stepSessionId: string, decision: SupervisorDecision): Promise<void> {
     validateDecision(decision);
+    if (this.handoff && this.handoff.chatId === orchestratorSessionId) {
+      if (decision.kind === 'escalate') {
+        this.handoff.escalated = decision.summary;
+        return;
+      }
+      throw new DomainError('Нет активного инцидента для этого шага');
+    }
     const incident = this.activeIncident;
     if (this.disposed || !incident || incident.state !== 'active' || incident.decisionApplied
       || incident.session.id !== stepSessionId
@@ -364,7 +386,26 @@ export class QueueSupervisor {
     }
   }
 
-  recordIncidentDeviation(orchestratorSessionId: string, stepSessionId: string, deviation: DeviationInput): TaskDeviation {
+  recordIncidentDeviation(orchestratorSessionId: string, stepSessionId: string, deviation: DeviationInput, projectId?: string): TaskDeviation {
+    if (this.handoff && this.handoff.chatId === orchestratorSessionId) {
+      validateDeviationInput(deviation, 'record_deviation');
+      if (projectId !== undefined && (typeof projectId !== 'string' || !projectId.trim())) {
+        throw new DomainError('record_deviation project_id must be a non-empty string');
+      }
+      const item: DeviationInput = {
+        ...deviation,
+        ...((projectId ?? deviation.projectId) ? { projectId: projectId ?? deviation.projectId } : {}),
+      };
+      const [recorded] = recordTaskDeviations({
+        taskId: this.handoff.parentTaskId,
+        stepIds: [],
+        planVersion: getLatestPlan(this.handoff.parentTaskId)?.version ?? null,
+        source: 'orchestrator',
+        orchestratorSessionId,
+        items: [item],
+      });
+      return recorded;
+    }
     const incident = this.activeIncident;
     if (this.disposed || !incident || incident.state !== 'active' || incident.decisionApplied
       || incident.session.id !== stepSessionId
@@ -372,6 +413,13 @@ export class QueueSupervisor {
       throw new DomainError('Нет активного инцидента для этого шага');
     }
     validateDeviationInput(deviation, 'record_deviation');
+    if (projectId !== undefined && (typeof projectId !== 'string' || !projectId.trim())) {
+      throw new DomainError('record_deviation project_id must be a non-empty string');
+    }
+    const item: DeviationInput = {
+      ...deviation,
+      ...((projectId ?? deviation.projectId) ? { projectId: projectId ?? deviation.projectId } : {}),
+    };
     const session = incident.session;
     const humanDecision = !!this.escalations.get(session.id)?.humanTouched;
     const [recorded] = recordTaskDeviations({
@@ -383,7 +431,7 @@ export class QueueSupervisor {
       humanDecision,
       ...(session.sessionId ? { stepSessionId: session.sessionId } : {}),
       orchestratorSessionId,
-      items: [deviation],
+      items: [item],
     });
     return recorded;
   }
@@ -459,6 +507,7 @@ export class QueueSupervisor {
     this.escalations.clear();
     this.activeIncident = undefined;
     this.incidentTurnActive = false;
+    this.handoff = undefined;
     const chatId = this.configuredOrchestratorSessionId;
     if (chatId) {
       try {

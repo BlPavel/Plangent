@@ -1,11 +1,10 @@
 import { finishSessionsRecords } from '../../../infrastructure/db/repositories/git/finish-sessions';
-import { rootForWorkspace, rootForTask } from '../../workspaces';
-import { activeWorkspace } from '../../workspaces';
+import { rootForWorkspace, rootForTask, activeWorkspace, cleanupLinkFilesAndRunBeforeFinish } from '../../workspaces';
 import { randomUUID } from 'node:crypto';
 import { getProject } from '../../projects';
 import { effectiveGitSettings, gitAgent } from '../../settings';
-import { resolveCommitRules } from '../../library';
-import { getTask } from '../../tasks';
+import { resolveCommitRules } from '../../settings';
+import { getTask, getMultitaskRepoByChildTask } from '../../tasks';
 import { taskMrs } from '../merge-requests';
 import { resolveCodeHost } from '../hosts';
 import { DomainError } from '../../../models/domain-error';
@@ -37,6 +36,12 @@ function failure(error: unknown) {
   return output ? error.message + '\n' + output : error.message;
 }
 const final = (run: FinishRun) => ['complete', 'cancelled'].includes(run.status);
+function withLinksBlock(description: string, block?: string): string {
+  const addition = block?.trim();
+  if (!addition) return description;
+  if (description.includes(addition)) return description;
+  return description.trim() ? description.trimEnd() + '\n\n' + addition : addition;
+}
 export function validateCommitFiles(commits: unknown, paths: string[]): asserts commits is FinishCommit[] {
   if (!Array.isArray(commits) || !commits.length || commits.length > 1000) throw new DomainError('Предложите список коммитов');
   const expected = new Set(paths), seen = new Set<string>();
@@ -123,6 +128,7 @@ export function createFinishService(dependencies: {
    * It runs after the repository lock is released; a work that cannot be closed stays open and says why.
    */
   function closeFinishedWork(run: FinishRun) {
+    if (run.options.skipAutoClose) return;
     const work = moduleDependencies.work;
     if (run.status !== 'complete' || !run.task_id || !work || getTask(run.task_id)?.closed_at) return;
     void work.closeWork(run.task_id).catch(error => notify(run, 'Ошибка закрытия работы','Завершение выполнено, но закрыть работу не удалось: ' + failure(error)));
@@ -140,7 +146,7 @@ export function createFinishService(dependencies: {
       project_id: run.project_id, task_id: run.task_id, agent_id: agent.agentId, model: agent.model,
       role: 'committer', policy: 'read-only', title: 'Завершение работ',
       metadata: { finish_id: run.id, workspace_id: run.workspace_id ?? null, ...(agent.effort ? { reasoningEffort: agent.effort } : {}), briefing: 'You propose a set of commits. First call get_finish_context, then set_commits with the complete list; follow commit_rules in the context for titles and descriptions. '
-        + (full ? 'Then call set_merge_request with a one-line title and an MR description following mr.template in the context; Plangent supplies the target branch, reviewers, and assignees. ' : '') + 'Then call finish_commits. '
+        + (full ? 'Then call set_merge_request with a one-line title and an MR description following mr.template in the context; Plangent supplies the target branch, reviewers, and assignees. ' + (run.options.upstreamMrLinks ? 'Keep the upstream merge request links block from the template in the description. ' : '') : '') + 'Then call finish_commits. '
         + (single ? 'Put all changes in exactly one commit. ' : 'Choose the number of commits: group logically separate changes without splitting minor details. ')
         + 'Correct the list if there is an error. If git or a repository hook rejects a commit, the error shows the hook output: fix the title or description when that is the reason, and stop and tell the developer when it is not. Do not modify files or git through the shell. Plangent makes commits and handles push and the MR according to the selected mode. Do not add agent attribution. Write other text for the developer in their language, Russian by default.' },
     });
@@ -161,6 +167,8 @@ export function createFinishService(dependencies: {
     const draft = validateMr(title, description);
     const run = getFinish(id);
     if (final(run) || run.scenario !== 'full' || !['commits', 'confirmation'].includes(run.stage)) throw new DomainError('МР можно менять до подтверждения, только в полном цикле', 409);
+    draft.description = withLinksBlock(draft.description, run.options.upstreamMrLinks);
+    if (draft.description.length > 100000) throw new DomainError('Некорректное описание МР');
     return updateFinish(id, { mr_draft: draft });
   }
   /** After the push: creates the MR from the confirmed text; a failure leaves the run at this stage so «Повторить» retries it. */
@@ -189,6 +197,8 @@ export function createFinishService(dependencies: {
     if (input.commitMode !== undefined && !['single', 'split'].includes(input.commitMode)) throw new DomainError('Invalid commit mode');
     if (input.scenario === 'full' && (typeof input.targetBranch !== 'string' || !input.targetBranch.trim())) throw new DomainError('Выберите целевую ветку');
     if (input.autoContinue !== undefined && typeof input.autoContinue !== 'boolean') throw new DomainError('Invalid autoContinue');
+    if (input.skipAutoClose !== undefined && typeof input.skipAutoClose !== 'boolean') throw new DomainError('Invalid skipAutoClose');
+    if (input.upstreamMrLinks !== undefined && typeof input.upstreamMrLinks !== 'string') throw new DomainError('Invalid upstreamMrLinks');
     const scenario = input.scenario;
     if (scenario === 'full') await resolveHost(projectId).catch(error => { throw new DomainError('«Полный цикл» недоступен без подключения к хостингу: ' + (error instanceof Error ? error.message : failure(error))); });
     for (const key of ['targetBranch', 'branchName', 'baseBranch', 'task_id'] as const) {
@@ -199,12 +209,22 @@ export function createFinishService(dependencies: {
       includeDescription: input.includeDescription ?? defaults.include_description,
       includeCoauthors: input.includeCoauthors ?? false, coauthors: input.coauthors,
       targetBranch: input.targetBranch || defaults.base_branch, commitMode: input.commitMode ?? 'split', autoContinue: input.autoContinue ?? false,
+      ...(input.skipAutoClose ? { skipAutoClose: true } : {}),
+      ...(input.upstreamMrLinks?.trim() ? { upstreamMrLinks: input.upstreamMrLinks } : {}),
     };
     // Validate explicit flags and human coauthors before touching Git.
     assembleCommitMessage({ title: 'validate', ...params });
     const workspace = input.task_id ? activeWorkspace(input.task_id) : null;
     const root = input.task_id ? rootForTask(input.task_id) : project.repo_path;
     if (workspace) { rootForWorkspace(projectId, workspace.id); params.branchName = undefined; }
+    if (input.task_id && !input.skipAutoClose && getMultitaskRepoByChildTask(input.task_id)) {
+      if (activeFinish(projectId, workspace?.id)) throw new DomainError('В проекте уже идёт завершение', 409);
+      const cleanup = await cleanupLinkFilesAndRunBeforeFinish(input.task_id);
+      if (!cleanup.ok) {
+        const detail = [cleanup.error, cleanup.log].filter(Boolean).join('\n').trim() || 'Ошибка подготовки к завершению';
+        throw new DomainError(detail, 409);
+      }
+    }
     return serializeGit(root, async () => {
       cancelOrphanFinishes();
       assertRepositoryIdle(projectId, undefined, root);
@@ -235,7 +255,10 @@ export function createFinishService(dependencies: {
   }
   /** The MR body the project's defaults start from (task title, key, link): the agent writes the real description over it. */
   async function mrTemplate(run: FinishRun) {
-    try { const preview = await mrs().preview(run.project_id, run.task_id ?? undefined, run.options.targetBranch); return { title: preview.title, description: preview.description }; } catch { return null; }
+    try {
+      const preview = await mrs().preview(run.project_id, run.task_id ?? undefined, run.options.targetBranch);
+      return { title: preview.title, description: withLinksBlock(preview.description ?? '', run.options.upstreamMrLinks) };
+    } catch { return null; }
   }
   async function context(id: string) {
     const run = getFinish(id), root = rootFor(run);

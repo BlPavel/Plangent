@@ -1,7 +1,7 @@
 <template>
   <div v-if="!leavingClosing" ref="viewRoot" class="task-view" :class="{ deleting }">
     <div v-if="deleting" class="deleting-note" role="status"><i class="deleting-spin" />Удаляется…</div>
-    <WorkHeader v-if="task" :task="task" :branch="workspace?.branch ?? task.branch_name" :main-folder="inMainFolder" :menu="menuItems" @back="goBack" />
+    <WorkHeader v-if="task" :task="task" :branch="workspace?.branch ?? task.branch_name" :main-folder="inMainFolder" :menu="menuItems" :project="appStore.currentProject" :repos="involvedRepos" @back="goBack" />
     <WorkStages v-if="task" :task="task" :state="entry?.state ?? null" :has-plan="hasPlan" :active="activeTab ?? ''" :tabs="tabs" :stages="task.kind === 'errand' ? [] : stages" :stages-with-content="stagesWithContent" :draft-stages="draftStages" :locked="!!analysisLockedReason || markingStage" :editor-open="stageEditorOpen" @select="activeTab = $event as Tab" @complete="completeStage" @skip="skipStage" />
 
     <AppModal :model-value="editingTitle" :title="task?.kind === 'errand' ? 'Редактировать поручение' : 'Редактировать задачу'" :confirm-label="savingTitle ? 'Сохранение…' : 'Сохранить'" @update:model-value="cancelTitleEdit" @confirm="saveTitle">
@@ -88,7 +88,7 @@
     <!-- Execution: plan on the left; queue or selected agent on the right. -->
     <div v-if="!taskDone && task?.kind !== 'errand'" v-show="activeTab === 'exec'" class="tab-body">
       <div v-if="!plan || !hasPlan" class="exec-no-plan">Нет плана. Создайте план на вкладке «План».</div>
-      <ExecutionWorkspace v-else :agent-open="!!selectedSession || !!selectedOrchestratorId" @back="returnToQueue">
+      <ExecutionWorkspace v-else :agent-open="!!selectedSession || !!selectedOrchestratorId" :multitask="isMultitask" :repos="groupMembers" @back="returnToQueue">
         <template #plan>
           <StepPicker
             :plan="plan"
@@ -97,12 +97,26 @@
             :task-done="task?.status === 'done'"
             :default-agent-id="defaultAgentId"
             :queue-agent="queueAgentChoice"
+            :multitask="isMultitask"
+            :repos="groupMembers"
             @plan-changed="plan = $event"
           />
         </template>
         <template #queue>
           <ExecutionBranch v-if="task && isOrdinary && !legacyBranch" :key="task.id" v-model="executionPlace" :task="task" :workspace="workspace" :configurable="canChooseBranch && workspace?.status !== 'failed' && !queue.frozen.value" :locked-reason="queue.frozen.value || entry?.state.agentWorking || entry?.state.counts.waiting ? 'Остановите очередь и агентов перед сменой ветки' : ''" @changed="task = $event; appStore.currentTask = $event" />
-          <TaskGit v-if="pid && task && legacyBranch" :key="task.id" :project-id="pid" :task="task" :frozen="queue.frozen.value" @updated="task = $event; appStore.currentTask = $event" />
+          <ExecutionBranch
+            v-else-if="task && isMultitask && multitaskCanChooseBranches"
+            ref="multitaskBranch"
+            :key="task.id + '-multitask'"
+            :model-value="executionPlace"
+            :task="task"
+            multitask
+            :repos="groupMembers"
+            :configurable="false"
+            @update:model-value="executionPlace = $event"
+            @update:repo-branches="multitaskBranches = $event"
+          />
+          <TaskGit v-if="pid && task && legacyBranch && !isMultitask" :key="task.id" :project-id="pid" :task="task" :frozen="queue.frozen.value" @updated="task = $event; appStore.currentTask = $event" />
           <ExecutionQueue
             :agents="agents"
             :steps="plan.steps"
@@ -112,6 +126,8 @@
             :orchestrator-defaults="orchestratorDefaults"
             :orchestrator-enabled="orchestratorEnabled"
             :review-agent-id="queueReviewAgentId"
+            :multitask="isMultitask"
+            :repos="groupMembers"
             @select="selectQueueSession"
             @open="openQueueItem"
             @open-chat="openTaskChat"
@@ -144,7 +160,7 @@ import { projectsEndpoints, useProjectsStore, useReviewAgentChoice } from '@feat
 import { useTaskSessionStore } from '../stores/taskSession'
 import { onServerEvent } from '@core/api/events'
 import { platform } from '@core/platform'
-import type { Task, Plan, AnalysisSection, PlanStep, OrchestratorEvent, Material, MaterialType, PreparationStage, StageSummary, QueueOrchestratorConfig } from '@contracts'
+import type { Task, Plan, AnalysisSection, PlanStep, OrchestratorEvent, Material, MaterialType, PreparationStage, StageSummary, QueueOrchestratorConfig, Project, MultitaskBranchChoice } from '@contracts'
 import AnalysisPanel from '../components/AnalysisPanel.vue'
 import { useAgentChatLaunch } from '../composables/useAgentChatLaunch'
 import { DocumentLinksKey } from '@shared/markdown'
@@ -233,7 +249,7 @@ async function saveTitle() {
     task.value = { ...task.value, title: updated.title, external_key: updated.external_key }
     appStore.currentTask = task.value
     editingTitle.value = false
-    void work.load(pid.value ? [pid.value] : [])
+    void work.load(workProjectIds.value)
     appStore.toast('Сохранено', 'success')
   } catch (e: unknown) { appStore.toast(e instanceof Error ? e.message : String(e), 'error') }
   finally { savingTitle.value = false }
@@ -259,6 +275,9 @@ const entry = computed(() => work.entries.find(e => e.task.id === task.value?.id
 const workspace = computed(() => entry.value?.workspace ?? null)
 // A task gets its own workspace on the first start. Started tasks and group work go on in the main folder.
 const isOrdinary = computed(() => appStore.currentProject?.kind === 'project')
+const isMultitask = computed(() => appStore.currentProject?.kind === 'group')
+const multitaskBranches = ref<MultitaskBranchChoice[]>([])
+const multitaskBranch = ref<InstanceType<typeof ExecutionBranch> | null>(null)
 const canChooseBranch = computed(() => isOrdinary.value && !task.value?.base_commit && (!workspace.value || workspace.value.status === 'failed'))
 const legacyBranch = computed(() => !workspace.value && task.value?.kind !== 'errand' && !canChooseBranch.value)
 /** Started without its own folder: the work changes the project's main folder. */
@@ -272,7 +291,7 @@ const reviewContext = computed(() => task.value?.review_context ?? '')
 async function runReview(body: import('@contracts').WorkPOSTTasksTaskIdReviewBody = {}) {
   if (!task.value || reviewStarting.value) return false
   reviewStarting.value = true
-  try { chatStore.put(await workApi.review(task.value.project_id, task.value.id, body) as import('@features/agent-chat').ChatSession); void work.load(pid.value ? [pid.value] : []); return true }
+  try { chatStore.put(await workApi.review(task.value.project_id, task.value.id, body) as import('@features/agent-chat').ChatSession); void work.load(workProjectIds.value); return true }
   catch (cause) { appStore.toast(String(cause).replace(/^Error:\s*/, ''), 'error'); return false }
   finally { reviewStarting.value = false }
 }
@@ -290,6 +309,8 @@ const defaultAgentId = computed(() => projectsStore.agentFor(appStore.currentPro
 const reviewAgentChoice = useReviewAgentChoice(() => task.value?.project_id ?? pid.value ?? '', () => 'review')
 const queueReviewAgentId = computed(() => reviewAgentChoice.choice.value?.agentId || defaultAgentId.value)
 const tid = computed(() => task.value?.id)
+const groupMembers = computed<Project[]>(() => isMultitask.value && appStore.currentProject ? projectsStore.members(appStore.currentProject.id) : [])
+const workProjectIds = computed(() => isMultitask.value && pid.value ? [pid.value, ...groupMembers.value.map(member => member.id)] : pid.value ? [pid.value] : [])
 
 // ——— Execution queue ———
 const planningLaunch = useAgentChatLaunch(pid, tid, 'plan')
@@ -476,6 +497,21 @@ function currentStageTab(): Tab {
 }
 const queue = useTaskQueue(pid, tid)
 provide(TaskQueueKey, queue)
+const multitaskCanChooseBranches = computed(() => isMultitask.value && (!queue.queue.value || queue.queue.value.status === 'idle'))
+const involvedRepos = computed<Project[]>(() => {
+  if (!isMultitask.value) return []
+  const ids = new Set<string>()
+  const keys = new Set<string>()
+  for (const step of plan.value?.steps ?? []) {
+    const key = (step.repoKey ?? '').replace(/^@repo:/i, '').trim().toLowerCase()
+    if (key) keys.add(key)
+  }
+  for (const stage of queue.stages.value) {
+    for (const session of stage.sessions) if (session.projectId) ids.add(session.projectId)
+  }
+  const matched = groupMembers.value.filter(repo => ids.has(repo.id) || (!!repo.key && keys.has(repo.key.toLowerCase())))
+  return matched.length ? matched : groupMembers.value
+})
 const orchestratorDefaults = ref<QueueOrchestratorConfig | null>(null)
 const queueAgentDefaults = ref<QueueAgentDefault | null>(null)
 async function loadOrchestratorDefaults() {
@@ -598,7 +634,7 @@ async function addPlanToErrand() {
   if (!updated) return
   task.value = updated; appStore.currentTask = updated
   activeTab.value = 'analysis'
-  void work.load(pid.value ? [pid.value] : [])
+  void work.load(workProjectIds.value)
   appStore.toast('Добавлены вкладки «Анализ» и «План»', 'success')
 }
 async function closeWork() {
@@ -624,19 +660,30 @@ async function startQueue() {
   try {
     let autoReview = current.auto_review
     if (!autoReview && appStore.currentProject?.kind === 'project') autoReview = await gitApi.settings(current.project_id).then(settings => !!settings.auto_review).catch(() => false)
-    const place = canChooseBranch.value && !failed
-      ? { ...executionPlace.value }
-      : { base_branch: failed ? workspace.value!.base_branch : '', branch_name: failed ? workspace.value!.branch : '' }
     const options: import('@contracts').QueueStartBody = {
-      ...place,
       auto_review: autoReview,
       ...(queue.queue.value?.orchestrator ? { orchestrator: queue.queue.value.orchestrator } : {}),
+    }
+    if (isMultitask.value) {
+      if (multitaskCanChooseBranches.value) {
+        const panel = multitaskBranch.value as (InstanceType<typeof ExecutionBranch> & { choices?: () => MultitaskBranchChoice[]; validate?: () => string }) | null
+        const choices = panel?.choices?.() ?? multitaskBranches.value
+        const validation = panel?.validate?.() ?? ''
+        if (validation) { appStore.toast(validation, 'error'); return }
+        if (!choices.length) { appStore.toast('В очереди нет репозиториев', 'error'); return }
+        options.repo_branches = choices.map(choice => ({ ...choice, place: choice.place }))
+      }
+    } else {
+      const place = canChooseBranch.value && !failed
+        ? { ...executionPlace.value }
+        : { base_branch: failed ? workspace.value!.base_branch : '', branch_name: failed ? workspace.value!.branch : '' }
+      Object.assign(options, place)
     }
     // A failed preparation: the place is rebuilt on the same branch before the queue starts.
     if (failed) await workspacesApi.recreate(current.project_id, workspace.value!.id, true)
     await queue.start(options)
   } catch (cause) { appStore.toast(cause instanceof Error ? cause.message : String(cause), 'error') }
-  finally { startingWork.value = false; if (pid.value) void work.load([pid.value]) }
+  finally { startingWork.value = false; if (workProjectIds.value.length) void work.load(workProjectIds.value) }
 }
 
 // A notification (or link) may point at one of the task's chats: open the step it belongs to.
@@ -736,7 +783,7 @@ async function loadPlan() {
 onMounted(async () => {
   if (leavingClosing.value) return
   stopEvents = onServerEvent<OrchestratorEvent>(e => { void handleEvent(e) })
-  void work.load(appStore.currentProject ? [appStore.currentProject.id] : [])
+  void work.load(workProjectIds.value)
   await loadTask()
   if (leavingClosing.value || closing.value) { leaveClosing(); return }
   restorePlanning()

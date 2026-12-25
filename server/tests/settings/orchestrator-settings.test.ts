@@ -73,9 +73,9 @@ test('orchestratorAgent resolves explicit, project, group, global and default ag
   const { resolveAgentChoice, orchestratorAgent, saveGlobalGitSettings, globalGitSettings } = await import('../../core/settings');
   const { closeDb } = await import('../../infrastructure/db/schema');
   try {
-    const [projectDefault, groupDefault, projectAgent, groupAgent, globalAgent, explicitAgent] = [
+    const [projectDefault, groupDefault, projectAgent, groupAgent, globalAgent, explicitAgent] = await Promise.all([
       'Project default', 'Group default', 'Project orchestrator', 'Group orchestrator', 'Global orchestrator', 'Explicit orchestrator',
-    ].map(name => createAgent({ name, acp_command: 'node' }));
+    ].map(async name => await createAgent({ name, acp_command: 'node' })));
     const group = createProject({ kind: 'group', name: 'Group', default_agent_id: groupDefault.id });
     const project = createProject({
       name: 'Project', repo_path: path.join(root, 'project'), group_id: group.id, default_agent_id: projectDefault.id,
@@ -85,10 +85,10 @@ test('orchestratorAgent resolves explicit, project, group, global and default ag
     assert.equal(globalGitSettings().orchestrator_enabled, true);
     assert.deepEqual(orchestratorAgent(project.id), { agentId: globalAgent.id, model: 'global-model', effort: 'low' });
 
-    updateProject(group.id, { git_settings: { orchestrator_agent_id: groupAgent.id, orchestrator_agent_model: 'group-model', orchestrator_agent_effort: 'medium' } });
+    await updateProject(group.id, { git_settings: { orchestrator_agent_id: groupAgent.id, orchestrator_agent_model: 'group-model', orchestrator_agent_effort: 'medium' } });
     assert.deepEqual(orchestratorAgent(project.id), { agentId: groupAgent.id, model: 'group-model', effort: 'medium' });
 
-    updateProject(project.id, { git_settings: { orchestrator_agent_id: projectAgent.id, orchestrator_agent_model: 'project-model', orchestrator_agent_effort: 'high' } });
+    await updateProject(project.id, { git_settings: { orchestrator_agent_id: projectAgent.id, orchestrator_agent_model: 'project-model', orchestrator_agent_effort: 'high' } });
     assert.deepEqual(orchestratorAgent(project.id), { agentId: projectAgent.id, model: 'project-model', effort: 'high' });
     assert.deepEqual(resolveAgentChoice(project.id, { purpose: 'orchestrator' }), { agentId: projectAgent.id, model: 'project-model', effort: 'high' });
 
@@ -102,15 +102,15 @@ test('orchestratorAgent resolves explicit, project, group, global and default ag
       { agentId: projectAgent.id, model: 'project-model', effort: 'high' },
     );
 
-    updateProject(project.id, { git_settings: {} });
-    updateProject(group.id, { git_settings: {} });
+    await updateProject(project.id, { git_settings: {} });
+    await updateProject(group.id, { git_settings: {} });
     saveGlobalGitSettings({});
     assert.deepEqual(orchestratorAgent(project.id), { agentId: projectDefault.id, model: '', effort: '' });
 
-    updateProject(project.id, { default_agent_id: null });
+    await updateProject(project.id, { default_agent_id: null });
     assert.deepEqual(orchestratorAgent(project.id), { agentId: groupDefault.id, model: '', effort: '' });
 
-    updateProject(group.id, { default_agent_id: null });
+    await updateProject(group.id, { default_agent_id: null });
     assert.throws(() => orchestratorAgent(project.id), DomainError);
   } finally {
     closeDb();

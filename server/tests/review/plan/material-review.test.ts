@@ -26,9 +26,9 @@ test('QA review: round, cards on Q4, delivery to the QA author, its reply, outda
   const { mcpRouter, sessionMcpConfig, allowed } = await import('../../../core-services').then(() => import('../../../api/mcp/server'));
   sessions.initSessions(); initQueues();
   host.configureSessionHost({ mcp: () => [] });
-  const agent = createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath, acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs')] });
+  const agent = await createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath, acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs')] });
   const project = createProject({ name: 'Review', repo_path: root });
-  updateProject(project.id, { default_agent_id: agent.id });
+  await updateProject(project.id, { default_agent_id: agent.id });
   const task = createTask({ project_id: project.id, key: 'QAREV' });
   const service = planReviews();
   const app = express(); app.use(express.json()); app.use('/mcp', mcpRouter);

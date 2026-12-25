@@ -1,7 +1,14 @@
+import fs from 'node:fs';
 import net from 'node:net';
-import type { Workspace } from '../../models';
+import path from 'node:path';
+import type { Project, Workspace } from '../../models';
+import { DomainError } from '../../models/domain-error';
+import { getProject } from '../projects';
+import { slugify } from '../shared';
 import { effectiveGitSettings, parsePortSetting } from '../settings';
-import { activePortSlots } from './store';
+import { getTask } from '../tasks';
+import { activePortSlots, activeWorkspace } from './store';
+import { resolveUpstreamRepos, sharedDirPath } from './links';
 
 /** Slot N moves every configured port by N × 10: PORT=3001 becomes 3011, 3021, … */
 export const PORT_STEP = 10;
@@ -44,9 +51,31 @@ export async function allocatePortSlot(projectId: string, preferred?: number): P
   return slot;
 }
 
+function upstreamKey(project: Project): string {
+  const raw = project.key?.trim() || slugify(project.name);
+  return raw.toUpperCase().replace(/[^A-Z0-9]/g, '_');
+}
+
 /** Environment for everything that runs in the workspace: terminals, the setup command and agents. */
-export function workspaceEnv(workspace: Pick<Workspace, 'project_id' | 'port_slot'>): Record<string, string> {
+export function workspaceEnv(workspace: Pick<Workspace, 'project_id' | 'port_slot'> & { task_id?: string }): Record<string, string> {
   const env: Record<string, string> = { PLANGENT_PORT_SLOT: String(workspace.port_slot) };
   for (const { name, port } of shiftedPorts(effectiveGitSettings(workspace.project_id).values.workspace_ports, workspace.port_slot)) env[name] = String(port);
+  const task = workspace.task_id ? getTask(workspace.task_id) : null;
+  const parentTaskId = task?.parent_task_id;
+  if (!parentTaskId) return env;
+  const shared = sharedDirPath(parentTaskId);
+  try { fs.mkdirSync(shared, { recursive: true }); } catch { /* hooks report their own filesystem errors */ }
+  env.PLANGENT_SHARED_DIR = shared;
+  for (const upstream of resolveUpstreamRepos(parentTaskId, task!.id)) {
+    const project = getProject(upstream.project_id);
+    const upstreamWorkspace = activeWorkspace(upstream.child_task_id);
+    if (!project || !upstreamWorkspace || upstreamWorkspace.status === 'removed') continue;
+    const prefix = 'PLANGENT_UPSTREAM_' + upstreamKey(project);
+    env[prefix + '_DIR'] = upstreamWorkspace.path;
+    env[prefix + '_BRANCH'] = upstreamWorkspace.branch;
+    env[prefix + '_PORT_SLOT'] = String(upstreamWorkspace.port_slot);
+    const ports = effectiveGitSettings(upstream.project_id).values.workspace_ports;
+    for (const { name, port } of shiftedPorts(ports, upstreamWorkspace.port_slot)) env[prefix + '_PORT_' + name] = String(port);
+  }
   return env;
 }

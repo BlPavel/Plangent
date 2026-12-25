@@ -27,6 +27,13 @@ pub enum ProjectError {
         /// Human-readable description.
         message: String,
     },
+    /// The project cannot be changed or deleted because it belongs to an open
+    /// multitask (HTTP 409, `conflict`).
+    #[error("{message}")]
+    Conflict {
+        /// Human-readable description, including active multitask keys.
+        message: String,
+    },
     /// A clone was cancelled through its cancellation token.
     #[error("Операция отменена")]
     Cancelled,
@@ -66,6 +73,7 @@ impl ProjectError {
         match self {
             Self::Validation { .. } => "validation",
             Self::ExistingClone { .. } => "reuse_existing",
+            Self::Conflict { .. } => "conflict",
             Self::Cancelled => "cancelled",
             Self::Git { code, .. } => code,
             Self::Integration { code, .. } => code,
@@ -78,6 +86,7 @@ impl ProjectError {
         match self {
             Self::Validation { .. } => 400,
             Self::ExistingClone { .. } => 409,
+            Self::Conflict { .. } => 409,
             Self::Cancelled => 499,
             Self::Git { status, .. } => *status,
             Self::Integration { status, .. } => *status,
@@ -145,6 +154,13 @@ mod tests {
                     message: "clone".into(),
                 },
                 "reuse_existing",
+                409,
+            ),
+            (
+                ProjectError::Conflict {
+                    message: "M-1".into(),
+                },
+                "conflict",
                 409,
             ),
             (ProjectError::Cancelled, "cancelled", 499),

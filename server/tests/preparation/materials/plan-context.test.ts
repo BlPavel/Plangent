@@ -24,7 +24,7 @@ test('planner and executors get ready architecture and QA through MCP, links are
   const { stopWatchAnalysis } = await import('../../../core-services').then(() => import('../../../core/tasks/task-files'));
   const { buildPrompt, planningToolContext } = await import('../../../core-services').then(() => import('../../../core/preparation/prompts'));
   const { mcpRouter, sessionMcpConfig } = await import('../../../core-services').then(() => import('../../../api/mcp/server'));
-  const { PLAN_PROTOCOL_LOCKED } = await import('../../../core-services').then(() => import('../../../core/library/plan-template'));
+  const { PLAN_PROTOCOL_LOCKED } = await import('../../../core-services').then(() => import('../../../core/settings'));
   const materials = await import('../../../core-services').then(() => import('../../../core/preparation/materials/index'));
   const stages = await import('../../../core-services').then(() => import('../../../core/preparation/materials/stages'));
   initQueues(); initSessions();

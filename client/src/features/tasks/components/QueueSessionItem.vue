@@ -1,7 +1,7 @@
 <template>
   <div
     class="session"
-    :class="[`tone-${state.tone}`, { selected, attention: state.attention, live: state.live, done: session.status === 'complete', draggable: canDrag }]"
+    :class="[`tone-${state.tone}`, { selected, attention: state.attention, live: state.live, done: session.status === 'complete', draggable: canDrag, 'parallel-repo': parallelRepo }]"
     :draggable="canDrag"
     @dragstart="onDragStart"
     @dragend="$emit('dragEnd')"
@@ -15,6 +15,7 @@
       <div class="session-text">
         <div class="session-title">
           <span class="agent">{{ agentName }}</span>
+          <AppBadge v-if="repo" tone="info" :title="repoTitle" :data-session-repo="repo.id">{{ repo.name }}<code v-if="repo.key" class="session-repo-key"> @{{ repo.key }}</code></AppBadge>
           <code class="points" :title="(session.points ?? []).join(', ')">{{ pointsText }}</code>
           <AppBadge v-if="session.kind !== 'review' && session.queueMode === 'review_first'"  title="Агент сначала изучает шаги без правок и ждёт вашей команды">сначала обсудить</AppBadge>
           <AppBadge v-if="session.kind !== 'review' && session.permissionPolicy !== 'allow-all'" >{{ policyShort }}</AppBadge>
@@ -86,7 +87,9 @@ const props = withDefaults(defineProps<{
   selected: boolean
   editable: boolean
   orchestratorEnabled?: boolean
-}>(), { orchestratorEnabled: undefined })
+  repo?: { id: string; name: string; key: string | null } | null
+  parallelRepo?: boolean
+}>(), { orchestratorEnabled: undefined, repo: null, parallelRepo: false })
 const emit = defineEmits<{ select: []; open: []; dragStart: [id: string]; dragEnd: [] }>()
 
 const queue = inject(TaskQueueKey)!
@@ -102,6 +105,7 @@ function openCheck() { if (taskId.value) void router.push({ path: '/task/' + tas
 
 const agent = computed(() => props.agents.find(a => a.id === props.session.agentId))
 const agentName = computed(() => agent.value?.name ?? props.session.agentId)
+const repoTitle = computed(() => props.repo ? `Репозиторий ${props.repo.name}${props.repo.key ? ` (@${props.repo.key})` : ''}` : '')
 const agentOptions = computed(() => props.agents.map(a => ({ value: a.id, label: a.name })))
 const options = computed(() => modelAndEffort(chatStore.agentOptions[props.session.agentId]))
 const modelChoices = computed(() => options.value.models)
@@ -194,6 +198,8 @@ const menuItems = computed<MenuItem[]>(() => {
 }
 .session:hover { border-color: var(--border-strong); }
 .session.selected { border-color: var(--blue); background: var(--blue-soft); }
+.session.parallel-repo { box-shadow: inset 3px 0 0 var(--blue-hover); }
+.session.parallel-repo:not(.selected) { background: color-mix(in srgb, var(--blue-hover) 5%, var(--bg2)); }
 .session.attention { border-color: var(--warning); }
 .session.attention.selected { background: var(--warning-soft); }
 .session.done { background: transparent; }
@@ -217,6 +223,7 @@ const menuItems = computed<MenuItem[]>(() => {
 .session-text { flex: 1; flex-basis: 140px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .session-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-md); }
 .agent { font-weight: 600; white-space: nowrap; }
+.session-repo-key { font-family: var(--font-mono); font-size: var(--fs-xs); opacity: 0.75; }
 .points { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tag { font-size: var(--fs-xs); color: var(--text-muted); border: 1px solid var(--border-strong); border-radius: var(--radius-pill); padding: 0 6px; white-space: nowrap; }
 .session-step { font-size: var(--fs-sm); color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

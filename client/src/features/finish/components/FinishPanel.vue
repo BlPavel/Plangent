@@ -1,9 +1,103 @@
 <template>
-  <section class="finish">
-    <AppErrorNotice v-if="store.error" :message="store.error" @dismiss="store.error = ''" />
-    <AppErrorNotice v-else :message="localError" @dismiss="localError = ''" />
+  <section class="finish" :class="{ 'finish-multitask': isMultitask }">
+    <AppErrorNotice v-if="store.error && (!isMultitask || showActiveRun)" :message="store.error" @dismiss="store.error = ''" />
+    <AppErrorNotice v-else-if="localError" :message="localError" @dismiss="localError = ''" />
 
-    <form v-if="!store.run || finished" class="fp-form" @submit.prevent="start">
+    <template v-if="isMultitask">
+      <div v-if="multiRun" class="fp-chain" data-multitask-finish>
+        <header class="fp-chain-head">
+          <h2>Завершение репозиториев</h2>
+          <span v-if="chainProgress" class="fp-chain-progress" data-chain-progress>{{ chainProgress }}</span>
+          <AppBadge dot :tone="chainTone">{{ chainStatusLabel }}</AppBadge>
+        </header>
+        <ol class="fp-chain-items">
+          <li
+            v-for="(item, index) in multiRun.items" :key="item.child_task_id"
+            class="fp-chain-item" :class="'is-' + item.status"
+            :data-chain-item="item.child_task_id" :data-chain-status="item.status"
+          >
+            <span class="fp-chain-num">{{ index + 1 }}</span>
+            <span class="fp-chain-repo">{{ repoName(item.project_id) }}</span>
+            <AppBadge :tone="chainItemTone(item.status)">{{ chainItemLabel(item.status) }}</AppBadge>
+            <a v-if="item.mr_url" class="fp-chain-mr" :href="item.mr_url" target="_blank" rel="noopener">МР</a>
+          </li>
+        </ol>
+        <div v-if="multiRun.status === 'waiting' || multiRun.status === 'error'" class="fp-chain-pause" data-chain-pause>
+          <p class="fp-chain-pause-text">{{ chainPauseText }}</p>
+          <p v-if="activeMultiItem?.error" class="fp-chain-error" role="alert">{{ activeMultiItem.error }}</p>
+          <div class="fp-chain-actions">
+            <AppButton variant="blue" size="sm" :disabled="multiBusy" data-continue-finish @click="continueMulti">{{ multiBusy ? 'Продолжение…' : 'Продолжить завершение' }}</AppButton>
+          </div>
+        </div>
+        <div v-if="multiRun.warnings.length" class="fp-warnings" data-finish-warnings role="status">
+          <p v-for="(warning, index) in multiRun.warnings" :key="index" class="fp-warning">{{ warning }}</p>
+        </div>
+      </div>
+
+      <form v-if="showMultiConfig" class="fp-form fp-multi-form" @submit.prevent="startMultitask">
+        <header class="fp-heading">
+          <h2>Общее завершение</h2>
+          <p>Настройте оформление каждого репозитория. Репозитории завершаются последовательно в порядке этапов.</p>
+        </header>
+        <div v-if="!multiOpenRepos.length" class="fp-muted">Нет открытых репозиториев для завершения.</div>
+        <div v-else class="fp-repo-table" role="table" aria-label="Завершение репозиториев">
+          <div class="fp-repo-row fp-repo-row-head" role="row">
+            <span role="columnheader">Репозиторий</span>
+            <span role="columnheader">Сценарий и ветка</span>
+            <span role="columnheader">Коммиты</span>
+          </div>
+          <div v-for="repo in multiOpenRepos" :key="repo.child_task_id" class="fp-repo-row" role="row" :data-finish-repo="repo.child_task_id">
+            <div class="fp-repo-title" role="cell">
+              <strong>{{ repoName(repo.project_id) }}</strong>
+              <code v-if="repoKey(repo.project_id)" class="fp-repo-key">@{{ repoKey(repo.project_id) }}</code>
+            </div>
+            <div class="fp-repo-fields" role="cell">
+              <div class="fp-repo-field" data-field="scenario">
+                <AppSelect
+                  :model-value="configOf(repo).scenario"
+                  :options="multiScenarioOptions"
+                  small block label="Сценарий завершения"
+                  @update:model-value="updateConfig(repo.child_task_id, { scenario: $event as 'full' | 'push' | 'commits' | 'skip' })"
+                />
+              </div>
+              <div class="fp-repo-field" data-field="target_branch">
+                <BranchSelect
+                  :model-value="configOf(repo).target_branch"
+                  :options="targetOptions(repo)"
+                  small block label="Целевая ветка МР" placeholder="Выберите ветку"
+                  @update:model-value="updateConfig(repo.child_task_id, { target_branch: $event })"
+                />
+              </div>
+              <div class="fp-repo-field" data-field="commit_mode">
+                <AppSelect
+                  :model-value="configOf(repo).commit_mode"
+                  :options="commitModeOptions"
+                  small block label="Режим коммитов"
+                  @update:model-value="updateConfig(repo.child_task_id, { commit_mode: $event as 'split' | 'single' })"
+                />
+              </div>
+              <div class="fp-repo-checks">
+                <AppCheckbox :model-value="configOf(repo).include_description" @update:model-value="updateConfig(repo.child_task_id, { include_description: $event })">Описание в коммитах</AppCheckbox>
+                <AppCheckbox :model-value="configOf(repo).auto_continue" @update:model-value="updateConfig(repo.child_task_id, { auto_continue: $event })">Завершить автоматически</AppCheckbox>
+              </div>
+            </div>
+          </div>
+        </div>
+        <AppSwitch :model-value="multiCrossLink" data-cross-link-mrs @update:model-value="multiCrossLink = $event">Перекрёстные ссылки МР</AppSwitch>
+        <div class="fp-footer">
+          <div class="fp-launch">
+            <div class="fp-launch-copy">
+              <span class="fp-label">Общий Finish</span>
+              <p>Репозитории завершатся по очереди; следующий начнётся после подтверждения предыдущего.</p>
+            </div>
+            <AppButton type="submit" variant="blue" block :disabled="!canStartMulti" :title="multiStartHint" data-start-finish @click.prevent="startMultitask">{{ multiBusy ? 'Запуск…' : 'Начать завершение' }}</AppButton>
+          </div>
+          <p v-if="multiStartHint" class="fp-hint fp-warn" role="status">{{ multiStartHint }}</p>
+        </div>
+      </form>
+    </template>
+
+    <form v-if="showSingleForm" class="fp-form" :data-repo-finish-form="isMultitask ? (props.multitask?.repo?.child_task_id ?? '') : null" @submit.prevent="start">
       <p v-if="store.run && finished" class="fp-last">
         Прошлое завершение: {{ statuses[store.run.status] || store.run.status }}<template v-if="store.run.mr_url"> · <a :href="store.run.mr_url" target="_blank" rel="noopener">МР</a></template>
       </p>
@@ -13,8 +107,9 @@
       </div>
 
       <header class="fp-heading">
-        <h2>Завершение работы</h2>
-        <p>Выберите, как оформить изменения. Выберите автоматическое завершение или проверку коммитов перед продолжением.</p>
+        <h2>{{ isMultitask ? 'Завершение репозитория' : 'Завершение работы' }}</h2>
+        <p v-if="isMultitask">Выберите, как оформить изменения выбранного репозитория. Мультизадача останется открытой, пока не завершены все репозитории.</p>
+        <p v-else>Выберите, как оформить изменения. Выберите автоматическое завершение или проверку коммитов перед продолжением.</p>
       </header>
 
       <fieldset class="fp-field fp-scenarios">
@@ -76,7 +171,7 @@
             <span class="fp-label">{{ FINISH_SCENARIOS[options.scenario].label }}</span>
             <p>{{ options.autoContinue ? (options.scenario === 'commits' ? 'Коммиты будут созданы локально.' : options.scenario === 'push' ? 'После создания коммитов — push в origin.' : 'После создания коммитов — push и МР в целевую ветку.') : options.scenario === 'commits' ? 'Коммиты останутся локально после вашего подтверждения.' : options.scenario === 'push' ? 'После подтверждения коммиты отправятся в origin.' : 'После подтверждения — push и МР в целевую ветку.' }}</p>
           </div>
-          <AppButton type="submit" variant="blue" block :disabled="!canStart" :title="startHint">{{ store.busy ? 'Запуск…' : 'Начать завершение' }}</AppButton>
+          <AppButton type="submit" variant="blue" block :disabled="!canStart" :title="startHint">{{ store.busy ? 'Запуск…' : (isMultitask ? 'Начать завершение репозитория' : 'Начать завершение') }}</AppButton>
         </div>
         <p v-if="startHint" class="fp-hint fp-warn" role="status">{{ startHint }}</p>
         <GitAgentNote />
@@ -88,26 +183,26 @@
       </div>
     </form>
 
-    <template v-else>
-      <ol class="fp-steps" :aria-label="'Этапы: ' + (scenarios[store.run.scenario as keyof typeof scenarios] || store.run.scenario)">
-        <li v-for="(stage, index) in stageList" :key="stage" :class="stepState(index)" :aria-current="store.run.stage === stage ? 'step' : undefined">
+    <template v-if="showActiveRun">
+      <ol class="fp-steps" :aria-label="'Этапы: ' + (scenarios[viewRun.scenario as keyof typeof scenarios] || viewRun.scenario)">
+        <li v-for="(stage, index) in stageList" :key="stage" :class="stepState(index)" :aria-current="viewRun.stage === stage ? 'step' : undefined">
           <span class="fp-dot">{{ stepState(index) === 'done' ? '✓' : stepState(index) === 'error' ? '!' : index + 1 }}</span>{{ stages[stage] || stage }}
         </li>
       </ol>
       <p class="fp-status">
-        <AppBadge dot  :tone="statusBadge">{{ statuses[store.run.status] || store.run.status }}</AppBadge>
+        <AppBadge dot  :tone="statusBadge">{{ statuses[viewRun.status] || viewRun.status }}</AppBadge>
         <span class="fp-muted">{{ statusHint }}</span>
       </p>
-      <AppErrorNotice :key="store.run.id" :message="store.run.error" />
-      <p v-if="store.run.mr_url" class="fp-mr">МР: <a :href="store.run.mr_url" target="_blank" rel="noopener">{{ store.run.mr_url }}</a></p>
+      <AppErrorNotice :key="viewRun.id" :message="viewRun.error" />
+      <p v-if="viewRun.mr_url" class="fp-mr">МР: <a :href="viewRun.mr_url" target="_blank" rel="noopener">{{ viewRun.mr_url }}</a></p>
 
-      <div v-if="store.run.stage === 'confirmation'" class="fp-commits">
+      <div v-if="viewRun.stage === 'confirmation'" class="fp-commits">
         <article v-for="(commit, index) in draft" :key="index" class="fp-commit" :class="{ over: dropTarget === index }" @dragover.prevent="dropTarget = index" @dragleave="dropTarget = null" @drop.prevent="drop($event, index)">
           <div class="fp-commit-head">
             <span class="fp-num">{{ index + 1 }}</span>
             <AppInput v-model="commit.title" block size="sm" aria-label="Заголовок коммита" :disabled="!editable" />
           </div>
-          <AppTextarea v-if="store.run.options.includeDescription" v-model="commit.body" block aria-label="Описание коммита" rows="2" :disabled="!editable" />
+          <AppTextarea v-if="viewRun.options.includeDescription" v-model="commit.body" block aria-label="Описание коммита" rows="2" :disabled="!editable" />
           <div v-for="path in commit.files" :key="path" class="fp-file" :class="{ selected: selected?.path === path }" :draggable="editable" @dragstart="drag($event, index, path)">
             <span v-if="editable" class="fp-grip" title="Перетащите файл в другой коммит">⋮⋮</span>
             <!-- A long path is cut from the folder side: the file name stays visible, the full path is in the hint. -->
@@ -120,76 +215,373 @@
           </div>
         </article>
         <div v-if="selected" class="fp-diff">
-          <CommitDiff v-if="selectedCommit?.sha" :project-id="projectId" :path="selected.path" :base="selectedBase" :end="selectedCommit.sha" :original-path="context?.changes.find(c => c.path === selected?.path)?.originalPath" :binary="context?.diffs[selected.path]?.includes('Binary files')" :deleted="context?.changes.find(c => c.path === selected?.path)?.status === 'D'" />
+          <CommitDiff v-if="selectedCommit?.sha" :project-id="activeRunProjectId" :path="selected.path" :base="selectedBase" :end="selectedCommit.sha" :original-path="context?.changes.find(c => c.path === selected?.path)?.originalPath" :binary="context?.diffs[selected.path]?.includes('Binary files')" :deleted="context?.changes.find(c => c.path === selected?.path)?.status === 'D'" />
         </div>
       </div>
       <p v-if="dirty" class="fp-hint fp-warn">Diff показывает созданные коммиты. Сохраните состав, чтобы увидеть результат правок.</p>
-      <div v-if="store.run.scenario === 'full' && store.run.stage === 'confirmation'" class="fp-mr-draft">
+      <div v-if="viewRun.scenario === 'full' && viewRun.stage === 'confirmation'" class="fp-mr-draft">
         <span class="fp-label">Merge request</span>
         <AppInput v-model="mrDraft.title" block size="sm" aria-label="Заголовок МР" placeholder="Заголовок МР" :disabled="!editable" />
         <AppTextarea v-model="mrDraft.description" block aria-label="Описание МР" rows="8" placeholder="Описание МР" :disabled="!editable" />
-        <small>Создастся после push: {{ store.run.options.targetBranch }} ← {{ store.run.branch }}. Ревьюеров, исполнителей и остальное подставят настройки проекта.</small>
+        <small>Создастся после push: {{ viewRun.options.targetBranch }} ← {{ viewRun.branch }}. Ревьюеров, исполнителей и остальное подставят настройки проекта.</small>
       </div>
       <div v-if="editable" class="fp-actions">
         <AppButton variant="ghost" size="sm" type="button"  :disabled="store.busy || !dirty && !mrDirty && !unsaved" :title="unsaved ? 'Создать коммиты заново' : undefined" @click="save">Сохранить</AppButton>
         <AppButton v-if="skippable" variant="ghost" size="sm" type="button" :disabled="store.busy" title="Создать коммиты, не запуская хуки репозитория" @click="saveWithoutHooks">Закоммитить без хуков</AppButton>
         <span class="fp-spacer" />
-        <AppButton variant="blue" size="sm" type="button"  :disabled="store.busy || !!mrProblem" :title="mrProblem" @click="accept">Принять{{ store.run.scenario === 'commits' ? '' : store.run.scenario === 'full' ? ', push и МР' : ' и push' }}</AppButton>
+        <AppButton variant="blue" size="sm" type="button"  :disabled="store.busy || !!mrProblem" :title="mrProblem" @click="accept">Принять{{ viewRun.scenario === 'commits' ? '' : viewRun.scenario === 'full' ? ', push и МР' : ' и push' }}</AppButton>
       </div>
-      <div v-if="store.run.hook_changes?.length" class="fp-hook">
+      <div v-if="viewRun.hook_changes?.length" class="fp-hook">
         <p>Хук репозитория изменил файлы после коммита. Если включить их в коммиты, коммиты пересоздадутся с результатом хука.</p>
         <AppButton variant="blue" size="sm" type="button" :disabled="store.busy" @click="adoptHookChanges">Включить изменения хука в коммиты</AppButton>
       </div>
-      <div v-if="editable || store.run.status === 'error' && store.run.stage === 'commits'" class="fp-note">
-        <AppTextarea v-model="note" block rows="2" :placeholder="retrying ? 'Замечание агенту для повторной попытки' : (store.run.scenario === 'full' ? 'Попросить агента переделать коммиты или МР' : 'Попросить агента переделать коммиты')" @keydown.enter.ctrl.exact.prevent="askAgent" @keydown.meta.enter.exact.prevent="askAgent" />
+      <div v-if="editable || viewRun.status === 'error' && viewRun.stage === 'commits'" class="fp-note">
+        <AppTextarea v-model="note" block rows="2" :placeholder="retrying ? 'Замечание агенту для повторной попытки' : (viewRun.scenario === 'full' ? 'Попросить агента переделать коммиты или МР' : 'Попросить агента переделать коммиты')" @keydown.enter.ctrl.exact.prevent="askAgent" @keydown.meta.enter.exact.prevent="askAgent" />
         <AppButton variant="ghost" size="sm" type="button"  :disabled="store.busy || !retrying && !note.trim()" :title="retrying ? 'Ctrl+Enter. Замечание необязательно: без него агент просто повторит попытку' : 'Ctrl+Enter'" @click="askAgent">{{ retrying ? 'Повторить' : 'Попросить агента' }}</AppButton>
       </div>
-      <div v-if="store.run.status === 'error' || store.run.stage !== 'mr'" class="fp-actions">
-        <AppButton variant="ghost" size="sm" v-if="store.run.status === 'error' && store.run.stage === 'push'" type="button"  :disabled="store.busy" @click="accept">Повторить push</AppButton>
-        <AppButton variant="ghost" size="sm" v-if="store.run.status === 'error' && store.run.stage === 'mr'" type="button"  :disabled="store.busy" @click="accept">Повторить создание МР</AppButton>
+      <div v-if="viewRun.status === 'error' || viewRun.stage !== 'mr'" class="fp-actions">
+        <AppButton variant="ghost" size="sm" v-if="viewRun.status === 'error' && viewRun.stage === 'push'" type="button"  :disabled="store.busy" @click="accept">Повторить push</AppButton>
+        <AppButton variant="ghost" size="sm" v-if="viewRun.status === 'error' && viewRun.stage === 'mr'" type="button"  :disabled="store.busy" @click="accept">Повторить создание МР</AppButton>
         <span class="fp-spacer" />
         <AppButton variant="ghost" size="sm" v-if="canCancel" type="button" :disabled="store.busy" title="Закрыть завершение, ничего не меняя в git; изменения останутся в рабочей папке" @click="cancelRun">Отменить завершение</AppButton>
-        <AppButton variant="danger-ghost" size="sm" v-if="store.run.stage !== 'mr'" type="button"  :disabled="store.busy || store.run.stage === 'push' && store.run.status === 'running'" title="Удалить коммиты этого завершения; изменения останутся в рабочей папке" @click="rollback">Откатить коммиты</AppButton>
+        <AppButton variant="danger-ghost" size="sm" v-if="viewRun.stage !== 'mr'" type="button"  :disabled="store.busy || viewRun.stage === 'push' && viewRun.status === 'running'" title="Удалить коммиты этого завершения; изменения останутся в рабочей папке" @click="rollback">Откатить коммиты</AppButton>
       </div>
-      <details v-if="store.run.output" class="fp-log"><summary>Журнал git</summary><pre>{{ store.run.output }}</pre></details>
+      <details v-if="viewRun.output" class="fp-log"><summary>Журнал git</summary><pre>{{ viewRun.output }}</pre></details>
     </template>
   </section>
 </template>
 
 <script setup lang="ts">
 import AppBadge from '@shared/ui/AppBadge.vue'
-import { AppCheckbox, AppRadioGroup, AppSelect } from '@shared/ui'
+import { AppCheckbox, AppRadioGroup, AppSelect, AppSwitch } from '@shared/ui'
 import AppInput from '@shared/ui/AppInput.vue'
 import AppTextarea from '@shared/ui/AppTextarea.vue'
 import { tasksEndpoints } from '@features/tasks'
-import { finishEndpoints } from '../api'
+import { finishEndpoints, multitaskFinishEndpoints, finishApi } from '../api'
+import { onMultitaskFinishUpdated } from '../events'
 
 import { useDraft } from '@core/composables/useDraft'
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import { useAppStore } from '@core/stores/app'
-import { CommitDiff, CoauthorsField, GitAgentNote, useGitStore } from '@features/code'
+import { CommitDiff, CoauthorsField, GitAgentNote, useGitStore, useGitContext, gitApi, codeApi } from '@features/code'
 import AppButton from '@shared/ui/AppButton.vue'
 import AppErrorNotice from '@shared/ui/AppErrorNotice.vue'
 import BranchNameInput from '@shared/ui/BranchNameInput.vue'
 import BranchSelect from '@shared/ui/BranchSelect.vue'
 import { FINISH_SCENARIOS } from '../finish-scenarios'
 import { useFinishStore } from '../stores/finish'
-import { finishApi } from '../api'
 import { scenarios, stages, statuses, type FinishFormOptions as FinishOptions, type FinishCommit, type FinishContext, type Scenario } from '../types'
-import type { Task } from '@contracts'
+import type { Task, Project, MultitaskRepo, MultitaskFinishRun, MultitaskFinishRepoPlan, FinishRun } from '@contracts'
 
 /** «Завершение работ» in the right column of «Код»: defaults come from the project's git settings, the agent from the settings too. */
 /** closable: the finish of a work, which can also just be closed from here. */
-const props = defineProps<{ projectId: string; task?: { id: string; key: string } | null; blocked?: string; branch?: string | null; workspaceId?: string; closable?: boolean }>()
+const props = defineProps<{
+  projectId: string
+  task?: { id: string; key: string } | null
+  blocked?: string
+  branch?: string | null
+  workspaceId?: string
+  closable?: boolean
+  /** Multitask chain mode: configuration table, chain progress and active repo finish panel. */
+  multitask?: {
+    groupId: string
+    parentTaskId: string
+    repos: MultitaskRepo[]
+    repo?: MultitaskRepo | null
+    projects?: Project[]
+    run?: MultitaskFinishRun | null
+  } | null
+}>()
 const emit = defineEmits<{ attention: []; close: [] }>()
 const copy = <T,>(value: T): T => JSON.parse(JSON.stringify(value))
 const folderOf = (path: string) => path.slice(0, path.lastIndexOf('/') + 1)
 const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1)
 const message = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause)).replace(/^Error:\s*/, '')
-const app = useAppStore(), store = useFinishStore(), git = useGitStore()
+const app = useAppStore(), store = useFinishStore()
+const git = typeof useGitContext === 'function' ? useGitContext() : useGitStore()
 const localError = ref(''), branchesError = ref(''), refreshingBranches = ref(false)
+
+// ── Multitask chain finish ───────────────────────────────────────────────
+const isMultitask = computed(() => !!props.multitask)
+const multiRepos = computed(() => [...(props.multitask?.repos ?? [])].sort((a, b) => a.stage_order - b.stage_order || a.position - b.position))
+const multiOpenRepos = computed(() => multiRepos.value.filter(repo => repo.status !== 'closed' && !repo.child_task?.closed_at && repo.child_task?.status !== 'done'))
+const multiProjects = computed(() => props.multitask?.projects ?? [])
+type MultiScenario = 'full' | 'push' | 'commits' | 'skip'
+interface MultiRepoConfig {
+  scenario: MultiScenario
+  target_branch: string
+  commit_mode: 'split' | 'single'
+  include_description: boolean
+  auto_continue: boolean
+  branches: string[]
+  loaded: boolean
+}
+const multiScenarioOptions = [
+  { value: 'full', label: FINISH_SCENARIOS.full.label, description: FINISH_SCENARIOS.full.hint },
+  { value: 'push', label: FINISH_SCENARIOS.push.label, description: FINISH_SCENARIOS.push.hint },
+  { value: 'commits', label: FINISH_SCENARIOS.commits.label, description: FINISH_SCENARIOS.commits.hint },
+  { value: 'skip', label: 'Пропустить', description: 'Не завершать этот репозиторий в цепочке' },
+]
+const commitModeOptions = [
+  { value: 'split', label: 'Разделить по смыслу' },
+  { value: 'single', label: 'Всё одним коммитом' },
+]
+const multiConfigs = ref<Record<string, MultiRepoConfig>>({})
+const multiCrossLink = ref(true)
+const multiRun = ref<MultitaskFinishRun | null>(props.multitask?.run ?? null)
+const multiBusy = ref(false)
+let multiVersion = 0
+let defaultsGeneration = 0
+function projectOf(projectId: string) {
+  return multiProjects.value.find(project => project.id === projectId) ?? null
+}
+function repoName(projectId: string): string {
+  const project = projectOf(projectId)
+  if (project?.name) return project.name
+  const repo = multiRepos.value.find(candidate => candidate.project_id === projectId)
+  return repo?.child_task?.title || repo?.child_task?.key || projectId
+}
+function repoKey(projectId: string): string {
+  return projectOf(projectId)?.key ?? ''
+}
+function normalizeMultiScenario(value: unknown): MultiScenario {
+  if (value === 'full' || value === 'push' || value === 'commits' || value === 'skip') return value
+  if (value === 'nothing') return 'commits'
+  return 'commits'
+}
+function defaultMultiConfig(repo: MultitaskRepo): MultiRepoConfig {
+  const task = repo.child_task as Task & { target_branch?: string | null; base_branch?: string | null }
+  return {
+    scenario: 'commits',
+    target_branch: (task?.target_branch || task?.base_branch || '').replace(/^origin\//, ''),
+    commit_mode: 'split',
+    include_description: false,
+    auto_continue: true,
+    branches: [],
+    loaded: false,
+  }
+}
+function configOf(repo: MultitaskRepo): MultiRepoConfig {
+  return multiConfigs.value[repo.child_task_id] ?? defaultMultiConfig(repo)
+}
+function updateConfig(childTaskId: string, patch: Partial<MultiRepoConfig>) {
+  const repo = multiRepos.value.find(candidate => candidate.child_task_id === childTaskId)
+  const current = multiConfigs.value[childTaskId] ?? (repo ? defaultMultiConfig(repo) : undefined)
+  if (!current) return
+  multiConfigs.value = { ...multiConfigs.value, [childTaskId]: { ...current, ...patch } }
+}
+function targetOptions(repo: MultitaskRepo) {
+  const config = configOf(repo)
+  const names = [...new Set([...config.branches, config.target_branch].filter(Boolean))]
+  return names.map(name => ({ value: name, label: `origin/${name}` }))
+}
+function hasCodeHost(repo: MultitaskRepo): boolean {
+  const project = projectOf(repo.project_id) as (Project & { connection_id?: string | null }) | null
+  if (!project || !('connection_id' in project)) return true
+  const group = projectOf(props.multitask?.groupId ?? '') as (Project & { connection_id?: string | null }) | null
+  return !!(project.connection_id || group?.connection_id)
+}
+async function loadRepoDefaults(repo: MultitaskRepo, generation: number) {
+  const id = repo.child_task_id
+  const settingsRequest = typeof gitApi?.settings === 'function'
+    ? gitApi.settings(repo.project_id, repo.workspace?.id).catch(() => null)
+    : Promise.resolve(null)
+  const branchesRequest = typeof gitApi?.branches === 'function'
+    ? gitApi.branches(repo.project_id, repo.workspace?.id).catch(() => [])
+    : Promise.resolve([])
+  const changesRequest = typeof codeApi?.changes === 'function'
+    ? codeApi.changes(repo.project_id, undefined, repo.workspace?.id).catch(() => null)
+    : Promise.resolve(null)
+  const repositoryRequest = typeof gitApi?.repository === 'function'
+    ? gitApi.repository(repo.project_id, repo.workspace?.id).catch(() => null)
+    : Promise.resolve(null)
+  const [settings, branches, changes, repository] = await Promise.all([settingsRequest, branchesRequest, changesRequest, repositoryRequest])
+  if (generation !== defaultsGeneration || !multiOpenRepos.value.some(candidate => candidate.child_task_id === id)) return
+  const current = multiConfigs.value[id] ?? defaultMultiConfig(repo)
+  if (current.loaded) return
+  const values = (settings ?? {}) as { finish_scenario?: string; base_branch?: string; include_description?: boolean }
+  const task = repo.child_task as (Task & { target_branch?: string | null; base_branch?: string | null; finish_scenario?: string | null; base_commit?: string | null })
+  const repoState = repository as { upstream?: string | null; ahead?: number; head?: string | null } | null
+  const hasLocalCommits = !!repoState && (
+    (repoState.ahead ?? 0) > 0
+    || (!!repoState.head && !!task?.base_commit && repoState.head !== task.base_commit)
+  )
+  let scenario = normalizeMultiScenario(task?.finish_scenario ?? values.finish_scenario)
+  // Skip only a repository with neither uncommitted changes nor local commits to push or open an MR for.
+  if (Array.isArray(changes) && changes.length === 0 && !hasLocalCommits) scenario = 'skip'
+  else if (scenario === 'full' && !hasCodeHost(repo)) scenario = values.finish_scenario === 'push' ? 'push' : 'commits'
+  const target = (task?.target_branch || task?.base_branch || values.base_branch || '').replace(/^origin\//, '')
+  const branchNames = [...new Set([
+    target,
+    values.base_branch ? values.base_branch.replace(/^origin\//, '') : '',
+    ...(Array.isArray(branches) ? branches : []).map(branch => String((branch as { name?: string })?.name ?? '').replace(/^origin\//, '')),
+  ].filter(Boolean))] as string[]
+  multiConfigs.value = {
+    ...multiConfigs.value,
+    [id]: {
+      scenario,
+      target_branch: target,
+      commit_mode: 'split',
+      include_description: !!values.include_description,
+      auto_continue: true,
+      branches: branchNames,
+      loaded: true,
+    },
+  }
+}
+watch(() => [
+  props.multitask?.groupId ?? '',
+  props.multitask?.parentTaskId ?? '',
+  multiOpenRepos.value.map(repo => `${repo.child_task_id}:${repo.project_id}:${repo.workspace?.id ?? ''}`).join('|'),
+], () => {
+  const generation = ++defaultsGeneration
+  if (!isMultitask.value) { multiConfigs.value = {}; return }
+  const next: Record<string, MultiRepoConfig> = {}
+  for (const repo of multiOpenRepos.value) next[repo.child_task_id] = multiConfigs.value[repo.child_task_id] ?? defaultMultiConfig(repo)
+  multiConfigs.value = next
+  for (const repo of multiOpenRepos.value) if (!next[repo.child_task_id].loaded) void loadRepoDefaults(repo, generation)
+}, { immediate: true })
+async function loadMultiRun() {
+  if (!isMultitask.value || !props.multitask || typeof multitaskFinishEndpoints?.get !== 'function') return
+  const version = ++multiVersion
+  try {
+    const run = await multitaskFinishEndpoints.get({ params: { groupId: props.multitask.groupId, taskId: props.multitask.parentTaskId } })
+    if (version === multiVersion) multiRun.value = run ?? null
+  } catch (cause) {
+    if (version === multiVersion) localError.value = message(cause)
+  }
+}
+watch(() => [isMultitask.value, props.multitask?.groupId, props.multitask?.parentTaskId] as const, () => {
+  multiVersion++
+  multiRun.value = props.multitask?.run ?? null
+  if (isMultitask.value) void loadMultiRun()
+}, { immediate: true })
+watch(() => props.multitask?.run, run => { if (run !== undefined) multiRun.value = run })
+const stopMultiEventsRef = ref<(() => void) | null>(null)
+function subscribeMultiEvents() {
+  if (stopMultiEventsRef.value || !isMultitask.value || typeof onMultitaskFinishUpdated !== 'function') return
+  try {
+    stopMultiEventsRef.value = onMultitaskFinishUpdated(event => {
+      if (props.multitask && event.taskId === props.multitask.parentTaskId) multiRun.value = event.run
+    })
+  } catch { stopMultiEventsRef.value = null }
+}
+function unsubscribeMultiEvents() {
+  stopMultiEventsRef.value?.()
+  stopMultiEventsRef.value = null
+}
+watch(() => isMultitask.value, active => {
+  if (active) subscribeMultiEvents()
+  else unsubscribeMultiEvents()
+}, { immediate: true })
+const multiFinished = computed(() => !!multiRun.value && ['complete', 'cancelled'].includes(multiRun.value.status))
+const multiActive = computed(() => multiRun.value && !multiFinished.value ? multiRun.value : null)
+const activeMultiItem = computed(() => {
+  const run = multiActive.value
+  if (!run) return null
+  return run.items[run.current_index] ?? run.items.find(item => ['waiting', 'error', 'running'].includes(item.status)) ?? null
+})
+const activeMultiRepo = computed(() => {
+  const item = activeMultiItem.value
+  if (!item) return null
+  return multiRepos.value.find(repo => repo.child_task_id === item.child_task_id) ?? null
+})
+const chainProgress = computed(() => (multiRun.value?.items?.length ? multiRun.value.items.map((_, index) => index + 1).join(' → ') : ''))
+const chainStatusLabel = computed(() => ({ running: 'Выполняется', waiting: 'Пауза', error: 'Ошибка', complete: 'Завершено', cancelled: 'Отменено' } as Record<string, string>)[multiRun.value?.status ?? ''] ?? '')
+const chainTone = computed(() => ({ running: 'progress', waiting: 'warning', error: 'danger', complete: 'done', cancelled: 'neutral' } as Record<string, string>)[multiRun.value?.status ?? ''] ?? 'neutral')
+const chainItemLabel = (status: string) => ({ queued: 'В очереди', running: 'Выполняется', waiting: 'Ждёт', error: 'Ошибка', complete: 'Готово', skipped: 'Пропущен', cancelled: 'Отменено' } as Record<string, string>)[status] ?? status
+const chainItemTone = (status: string) => ({ queued: 'neutral', running: 'progress', waiting: 'warning', error: 'danger', complete: 'done', skipped: 'neutral', cancelled: 'neutral' } as Record<string, string>)[status] ?? 'neutral'
+const chainPauseText = computed(() => {
+  const run = multiRun.value, item = activeMultiItem.value
+  if (!run) return ''
+  if (run.status === 'waiting') return `Завершение приостановлено на репозитории ${item ? repoName(item.project_id) : ''}. Подтвердите действия и продолжите цепочку.`
+  if (run.status === 'error') return `Ошибка завершения репозитория ${item ? repoName(item.project_id) : ''}. Исправьте причину и продолжите цепочку.`
+  return ''
+})
+const chainActive = computed(() => isMultitask.value && !!multiActive.value)
+const selectedRepoOpen = computed(() => {
+  const repo = props.multitask?.repo
+  if (!repo) return false
+  return repo.status !== 'closed' && !repo.child_task?.closed_at && repo.child_task?.status !== 'done'
+})
+const showSingleForm = computed(() => {
+  if (chainActive.value) return false
+  if (!isMultitask.value) return !store.run || finished.value
+  return selectedRepoOpen.value && (!store.run || finished.value)
+})
+const showMultiConfig = computed(() => isMultitask.value && (!multiRun.value || multiFinished.value))
+const multiStartHint = computed(() => {
+  if (!multiOpenRepos.value.length) return 'Нет открытых репозиториев для завершения'
+  const blocked = multiOpenRepos.value.find(repo => repo.stale || (!repo.approved && repo.status === 'pending'))
+  return blocked ? 'Есть неодобренные или устаревшие репозитории: сначала одобрите их слева' : ''
+})
+const canStartMulti = computed(() => !multiBusy.value && multiOpenRepos.value.length > 0)
+async function startMultitask() {
+  if (!isMultitask.value || !props.multitask || !canStartMulti.value) return
+  multiBusy.value = true; localError.value = ''
+  try {
+    const plans: MultitaskFinishRepoPlan[] = multiOpenRepos.value.map(repo => {
+      const config = configOf(repo)
+      return {
+        child_task_id: repo.child_task_id,
+        project_id: repo.project_id,
+        scenario: config.scenario,
+        target_branch: config.target_branch.trim().replace(/^origin\//, ''),
+        commit_mode: config.commit_mode,
+        include_description: config.include_description,
+        auto_continue: config.auto_continue,
+      }
+    })
+    const run = await multitaskFinishEndpoints.start({
+      params: { groupId: props.multitask.groupId, taskId: props.multitask.parentTaskId },
+      body: { cross_link_mrs: multiCrossLink.value, repos: plans },
+    })
+    multiRun.value = run
+  } catch (cause) { localError.value = message(cause) }
+  finally { multiBusy.value = false }
+}
+async function continueMulti() {
+  if (!props.multitask || !multiRun.value || multiBusy.value) return
+  multiBusy.value = true; localError.value = ''
+  try {
+    const run = await multitaskFinishEndpoints.continue({
+      params: { groupId: props.multitask.groupId, taskId: props.multitask.parentTaskId, runId: multiRun.value.id },
+    })
+    if (run) multiRun.value = run
+  } catch (cause) { localError.value = message(cause) }
+  finally { multiBusy.value = false }
+}
+const activeRunProjectId = computed(() => chainActive.value
+  ? (activeMultiRepo.value?.project_id ?? activeMultiItem.value?.project_id ?? props.projectId)
+  : props.projectId)
+const activeRunTask = computed<{ id: string; key: string } | null>(() => chainActive.value
+  ? (activeMultiRepo.value ? { id: activeMultiRepo.value.child_task_id, key: activeMultiRepo.value.child_task.key } : activeMultiItem.value ? { id: activeMultiItem.value.child_task_id, key: activeMultiItem.value.child_task_id } : null)
+  : (props.task ?? null))
+const activeRunWorkspaceId = computed(() => chainActive.value ? activeMultiRepo.value?.workspace?.id : props.workspaceId)
+const activeRunBranch = computed(() => chainActive.value ? activeMultiRepo.value?.workspace?.branch ?? null : props.branch ?? null)
+function finishOwnerKey(): string {
+  if (chainActive.value) return `task:${activeRunTask.value?.id ?? 'multitask'}:finish:${activeRunWorkspaceId.value ?? 'main'}`
+  return `task:${props.task?.id ?? 'project-' + props.projectId}:finish:${props.workspaceId ?? 'main'}`
+}
+function hydrateFinishRun(projectId: string, workspaceId: string | undefined, run: FinishRun) {
+  try {
+    store.projectId = projectId
+    store.scope = workspaceId ?? ''
+    store.runs = { ...(store.runs ?? {}), [workspaceId ?? '']: run }
+    store.error = ''
+  } catch { /* the store keeps its own snapshot */ }
+}
+const showActiveRun = computed(() => {
+  if (chainActive.value) {
+    const item = activeMultiItem.value, run = store.run
+    if (!item || !run) return false
+    if (item.finish_run_id && run.id !== item.finish_run_id) return false
+    return !['complete', 'cancelled'].includes(run.status)
+  }
+  return !!store.run && !finished.value
+})
 const scenarioOptions = (['commits', 'push', 'full'] as const).map(value => ({ value, ...FINISH_SCENARIOS[value] }))
-const options = useDraft<FinishOptions>(() => `task:${props.task?.id ?? 'project-' + props.projectId}:finish:${props.workspaceId ?? 'main'}:options`, () => ({ scenario: 'commits', autoContinue: true, commitMode: 'split', includeDescription: false, includeCoauthors: false, coauthors: [], targetBranch: '' }))
+const options = useDraft<FinishOptions>(() => `${finishOwnerKey()}:options`, () => ({ scenario: 'commits', autoContinue: true, commitMode: 'split', includeDescription: false, includeCoauthors: false, coauthors: [], targetBranch: '' }))
 const switching = ref(false), switchBusy = ref(false), switchError = ref(''), baseBranch = ref('')
 const branchOptions = computed(() => git.branches.map(b => ({ value: b.name, label: b.name })))
 /** The picked branch becomes the working one: no extra new branch on top of it. */
@@ -200,10 +592,10 @@ async function switchTo(name: string) {
   catch (cause) { switchError.value = message(cause) }
   finally { switchBusy.value = false }
 }
-const newBranch = ref(false), branchName = useDraft(() => `task:${props.task?.id ?? "project-" + props.projectId}:finish:${props.workspaceId ?? "main"}:branchName`, () => '')
+const newBranch = ref(false), branchName = useDraft(() => `${finishOwnerKey()}:branchName`, () => '')
 const prefixes = computed(() => git.settings?.branch_prefixes ?? [])
 /** A workspace has its own branch: it is published when origin has a branch of that name. */
-const published = computed(() => props.workspaceId ? !!props.branch && git.branches.some(b => b.remote && b.name === 'origin/' + props.branch) : !!git.repository?.upstream)
+const published = computed(() => activeRunWorkspaceId.value ? !!activeRunBranch.value && git.branches.some(b => b.remote && b.name === 'origin/' + activeRunBranch.value) : !!git.repository?.upstream)
 /** Only origin branches can be MR targets; the host API expects their unprefixed names. */
 const targets = computed(() => {
   const names = [...new Set(git.branches.filter(b => b.remote).map(b => b.name.replace(/^origin\//, '')))].filter(name => name !== 'HEAD')
@@ -228,9 +620,10 @@ const startHint = computed(() => props.blocked || (!git.repository ? (git.error 
   : needsBranchName.value && (!branchName.value.trim() || branchName.value.endsWith('/')) ? 'Введите имя новой ветки' : ''))
 const canStart = computed(() => !store.busy && !startHint.value)
 
-const draft = useDraft<FinishCommit[]>(() => `task:${props.task?.id ?? "project-" + props.projectId}:finish:${props.workspaceId ?? "main"}:draft`, () => []), note = useDraft(() => `task:${props.task?.id ?? "project-" + props.projectId}:finish:${props.workspaceId ?? "main"}:note`, () => ''), selected = ref<{ index: number; path: string } | null>(null), context = ref<FinishContext>()
+const draft = useDraft<FinishCommit[]>(() => `${finishOwnerKey()}:draft`, () => []), note = useDraft(() => `${finishOwnerKey()}:note`, () => ''), selected = ref<{ index: number; path: string } | null>(null), context = ref<FinishContext>()
 const dropTarget = ref<number | null>(null)
 const finished = computed(() => !!store.run && ['complete', 'cancelled'].includes(store.run.status))
+const viewRun = computed<FinishRun>(() => store.run as FinishRun)
 const stageList = computed(() => store.run ? ['branch', 'commits', ...(store.run.options.autoContinue ? [] : ['confirmation']), ...(store.run.scenario === 'commits' ? [] : ['push']), ...(store.run.scenario === 'full' ? ['mr'] : []), 'done'] : [])
 function stepState(index: number) {
   const run = store.run!, current = stageList.value.indexOf(run.stage)
@@ -264,10 +657,10 @@ const canCancel = computed(() => !!store.run && !(['push', 'mr'].includes(store.
 const clean = (list: FinishCommit[]) => JSON.stringify(list.map(({ files, title, body }) => ({ files, title, body })))
 const dirty = computed(() => clean(draft.value) !== clean(store.run?.commits ?? []))
 // The MR text of a full cycle is confirmed and edited together with the commits.
-const mrDraft = useDraft(() => `task:${props.task?.id ?? "project-" + props.projectId}:finish:${props.workspaceId ?? "main"}:mrDraft`, () => ({ title: '', description: '' }))
+const mrDraft = useDraft(() => `${finishOwnerKey()}:mrDraft`, () => ({ title: '', description: '' }))
 const mrDirty = computed(() => store.run?.scenario === 'full' && (mrDraft.value.title !== (store.run.mr_draft?.title ?? '') || mrDraft.value.description !== (store.run.mr_draft?.description ?? '')))
 const mrProblem = computed(() => store.run?.scenario === 'full' && store.run.stage === 'confirmation' && (!mrDraft.value.title.trim() || /[\r\n]/.test(mrDraft.value.title)) ? 'Заголовок МР — одна непустая строка' : '')
-const mrSource = useDraft(() => `task:${props.task?.id ?? 'project-' + props.projectId}:finish:${props.workspaceId ?? 'main'}:mr-source`, () => ({ initialized: false, text: '' }))
+const mrSource = useDraft(() => `${finishOwnerKey()}:mr-source`, () => ({ initialized: false, text: '' }))
 watch(() => store.run?.mr_draft, value => {
   const next = { title: value?.title ?? '', description: value?.description ?? '' }
   if (!mrSource.value.initialized || JSON.stringify(mrDraft.value) === mrSource.value.text) mrDraft.value = next
@@ -276,7 +669,7 @@ watch(() => store.run?.mr_draft, value => {
 
 // The task may pin its own scenario and target; otherwise the project's settings decide.
 const taskData = ref<Task | null>(null)
-const defaultsApplied = useDraft(() => `task:${props.task?.id ?? 'project-' + props.projectId}:finish:${props.workspaceId ?? 'main'}:defaults`, () => false)
+const defaultsApplied = useDraft(() => `${finishOwnerKey()}:defaults`, () => false)
 function applyDefaults() {
   if (defaultsApplied.value) return
   const s = git.settings
@@ -287,20 +680,46 @@ function applyDefaults() {
     ...options.value, scenario: scenario === 'nothing' ? 'commits' : scenario, includeDescription: s.include_description,
     targetBranch: (taskData.value?.target_branch || taskData.value?.base_branch || s.base_branch || ['main', 'master'].find(name => git.branches.some(b => b.name === 'origin/' + name)) || '').replace(/^origin\//, ''),
   }
-  branchName.value = (s.branch_prefixes[0] ? s.branch_prefixes[0] + '/' : '') + (props.task?.key ?? '')
+  branchName.value = (s.branch_prefixes[0] ? s.branch_prefixes[0] + '/' : '') + (activeRunTask.value?.key ?? props.task?.key ?? '')
 }
 let generation = 0
-onBeforeUnmount(() => { generation++ })
-watch(() => [props.projectId, props.task?.id], async () => {
+onBeforeUnmount(() => { generation++; unsubscribeMultiEvents() })
+watch(() => [
+  activeRunProjectId.value,
+  activeRunTask.value?.id,
+  activeRunWorkspaceId.value,
+  isMultitask.value ? chainActive.value : false,
+  isMultitask.value ? multiActive.value?.id : '',
+  isMultitask.value ? activeMultiItem.value?.child_task_id : '',
+  isMultitask.value ? activeMultiItem.value?.finish_run_id : '',
+  isMultitask.value ? activeMultiItem.value?.finish_run?.updated_at : '',
+] as const, async () => {
   const mine = ++generation; localError.value = ''; selected.value = null; context.value = undefined; taskData.value = null; newBranch.value = false
+  if (chainActive.value && (!multiActive.value || !activeRunTask.value)) return
+  if (isMultitask.value && !chainActive.value && !selectedRepoOpen.value) return
+  const projectId = activeRunProjectId.value, task = activeRunTask.value, workspaceId = activeRunWorkspaceId.value
   try {
-    const p = encodeURIComponent(props.projectId)
-    taskData.value = props.task ? await tasksEndpoints.getProjectsByProjectIdTasksByTaskId({ params: { projectId: p, taskId: props.task.id } }) : null
+    const p = encodeURIComponent(projectId)
+    taskData.value = task ? await tasksEndpoints.getProjectsByProjectIdTasksByTaskId({ params: { projectId: p, taskId: task.id } }) : null
     if (mine !== generation) return
     applyDefaults()
+    if (chainActive.value) {
+      const activeItem = activeMultiItem.value
+      let id: string | undefined
+      if (activeItem?.finish_run_id) id = activeItem.finish_run_id
+      else if (task) { const state = await finishEndpoints.getProjectsByProjectIdFinishTaskByTaskId({ params: { projectId: p, taskId: task.id } }); id = state?.id }
+      if (mine !== generation) return
+      if (activeItem?.finish_run && activeItem.finish_run_id && activeItem.finish_run_id === id) hydrateFinishRun(projectId, workspaceId, activeItem.finish_run)
+      else await store.load(projectId, id, workspaceId)
+      return
+    }
     let id: string | undefined
-    if (props.task) { const state = await finishEndpoints.getProjectsByProjectIdFinishTaskByTaskId({ params: { projectId: p, taskId: props.task.id } }); id = state?.id }
-    if (mine === generation) await store.load(props.projectId, id, props.workspaceId)
+    if (task) {
+      const state = await finishEndpoints.getProjectsByProjectIdFinishTaskByTaskId({ params: { projectId: p, taskId: task.id } })
+      id = state?.id
+    }
+    if (mine !== generation) return
+    await store.load(projectId, id, workspaceId)
   } catch (cause) { if (mine === generation) localError.value = message(cause) }
 }, { immediate: true })
 async function refreshBranches() {
@@ -324,7 +743,7 @@ watch(() => store.run?.commits, (commits, previous) => { if (clean(draft.value) 
 watch(() => store.run?.id, async id => {
   if (!draft.value.length) draft.value = copy(store.run?.commits ?? [])
   if (!id) return
-  try { const value = await finishApi.context(props.projectId, id, props.workspaceId); if (store.run?.id === id) context.value = value } catch (cause) { localError.value = message(cause) }
+  try { const value = await finishApi.context(activeRunProjectId.value, id, activeRunWorkspaceId.value); if (store.run?.id === id) context.value = value } catch (cause) { localError.value = message(cause) }
 }, { immediate: true })
 // A run that needs the user brings its tab forward.
 watch(() => store.run?.status, status => { if (status === 'waiting' || status === 'error') emit('attention') }, { immediate: true })
@@ -467,6 +886,34 @@ textarea.control { height: auto; padding: 6px 10px; resize: vertical; line-heigh
 .fp-launch-copy p { margin-top: 4px; font-size: var(--fs-sm); color: var(--text-muted); }
 .fp-launch > .btn { flex-shrink: 0; }
 .fp-form .fp-warn { color: var(--warning-text); }
+/* Multitask finish chain and per-repo configuration */
+.fp-chain { display: flex; flex-direction: column; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg2); }
+.fp-chain-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.fp-chain-head h2 { margin: 0; font-size: var(--fs-lg); font-weight: 600; }
+.fp-chain-progress { font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--blue-hover); }
+.fp-chain-items { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.fp-chain-item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); font-size: var(--fs-sm); }
+.fp-chain-item.is-waiting, .fp-chain-item.is-error { border-color: var(--warning); }
+.fp-chain-item.is-running { border-color: var(--blue); background: var(--blue-soft); }
+.fp-chain-item.is-complete { border-color: var(--accent); }
+.fp-chain-num { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; flex-shrink: 0; border-radius: var(--radius-round); background: var(--bg3); font-size: var(--fs-xs); font-weight: 600; color: var(--text-muted); }
+.fp-chain-repo { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.fp-chain-mr { color: var(--blue-hover); font-size: var(--fs-xs); }
+.fp-chain-pause { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--warning); border-radius: var(--radius-sm); background: var(--warning-soft); }
+.fp-chain-pause-text { margin: 0; font-size: var(--fs-sm); color: var(--text); }
+.fp-chain-error { margin: 0; font-size: var(--fs-sm); color: var(--danger-hover); white-space: pre-wrap; overflow-wrap: anywhere; }
+.fp-chain-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.fp-warnings { display: flex; flex-direction: column; gap: 4px; padding: 8px; border: 1px dashed var(--warning); border-radius: var(--radius-sm); background: var(--bg); }
+.fp-warning { margin: 0; font-size: var(--fs-sm); color: var(--warning-text); overflow-wrap: anywhere; }
+.fp-multi-form { gap: 12px; }
+.fp-repo-table { display: flex; flex-direction: column; gap: 8px; }
+.fp-repo-row { display: flex; flex-direction: column; gap: 8px; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg2); }
+.fp-repo-row-head { display: none; }
+.fp-repo-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; font-size: var(--fs-md); }
+.fp-repo-key { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--blue-hover); }
+.fp-repo-fields { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.fp-repo-field { min-width: 0; }
+.fp-repo-checks { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 @container (max-width: 620px) {
   .fp-scenario-grid, .fp-settings { grid-template-columns: 1fr; }
   .fp-scenario { padding: 10px 34px 10px 12px; }

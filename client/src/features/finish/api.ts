@@ -24,6 +24,13 @@ export const finishApi = {
  },
 }
 
+export const multitaskFinishEndpoints = {
+  get: endpoint('GET /api/projects/:groupId/tasks/:taskId/multitask/finish'),
+  start: endpoint('POST /api/projects/:groupId/tasks/:taskId/multitask/finish'),
+  continue: endpoint('POST /api/projects/:groupId/tasks/:taskId/multitask/finish/:runId/continue'),
+  cancel: endpoint('POST /api/projects/:groupId/tasks/:taskId/multitask/finish/:runId/cancel'),
+}
+
 export const finishEndpoints = {
   getProjectsByProjectIdFinishTaskByTaskId: endpoint('GET /api/projects/:projectId/finish/task/:taskId'),
 }

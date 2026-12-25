@@ -8,12 +8,13 @@ import { DomainError } from '../../../models/domain-error';
 import { APP_VERSION, broadcast } from '../../shared';
 import { moduleDependencies } from '../dependencies';
 import { commandPrompt, sessionCommands } from './commands';
-import { buildCodeFixerBriefing, librarianSectionBriefing } from '../../library';
-import { getProject, readOnlyRoots, mentionedReferences } from '../../projects';
+import { buildCodeFixerBriefing } from './code-fixer';
+import { getProject, mentionedReferences } from '../../projects';
 import { getAgent, isGlobalRestrictionChat, isRestrictionChat } from '../../settings';
 import {
   commandBriefing, commandToolAvailable, evaluateSessionPermission, evaluateSessionFsOperation,
-  gitToolGuidance, isKnownApplicationToolName, isPlangentApplicationCall, restrictionRulesForProject,
+  gitToolGuidance, isKnownApplicationToolName, isPlangentApplicationCall,
+  restrictionRulesForSession, restrictionRulesForToolCall, readOnlyRootsForSession,
   restrictionRejectedReason, COMMAND_REDIRECT_REASON, type FolderScope,
 } from './permissions';
 import { isBypassMode, selectSessionMode } from './session-modes';
@@ -33,102 +34,6 @@ export interface RestrictionRuleSummary {
 function ruleSummary(rule: { id: string; title: string; kind: RestrictionRuleSummary['kind']; action: RestrictionRuleSummary['action'] } | null | undefined): RestrictionRuleSummary | undefined {
   // Pick only the public rule fields: the internal pattern must never reach chat cards or the agent.
   return rule ? { id: rule.id, title: rule.title, kind: rule.kind, action: rule.action } : undefined;
-}
-
-
-interface HostPermission {
-  request: ACP.RequestPermissionRequest & { restrictionRule?: RestrictionRuleSummary };
-  resolve: (response: ACP.RequestPermissionResponse) => void;
-}
-
-interface HostSessionState {
-  turnActive: boolean;
-  cancelled: boolean;
-  turnCancelled: boolean;
-  turnId: string;
-  turnAbort: AbortController | null;
-  gitForTurn: boolean;
-  nativeApproved: Map<string, { turnId: string; at: number }>;
-  rejectedRules: Map<string, { turnId: string; title: string }>;
-  permissions: Map<string, HostPermission>;
-  toolFailure: ToolFailureState | null;
-  unexplainedRoutingRefusal: ToolFailureState | null;
-  turnProgress: number;
-  recoveryAttempts: number;
-  lastRecovery: { progress: number; kind: ToolFailureKind } | null;
-  previousStatus?: string;
-}
-
-const states = new Map<string, HostSessionState>();
-const nativeToolToken = randomBytes(32).toString('hex');
-let callbacksInstalled = false;
-let mcpConfig: (session: Awaited<ReturnType<typeof getSession>>, http: boolean) => ACP.McpServer[] = () => [];
-let globalRestrictionRoot: Promise<string> | undefined;
-const hookFile = 'codex-restriction-hook.cjs';
-
-function stateOf(id: string): HostSessionState {
-  let state = states.get(id);
-  if (!state) {
-    state = {
-      turnActive: false,
-      cancelled: false,
-      turnCancelled: false,
-      turnId: '',
-      turnAbort: null,
-      gitForTurn: false,
-      nativeApproved: new Map(),
-      rejectedRules: new Map(),
-      permissions: new Map(),
-      toolFailure: null,
-      unexplainedRoutingRefusal: null,
-      turnProgress: 0,
-      recoveryAttempts: 0,
-      lastRecovery: null,
-    };
-    states.set(id, state);
-  }
-  return state;
-}
-
-function beginHostTurn(id: string, gitForTurn: boolean): HostSessionState {
-  const state = stateOf(id);
-  state.turnActive = true;
-  state.cancelled = false;
-  state.turnCancelled = false;
-  state.turnId = randomUUID();
-  state.turnAbort = new AbortController();
-  state.gitForTurn = gitForTurn;
-  state.nativeApproved.clear();
-  state.rejectedRules.clear();
-  state.toolFailure = null;
-  state.unexplainedRoutingRefusal = null;
-  state.turnProgress = 0;
-  state.recoveryAttempts = 0;
-  state.lastRecovery = null;
-  return state;
-}
-
-function finishHostTurn(id: string): void {
-  const state = states.get(id);
-  if (!state) return;
-  if (state.cancelled) state.turnCancelled = true;
-  state.turnActive = false;
-  state.cancelled = false;
-  state.turnAbort?.abort();
-  state.turnAbort = null;
-  state.gitForTurn = false;
-  state.nativeApproved.clear();
-  state.rejectedRules.clear();
-  state.toolFailure = null;
-  state.unexplainedRoutingRefusal = null;
-  state.lastRecovery = null;
-  const hadPermissions = state.permissions.size > 0;
-  for (const [permissionId, pending] of state.permissions) {
-    pending.resolve({ outcome: { outcome: 'cancelled' } });
-    try { addEvent(id, 'permission_result', { permissionId, cancelled: true }); } catch { /* session may be gone */ }
-  }
-  state.permissions.clear();
-  if (hadPermissions) clearSessionAwaitingPermission(id);
 }
 
 type ToolFailureKind =
@@ -159,6 +64,112 @@ const SPECIFIC_TOOL_FAILURES = new Set<ToolFailureKind>([
   'outside-scope',
   'restriction-deny',
 ]);
+
+interface HostPermission {
+  request: ACP.RequestPermissionRequest & { restrictionRule?: RestrictionRuleSummary };
+  resolve: (response: ACP.RequestPermissionResponse) => void;
+}
+
+interface RecoveryPending {
+  prevProgress: number;
+  failure: ToolFailureState;
+}
+
+interface HostSessionState {
+  turnActive: boolean;
+  cancelled: boolean;
+  turnCancelled: boolean;
+  turnId: string;
+  turnAbort: AbortController | null;
+  gitForTurn: boolean;
+  nativeApproved: Map<string, { turnId: string; at: number }>;
+  rejectedRules: Map<string, { turnId: string; title: string }>;
+  permissions: Map<string, HostPermission>;
+  toolFailure: ToolFailureState | null;
+  unexplainedRoutingRefusal: ToolFailureState | null;
+  turnProgress: number;
+  recoveryAttempts: number;
+  recoveryPending: RecoveryPending | null;
+  followUpActive: boolean;
+  previousStatus?: string;
+}
+
+const states = new Map<string, HostSessionState>();
+const nativeToolToken = randomBytes(32).toString('hex');
+let callbacksInstalled = false;
+let mcpConfig: (session: Awaited<ReturnType<typeof getSession>>, http: boolean) => ACP.McpServer[] = () => [];
+let globalRestrictionRoot: Promise<string> | undefined;
+const hookFile = 'codex-restriction-hook.cjs';
+
+function stateOf(id: string): HostSessionState {
+  let state = states.get(id);
+  if (!state) {
+    state = {
+      turnActive: false,
+      cancelled: false,
+      turnCancelled: false,
+      turnId: '',
+      turnAbort: null,
+      gitForTurn: false,
+      nativeApproved: new Map(),
+      rejectedRules: new Map(),
+      permissions: new Map(),
+      toolFailure: null,
+      unexplainedRoutingRefusal: null,
+      turnProgress: 0,
+      recoveryAttempts: 0,
+      recoveryPending: null,
+      followUpActive: false,
+    };
+    states.set(id, state);
+  }
+  return state;
+}
+
+function beginHostTurn(id: string, gitForTurn: boolean): HostSessionState {
+  const state = stateOf(id);
+  state.turnActive = true;
+  state.cancelled = false;
+  state.turnCancelled = false;
+  state.turnId = randomUUID();
+  state.turnAbort = new AbortController();
+  state.gitForTurn = gitForTurn;
+  state.nativeApproved.clear();
+  state.rejectedRules.clear();
+  state.toolFailure = null;
+  state.unexplainedRoutingRefusal = null;
+  state.turnProgress = 0;
+  state.recoveryAttempts = 0;
+  state.recoveryPending = null;
+  state.followUpActive = false;
+  return state;
+}
+
+function finishHostTurn(id: string): void {
+  const state = states.get(id);
+  if (!state) return;
+  if (state.cancelled) state.turnCancelled = true;
+  state.turnActive = false;
+  state.cancelled = false;
+  state.turnAbort?.abort();
+  state.turnAbort = null;
+  state.gitForTurn = false;
+  state.nativeApproved.clear();
+  state.rejectedRules.clear();
+  state.toolFailure = null;
+  state.unexplainedRoutingRefusal = null;
+  state.turnProgress = 0;
+  state.recoveryAttempts = 0;
+  state.recoveryPending = null;
+  state.followUpActive = false;
+  const hadPermissions = state.permissions.size > 0;
+  for (const [permissionId, pending] of state.permissions) {
+    pending.resolve({ outcome: { outcome: 'cancelled' } });
+    try { addEvent(id, 'permission_result', { permissionId, cancelled: true }); } catch { /* session may be gone */ }
+  }
+  state.permissions.clear();
+  if (hadPermissions) clearSessionAwaitingPermission(id);
+}
 
 function commandPreview(toolCall: Pick<ACP.ToolCallUpdate, 'title' | 'rawInput'>): string | undefined {
   const input = toolCall.rawInput;
@@ -206,7 +217,7 @@ function toolFailureFrom(details: string, previous: ToolFailureState | null): To
 
 function toolFailureForDecision(
   decision: ReturnType<typeof evaluateSessionPermission>,
-  session: ReturnType<typeof getSession>,
+  session: Awaited<ReturnType<typeof getSession>>,
   toolCall: Pick<ACP.ToolCallUpdate, 'kind' | 'title' | 'rawInput'>,
   reason: string | undefined,
   rejectedTitle: string | undefined,
@@ -229,7 +240,7 @@ function toolFailureForDecision(
   return { kind: 'shell-permission', command, reason };
 }
 
-function recoveryInstruction(failure: ToolFailureState, session: ReturnType<typeof getSession>): string {
+function recoveryInstruction(failure: ToolFailureState, session: Awaited<ReturnType<typeof getSession>>): string {
   const quoted = failure.command ? ` (${JSON.stringify(failure.command)})` : '';
   switch (failure.kind) {
     case 'shell-routing':
@@ -255,12 +266,12 @@ function recoveryInstruction(failure: ToolFailureState, session: ReturnType<type
   }
 }
 
-function followUpBlocks(sessionId: string, failure: ToolFailureState): ACP.ContentBlock[] {
-  const session = getSession(sessionId);
-  return [{
-    type: 'text',
-    text: `Continue the last developer request. ${recoveryInstruction(failure, session)} Complete independent work and reply. If you cannot proceed, explain the specific blocker in your reply.`,
-  }];
+function silentFailureNotice(failure: ToolFailureState): string {
+  return failure.kind.startsWith('mcp-')
+    ? 'Не удалось вызвать инструмент MCP. Агент завершил ход без ответа после ошибки.'
+    : failure.kind === 'tool-interrupted'
+      ? 'Вызов инструмента прервался. Агент завершил ход без ответа после попытки продолжить.'
+      : 'Запуск команды был отклонён. Агент завершил ход без ответа после отказа.';
 }
 
 function queuedTurnPending(id: string): boolean {
@@ -364,35 +375,58 @@ async function handleFollowUp(payload: { sessionId: string; request?: { stopReas
   const sessionId = payload.sessionId;
   const request = payload.request ?? {};
   const state = stateOf(sessionId);
-  if (request.error) {
-    const failure = toolFailureFrom(String(request.error), state.toolFailure) ?? state.toolFailure;
-    if (failure) state.toolFailure = failure;
-  }
-  const notice = (kind: ToolFailureKind) => ({
-    action: 'notice',
-    text: kind.startsWith('mcp-')
-      ? 'Не удалось вызвать инструмент MCP. Агент завершил ход без ответа после ошибки.'
-      : kind === 'tool-interrupted' ? 'Вызов инструмента прервался. Агент завершил ход без ответа после попытки продолжить.'
-      : 'Запуск команды был отклонён. Агент завершил ход без ответа после отказа.',
-  });
-  const session = getSession(sessionId);
-  if (!state.turnActive || state.cancelled || state.permissions.size || session.status === 'complete') return { action: 'none' };
-  if (!request.error && !['end_turn', 'cancelled', 'refusal'].includes(request.stopReason ?? '')) return { action: 'none' };
-
-  const failure = state.toolFailure ?? (
-    ['executor', 'errand', 'code-fixer'].includes(session.role) ? state.unexplainedRoutingRefusal : null
+  if (state.cancelled) return { action: 'none' };
+  const notice = (failure: ToolFailureState) => ({ action: 'notice', text: silentFailureNotice(failure) });
+  const canRecover = (stopReason: string) => (
+    (stopReason === 'end_turn' || stopReason === 'cancelled' || stopReason === 'refusal')
+    && !state.cancelled && !state.turnCancelled && !state.permissions.size
+    && getSession(sessionId).status !== 'complete'
   );
-  if (state.lastRecovery && state.turnProgress === state.lastRecovery.progress) {
-    return notice(failure?.kind ?? state.lastRecovery.kind);
+  const currentToolFailure = (): ToolFailureState | null => state.toolFailure ?? (
+    ['executor', 'errand', 'code-fixer'].includes(getSession(sessionId).role) ? state.unexplainedRoutingRefusal : null
+  );
+  const startRecovery = (failure: ToolFailureState, stopReason: string): Record<string, unknown> => {
+    if (!canRecover(stopReason)) return { action: 'none' };
+    if (state.recoveryAttempts >= MAX_TOOL_RECOVERIES) return notice(failure);
+    const session = getSession(sessionId);
+    state.recoveryAttempts += 1;
+    state.recoveryPending = { prevProgress: state.turnProgress, failure };
+    state.toolFailure = null;
+    if (state.unexplainedRoutingRefusal?.kind === failure.kind) state.unexplainedRoutingRefusal = null;
+    return {
+      action: 'prompt',
+      content_blocks: [{
+        type: 'text',
+        text: `Continue the last developer request. ${recoveryInstruction(failure, session)} Complete independent work and reply. If you cannot proceed, explain the specific blocker in your reply.`,
+      }],
+    };
+  };
+  if (request.error !== null && request.error !== undefined) {
+    const detail = String(request.error);
+    const parsed = toolFailureFrom(detail, state.toolFailure);
+    const failure = parsed ?? (!state.cancelled && state.toolFailure
+      && /(?:declined|refused|denied|interrupted|aborted|cancelled|canceled|hook)/i.test(detail)
+      ? state.toolFailure
+      : null);
+    if (!failure) return { action: 'none' };
+    state.toolFailure = failure;
+    if (state.recoveryPending) {
+      const pending = state.recoveryPending;
+      state.recoveryPending = null;
+      if (state.turnProgress === pending.prevProgress) return notice(currentToolFailure() ?? failure);
+    }
+    return startRecovery(failure, 'end_turn');
   }
+  const stopReason = String(request.stopReason ?? '');
+  if (state.recoveryPending) {
+    const pending = state.recoveryPending;
+    state.recoveryPending = null;
+    if (state.turnProgress === pending.prevProgress) return notice(currentToolFailure() ?? pending.failure);
+  }
+  if (!canRecover(stopReason)) return { action: 'none' };
+  const failure = currentToolFailure();
   if (!failure) return { action: 'none' };
-  if (state.recoveryAttempts >= MAX_TOOL_RECOVERIES) return notice(failure.kind);
-
-  state.recoveryAttempts += 1;
-  state.lastRecovery = { progress: state.turnProgress, kind: failure.kind };
-  state.toolFailure = null;
-  if (state.unexplainedRoutingRefusal?.kind === failure.kind) state.unexplainedRoutingRefusal = null;
-  return { action: 'prompt', content_blocks: followUpBlocks(sessionId, failure) };
+  return startRecovery(failure, stopReason);
 }
 
 async function authorizePermissionCallback(payload: { sessionId: string; request: { tool_call: Record<string, unknown>; options: Record<string, unknown>[] } }): Promise<ACP.RequestPermissionResponse> {
@@ -467,7 +501,7 @@ function launchBaseContext(session: Awaited<ReturnType<typeof getSession>>, agen
   const capabilities = ((session.metadata.agentCapabilities as { mcpCapabilities?: { http?: boolean } } | undefined)?.mcpCapabilities?.http)
     ?? (agents.cachedAgentOptions(agent.id)?.capabilities as { mcpHttp?: boolean } | null | undefined)?.mcpHttp
     ?? true;
-  const rules = globalRestrictions ? [] : restrictionRulesForProject(session.project_id);
+  const rules = globalRestrictions ? [] : restrictionRulesForSession(session);
   const denyGlobs = [...new Set(rules
     .filter(rule => rule.action === 'deny' && (rule.kind === 'read_file' || rule.kind === 'write_file'))
     .map(rule => rule.pattern))];
@@ -545,7 +579,7 @@ async function buildPromptContext(id: string, content: ACP.ContentBlock[], gitFo
   const sectionBriefing = restrictions
     ? globalRestrictions ? 'Draft global rules using the conversation only. This chat has no project files or shell access.'
       : 'Use read-only project context when it helps identify real paths and commands. Never run the operations the developer wants to restrict.'
-    : session.role === 'librarian' ? librarianSectionBriefing(session.metadata) : '';
+    : session.role === 'librarian' ? moduleDependencies.librarianSectionBriefing(session.metadata) : '';
   const completedWorkBriefing = (session.role === 'errand' && (session.metadata.work_done || session.metadata.auto_review_turn)
     || session.role === 'executor' && session.metadata.step_completed)
     ? 'The assigned work has already been completed. You may read and edit files, answer questions and address follow-up requests or review remarks. Do not call complete_step again; finish with an ordinary reply.' : '';
@@ -676,7 +710,7 @@ async function sessionScope(session: Awaited<ReturnType<typeof getSession>>): Pr
   return {
     root: sessionRoot,
     writable: await moduleDependencies.workspaces.writableRootsForSession(session),
-    readOnly: readOnlyRoots(),
+    readOnly: readOnlyRootsForSession(session),
     restrictWrites: sessionRoot !== project.repo_path,
   };
 }
@@ -705,7 +739,7 @@ async function authorizeFileOperation(id: string, target: string, operation: 're
   const state = states.get(id);
   if (!state || state.cancelled || isGlobalRestrictionChat(session)) throw new Error('ACP filesystem access denied');
   const scope = await sessionScope(session);
-  const rules = restrictionRulesForProject(session.project_id);
+  const rules = restrictionRulesForSession(session, target);
   const physicalScope = scope ? {
     ...scope,
     root: scope.root ? await resolvePhysicalTarget(scope.root) : scope.root,
@@ -753,7 +787,7 @@ export async function requestDeveloperPermission(id: string, request: ACP.Reques
   const evaluated = isGlobalRestrictionChat(session)
     ? { outcome: isPlangentApplicationCall(toolCall) ? 'allow' : 'deny', reasonKind: 'policy', matchedRule: null } as ReturnType<typeof evaluateSessionPermission>
     : evaluateSessionPermission(session.policy, { ...request, toolCall },
-      restrictionRulesForProject(session.project_id), scope, session.role, redirect, toolCwd);
+      restrictionRulesForToolCall(session, toolCall, toolCwd ?? scope?.root ?? null), scope, session.role, redirect, toolCwd);
   const approval = toolCall.toolCallId ? state.nativeApproved.get(toolCall.toolCallId) : undefined;
   const hookApproved = approval?.turnId === state.turnId && state.turnId !== '';
   if (hookApproved && toolCall.toolCallId) state.nativeApproved.delete(toolCall.toolCallId);
@@ -779,11 +813,13 @@ export async function requestDeveloperPermission(id: string, request: ACP.Reques
     : finalDecision.reasonKind === 'policy' && session.policy === 'read-only' && ['edit', 'delete', 'move'].includes(toolCall.kind ?? '')
       ? 'File write refused by read-only session policy.'
     : undefined;
-  if (state.turnActive) {
+  if (finalDecision.outcome === 'deny' && state.turnActive) {
     const failure = toolFailureForDecision(finalDecision, session, toolCall, denialReason, rejectedTitle);
     if (failure) {
       state.toolFailure = failure;
-      if (failure.kind === 'shell-routing' || failure.kind === 'git-routing') state.unexplainedRoutingRefusal = failure;
+      if (failure.kind === 'shell-routing' || failure.kind === 'git-routing') {
+        state.unexplainedRoutingRefusal = failure;
+      }
     }
   }
   if (finalDecision.outcome !== 'ask' && option) {
@@ -822,6 +858,11 @@ export function answerPermission(id: string, permissionId: string, optionId: str
       if (state.rejectedRules.size > 100) state.rejectedRules.clear();
       state.rejectedRules.set(rule.id, { turnId: state.turnId, title: rule.title });
     }
+  }
+  if (state.turnActive && selected.kind.startsWith('reject')) {
+    state.toolFailure = rule
+      ? { kind: 'restriction-deny', reason: restrictionRejectedReason(rule.title) }
+      : { kind: 'shell-permission' };
   }
   state.permissions.delete(permissionId);
   pending.resolve({ outcome: { outcome: 'selected', optionId } });
@@ -975,10 +1016,10 @@ export async function checkNativeTool(id: string, token: string | undefined, inp
   if (!descriptor.operations.length) return { allowed: true };
   const toolCallId = descriptor.toolCallId ?? randomUUID();
   const scope = await sessionScope(session);
-  const rules = restrictionRulesForProject(session.project_id);
   const redirect = session.policy !== 'read-only' && commandToolAvailable(session);
   const decisions = descriptor.operations.map(operation => {
     const toolCall = { ...operation.toolCall, toolCallId };
+    const rules = restrictionRulesForToolCall(session, operation.toolCall, descriptor.cwd ?? scope?.root ?? null);
     return {
       operation,
       decision: evaluateSessionPermission(session.policy, { toolCall }, rules, scope, session.role,
@@ -1019,7 +1060,7 @@ export async function checkNativeTool(id: string, token: string | undefined, inp
     ? rejectedRestrictionRule(id, asked.decision.matchedRule.id) : undefined;
   if (rejectedBefore) {
     const reason = restrictionRejectedReason(rejectedBefore);
-    state.toolFailure = { kind: 'restriction-deny', reason };
+    if (state.turnActive) state.toolFailure = { kind: 'restriction-deny', reason };
     return { allowed: false, reason };
   }
   const allowed = await authorizeCommand(id, asked.operation.title, { turnSignal, signal }, ruleSummary(asked.decision.matchedRule));
@@ -1027,12 +1068,15 @@ export async function checkNativeTool(id: string, token: string | undefined, inp
   if (!allowed) {
     const rejectedTitle = asked.decision.matchedRule
       ? rejectedRestrictionRule(id, asked.decision.matchedRule.id) : undefined;
-    return {
-      allowed: false,
-      reason: signal.aborted ? 'The native tool request was cancelled.'
-        : rejectedTitle ? restrictionRejectedReason(rejectedTitle)
-        : 'The developer did not allow this operation. Do not retry it or try to access the same resource through another tool.',
-    };
+    const reason = signal.aborted ? 'The native tool request was cancelled.'
+      : rejectedTitle ? restrictionRejectedReason(rejectedTitle)
+      : 'The developer did not allow this operation. Do not retry it or try to access the same resource through another tool.';
+    if (!signal.aborted && state.turnActive) {
+      state.toolFailure = rejectedTitle
+        ? { kind: 'restriction-deny', reason }
+        : { kind: 'shell-permission', reason };
+    }
+    return { allowed: false, reason };
   }
   return { allowed: true };
 }
@@ -1096,6 +1140,9 @@ export async function cancelSession(id: string): Promise<void> {
     state.cancelled = true;
     state.nativeApproved.clear();
     state.rejectedRules.clear();
+    state.toolFailure = null;
+    state.unexplainedRoutingRefusal = null;
+    state.recoveryPending = null;
     state.turnAbort?.abort();
     for (const [permissionId, pending] of state.permissions) {
       pending.resolve({ outcome: { outcome: 'cancelled' } });

@@ -63,7 +63,7 @@ test('the installed Codex adapter checks a native file read before execution', {
   try {
     host.configureSessionHost({ mcp: () => [] });
     const project = createProject({ name: 'Codex hook smoke', repo_path: cwd });
-    const agent = api.createAgent({
+    const agent = await api.createAgent({
       name: 'Codex hook smoke', command: 'codex',
       acp_command: process.execPath, acp_args: [entry], env,
     });

@@ -6,13 +6,14 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use plangent_settings::Settings;
 use serde_json::{json, Value};
 use tokio::time::timeout;
 
 use crate::cli::install::resolve_adapter;
 use crate::cli::{is_command_available, launch_command_for, missing_cli_error};
 use crate::models::{AgentRuntimeConfig, AgentsError, AgentsResult, OneShotRequest};
-use crate::repositories::{AgentConfigLookup, ProcessTreeTerminator};
+use crate::settings::get_agent_config;
 
 use super::client::{connect_streams, CallbackFuture, ConnectionCallbacks};
 use super::launch::LaunchEnv;
@@ -99,24 +100,14 @@ async fn apply_model_and_effort(
 /// Service of isolated one-shot ACP turns.
 #[derive(Clone)]
 pub struct OneShotService {
-    configs: Arc<dyn AgentConfigLookup>,
+    settings: Arc<Settings>,
     env: LaunchEnv,
-    terminator: Arc<dyn ProcessTreeTerminator>,
 }
 
 impl OneShotService {
-    /// Creates a one-shot service over configuration lookup, environment and
-    /// process-tree terminator.
-    pub fn new(
-        configs: Arc<dyn AgentConfigLookup>,
-        env: LaunchEnv,
-        terminator: Arc<dyn ProcessTreeTerminator>,
-    ) -> Self {
-        Self {
-            configs,
-            env,
-            terminator,
-        }
+    /// Creates a one-shot service over settings and environment.
+    pub fn new(settings: Arc<Settings>, env: LaunchEnv) -> Self {
+        Self { settings, env }
     }
 
     async fn run(
@@ -233,16 +224,14 @@ impl OneShotService {
             None => run.await,
         };
         connection.close();
-        let _ = terminate_process(pid, &mut child, &self.terminator).await;
+        let _ = terminate_process(pid, &mut child).await;
         let _ = stderr_task.await;
         outcome
     }
 
     /// Runs one bounded isolated ACP prompt and returns the assistant text.
     pub async fn run_one_shot(&self, request: OneShotRequest) -> AgentsResult<String> {
-        let config = self
-            .configs
-            .get_agent_config(&request.agent_id)?
+        let config = get_agent_config(self.settings.as_ref(), &request.agent_id)?
             .ok_or_else(|| AgentsError::not_found("Агент не найден"))?;
         let env = self.env.resolve(&config, &request.extra_env).await?;
         self.run(&config, &env, &request).await

@@ -90,9 +90,13 @@ orchestratorRouterRoutes.json('PUT /api/projects/:projectId/tasks/:taskId/queue'
     try { config = parseOrchestratorConfig(orchestrator); }
     catch (error) { return res.status(400).json({ error: errorText(error) }); }
   }
-  const updated = replaceStages(queue, stages);
-  if (config !== undefined) updated.orchestrator = config;
-  res.json(saveQueue(updated));
+  try {
+    const updated = replaceStages(queue, stages);
+    if (config !== undefined) updated.orchestrator = config;
+    res.json(saveQueue(updated));
+  } catch (error) {
+    res.status(error instanceof DomainError ? error.status : 400).json({ error: errorText(error) });
+  }
 });
 
 // POST /projects/:projectId/tasks/:taskId/queue/start — (re)launch from the first unfinished stage
@@ -108,6 +112,9 @@ orchestratorRouterRoutes.json('POST /api/projects/:projectId/tasks/:taskId/queue
     try { orchestratorConfig = parseOrchestratorConfig(options.orchestrator); }
     catch (error) { return res.status(400).json({ error: errorText(error) }); }
   }
+  if (options.repo_branches !== undefined && !Array.isArray(options.repo_branches)) {
+    return res.status(400).json({ error: 'repo_branches must be an array' });
+  }
   try {
     await withWorkStart(queue.taskId, async () => {
       for (const field of (['base_branch', 'branch_name', 'branch', 'place'] as const)) if (options[field] !== undefined && typeof options[field] !== 'string') throw new Error('Invalid ' + field);
@@ -121,10 +128,10 @@ orchestratorRouterRoutes.json('POST /api/projects/:projectId/tasks/:taskId/queue
       }
       if (orchestratorConfig !== undefined) queue.orchestrator = orchestratorConfig;
       const orch = new Orchestrator(queue);
-      try { await orch.start(); } catch (error) { await orch.fail(String(error)); throw error; }
+      try { await orch.start({ repo_branches: options.repo_branches }); } catch (error) { await orch.fail(String(error)); throw error; }
     });
     res.status(202).json(queue);
-  } catch (error) { res.status(400).json({ error: String(error instanceof Error ? error.message : error) }); }
+  } catch (error) { res.status(error instanceof DomainError ? error.status : 400).json({ error: errorText(error) }); }
 });
 
 // POST /projects/:projectId/tasks/:taskId/queue/clear-history — forget earlier runs

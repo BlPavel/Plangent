@@ -1,54 +1,50 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::process::Command;
 
-use async_trait::async_trait;
 use plangent_agent_instructions::{
-    AgentInstructions, AgentInstructionsError, AgentInstructionsResult, AgentLayoutDescriptor,
-    ExcludeBlockUpdate, GitExcludeUpdater, InstructionExportItem, InstructionKind,
-    InstructionScope, LayoutProfile, LayoutSlot, MainLayout, ProjectExcludeTarget,
+    AgentInstructions, AgentInstructionsError, AgentLayoutDescriptor, InstructionExportItem,
+    InstructionKind, InstructionScope, LayoutProfile, LayoutSlot, MainLayout, ProjectExcludeTarget,
 };
+use plangent_git::Git;
 
-#[derive(Clone, Default)]
-struct MockGitExcludes {
-    calls: Arc<Mutex<Vec<(PathBuf, ExcludeBlockUpdate)>>>,
+fn instructions() -> AgentInstructions {
+    AgentInstructions::new(Git::default())
 }
 
-impl MockGitExcludes {
-    fn calls(&self) -> Vec<(PathBuf, ExcludeBlockUpdate)> {
-        self.calls.lock().unwrap().clone()
-    }
+fn run_git(cwd: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(args)
+        .output()
+        .expect("run git");
+    assert!(
+        output.status.success(),
+        "git {:?} failed: {}",
+        args,
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
-#[async_trait]
-impl GitExcludeUpdater for MockGitExcludes {
-    async fn update_excludes(
-        &self,
-        repo_path: &Path,
-        update: ExcludeBlockUpdate,
-    ) -> AgentInstructionsResult<()> {
-        self.calls
-            .lock()
-            .unwrap()
-            .push((repo_path.to_path_buf(), update));
-        Ok(())
-    }
+fn init_repo(path: &Path) {
+    fs::create_dir_all(path).expect("repo folder");
+    run_git(path, &["init", "-b", "main"]);
 }
 
-struct FailingGitExcludes;
+fn exclude_path(repo: &Path) -> PathBuf {
+    repo.join(".git").join("info").join("exclude")
+}
 
-#[async_trait]
-impl GitExcludeUpdater for FailingGitExcludes {
-    async fn update_excludes(
-        &self,
-        _repo_path: &Path,
-        _update: ExcludeBlockUpdate,
-    ) -> AgentInstructionsResult<()> {
-        Err(AgentInstructionsError::Git {
-            message: "git failed".to_string(),
-        })
-    }
+fn write_exclude(repo: &Path, content: &str) {
+    let exclude = exclude_path(repo);
+    fs::create_dir_all(exclude.parent().expect("info folder")).expect("info folder");
+    fs::write(exclude, content).expect("write exclude");
+}
+
+fn read_exclude(repo: &Path) -> String {
+    fs::read_to_string(exclude_path(repo)).expect("read exclude")
 }
 
 fn layout_profile(
@@ -111,6 +107,7 @@ fn item(
         agent_filter: Vec::new(),
         default_body: body.to_string(),
         overrides: BTreeMap::new(),
+        frontmatter: serde_json::json!({}),
         target_roots: roots,
     }
 }
@@ -154,7 +151,7 @@ fn sync_unsync_and_rollback_cycle_restores_files() {
     fs::create_dir_all(&root).unwrap();
     let profile = layout_profile(".agent/skills", ".agent/commands", &global, "AGENTS.md");
     let active = vec![descriptor("agent-1", "Agent One", true, Some(profile))];
-    let instructions = AgentInstructions::new(Arc::new(MockGitExcludes::default()));
+    let instructions = instructions();
     let items = vec![
         item(
             InstructionKind::Skill,
@@ -238,7 +235,7 @@ fn sync_items_files_rolls_back_first_file_when_second_write_fails() {
             "AGENTS.md",
         )),
     )];
-    let instructions = AgentInstructions::new(Arc::new(MockGitExcludes::default()));
+    let instructions = instructions();
 
     let first_path = root.join(".agent/skills/plangent-first/SKILL.md");
     fs::create_dir_all(first_path.parent().unwrap()).unwrap();
@@ -296,7 +293,7 @@ fn unsync_item_files_rolls_back_first_deletion_when_second_delete_fails() {
             "AGENTS.md",
         )),
     )];
-    let instructions = AgentInstructions::new(Arc::new(MockGitExcludes::default()));
+    let instructions = instructions();
     let skill = item(
         InstructionKind::Skill,
         InstructionScope::Project,
@@ -344,7 +341,7 @@ fn sync_workspace_rolls_back_first_file_when_second_write_fails() {
             "AGENTS.md",
         )),
     )];
-    let instructions = AgentInstructions::new(Arc::new(MockGitExcludes::default()));
+    let instructions = instructions();
 
     let first_path = root.join(".agent/skills/plangent-first/SKILL.md");
     fs::create_dir_all(first_path.parent().unwrap()).unwrap();
@@ -389,7 +386,8 @@ fn sync_workspace_rolls_back_first_file_when_second_write_fails() {
 async fn sync_all_writes_active_agents_cleans_orphans_and_updates_excludes() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("project");
-    fs::create_dir_all(&root).unwrap();
+    init_repo(&root);
+    write_exclude(&root, "# developer rule\n*.local\n");
     let global = temp.path().join("global");
     let active_agent = descriptor(
         "active",
@@ -470,8 +468,7 @@ async fn sync_all_writes_active_agents_cleans_orphans_and_updates_excludes() {
     disabled.enabled = false;
     items.push(disabled);
 
-    let git = Arc::new(MockGitExcludes::default());
-    let instructions = AgentInstructions::new(git.clone());
+    let instructions = AgentInstructions::new(Git::default());
     let projects = vec![ProjectExcludeTarget {
         repo_path: root.clone(),
         hide_from_git: true,
@@ -508,20 +505,10 @@ async fn sync_all_writes_active_agents_cleans_orphans_and_updates_excludes() {
     assert_eq!(fs::read_to_string(&user_skill).unwrap(), "user skill");
     assert_eq!(fs::read_to_string(&user_notes).unwrap(), "notes");
 
-    let calls = git.calls();
-    assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].0, root);
-    assert_eq!(calls[0].1.start_marker, "# >>> plangent");
-    assert_eq!(calls[0].1.end_marker, "# <<< plangent");
-    assert_eq!(
-        calls[0].1.lines,
-        Some(vec![
-            ".plangent/".to_string(),
-            ".active/skills/plangent-*".to_string(),
-            ".active/commands/plangent-*".to_string(),
-            "AGENTS.md".to_string(),
-        ])
-    );
+    let content = read_exclude(&root);
+    assert!(content.contains("# developer rule\n*.local"));
+    assert!(content
+        .contains("# >>> plangent\n.plangent/\n.active/skills/plangent-*\n.active/commands/plangent-*\nAGENTS.md\n# <<< plangent"));
 
     // The updated exclude block is derived only from active layouts.
     let updated_agent = descriptor(
@@ -535,31 +522,73 @@ async fn sync_all_writes_active_agents_cleans_orphans_and_updates_excludes() {
             "AGENTS.md",
         )),
     );
-    let next_git = Arc::new(MockGitExcludes::default());
-    let next_instructions = AgentInstructions::new(next_git.clone());
+    let next_instructions = AgentInstructions::new(Git::default());
     next_instructions
         .sync_excludes(&projects, &[updated_agent])
         .await
         .unwrap();
-    let next_calls = next_git.calls();
-    assert_eq!(next_calls.len(), 1);
-    assert_eq!(
-        next_calls[0].1.lines,
-        Some(vec![
-            ".plangent/".to_string(),
-            ".next/skills/plangent-*".to_string(),
-            ".next/commands/plangent-*".to_string(),
-            "AGENTS.md".to_string(),
-        ])
-    );
+    let content = read_exclude(&root);
+    assert!(content.contains("# developer rule\n*.local"));
+    assert!(content
+        .contains("# >>> plangent\n.plangent/\n.next/skills/plangent-*\n.next/commands/plangent-*\nAGENTS.md\n# <<< plangent"));
+    assert!(!content.contains(".active/skills/plangent-*"));
 }
 
 #[tokio::test]
 async fn sync_excludes_applies_and_removes_managed_block() {
     let temp = tempfile::tempdir().unwrap();
     let hidden = temp.path().join("hidden");
+    let repo = temp.path().join("repo");
+    init_repo(&hidden);
+    init_repo(&repo);
+    write_exclude(
+        &repo,
+        "# developer rule\n\n# >>> plangent\n.old-entry/\n# <<< plangent\n",
+    );
+    let active = vec![descriptor(
+        "agent-1",
+        "Agent One",
+        true,
+        Some(layout_profile(
+            ".agent/skills",
+            ".agent/commands",
+            &temp.path().join("global"),
+            "CLAUDE.md",
+        )),
+    )];
+    let instructions = AgentInstructions::new(Git::default());
+    instructions
+        .sync_excludes(
+            &[
+                ProjectExcludeTarget {
+                    repo_path: hidden.clone(),
+                    hide_from_git: true,
+                    has_project_main: false,
+                },
+                ProjectExcludeTarget {
+                    repo_path: repo.clone(),
+                    hide_from_git: false,
+                    has_project_main: true,
+                },
+            ],
+            &active,
+        )
+        .await
+        .unwrap();
+    let content = read_exclude(&hidden);
+    assert!(content.contains(
+        "# >>> plangent\n.plangent/\n.agent/skills/plangent-*\n.agent/commands/plangent-*\n# <<< plangent"
+    ));
+    let removed = read_exclude(&repo);
+    assert!(removed.contains("# developer rule"));
+    assert!(!removed.contains("# >>> plangent"));
+    assert!(!removed.contains(".old-entry/"));
+}
+
+#[tokio::test]
+async fn sync_excludes_skips_plain_directory_without_git() {
+    let temp = tempfile::tempdir().unwrap();
     let plain = temp.path().join("plain");
-    fs::create_dir_all(&hidden).unwrap();
     fs::create_dir_all(&plain).unwrap();
     let active = vec![descriptor(
         "agent-1",
@@ -572,46 +601,30 @@ async fn sync_excludes_applies_and_removes_managed_block() {
             "CLAUDE.md",
         )),
     )];
-    let git = Arc::new(MockGitExcludes::default());
-    let instructions = AgentInstructions::new(git.clone());
-    instructions
+    instructions()
         .sync_excludes(
-            &[
-                ProjectExcludeTarget {
-                    repo_path: hidden.clone(),
-                    hide_from_git: true,
-                    has_project_main: false,
-                },
-                ProjectExcludeTarget {
-                    repo_path: plain.clone(),
-                    hide_from_git: false,
-                    has_project_main: true,
-                },
-            ],
+            &[ProjectExcludeTarget {
+                repo_path: plain.clone(),
+                hide_from_git: true,
+                has_project_main: false,
+            }],
             &active,
         )
         .await
         .unwrap();
-    let calls = git.calls();
-    assert_eq!(calls.len(), 2);
-    assert_eq!(calls[0].0, hidden);
-    assert_eq!(
-        calls[0].1.lines,
-        Some(vec![
-            ".plangent/".to_string(),
-            ".agent/skills/plangent-*".to_string(),
-            ".agent/commands/plangent-*".to_string(),
-        ])
-    );
-    assert_eq!(calls[1].0, plain);
-    assert_eq!(calls[1].1.lines, None);
-    assert_eq!(calls[1].1.start_marker, "# >>> plangent");
-    assert_eq!(calls[1].1.end_marker, "# <<< plangent");
+    assert!(!plain.join(".git").exists());
 }
 
 #[tokio::test]
-async fn sync_excludes_propagates_git_errors() {
+async fn sync_excludes_propagates_real_io_errors() {
     let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    init_repo(&repo);
+    let exclude = exclude_path(&repo);
+    if exclude.exists() {
+        fs::remove_file(&exclude).unwrap();
+    }
+    fs::create_dir_all(&exclude).unwrap();
     let active = vec![descriptor(
         "agent-1",
         "Agent One",
@@ -623,11 +636,10 @@ async fn sync_excludes_propagates_git_errors() {
             "CLAUDE.md",
         )),
     )];
-    let instructions = AgentInstructions::new(Arc::new(FailingGitExcludes));
-    let error = instructions
+    let error = instructions()
         .sync_excludes(
             &[ProjectExcludeTarget {
-                repo_path: temp.path().to_path_buf(),
+                repo_path: repo,
                 hide_from_git: true,
                 has_project_main: false,
             }],
@@ -635,7 +647,10 @@ async fn sync_excludes_propagates_git_errors() {
         )
         .await
         .unwrap_err();
-    assert!(matches!(error, AgentInstructionsError::Git { .. }));
+    assert!(
+        matches!(error, AgentInstructionsError::Io { .. }),
+        "unexpected error: {error}"
+    );
 }
 
 #[test]
@@ -674,7 +689,7 @@ fn remove_agent_files_removes_only_plangent_entries() {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, "user").unwrap();
     }
-    let instructions = AgentInstructions::new(Arc::new(MockGitExcludes::default()));
+    let instructions = instructions();
     instructions
         .remove_agent_files(&agent, std::slice::from_ref(&root))
         .unwrap();
@@ -686,6 +701,56 @@ fn remove_agent_files_removes_only_plangent_entries() {
     for path in &user_files {
         assert_eq!(fs::read_to_string(path).unwrap(), "user");
     }
+}
+
+#[test]
+fn remove_agent_files_removes_old_main_sections_and_keeps_active_ones() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    fs::create_dir_all(&root).unwrap();
+    let global = temp.path().join("global");
+    let agent = descriptor(
+        "agent-1",
+        "Agent One",
+        true,
+        Some(layout_profile(
+            ".agent/skills",
+            ".agent/commands",
+            &global,
+            "AGENTS.md",
+        )),
+    );
+    let main_path = root.join("AGENTS.md");
+    fs::write(
+        &main_path,
+        "Intro\n\n<!-- plangent:rules:start -->\nOld main\n<!-- plangent:rules:end -->\n\n\
+         <!-- plangent:command-run:start -->\nOld command\n<!-- plangent:command-run:end -->\n\n\
+         <!-- plangent:skill-keep:start -->\nKeep skill\n<!-- plangent:skill-keep:end -->\n\nOutro\n",
+    )
+    .unwrap();
+    let global_main = global.join("AGENTS.md");
+    fs::create_dir_all(&global).unwrap();
+    fs::write(
+        &global_main,
+        "Global user\n<!-- plangent:rules:start -->\nGlobal old\n<!-- plangent:rules:end -->\n",
+    )
+    .unwrap();
+    let mut keep = HashMap::new();
+    keep.insert(main_path.clone(), HashSet::from(["skill-keep".to_string()]));
+    let instructions = instructions();
+    instructions
+        .remove_agent_files_keeping(&agent, std::slice::from_ref(&root), &keep)
+        .unwrap();
+    let content = fs::read_to_string(&main_path).unwrap();
+    assert!(content.contains("Intro"));
+    assert!(content.contains("Outro"));
+    assert!(content.contains(
+        "<!-- plangent:skill-keep:start -->\nKeep skill\n<!-- plangent:skill-keep:end -->"
+    ));
+    assert!(!content.contains("plangent:rules"));
+    assert!(!content.contains("plangent:command-run"));
+    let global_content = fs::read_to_string(&global_main).unwrap();
+    assert_eq!(global_content, "Global user\n");
 }
 
 #[test]
@@ -707,7 +772,7 @@ fn workspace_overlay_prepare_restore_and_changed_flag() {
     fs::write(worktree.join("code.txt"), "MR code").unwrap();
     let profile = layout_profile(".agent/skills", ".agent/commands", &global, "AGENTS.md");
     let active = vec![descriptor("agent-1", "Agent One", true, Some(profile))];
-    let instructions = AgentInstructions::new(Arc::new(MockGitExcludes::default()));
+    let instructions = instructions();
     let skill = item(
         InstructionKind::Skill,
         InstructionScope::Project,
@@ -827,7 +892,7 @@ fn workspace_overlay_conflicts_on_external_edit_and_rejects_symlinks() {
     fs::write(worktree.join("AGENTS.md"), "Rules from MR commit\n").unwrap();
     let profile = layout_profile(".agent/skills", ".agent/commands", &global, "AGENTS.md");
     let active = vec![descriptor("agent-1", "Agent One", true, Some(profile))];
-    let instructions = AgentInstructions::new(Arc::new(MockGitExcludes::default()));
+    let instructions = instructions();
     let items = vec![
         item(
             InstructionKind::Skill,

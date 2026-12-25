@@ -14,8 +14,7 @@ test('finish commits → manual merge → confirmation → bare remote; recovery
   const { getDb, migrate } = await import('../../../infrastructure/db/schema');
   const { initSessions, getSession, updateSession } = await import('../../../core-services').then(() => import('../../../core/agents/sessions/sessions'));
   const { createProject } = await import('../../../core-services').then(() => import('../../../core/projects'));
-  const { createLibraryItem } = await import('../../../core-services').then(() => import('../../../core/library'));
-  const { writeItemContent } = await import('../../../core-services').then(() => import('../../../core/library/library-manager'));
+  const library = await import('../../../core-services').then(() => import('../../../core/settings'));
   const { createTask, updateTask, getTask } = await import('../../../core-services').then(() => import('../../../core/tasks'));
   const { createFinishService, getFinish } = await import('../../../core-services').then(() => import('../../../core/git/finish/index'));
   const { stage, commit } = await import('../../../core-services').then(() => import('../../../core/git/repo/git-write'));
@@ -39,8 +38,7 @@ test('finish commits → manual merge → confirmation → bare remote; recovery
     const base = git(root, 'rev-parse', 'HEAD');
     git(folder, 'init', '--bare', remote); git(root, 'remote', 'add', 'origin', remote); git(root, 'push', 'origin', 'main'); git(root, 'switch', '-c', 'feature/work');
     const project = createProject({ name: 'Finish', repo_path: root, default_agent_id: agent.id, git_settings: { commit_pattern: '^TASK' } });
-    const rules = createLibraryItem({ type: 'commit-rules', slug: 'commit_rules', title: 'Rules', description: '', scope: 'project', targets: [project.id], own_only: [], frontmatter: {}, agent_filter: [], enabled: true } as never);
-    writeItemContent(rules, 'Use TASK prefix');
+    await library.saveLibraryItem({ type: 'commit-rules', slug: 'commit_rules', title: 'Rules', description: '', scope: 'project', targets: [project.id], own_only: [], frontmatter: {}, agent_filter: [], enabled: true, content: 'Use TASK prefix' });
     const task = createTask({ project_id: project.id, key: 'TASK-42' });
     updateTask(task.id, { finish_scenario: 'commits', target_branch: 'main' });
     assert.equal(getTask(task.id)?.finish_scenario, 'commits'); assert.equal(getTask(task.id)?.target_branch, 'main');

@@ -15,6 +15,7 @@ export function addDeviationWorkflow(db: Database.Database): void {
         CREATE TABLE task_deviations_workflow (
           id TEXT PRIMARY KEY,
           task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+          project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
           step_ids TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(step_ids)),
           plan_version INTEGER,
           source TEXT NOT NULL CHECK(source IN ('orchestrator', 'executor')),
@@ -38,10 +39,10 @@ export function addDeviationWorkflow(db: Database.Database): void {
       const pick = (column: string, fallback: string) => columns.has(column) ? column : fallback;
       db.exec(`
         INSERT INTO task_deviations_workflow
-          (id, task_id, step_ids, plan_version, source, step_session_id, orchestrator_session_id,
+          (id, task_id, project_id, step_ids, plan_version, source, step_session_id, orchestrator_session_id,
            summary, reason, status, decided_by, human_decision, resolution, resolved_by,
            resolved_session_id, superseded_by, dispute_comment, fix_state, created_at, updated_at)
-        SELECT id, task_id, step_ids, plan_version, source, step_session_id, orchestrator_session_id,
+        SELECT id, task_id, ${pick('project_id', 'NULL')}, step_ids, plan_version, source, step_session_id, orchestrator_session_id,
            summary, reason, status, ${pick('decided_by', 'source')}, ${pick('human_decision', '0')},
            ${pick('resolution', "''")}, ${pick('resolved_by', "''")}, ${pick('resolved_session_id', 'NULL')},
            ${pick('superseded_by', 'NULL')}, ${pick('dispute_comment', "''")}, ${pick('fix_state', "''")},

@@ -837,7 +837,6 @@ mod tests {
     use crate::http::ReqwestTransport;
     use crate::models::{ConnectionCheckStatus, CredentialStatus};
     use crate::repositories::sqlite::SqliteIntegrationsRepository;
-    use crate::repositories::NoopUsageChecker;
     use crate::test_support::{Fixture, Response, TestServer};
     use plangent_platform::secrets::{InMemoryVault, SecretResult, VaultKind};
     use serde_json::json;
@@ -996,10 +995,7 @@ mod tests {
             repo.clone(),
             vault.clone(),
             Arc::new(ReqwestTransport::new().expect("transport")),
-            Arc::new(ConnectionsService::new(
-                repo.clone(),
-                Arc::new(NoopUsageChecker),
-            )),
+            Arc::new(ConnectionsService::new(repo.clone())),
         ));
         let ctx = auth.auth_context(&connection).expect("auth context");
         let rejected = auth.get_session(&ctx, None).await.expect("initial login");

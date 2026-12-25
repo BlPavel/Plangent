@@ -10,7 +10,7 @@ import { getSession } from '../../agents';
 import type { AgentSession } from '../../agents';
 import { getTask } from '../../tasks';
 import { getLatestPlan } from '../../preparation';
-import { resolveMrReviewInstruction, resolveReviewSkill } from '../../library';
+import { resolveMrReviewInstruction, resolveReviewSkill } from '../../settings';
 import { detail, finishThreads, openIdleThread, repo, row, state, threads } from './index';
 import { mrReviews } from './mr';
 import { remarks, sessionReview } from './remarks';

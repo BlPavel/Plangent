@@ -1,4 +1,5 @@
 import type { Agent, ErrandReviewAgent } from './index';
+import type { MultitaskBranchChoice } from './multitasks';
 export type OrchestratorSessionStatus = 'queued' | 'reviewing' | 'ready_for_execution' | 'running' | 'orchestrating' | 'waiting_for_developer' | 'complete' | 'failed' | 'stopped';
 export type QueueSessionMode = 'execute' | 'review_first';
 export type ExecutionPolicy = 'allow-all' | 'allow-edits' | 'ask';
@@ -25,6 +26,8 @@ export interface DeviationMessage {
 export interface TaskDeviation {
     id: string;
     taskId: string;
+    /** Репозиторий группы, к которому относится отклонение (для L2-стыка может быть не задан). */
+    projectId?: string;
     stepIds: string[];
     planVersion: number | null;
     source: DeviationSource;
@@ -53,6 +56,8 @@ export interface TaskDeviation {
 }
 export interface OrchestratorQueueSession {
     id: string;
+    /** ID репозитория группы для сессии мультизадачи. */
+    projectId?: string;
     kind?: 'steps' | 'review';
     points?: string[]; // point ids (pN), absent for review
     skillId?: string;
@@ -126,6 +131,7 @@ export type OrchestratorPUTQueueBody = {
         "pauseAfter"?: false | true;
         "sessions": ({
             "id"?: string;
+            "projectId"?: string;
             "kind"?: "review" | "steps";
             "points"?: (string)[];
             "skillId"?: string;
@@ -154,6 +160,8 @@ export type QueueStartBody = {
     auto_review?: boolean;
     review_agent?: ErrandReviewAgent;
     orchestrator?: QueueOrchestratorConfig;
+    /** Выбор/переопределение веток по каждому репозиторию очереди перед стартом мультизадачи. */
+    repo_branches?: MultitaskBranchChoice[];
 };
 export type OrchestratorPOSTDeviationsAcknowledgeStaleBody = {
     "beforePlanVersion"?: number;

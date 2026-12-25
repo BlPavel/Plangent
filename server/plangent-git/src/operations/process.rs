@@ -456,9 +456,8 @@ pub(crate) async fn run_process(spec: ProcessSpec, context: &GitContext) -> GitR
         // Another process may hold the write end of a pipe. The child itself
         // is done, so its produced output is collected up to a bounded grace
         // period.
-        match tokio::time::timeout(Duration::from_secs(2), &mut reader).await {
-            Ok(result) => reader_result = Some(result),
-            Err(_) => {}
+        if let Ok(result) = tokio::time::timeout(Duration::from_secs(2), &mut reader).await {
+            reader_result = Some(result);
         }
     }
 

@@ -8,6 +8,7 @@
 
 use plangent_platform::db::DbError;
 use plangent_platform::secrets::SecretVaultError;
+use plangent_projects::models::ProjectError;
 
 /// Result alias used by every settings operation.
 pub type SettingsResult<T> = Result<T, SettingsError>;
@@ -90,10 +91,35 @@ impl From<DbError> for SettingsError {
     }
 }
 
+impl From<rusqlite::Error> for SettingsError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Internal {
+            message: error.to_string(),
+        }
+    }
+}
+
 impl From<SecretVaultError> for SettingsError {
     fn from(error: SecretVaultError) -> Self {
         Self::VaultUnavailable {
             message: error.to_string(),
+        }
+    }
+}
+
+impl From<ProjectError> for SettingsError {
+    fn from(error: ProjectError) -> Self {
+        match error {
+            ProjectError::Validation { message } => Self::Validation { message },
+            ProjectError::ExistingClone { message } | ProjectError::Conflict { message } => {
+                Self::Conflict { message }
+            }
+            ProjectError::Cancelled => Self::Internal {
+                message: error.to_string(),
+            },
+            ProjectError::Git { message, .. }
+            | ProjectError::Integration { message, .. }
+            | ProjectError::Internal { message } => Self::Internal { message },
         }
     }
 }

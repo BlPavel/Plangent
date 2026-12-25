@@ -64,7 +64,7 @@ test('the installed Claude adapter runs the native hook before a built-in Read',
   try {
     host.configureSessionHost({ mcp: () => [] });
     const project = createProject({ name: 'Claude hook smoke', repo_path: cwd });
-    const agent = api.createAgent({
+    const agent = await api.createAgent({
       name: 'Claude hook smoke', command: 'claude',
       acp_command: process.execPath, acp_args: [entry], env,
     });

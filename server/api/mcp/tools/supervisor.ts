@@ -28,6 +28,7 @@ const definitions = {
       session_id: { type: 'string', description: 'ID of the queue step session under the active incident.' },
       summary: { type: 'string', description: 'Short name of the accepted compromise or departure from the plan.' },
       reason: { type: 'string', description: 'Why the compromise is acceptable and what it changes.' },
+      project_id: { type: 'string', description: 'Optional group repository project ID the deviation belongs to.' },
     },
   },
   reply_to_step: {
@@ -129,9 +130,13 @@ async function handle(name: keyof typeof definitions, session: AgentSession, arg
     return supervisor.getStepLog(session.id, stepSessionId, limit as number | undefined);
   }
   if (name === 'record_deviation') {
+    const projectId = args.project_id;
+    if (projectId !== undefined && (typeof projectId !== 'string' || !projectId.trim())) {
+      throw new DomainError('Invalid project_id');
+    }
     return supervisor.recordIncidentDeviation(session.id, stepSessionId, {
       summary: String(args.summary), reason: String(args.reason),
-    });
+    }, typeof projectId === 'string' ? projectId.trim() : undefined);
   }
   if (name === 'reply_to_step') {
     const deviation = deviationArg(args);

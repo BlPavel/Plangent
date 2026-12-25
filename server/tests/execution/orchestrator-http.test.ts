@@ -27,7 +27,7 @@ test('queue orchestrator HTTP endpoints: config, reorchestration and deviation j
   agents.configureSessionHost({ mcp: sessionMcpConfig });
 
   const mockAgentPath = path.resolve('server/tests/support/mock-acp-agent.mjs');
-  const orchestratorAgent = agents.createAgent({
+  const orchestratorAgent = await agents.createAgent({
     name: 'Holding orchestrator', command: process.execPath,
     acp_command: process.execPath, acp_args: [mockAgentPath, '--hold-incident'],
   });

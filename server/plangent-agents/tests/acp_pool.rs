@@ -1,6 +1,8 @@
 //! Integration tests of the ACP transport, adapter pool, options probe and
 //! one-shot launches against a real stdio mock adapter.
 
+mod support;
+
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -11,17 +13,13 @@ use plangent_agents::acp::launch::LaunchEnv;
 use plangent_agents::acp::one_shot::OneShotService;
 use plangent_agents::acp::pool::{AdapterCallbacks, AdapterPool, Launch};
 use plangent_agents::acp::probe::ProbeService;
-use plangent_agents::models::{AgentsError, OneShotRequest};
+use plangent_agents::models::{AgentRuntimeConfig, AgentsError, OneShotRequest};
 use plangent_agents::proxy::ProxyGateway;
 use plangent_agents::repositories::sqlite::{init_sqlite_schema, SqliteAgentSessionsRepository};
-use plangent_agents::repositories::{
-    AgentConfigLookup, AgentSessionsRepository, ProcessTreeTerminator,
-};
-use plangent_agents::test_support::{
-    MockAgentConfigLookup, MockProcessTreeTerminator, MockProxyConfigLookup,
-};
+use plangent_agents::repositories::AgentSessionsRepository;
 use plangent_platform::db::sqlite::SqliteDatabase;
 use serde_json::{json, Value};
+use support::TestSettings;
 
 fn script_path() -> String {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -196,14 +194,9 @@ async fn wait_until<F: Fn() -> bool>(predicate: F, label: &str) {
     }
 }
 
-fn terminator_dyn(mock: &Arc<MockProcessTreeTerminator>) -> Arc<dyn ProcessTreeTerminator> {
-    mock.clone()
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shared_process_serves_two_sessions_and_last_owner_terminates_it() {
-    let terminator = Arc::new(MockProcessTreeTerminator::new());
-    let pool = AdapterPool::new(terminator_dyn(&terminator));
+    let pool = AdapterPool::new();
     let launch = base_launch();
     let a = Observer::new(false);
     let b = Observer::new(false);
@@ -282,7 +275,6 @@ async fn shared_process_serves_two_sessions_and_last_owner_terminates_it() {
     // Releasing one chat closes only its session; the next lease reuses the
     // same process and can load the closed session.
     lease_a.release().await.expect("release a");
-    assert!(terminator.killed_pids().is_empty());
     assert_eq!(
         stop_reason(
             &lease_b
@@ -310,18 +302,21 @@ async fn shared_process_serves_two_sessions_and_last_owner_terminates_it() {
     lease_a.release().await.expect("release a twice");
 
     resumed.release().await.expect("release resumed");
-    assert!(terminator.killed_pids().is_empty());
+    let last_pid = lease_b.pid();
     lease_b.release().await.expect("release last");
-    let killed = terminator.killed_pids();
-    assert_eq!(killed, vec![lease_b.pid()]);
+    let fresh = pool
+        .acquire(launch.clone(), Observer::new(false).callbacks(false))
+        .await
+        .expect("fresh lease after stop");
+    assert_ne!(fresh.pid(), last_pid);
+    fresh.release().await.expect("release fresh");
     assert!(a.failures().is_empty());
     assert!(b.failures().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn environment_and_parallel_isolated_acquisitions_get_distinct_processes() {
-    let terminator = Arc::new(MockProcessTreeTerminator::new());
-    let pool = AdapterPool::new(terminator_dyn(&terminator));
+    let pool = AdapterPool::new();
     let launch_a = base_launch();
     let mut env_b = current_env();
     env_b.insert("MOCK_ACCOUNT".to_string(), "different".to_string());
@@ -349,13 +344,11 @@ async fn environment_and_parallel_isolated_acquisitions_get_distinct_processes()
     lease_a.release().await.expect("release a");
     lease_b.release().await.expect("release b");
     lease_isolated.release().await.expect("release isolated");
-    assert_eq!(terminator.killed_pids().len(), 3);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unknown_and_released_session_ids_are_denied() {
-    let terminator = Arc::new(MockProcessTreeTerminator::new());
-    let pool = AdapterPool::new(terminator_dyn(&terminator));
+    let pool = AdapterPool::new();
     let launch = base_launch();
     let a = Observer::new(true);
     let b = Observer::new(true);
@@ -477,13 +470,11 @@ async fn unknown_and_released_session_ids_are_denied() {
     assert_eq!(b.permissions(), vec![two_id.clone()]);
 
     lease_b.release().await.expect("release b");
-    assert_eq!(terminator.killed_pids(), vec![lease_b.pid()]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn failed_close_drains_process_without_killing_sibling() {
-    let terminator = Arc::new(MockProcessTreeTerminator::new());
-    let pool = AdapterPool::new(terminator_dyn(&terminator));
+    let pool = AdapterPool::new();
     let mut env = current_env();
     env.insert("MOCK_FAIL_CLOSE".to_string(), "1".to_string());
     let launch = Launch {
@@ -537,8 +528,7 @@ async fn failed_close_drains_process_without_killing_sibling() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn transport_failure_fails_every_bound_owner_and_rejects_pending_requests() {
-    let terminator = Arc::new(MockProcessTreeTerminator::new());
-    let pool = AdapterPool::new(terminator_dyn(&terminator));
+    let pool = AdapterPool::new();
     let launch = base_launch();
     let a = Observer::new(false);
     let b = Observer::new(false);
@@ -578,11 +568,6 @@ async fn transport_failure_fails_every_bound_owner_and_rejects_pending_requests(
     assert_eq!(a.failures().len(), 1);
     assert_eq!(b.failures().len(), 1);
     assert!(!a.failures()[0].is_empty());
-    wait_until(
-        || terminator.killed_pids().contains(&old_pid),
-        "terminator called",
-    )
-    .await;
 
     // Next acquire starts a fresh process.
     let replacement_observer = Observer::new(false);
@@ -601,8 +586,8 @@ async fn isolated_probe_caches_options_and_one_shot_returns_assistant_text() {
     init_sqlite_schema(&db).expect("schema fixture");
     let repository = Arc::new(SqliteAgentSessionsRepository::new(db));
     let repository_dyn: Arc<dyn AgentSessionsRepository> = repository.clone();
-    let lookup = Arc::new(MockAgentConfigLookup::new());
-    let config = plangent_agents::models::AgentRuntimeConfig {
+    let settings = TestSettings::new();
+    let config = AgentRuntimeConfig {
         id: "agent-probe".to_string(),
         name: "Probe".to_string(),
         acp_command: "node".to_string(),
@@ -618,25 +603,18 @@ async fn isolated_probe_caches_options_and_one_shot_returns_assistant_text() {
     };
     let mut one_shot_config = config.clone();
     one_shot_config.id = "agent-one-shot".to_string();
+    one_shot_config.name = "One shot".to_string();
     one_shot_config.acp_args = vec![script_path(), "--no-early".to_string()];
-    lookup.insert(config);
-    lookup.insert(one_shot_config);
-    let configs: Arc<dyn AgentConfigLookup> = lookup.clone();
+    settings.insert_agent(&config);
+    settings.insert_agent(&one_shot_config);
     let data_dir = tempfile::tempdir().expect("data dir");
     let env = LaunchEnv::new(
         ProxyGateway::new(),
-        Arc::new(MockProxyConfigLookup::new()),
+        settings.settings(),
         current_env(),
         data_dir.path().to_path_buf(),
     );
-    let terminator = Arc::new(MockProcessTreeTerminator::new());
-    let terminator_dyn = terminator_dyn(&terminator);
-    let probe = ProbeService::new(
-        configs.clone(),
-        repository_dyn.clone(),
-        env.clone(),
-        terminator_dyn.clone(),
-    );
+    let probe = ProbeService::new(settings.settings(), repository_dyn.clone(), env.clone());
     assert!(probe
         .cached_agent_options("agent-probe")
         .expect("cached empty")
@@ -666,7 +644,6 @@ async fn isolated_probe_caches_options_and_one_shot_returns_assistant_text() {
     .expect("cached json");
     assert_eq!(raw["launch"], json!(launch));
     assert_eq!(raw["commands"][0]["name"], json!("help"));
-    assert_eq!(terminator.killed_pids().len(), 1);
 
     let cached = probe
         .cached_agent_options("agent-probe")
@@ -679,11 +656,6 @@ async fn isolated_probe_caches_options_and_one_shot_returns_assistant_text() {
         .await
         .expect("cached probe");
     assert_eq!(second.at, first.at);
-    assert_eq!(
-        terminator.killed_pids().len(),
-        1,
-        "cache hit must not spawn"
-    );
 
     let refreshed = probe
         .probe_agent_options("agent-probe", true, "1.0.0")
@@ -691,9 +663,8 @@ async fn isolated_probe_caches_options_and_one_shot_returns_assistant_text() {
         .expect("refresh probe");
     assert_eq!(refreshed.launch, first.launch);
     assert_eq!(refreshed.commands, first.commands);
-    assert_eq!(terminator.killed_pids().len(), 2);
 
-    let one_shot = OneShotService::new(configs.clone(), env.clone(), terminator_dyn.clone());
+    let one_shot = OneShotService::new(settings.settings(), env.clone());
     let workspace = tempfile::tempdir().expect("workspace");
     let result = one_shot
         .run_one_shot(OneShotRequest {
@@ -709,10 +680,9 @@ async fn isolated_probe_caches_options_and_one_shot_returns_assistant_text() {
         .await
         .expect("one shot");
     assert_eq!(result, "hello world");
-    assert_eq!(terminator.killed_pids().len(), 3);
 
     // Missing launch command maps to agent_cli_missing with the install plan.
-    let missing = plangent_agents::models::AgentRuntimeConfig {
+    let missing = AgentRuntimeConfig {
         id: "agent-missing".to_string(),
         name: "Missing".to_string(),
         acp_command: "definitely-missing-acp-cli".to_string(),
@@ -726,7 +696,7 @@ async fn isolated_probe_caches_options_and_one_shot_returns_assistant_text() {
         preset_acp_command: None,
         preset_acp_args: Vec::new(),
     };
-    lookup.insert(missing);
+    settings.insert_agent(&missing);
     let error = probe
         .probe_agent_options("agent-missing", false, "1.0.0")
         .await

@@ -8,7 +8,7 @@ import { validateGitSettings } from '../settings';
 import { isInside } from '../shared';
 import { getWorkspace, updateWorkspace } from './store';
 import { workspaceEnv } from './ports';
-import { syncWorkspaceLibrary } from '../library';
+import { syncWorkspaceLibrary } from '../settings';
 import { serializeGit } from '../../infrastructure/git/operations';
 import { gitAdapter } from '../../infrastructure/git/adapter';
 
@@ -18,7 +18,7 @@ const fs = process.versions.electron
   : nodeFs;
 
 /** Common shell globs, also on Electron's Node versions without fs.glob. */
-function globRegex(pattern: string): RegExp {
+export function globRegex(pattern: string): RegExp {
   let result = '^', braces = 0;
   for (let i = 0; i < pattern.length; i++) {
     const c = pattern[i];
@@ -47,7 +47,7 @@ function matchesPrefix(parts: string[], pattern: string[], index = 0, offset = 0
 }
 
 /** Refuse symlinks/junctions on either side, including existing destination ancestors. */
-async function safePath(root: string, relative: string): Promise<string> {
+export async function safePath(root: string, relative: string): Promise<string> {
   const target = path.resolve(root, relative);
   if (!isInside(root, target) || relative.split(/[/\\]/).some(p => p.toLowerCase() === '.git')) throw new Error('Copy path escapes workspace');
   let current = root;

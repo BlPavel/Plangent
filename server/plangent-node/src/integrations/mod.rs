@@ -222,11 +222,6 @@ impl IntegrationsModule {
         }
     }
 
-    #[napi]
-    pub fn delete_connection(&self, id: String) -> NativeCallResult {
-        self.call(|facade| facade.delete_connection(&id))
-    }
-
     // HTTP requests and cancellation ----------------------------------------
 
     /// Registers a cancellation token for one HTTP operation.

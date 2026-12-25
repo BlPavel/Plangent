@@ -17,7 +17,7 @@ test('commit generation stays separate from user chats', async () => {
   const { insertWorkspace, updateWorkspace } = await import('../../../core-services').then(() => import('../../../core/workspaces/store'));
   sessions.initSessions();
   host.configureSessionHost({ mcp: () => [] });
-  const agent = createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath,
+  const agent = await createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath,
     acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs')] });
   const project = createProject({ name: 'Test', repo_path: root });
   const chat = sessions.createSession({ project_id: project.id, agent_id: agent.id, role: 'chat', policy: 'ask' });
@@ -39,7 +39,7 @@ test('commit generation stays separate from user chats', async () => {
     const task = createTask({ project_id: project.id, key: 'TASK-1' });
     const workspace = insertWorkspace({ project_id: project.id, task_id: task.id, branch: 'fix/WMT-1', base_branch: 'main', path: workspaceRoot });
     updateWorkspace(workspace.id, { status: 'ready' });
-    const inspector = createAgent({ name: 'Inspector', command: process.execPath, acp_command: process.execPath,
+    const inspector = await createAgent({ name: 'Inspector', command: process.execPath, acp_command: process.execPath,
       acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs'), '--inspect-workspace'] });
     const scoped = JSON.parse(await oneShot(project.id, { agentId: inspector.id }, 'Write a commit message', { workspaceId: workspace.id })) as { cwd: string };
     assert.equal(scoped.cwd, workspaceRoot);

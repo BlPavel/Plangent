@@ -5,7 +5,10 @@ import type * as work from '../work';
 export const moduleDependencies = {} as {
   preparation: Pick<typeof preparation, 'analysisToolContext'>;
   /** A task's finish that went through closes its work, as the manual «Закрыть работу» does. */
-  work?: Pick<typeof work, 'closeWork'>;
+  work?: Pick<typeof work, 'closeWork' | 'closeCheck' | 'refreshMultitaskRepoStale'> & {
+    /** Recomputes multitask staleness after a server-side Git action in a workspace. */
+    onWorkspaceChanged?: (root: string) => void | Promise<void>;
+  };
 };
 
 export function configureDependencies(dependencies: typeof moduleDependencies): void {

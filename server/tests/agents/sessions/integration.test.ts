@@ -16,7 +16,7 @@ test('stdio ACP lifecycle persists coalesced messages, serializes queue, resolve
   const { createProject } = await import('../../../core-services').then(() => import('../../../core/projects'));
   repository.initSessions();
   host.configureSessionHost({ mcp: () => [] });
-  const agent = createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath, acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs')] });
+  const agent = await createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath, acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs')] });
   const project = createProject({ name: 'Test', repo_path: temp });
   const session = repository.createSession({ project_id: project.id, agent_id: agent.id, role: 'chat', policy: 'ask' });
   async function until(check: () => boolean) {
@@ -50,6 +50,7 @@ test('stdio ACP lifecycle persists coalesced messages, serializes queue, resolve
     const acpPermission = host.snapshot(session.id).permissions[0];
     host.answerPermission(session.id, acpPermission.permissionId, 'yes');
     await until(() => repository.history(session.id).filter(e => e.type === 'turn_end').length === 5);
+    await until(() => { try { host.captureGitTurn(session.id); return false; } catch { return true; } });
     assert.equal(await host.authorizeGitAction(session.id, 'Git fetch', approvedTurn), null);
     await host.sendPrompt(session.id, [{ type: 'text', text: 'permission' }]);
     await until(() => host.snapshot(session.id).permissions.length === 1);

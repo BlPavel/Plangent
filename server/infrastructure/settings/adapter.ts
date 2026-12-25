@@ -11,7 +11,16 @@
  * `DomainError` for a missing role agent, `SecretVaultError` for an unavailable
  * vault and plain `Error` for validation and other failures.
  */
-import type { Agent, AgentPreset, GitSettings, LayoutProfile } from '@contracts';
+import type {
+  Agent,
+  AgentPreset,
+  GitSettings,
+  LayoutProfile,
+  LibraryItem,
+  LibraryItemType,
+  LibraryScope,
+} from '@contracts';
+import type { InstructionTextState } from '@contracts';
 import type { AgentProxySettings, ProxyConnection } from '../../models/agent-proxy';
 import { DomainError } from '../../models/domain-error';
 import { ProjectError } from '../../models/project-error';
@@ -22,6 +31,7 @@ import type {
   NativeError,
   NativeExternalVaultCallbacks,
   NativeSettings,
+  NativeWorkflows,
 } from '../native/addon';
 import { ensureNativeRuntime, nativeVaultSyncCallbacks } from '../native/runtime';
 
@@ -115,10 +125,17 @@ export interface RestrictionRuleOverrides {
 }
 
 let instance: NativeSettings | undefined;
+let workflowsInstance: NativeWorkflows | undefined;
 
 function native(): NativeSettings {
   instance ??= new (loadNativeAddon().NativeSettings)();
   return instance;
+}
+
+function workflowsNative(): NativeWorkflows {
+  ensureNativeRuntime();
+  workflowsInstance ??= new (loadNativeAddon().NativeWorkflows)();
+  return workflowsInstance;
 }
 
 function settingsRuntime(): NativeSettings {
@@ -231,6 +248,137 @@ export function effectiveGitSettings(projectId: string): ResolvedGitSettings {
 }
 
 // ---------------------------------------------------------------------------
+// Instruction library: defaults, reads, resolution and availability
+
+export interface LibraryItemWithContent extends LibraryItem {
+  content: string;
+  overrides: Record<string, string>;
+}
+
+export interface ResolvedInstructionText {
+  type: LibraryItemType;
+  slug: string;
+  level: 'direct' | 'group' | 'global' | 'default';
+  item_id: string | null;
+  global_only: boolean;
+  content: string;
+}
+
+export interface ReviewSkillSummary {
+  id: string;
+  title: string;
+  description: string;
+  origin: 'global' | 'group' | 'direct';
+  is_default?: boolean;
+}
+
+export interface ResolvedReviewSkill {
+  id: string;
+  title: string;
+  content: string;
+}
+
+export interface LibraryItemFilterInput {
+  type?: LibraryItemType;
+  scope?: LibraryScope;
+  projectId?: string;
+  enabledOnly?: boolean;
+}
+
+export type CodeReviewSkillSelection =
+  | { kind: 'default' }
+  | { kind: 'none' }
+  | { kind: 'skill'; id: string };
+
+export function defaultInstructionText(itemType: string): string | null {
+  return decode<string | null>(native().defaultInstructionText(itemType));
+}
+
+export function builtinProtocol(name: string): string | string[] {
+  return decode<string | string[]>(native().builtinProtocol(name));
+}
+
+export function listLibraryItems(filter: LibraryItemFilterInput = {}): LibraryItem[] {
+  const wire: Record<string, unknown> = {};
+  if (filter.type !== undefined) wire.type = filter.type;
+  if (filter.scope !== undefined) wire.scope = filter.scope;
+  if (filter.projectId !== undefined) wire.project_id = filter.projectId;
+  if (filter.enabledOnly !== undefined) wire.enabled_only = filter.enabledOnly;
+  return decode<LibraryItem[]>(settingsRuntime().listLibraryItems(payload(wire)));
+}
+
+export function getLibraryItem(id: string): LibraryItemWithContent | null {
+  return decode<LibraryItemWithContent | null>(settingsRuntime().getLibraryItem(id));
+}
+
+export function libraryItemsFor(
+  projectId: string,
+  itemType?: LibraryItemType | null,
+): (LibraryItem & { origin: 'global' | 'group' | 'direct' })[] {
+  return decode<Array<LibraryItem & { origin: 'global' | 'group' | 'direct' }>>(
+    settingsRuntime().libraryItemsFor(projectId, itemType ?? null),
+  );
+}
+
+export function resolveInstructionText(
+  itemType: LibraryItemType,
+  projectId?: string | null,
+): ResolvedInstructionText {
+  return decode<ResolvedInstructionText>(
+    settingsRuntime().resolveInstructionText(itemType, projectId ?? null),
+  );
+}
+
+export function instructionTextState(
+  itemType: LibraryItemType,
+  scope: LibraryScope,
+  projectId?: string | null,
+): InstructionTextState {
+  return decode<InstructionTextState>(
+    settingsRuntime().instructionTextState(itemType, scope, projectId ?? null),
+  );
+}
+
+export function listReviewSkills(
+  itemType: LibraryItemType,
+  projectId: string,
+): ReviewSkillSummary[] {
+  return decode<ReviewSkillSummary[]>(settingsRuntime().listReviewSkills(itemType, projectId));
+}
+
+export function resolveCodeReviewSkill(
+  projectId: string,
+  selection: CodeReviewSkillSelection,
+): ResolvedReviewSkill | null {
+  const encoded = selection.kind === 'default'
+    ? JSON.stringify('Default')
+    : selection.kind === 'none'
+      ? JSON.stringify('None')
+      : JSON.stringify({ Skill: selection.id });
+  return decode<ResolvedReviewSkill | null>(
+    settingsRuntime().resolveCodeReviewSkill(projectId, encoded),
+  );
+}
+
+export function resolveMaterialReviewSkill(
+  itemType: 'plan-review-skill' | 'architecture-review-skill' | 'qa-review-skill',
+  projectId: string,
+  skillId?: string | null,
+): ResolvedReviewSkill | null {
+  return decode<ResolvedReviewSkill | null>(
+    settingsRuntime().resolveMaterialReviewSkill(itemType, projectId, skillId ?? null),
+  );
+}
+
+export function validateLibraryAvailability(input: unknown): {
+  scope: LibraryScope;
+  targets: string[];
+  own_only: string[];
+} {
+  return decode(settingsRuntime().validateLibraryAvailability(payload(input)));
+}
+
+// ---------------------------------------------------------------------------
 // Agent catalog and presets
 
 function normalizeLayoutProfile(profile: LayoutProfile | null | undefined): LayoutProfile | null {
@@ -300,17 +448,17 @@ export function getAgent(id: string): Agent | null {
   return decode<Agent | null>(settingsRuntime().getAgent(id));
 }
 
-export function createAgent(input: AgentInput): Agent {
-  return normalizeAgent(decode<Agent>(settingsRuntime().createAgent(payload(input))));
+export async function createAgent(input: AgentInput): Promise<Agent> {
+  return normalizeAgent(decode<Agent>(await workflowsNative().createAgent(payload(input))));
 }
 
 export async function updateAgent(id: string, patch: AgentPatch): Promise<Agent | null> {
-  const updated = decode<Agent | null>(await settingsRuntime().updateAgent(id, payload(patch)));
+  const updated = decode<Agent | null>(await workflowsNative().updateAgent(id, payload(patch)));
   return updated ? normalizeAgent(updated) : null;
 }
 
 export async function deleteAgent(id: string): Promise<boolean> {
-  return decode<boolean>(await settingsRuntime().deleteAgent(id));
+  return decode<boolean>(await workflowsNative().deleteAgent(id));
 }
 
 // ---------------------------------------------------------------------------
@@ -386,7 +534,7 @@ export function agentProxyConnection(): ProxyConnection {
 }
 
 export function saveAgentProxy(input: unknown): SavedAgentProxy {
-  return decode(settingsRuntime().saveAgentProxy(payload(input), activeVaultCallbacks()));
+  return decode(workflowsNative().saveAgentProxy(payload(input), activeVaultCallbacks()));
 }
 
 // ---------------------------------------------------------------------------

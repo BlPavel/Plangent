@@ -15,7 +15,7 @@
 import type { GitSettings, Project, ProjectConfig, ProjectKind } from '../../models';
 import type { DocsSelection, SourceType } from '../../models/integrations';
 import { IntegrationError } from '../../models/integration-error';
-import { ExistingCloneError, ProjectError } from '../../models/project-error';
+import { ExistingCloneError, ProjectConflictError, ProjectError } from '../../models/project-error';
 import { GitOperationError } from '../git/errors';
 import type { GitOperationOptions } from '../git/adapter';
 import { loadNativeAddon } from '../native/addon';
@@ -24,6 +24,7 @@ import type {
   NativeDocsHooks,
   NativeError,
   NativeProjects,
+  NativeWorkflows,
 } from '../native/addon';
 import { ensureNativeRuntime } from '../native/runtime';
 
@@ -69,10 +70,17 @@ export interface ProjectWithActiveTasks extends Project {
 // Native instance and database lifecycle
 
 let instance: NativeProjects | undefined;
+let workflowsInstance: NativeWorkflows | undefined;
 
 function native(): NativeProjects {
   instance ??= new (loadNativeAddon().NativeProjects)();
   return instance;
+}
+
+function workflowsNative(): NativeWorkflows {
+  ensureNativeRuntime();
+  workflowsInstance ??= new (loadNativeAddon().NativeWorkflows)();
+  return workflowsInstance;
 }
 
 /** Ensures the shared native runtime opened the migrated database. */
@@ -112,6 +120,7 @@ function restoreError(failure: NativeError | null | undefined): Error {
     status: 500,
   };
   if (error.code === 'reuse_existing') return new ExistingCloneError(error.message);
+  if (error.code === 'conflict') return new ProjectConflictError(error.message);
   if (error.code === 'cancelled') return abortError(error.message);
   if (error.code === 'validation') return new ProjectError(error.message);
   const details = parseDetails(error.details);
@@ -164,15 +173,15 @@ export function listProjectsWithActiveTasks(): ProjectWithActiveTasks[] {
 }
 
 export function createProject(input: ProjectInput, docsHooks: NativeDocsHooks): Project {
-  return decode(ensureReady().createProject(payload(input), docsHooks));
+  return decode(workflowsNative().createProject(payload(input), docsHooks));
 }
 
-export function updateProject(
+export async function updateProject(
   id: string,
   input: Partial<ProjectInput>,
   docsHooks: NativeDocsHooks,
-): Project | null {
-  return decode(ensureReady().updateProject(id, payload(input), docsHooks)) ?? null;
+): Promise<Project | null> {
+  return decode(await workflowsNative().updateProject(id, payload(input), docsHooks)) ?? null;
 }
 
 export function deleteProject(id: string, docsHooks: NativeDocsHooks): boolean {
@@ -216,7 +225,7 @@ export async function createProjectFromFolder(
   docsHooks: NativeDocsHooks,
 ): Promise<Project> {
   options.signal?.throwIfAborted();
-  const target = ensureReady();
+  const target = workflowsNative();
   const operation = target.beginOperation(options.onOutput ?? null);
   const onAbort = () => target.cancelOperation(operation);
   options.signal?.addEventListener('abort', onAbort, { once: true });

@@ -12,8 +12,8 @@ test('MR worktrees receive current local and library instructions and restore th
   const originalCwd = process.cwd();
   process.chdir(temporary); // Library content and every Git write stay inside the disposable fixture.
   const { initializeAgentPresets, initSessions, updateSession, getSession } = await import('../../../core-services').then(() => import('../../../core/agents'));
-  const library = await import('../../../core/library');
-  const { writeItemContent } = await import('../../../core/library/library-manager');
+  const library = await import('../../../core/settings');
+  const { restoreReviewLibrary } = await import('../../../core/review/review-workspace');
   const { getDb } = await import('../../../infrastructure/db/schema');
   const review = await import('../../../core/review/branch');
   initializeAgentPresets();
@@ -34,15 +34,13 @@ test('MR worktrees receive current local and library instructions and restore th
   getDb().prepare("INSERT INTO projects(id,kind,name,key,repo_path) VALUES ('p','project','P','p',?)").run(root);
   getDb().prepare("INSERT INTO projects(id,kind,name,key,repo_path) VALUES ('g','group','Group','g',?)").run(path.join(temporary, 'group'));
   getDb().prepare("UPDATE projects SET group_id='g' WHERE id='p'").run();
-  getDb().prepare("UPDATE agents SET active=1 WHERE id='agent-codex'").run();
-  const rules = library.createLibraryItem({ type: 'main', slug: 'review-rules', title: 'Rules', scope: 'project', targets: ['p'] });
-  const skill = library.createLibraryItem({ type: 'skill', slug: 'review-check', title: 'Check', description: 'Check project rules', scope: 'project', targets: ['p'] });
-  const groupSkill = library.createLibraryItem({ type: 'skill', slug: 'group-check', title: 'Group check', scope: 'project', targets: ['g'] });
-  const command = library.createLibraryItem({ type: 'command', slug: 'review-command', title: 'Review command', scope: 'project', targets: ['p'] });
-  writeItemContent(groupSkill, 'Inherited group skill');
-  writeItemContent(command, 'Project command');
-  writeItemContent(rules, 'Current library rules');
-  writeItemContent(skill, 'Current library skill');
+  getDb().prepare("UPDATE agents SET active=CASE WHEN id='agent-codex' THEN 1 ELSE 0 END").run();
+  const rules = await library.saveLibraryItem({ type: 'main', slug: 'review-rules', title: 'Rules', scope: 'project', targets: ['p'], content: 'Current library rules' });
+  const skill = await library.saveLibraryItem({ type: 'skill', slug: 'review-check', title: 'Check', description: 'Check project rules', scope: 'project', targets: ['p'], content: 'Current library skill' });
+  const groupSkill = await library.saveLibraryItem({ type: 'skill', slug: 'group-check', title: 'Group check', scope: 'project', targets: ['g'], content: 'Inherited group skill' });
+  const command = await library.saveLibraryItem({ type: 'command', slug: 'review-command', title: 'Review command', scope: 'project', targets: ['p'], content: 'Project command' });
+  // Synced files in the main project folder are not part of this local-workspace fixture.
+  fs.rmSync(path.join(root, '.agents'), { recursive: true, force: true });
   fs.writeFileSync(path.join(root, 'AGENTS.md'), 'Current local rules\n');
   const localSkill = '.agents/skills/local/SKILL.md';
   fs.mkdirSync(path.dirname(path.join(root, localSkill)), { recursive: true });
@@ -65,9 +63,9 @@ test('MR worktrees receive current local and library instructions and restore th
   updateSession(thread.session_id, { acp_session_id: 'old-catalog' });
   await review.openThread('p', id, {}, { agentId: 'agent-codex' });
   assert.equal(getSession(thread.session_id).acp_session_id, 'old-catalog');
-  writeItemContent(rules, 'Updated library rules');
-  writeItemContent(skill, 'Updated library skill');
-  fs.unlinkSync(path.join(root, localSkill));
+  getDb().prepare('UPDATE library_items SET content=? WHERE id=?').run('Updated library rules', rules.id);
+  getDb().prepare('UPDATE library_items SET content=? WHERE id=?').run('Updated library skill', skill.id);
+  fs.rmSync(path.join(root, '.agents'), { recursive: true, force: true });
   updateSession(thread.session_id, { status: 'thinking' });
   await assert.rejects(review.openIdleThread('p', id, 'Busy', { agentId: 'agent-codex' }), /Busy/);
   assert.match(fs.readFileSync(installedSkill, 'utf8'), /Current library skill/);
@@ -90,7 +88,7 @@ test('MR worktrees receive current local and library instructions and restore th
   assert.equal(fs.readFileSync(installedMain, 'utf8'), 'External edit');
   fs.writeFileSync(installedMain, mainBytes);
   // Reopening from disk restores tracked instructions and removes only the overlay.
-  library.restoreReviewLibrary(workspace);
+  restoreReviewLibrary(workspace);
   assert.equal(fs.readFileSync(path.join(workspace, 'AGENTS.md'), 'utf8'), 'Rules from MR commit\n');
   assert.equal(fs.existsSync(installedSkill), false);
   assert.equal(fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8'), 'Current local rules\n');

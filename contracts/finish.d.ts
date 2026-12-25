@@ -24,6 +24,10 @@ export interface FinishOptions {
     commitMode?: 'single' | 'split';
     /** Continue the selected scenario without pausing for review. */
     autoContinue?: boolean;
+    /** Internal: leave the completed work open so a multitask finish chain finalizes it. */
+    skipAutoClose?: boolean;
+    /** Internal: links block for already created upstream merge requests included in the MR description. */
+    upstreamMrLinks?: string;
 }
 export interface FinishMrDraft {
     title: string;

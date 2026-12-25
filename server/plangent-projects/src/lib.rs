@@ -22,6 +22,7 @@ pub mod api;
 pub mod models;
 pub mod repositories;
 pub mod services;
+pub mod unchecked;
 
 #[cfg(test)]
 mod test_support;

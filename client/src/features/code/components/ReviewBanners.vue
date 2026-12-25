@@ -35,7 +35,7 @@ import { computed } from 'vue'
 import AppButton from '@shared/ui/AppButton.vue'
 import { IconClose } from '@shared/ui/icons'
 import { useAppStore } from '@core/stores/app'
-import { useCodeStore } from '../stores/code'
+import { useCodeContext } from '../stores/context'
 import { useReviewAgentStore } from '../stores/review-agent'
 import { commitWord, plural, remarkWord, roundWord } from '../utils/words'
 import FinishReview from './FinishReview.vue'
@@ -43,9 +43,9 @@ import FinishReview from './FinishReview.vue'
 /** isolated: the Проверка of a work, which only shows its own review. */
 const props = defineProps<{ isolated?: boolean }>()
 const emit = defineEmits<{ 'open-items': [] }>()
-const store = useCodeStore()
+const store = useCodeContext()
 const app = useAppStore()
-const agent = useReviewAgentStore()
+const agent = useReviewAgentStore(store.instance)
 
 type Banner = { id: 'opened' | 'other' | 'elsewhere' | 'working' | 'committed' | 'summary'; tone: 'info' | 'warn'; text: string }
 const short = (hash: string | null | undefined) => (hash ? hash.slice(0, 7) : '—')

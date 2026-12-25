@@ -5,8 +5,10 @@ import { addTaskDeviations } from './020-task-deviations';
 import { addPlanReviewClosed } from './021-plan-review-closed';
 import { addRestrictionRules } from './022-restriction-rules';
 import { migrateDangerousCommands } from './023-migrate-dangerous-commands';
+import { addMultitasks } from './024-multitasks';
 import { addAgentSessionsSchema } from './024-agent-sessions-schema';
 import { addCodeReviewExternal } from './025-code-review-external';
+import { addLibraryContentColumns, backfillLibraryContentToSqlite } from './025-library-content-sqlite';
 import { addConflictWorkflow } from './026-conflict-workflow';
 import { addDeviationWorkflow } from './027-deviation-workflow';
 import { addBranchQuestionRemark } from './012-branch-question-remark';
@@ -289,9 +291,12 @@ export function migrate(db: Database.Database): void {
   addPlanReviewClosed(db);
   addRestrictionRules(db);
   migrateDangerousCommands(db);
+  addMultitasks(db);
   addAgentSessionsSchema(db);
+  addDeviationWorkflow(db);
   addCodeReviewExternal(db);
   addConflictWorkflow(db);
-  addDeviationWorkflow(db);
+  addLibraryContentColumns(db);
+  backfillLibraryContentToSqlite(db);
 }
 

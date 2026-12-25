@@ -20,7 +20,6 @@ use serde_json::Value;
 use crate::api::Integrations;
 use crate::http::transport::ReqwestTransport;
 use crate::repositories::sqlite::{init_sqlite_schema, SqliteIntegrationsRepository};
-use crate::repositories::NoopUsageChecker;
 
 /// One recorded request.
 #[derive(Clone, Debug)]
@@ -213,7 +212,6 @@ impl Fixture {
         let integrations = Arc::new(Integrations::new(
             repo,
             vault,
-            Arc::new(NoopUsageChecker),
             Arc::new(ReqwestTransport::new().expect("transport")),
         ));
         Self { db, integrations }

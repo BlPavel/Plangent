@@ -19,9 +19,9 @@ test('conflict cards: threads, failed outcome, sides, auto apply, error retry, r
   const conflicts = await import('../../../core-services').then(() => import('../../../core/git/conflicts/index'));
   sessions.initSessions();
   host.configureSessionHost({ mcp: () => [] });
-  const agent = createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath, acp_args: [mock] });
+  const agent = await createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath, acp_args: [mock] });
   const project = createProject({ name: 'Project', repo_path: path.join(root, 'project') });
-  updateProject(project.id, { git_settings: { conflict_agent_id: agent.id, conflict_mode: 'check', conflict_auto_start: false } });
+  await updateProject(project.id, { git_settings: { conflict_agent_id: agent.id, conflict_mode: 'check', conflict_auto_start: false } });
   const repo = project.repo_path;
   fs.mkdirSync(repo, { recursive: true });
   const git = (...args: string[]) => execFileSync('git', ['-c', 'core.autocrlf=false', ...args], { cwd: repo, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }).trim();

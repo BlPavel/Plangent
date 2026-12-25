@@ -68,9 +68,9 @@ test('queueAgent resolves explicit, project, group, global and default agents', 
   const { resolveAgentChoice, queueAgent, saveGlobalGitSettings, globalGitSettings } = await import('../../core/settings');
   const { closeDb } = await import('../../infrastructure/db/schema');
   try {
-    const [projectDefault, groupDefault, projectAgent, groupAgent, globalAgent, explicitAgent] = [
+    const [projectDefault, groupDefault, projectAgent, groupAgent, globalAgent, explicitAgent] = await Promise.all([
       'Project default', 'Group default', 'Project queue', 'Group queue', 'Global queue', 'Explicit queue',
-    ].map(name => createAgent({ name, acp_command: 'node' }));
+    ].map(async name => await createAgent({ name, acp_command: 'node' })));
     const group = createProject({ kind: 'group', name: 'Group', default_agent_id: groupDefault.id });
     const project = createProject({
       name: 'Project', repo_path: path.join(root, 'project'), group_id: group.id, default_agent_id: projectDefault.id,
@@ -80,10 +80,10 @@ test('queueAgent resolves explicit, project, group, global and default agents', 
     assert.equal(globalGitSettings().queue_agent_id, globalAgent.id);
     assert.deepEqual(queueAgent(project.id), { agentId: globalAgent.id, model: 'global-model', effort: 'low' });
 
-    updateProject(group.id, { git_settings: { queue_agent_id: groupAgent.id, queue_agent_model: 'group-model', queue_agent_effort: 'medium' } });
+    await updateProject(group.id, { git_settings: { queue_agent_id: groupAgent.id, queue_agent_model: 'group-model', queue_agent_effort: 'medium' } });
     assert.deepEqual(queueAgent(project.id), { agentId: groupAgent.id, model: 'group-model', effort: 'medium' });
 
-    updateProject(project.id, { git_settings: { queue_agent_id: projectAgent.id, queue_agent_model: 'project-model', queue_agent_effort: 'high' } });
+    await updateProject(project.id, { git_settings: { queue_agent_id: projectAgent.id, queue_agent_model: 'project-model', queue_agent_effort: 'high' } });
     assert.deepEqual(queueAgent(project.id), { agentId: projectAgent.id, model: 'project-model', effort: 'high' });
     assert.deepEqual(resolveAgentChoice(project.id, { purpose: 'queue' }), { agentId: projectAgent.id, model: 'project-model', effort: 'high' });
 
@@ -97,15 +97,15 @@ test('queueAgent resolves explicit, project, group, global and default agents', 
       { agentId: projectAgent.id, model: 'project-model', effort: 'high' },
     );
 
-    updateProject(project.id, { git_settings: {} });
-    updateProject(group.id, { git_settings: {} });
+    await updateProject(project.id, { git_settings: {} });
+    await updateProject(group.id, { git_settings: {} });
     saveGlobalGitSettings({});
     assert.deepEqual(queueAgent(project.id), { agentId: projectDefault.id, model: '', effort: '' });
 
-    updateProject(project.id, { default_agent_id: null });
+    await updateProject(project.id, { default_agent_id: null });
     assert.deepEqual(queueAgent(project.id), { agentId: groupDefault.id, model: '', effort: '' });
 
-    updateProject(group.id, { default_agent_id: null });
+    await updateProject(group.id, { default_agent_id: null });
     assert.throws(() => queueAgent(project.id), DomainError);
   } finally {
     closeDb();

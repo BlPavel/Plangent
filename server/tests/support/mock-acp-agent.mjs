@@ -208,7 +208,9 @@ connectMockAgent({
           }
           await client.notify('session/update', {
             sessionId: params.sessionId,
-            update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `continued after ${refusal}` } },
+            update: {
+              sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `continued after ${refusal}` },
+            },
           });
           return { stopReason: 'end_turn' };
         }
@@ -280,6 +282,53 @@ connectMockAgent({
             await response.text();
           }
           return { stopReason: 'end_turn' };
+        }
+        if (process.argv.includes('--l2-record') && text.includes('Stage boundary L2 review')) {
+          const index = process.argv.indexOf('--l2-record');
+          const projectId = process.argv[index + 1] ?? '';
+          const mcp = mcpServers.find(s => s.name === 'plangent');
+          const response = await fetch(mcp.url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream',
+              ...Object.fromEntries(mcp.headers.map(({ name, value }) => [name, value])) },
+            body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: {
+              name: 'record_deviation', arguments: {
+                session_id: 'handoff', project_id: projectId,
+                summary: 'L2 handoff deviation', reason: 'Verified upstream implementation',
+              },
+            } }),
+          });
+          const result = await response.json();
+          if (!response.ok || result.error || result.result?.isError) throw new Error(JSON.stringify(result));
+          await client.notify('session/update', {
+            sessionId: params.sessionId,
+            update: {
+              sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'L2 handoff text for downstream repositories.' },
+            },
+          });
+          return { stopReason: 'end_turn' };
+        }
+        if (process.argv.includes('--l2-escalate') && text.includes('Stage boundary L2 review')) {
+          const mcp = mcpServers.find(s => s.name === 'plangent');
+          const response = await fetch(mcp.url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream',
+              ...Object.fromEntries(mcp.headers.map(({ name, value }) => [name, value])) },
+            body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: {
+              name: 'escalate_to_developer', arguments: { session_id: 'handoff', summary: 'Critical L2 blocker' },
+            } }),
+          });
+          const result = await response.json();
+          if (!response.ok || result.error || result.result?.isError) throw new Error(JSON.stringify(result));
+          return { stopReason: 'end_turn' };
+        }
+        if (process.argv.includes('--hold-task-sync') && text.includes('Upstream repositories changed')) {
+          while (!cancelled) await wait(20);
+          return { stopReason: 'cancelled' };
+        }
+        if (process.argv.includes('--hold-executor') && text.includes('Execute the steps:')) {
+          while (!cancelled) await wait(20);
+          return { stopReason: 'cancelled' };
         }
         if (process.argv.includes('--inspect-workspace')) {
           await client.notify('session/update', {

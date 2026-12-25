@@ -37,6 +37,7 @@ import type {
   NativeCallResult,
   NativeError,
   NativeIntegrations,
+  NativeWorkflows,
 } from '../native/addon';
 import { ensureNativeRuntime, nativeVaultSyncCallbacks } from '../native/runtime';
 import {
@@ -85,10 +86,17 @@ export class IntegrationHttpError extends IntegrationError {
 // Native instance and database lifecycle
 
 let instance: NativeIntegrations | undefined;
+let workflowsInstance: NativeWorkflows | undefined;
 
 function native(): NativeIntegrations {
   instance ??= new (loadNativeAddon().Integrations)();
   return instance;
+}
+
+function workflowsNative(): NativeWorkflows {
+  ensureNativeRuntime();
+  workflowsInstance ??= new (loadNativeAddon().NativeWorkflows)();
+  return workflowsInstance;
 }
 
 /**
@@ -230,7 +238,17 @@ export function saveConnection(input: unknown, id?: string): IntegrationConnecti
 }
 
 export function deleteConnection(id: string): void {
-  decode(ensureReady().deleteConnection(id));
+  const result = workflowsNative().deleteConnection(id);
+  if (result.ok) return;
+  const failure = result.error ?? {
+    code: 'internal',
+    message: 'Connection delete failed',
+    status: 500,
+  };
+  if (failure.code === 'conflict') {
+    throw new IntegrationError(failure.message, 'in_use', failure.status || 409);
+  }
+  throw restoreError(failure);
 }
 
 // ---------------------------------------------------------------------------

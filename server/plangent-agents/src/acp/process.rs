@@ -11,12 +11,12 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 
+use plangent_terminals::{ProcessTree, SystemProcessTree};
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, ChildStderr, Command};
 use tokio::task::JoinHandle;
 
 use crate::models::{AgentsError, AgentsResult};
-use crate::repositories::ProcessTreeTerminator;
 
 /// Returns the last path component without a Windows script/executable suffix
 /// (`cmd`, `exe`, `bat`) in lowercase.
@@ -218,18 +218,19 @@ pub fn stderr_snapshot(buffer: &Arc<Mutex<String>>) -> String {
     buffer.lock().expect("stderr buffer mutex").clone()
 }
 
-/// Stops a running child process through the cross-domain terminator, then
-/// makes sure the OS process is gone and reaped even if a test terminator does
-/// not kill it itself.
-pub async fn terminate_process(
-    pid: u32,
-    child: &mut Child,
-    terminator: &Arc<dyn ProcessTreeTerminator>,
-) -> AgentsResult<()> {
-    let termination = terminator.kill_process_tree(pid).await;
+/// Stops a running child process through the OS process tree, then makes sure
+/// the OS process is gone and reaped.
+pub async fn terminate_process(pid: u32, child: &mut Child) -> AgentsResult<()> {
+    let first = SystemProcessTree::new().kill_process_tree(pid).await;
     let _ = child.kill().await;
     let _ = child.wait().await;
-    termination
+    // An already-terminated root can stay in the process table until its child
+    // handle is reaped, so a failed first pass is re-checked after `wait()`.
+    let termination = match first {
+        Ok(()) => Ok(()),
+        Err(_) => SystemProcessTree::new().kill_process_tree(pid).await,
+    };
+    termination.map_err(|error| AgentsError::internal(error.to_string()))
 }
 
 /// Keeps only the last `limit` characters of a diagnostic string.

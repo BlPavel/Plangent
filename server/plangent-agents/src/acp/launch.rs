@@ -9,11 +9,12 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use plangent_settings::Settings;
 use serde::Serialize;
 
 use crate::models::{AgentRuntimeConfig, AgentsResult};
 use crate::proxy::{resolved_agent_env, ProxyGateway, ResolvedAgentEnvRequest};
-use crate::repositories::ProxyConfigLookup;
+use crate::settings::get_proxy_connection;
 
 /// Returns the command and arguments an agent launches with.
 ///
@@ -53,7 +54,7 @@ pub fn launch_signature_for(config: &AgentRuntimeConfig) -> String {
 #[derive(Clone)]
 pub struct LaunchEnv {
     gateway: ProxyGateway,
-    proxies: Arc<dyn ProxyConfigLookup>,
+    settings: Arc<Settings>,
     base_env: BTreeMap<String, String>,
     data_dir: PathBuf,
 }
@@ -62,13 +63,13 @@ impl LaunchEnv {
     /// Creates a resolver over the host environment map and data directory.
     pub fn new(
         gateway: ProxyGateway,
-        proxies: Arc<dyn ProxyConfigLookup>,
+        settings: Arc<Settings>,
         base_env: BTreeMap<String, String>,
         data_dir: PathBuf,
     ) -> Self {
         Self {
             gateway,
-            proxies,
+            settings,
             base_env,
             data_dir,
         }
@@ -92,7 +93,7 @@ impl LaunchEnv {
     /// Resolves the complete effective environment for one agent launch.
     ///
     /// When `use_proxy` is active the upstream proxy configuration is fetched
-    /// through [`ProxyConfigLookup`] first so a missing/unreadable secret blocks
+    /// through `plangent-settings` first so a missing/unreadable secret blocks
     /// the launch instead of connecting directly.
     pub async fn resolve(
         &self,
@@ -101,7 +102,7 @@ impl LaunchEnv {
     ) -> AgentsResult<BTreeMap<String, String>> {
         let (acp_command, acp_args) = launch_command_for(config);
         let local_proxy_url = if config.use_proxy {
-            let _ = self.proxies.get_proxy_connection()?;
+            let _ = get_proxy_connection(self.settings.as_ref())?;
             Some(self.gateway.local_proxy_url().await?)
         } else {
             None

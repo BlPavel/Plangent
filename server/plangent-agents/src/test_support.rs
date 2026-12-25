@@ -8,15 +8,12 @@ use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
 use crate::models::{
-    AgentRuntimeConfig, AgentSessionRecord, AgentsError, AgentsResult, CreateSessionInput,
-    FsAuthDecision, FsAuthRequest, PermissionAuthRequest, PermissionAuthResponse,
-    QueuedPromptRecord, SessionEventRecord, SessionPatch, TurnSignal, UpstreamProxyConfig,
+    AgentSessionRecord, AgentsError, AgentsResult, CreateSessionInput, FsAuthDecision,
+    FsAuthRequest, PermissionAuthRequest, PermissionAuthResponse, QueuedPromptRecord,
+    SessionEventRecord, SessionPatch, TurnSignal,
 };
 use crate::repositories::sqlite::RESTART_REASON;
-use crate::repositories::{
-    AgentConfigLookup, AgentSessionsRepository, ProcessTreeTerminator, ProxyConfigLookup,
-    ReviewSessionCleaner, SessionHostCallbacks,
-};
+use crate::repositories::{AgentSessionsRepository, ReviewSessionCleaner, SessionHostCallbacks};
 
 const INITIAL_TIMESTAMP: &str = "2026-01-01 00:00:00";
 const UPDATED_TIMESTAMP: &str = "2026-01-01 00:00:01";
@@ -369,136 +366,6 @@ impl AgentSessionsRepository for MemoryAgentSessionsRepository {
                 );
                 session.metadata = Value::Object(metadata);
             }
-        }
-        Ok(())
-    }
-}
-
-/// In-memory `AgentConfigLookup` mock recording ACP arg updates.
-#[derive(Default)]
-pub struct MockAgentConfigLookup {
-    configs: Mutex<BTreeMap<String, AgentRuntimeConfig>>,
-    updated_acp_args: Mutex<Vec<(String, Vec<String>)>>,
-}
-
-impl MockAgentConfigLookup {
-    /// Creates an empty lookup.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Inserts or replaces one agent configuration.
-    pub fn insert(&self, config: AgentRuntimeConfig) {
-        let mut configs = self.configs.lock().expect("agent config mutex");
-        configs.insert(config.id.clone(), config);
-    }
-
-    /// Recorded `update_agent_acp_args` calls in order.
-    pub fn updated_acp_args(&self) -> Vec<(String, Vec<String>)> {
-        self.updated_acp_args
-            .lock()
-            .expect("updated acp args mutex")
-            .clone()
-    }
-}
-
-impl AgentConfigLookup for MockAgentConfigLookup {
-    fn get_agent_config(&self, agent_id: &str) -> AgentsResult<Option<AgentRuntimeConfig>> {
-        let configs = self.configs.lock().expect("agent config mutex");
-        Ok(configs.get(agent_id).cloned())
-    }
-
-    fn update_agent_acp_args(&self, agent_id: &str, acp_args: Vec<String>) -> AgentsResult<()> {
-        self.updated_acp_args
-            .lock()
-            .expect("updated acp args mutex")
-            .push((agent_id.to_string(), acp_args.clone()));
-        let mut configs = self.configs.lock().expect("agent config mutex");
-        if let Some(config) = configs.get_mut(agent_id) {
-            config.acp_args = acp_args;
-        }
-        Ok(())
-    }
-}
-
-/// In-memory `ProxyConfigLookup` mock.
-#[derive(Default)]
-pub struct MockProxyConfigLookup {
-    result: Mutex<Option<Result<UpstreamProxyConfig, String>>>,
-}
-
-impl MockProxyConfigLookup {
-    /// Creates a lookup that reports the proxy as not configured.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Creates a lookup returning the given connection.
-    pub fn with_connection(connection: UpstreamProxyConfig) -> Self {
-        let lookup = Self::new();
-        lookup.set_connection(Some(connection));
-        lookup
-    }
-
-    /// Sets or clears the configured connection.
-    pub fn set_connection(&self, connection: Option<UpstreamProxyConfig>) {
-        let mut result = self.result.lock().expect("proxy config mutex");
-        *result = connection.map(Ok);
-    }
-
-    /// Configures the lookup to fail like an unavailable vault/secret.
-    pub fn set_unavailable(&self, message: &str) {
-        let mut result = self.result.lock().expect("proxy config mutex");
-        *result = Some(Err(message.to_string()));
-    }
-}
-
-impl ProxyConfigLookup for MockProxyConfigLookup {
-    fn get_proxy_connection(&self) -> AgentsResult<UpstreamProxyConfig> {
-        let result = self.result.lock().expect("proxy config mutex").clone();
-        match result {
-            Some(Ok(connection)) => Ok(connection),
-            Some(Err(message)) => Err(AgentsError::proxy(message)),
-            None => Err(AgentsError::proxy("Прокси не настроен")),
-        }
-    }
-}
-
-/// In-memory `ProcessTreeTerminator` mock recording killed PIDs.
-#[derive(Default)]
-pub struct MockProcessTreeTerminator {
-    killed: Mutex<Vec<u32>>,
-    failure: Mutex<Option<String>>,
-}
-
-impl MockProcessTreeTerminator {
-    /// Creates a mock that succeeds for every PID.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// PIDs passed to `kill_process_tree` in order.
-    pub fn killed_pids(&self) -> Vec<u32> {
-        self.killed.lock().expect("killed pids mutex").clone()
-    }
-
-    /// Makes the next calls fail with an internal error.
-    pub fn fail_with(&self, message: &str) {
-        *self.failure.lock().expect("terminator failure mutex") = Some(message.to_string());
-    }
-}
-
-#[async_trait::async_trait]
-impl ProcessTreeTerminator for MockProcessTreeTerminator {
-    async fn kill_process_tree(&self, pid: u32) -> AgentsResult<()> {
-        self.killed.lock().expect("killed pids mutex").push(pid);
-        let failure = self
-            .failure
-            .lock()
-            .expect("terminator failure mutex")
-            .clone();
-        if let Some(message) = failure {
-            return Err(AgentsError::internal(message));
         }
         Ok(())
     }

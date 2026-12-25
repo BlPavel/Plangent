@@ -48,3 +48,4 @@ export type {
 } from '../../infrastructure/settings/adapter';
 export { configureSettingsDependencies, isRestrictionChat, isGlobalRestrictionChat, buildRestrictionProposal, resolveRestrictionProposal } from './restriction-proposals';
 export * from './git-settings';
+export * from './library';

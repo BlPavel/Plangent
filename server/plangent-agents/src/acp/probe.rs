@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use plangent_settings::Settings;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::watch;
@@ -15,7 +16,8 @@ use crate::cli::install::resolve_adapter;
 use crate::cli::{is_command_available, launch_command_for, missing_cli_error};
 use crate::models::{AcpOptionsRecord, AgentRuntimeConfig, AgentsError, AgentsResult};
 use crate::proxy::enforce_agent_proxy;
-use crate::repositories::{AgentConfigLookup, AgentSessionsRepository, ProcessTreeTerminator};
+use crate::repositories::AgentSessionsRepository;
+use crate::settings::get_agent_config;
 
 use super::client::{connect_streams, CallbackFuture, ConnectionCallbacks};
 use super::launch::{launch_signature_for, LaunchEnv};
@@ -134,33 +136,30 @@ pub(crate) fn claude_session_meta(
 /// Service of isolated ACP option probes with the `agent_acp_options` cache.
 #[derive(Clone)]
 pub struct ProbeService {
-    configs: Arc<dyn AgentConfigLookup>,
+    settings: Arc<Settings>,
     repository: Arc<dyn AgentSessionsRepository>,
     env: LaunchEnv,
-    terminator: Arc<dyn ProcessTreeTerminator>,
 }
 
 impl ProbeService {
-    /// Creates a probe service over the shared configuration, repository,
-    /// environment and process-tree terminator.
+    /// Creates a probe service over the shared settings, repository and
+    /// environment.
     pub fn new(
-        configs: Arc<dyn AgentConfigLookup>,
+        settings: Arc<Settings>,
         repository: Arc<dyn AgentSessionsRepository>,
         env: LaunchEnv,
-        terminator: Arc<dyn ProcessTreeTerminator>,
     ) -> Self {
         Self {
-            configs,
+            settings,
             repository,
             env,
-            terminator,
         }
     }
 
     /// Reads cached ACP options, only when they were produced by the current
     /// effective launch command of the agent.
     pub fn cached_agent_options(&self, agent_id: &str) -> AgentsResult<Option<AcpOptionsRecord>> {
-        let Some(config) = self.configs.get_agent_config(agent_id)? else {
+        let Some(config) = get_agent_config(self.settings.as_ref(), agent_id)? else {
             return Ok(None);
         };
         let Some(raw) = self.repository.read_agent_options(agent_id)? else {
@@ -264,7 +263,7 @@ impl ProbeService {
         })
         .await;
         connection.close();
-        let _ = terminate_process(pid, &mut child, &self.terminator).await;
+        let _ = terminate_process(pid, &mut child).await;
         let _ = stderr_task.await;
         let (initialized, response, commands) = match outcome {
             Ok(result) => result?,
@@ -311,9 +310,7 @@ impl ProbeService {
         refresh: bool,
         client_version: &str,
     ) -> AgentsResult<AcpOptionsRecord> {
-        let config = self
-            .configs
-            .get_agent_config(agent_id)?
+        let config = get_agent_config(self.settings.as_ref(), agent_id)?
             .ok_or_else(|| AgentsError::not_found("Агент не найден"))?;
         if let Some(cached) = self.cached_agent_options(agent_id)? {
             if !refresh && cached.commands.is_some() {

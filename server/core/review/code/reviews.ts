@@ -15,7 +15,7 @@ import { stopReviewTurns } from '../kernel/stop';
 import { captureRound } from './rounds';
 import type { AgentSession } from '../../agents';
 import { broadcast } from '../../shared';
-import { CODE_FIXER_PROTOCOL } from '../../library';
+import { CODE_FIXER_PROTOCOL } from '../../settings';
 import {
   externalColleagueText, externalThreadText, newExternalNotes, shouldImportThread, toThread,
   type ExternalNote, type ExternalThread,

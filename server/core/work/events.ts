@@ -3,6 +3,7 @@ import { onBroadcast, broadcast } from '../shared';
 import { getTask } from '../tasks';
 import { getSession, history, updateSession } from '../agents';
 import { onAgentEvent} from '../agents';
+import { recomputeStaleForUpstream } from './multitask-sync';
 let initialized = false;
 export function initWorkEvents() {
   if (initialized) return;
@@ -37,5 +38,6 @@ export function initWorkEvents() {
     updateSession(id, { metadata: { ...session.metadata, work_notified_turn: end.seq, work_fix_pending: false } });
     if (session.role === 'task-chat' && !fixes) return;
     broadcast({ type: fixes ? 'work:fixes_ready' : 'work:ready_for_check', projectId: task.project_id, taskId: task.id, taskKey: task.key });
+    void recomputeStaleForUpstream(task.id).catch(() => {});
   });
 }

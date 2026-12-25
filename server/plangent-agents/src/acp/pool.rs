@@ -10,7 +10,7 @@
 //! are buffered and delivered only to the returned session. Notifications,
 //! permission requests and filesystem callbacks are routed by ACP session id.
 //! Releasing a chat closes only its ACP session; the last owner stops the whole
-//! process tree through [`ProcessTreeTerminator`].
+//! process tree through `plangent-terminals`.
 
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
@@ -19,13 +19,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
+use plangent_terminals::{ProcessTree, SystemProcessTree};
 use serde_json::{json, Value};
 use tokio::process::Child;
 use tokio::sync::{watch, OnceCell};
 use tokio::time::timeout;
 
 use crate::models::{AgentsError, AgentsResult};
-use crate::repositories::ProcessTreeTerminator;
 
 use super::client::{connect_streams, AdapterConnection, CallbackFuture, ConnectionCallbacks};
 use super::process::{build_command, spawn_stderr_collector, stderr_snapshot, terminate_process};
@@ -179,7 +179,6 @@ struct Entry {
     initialized: Mutex<Option<Value>>,
     open_lock: tokio::sync::Mutex<()>,
     stop_result: OnceCell<Result<(), AgentsError>>,
-    terminator: Arc<dyn ProcessTreeTerminator>,
     pool: Weak<Mutex<HashMap<String, Arc<Entry>>>>,
 }
 
@@ -248,9 +247,12 @@ async fn stop_inner(entry: &Arc<Entry>) -> AgentsResult<()> {
     }
     let mut guard = entry.child.lock().await;
     if let Some(mut child) = guard.take() {
-        terminate_process(entry.pid, &mut child, &entry.terminator).await
+        terminate_process(entry.pid, &mut child).await
     } else {
-        entry.terminator.kill_process_tree(entry.pid).await
+        SystemProcessTree::new()
+            .kill_process_tree(entry.pid)
+            .await
+            .map_err(|error| AgentsError::internal(error.to_string()))
     }
 }
 
@@ -383,19 +385,22 @@ async fn route_fs(entry: &Arc<Entry>, params: Value, read: bool) -> AgentsResult
 
 /// Pool of ACP adapter processes shared by independent chat sessions.
 pub struct AdapterPool {
-    terminator: Arc<dyn ProcessTreeTerminator>,
     entries: PoolEntries,
     all_entries: Arc<Mutex<Vec<Weak<Entry>>>>,
     acquire_lock: tokio::sync::Mutex<()>,
     owner_ids: AtomicU64,
 }
 
+impl Default for AdapterPool {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl AdapterPool {
-    /// Creates an empty pool whose process trees are stopped through
-    /// `terminator`.
-    pub fn new(terminator: Arc<dyn ProcessTreeTerminator>) -> Self {
+    /// Creates an empty pool.
+    pub fn new() -> Self {
         Self {
-            terminator,
             entries: Arc::new(Mutex::new(HashMap::new())),
             all_entries: Arc::new(Mutex::new(Vec::new())),
             acquire_lock: tokio::sync::Mutex::new(()),
@@ -458,7 +463,6 @@ impl AdapterPool {
             initialized: Mutex::new(None),
             open_lock: tokio::sync::Mutex::new(()),
             stop_result: OnceCell::new(),
-            terminator: Arc::clone(&self.terminator),
             pool: Arc::downgrade(&self.entries),
         });
         let update_entry = Arc::downgrade(&entry);
@@ -959,7 +963,7 @@ impl AdapterLease {
     /// Releases this chat's ownership of the process. Idempotent.
     ///
     /// Closes only this chat's ACP session when siblings remain; the last
-    /// owner stops the whole process tree through `ProcessTreeTerminator`.
+    /// owner stops the whole process tree through `plangent-terminals`.
     pub async fn release(&self) -> AgentsResult<()> {
         let entry = Arc::clone(&self.entry);
         let owner_id = self.owner_id;

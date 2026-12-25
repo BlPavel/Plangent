@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use plangent_settings::Settings;
 use serde_json::{json, Value};
 use tokio::sync::watch;
 
@@ -22,7 +23,7 @@ pub use crate::acp::process::{
 };
 pub use crate::proxy::env::{agent_cli_path, cli_bin_dirs};
 pub use crate::proxy::ProxyGateway;
-pub use crate::repositories::{AgentConfigLookup, AgentSessionsRepository};
+pub use crate::repositories::AgentSessionsRepository;
 pub use install::{pinned_adapter, resolve_adapter, PinnedAdapter};
 
 use crate::acp::launch::LaunchEnv;
@@ -31,6 +32,7 @@ use crate::models::{
     AgentCliStatus, AgentInstallSpec, AgentRuntimeConfig, AgentUpdateResult, AgentsError,
     AgentsResult,
 };
+use crate::settings::{get_agent_config, update_agent_acp_args};
 
 /// Parsed managed npm install specification.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -202,7 +204,7 @@ struct CliState {
 type InstallJob = watch::Receiver<Option<Result<(), String>>>;
 
 struct CliInner {
-    configs: Arc<dyn AgentConfigLookup>,
+    settings: Arc<Settings>,
     repository: Arc<dyn AgentSessionsRepository>,
     env: LaunchEnv,
     data_dir: PathBuf,
@@ -310,17 +312,17 @@ async fn run_custom_update_command(
 }
 
 impl CliService {
-    /// Creates a CLI service over configuration lookup, session repository and
-    /// the shared launch environment.
+    /// Creates a CLI service over settings, session repository and the shared
+    /// launch environment.
     pub fn new(
-        configs: Arc<dyn AgentConfigLookup>,
+        settings: Arc<Settings>,
         repository: Arc<dyn AgentSessionsRepository>,
         env: LaunchEnv,
     ) -> Self {
         let data_dir = env.data_dir().to_path_buf();
         Self {
             inner: Arc::new(CliInner {
-                configs,
+                settings,
                 repository,
                 env,
                 data_dir,
@@ -331,9 +333,7 @@ impl CliService {
     }
 
     fn config(&self, agent_id: &str) -> AgentsResult<AgentRuntimeConfig> {
-        self.inner
-            .configs
-            .get_agent_config(agent_id)?
+        get_agent_config(self.inner.settings.as_ref(), agent_id)?
             .ok_or_else(|| AgentsError::not_found("Агент не найден"))
     }
 
@@ -554,9 +554,7 @@ impl CliService {
                     }
                 })
                 .collect();
-            self.inner
-                .configs
-                .update_agent_acp_args(&config.id, acp_args)
+            update_agent_acp_args(self.inner.settings.as_ref(), &config.id, acp_args)
                 .map_err(|error| error.to_string())?;
             self.inner
                 .repository
@@ -624,9 +622,8 @@ impl CliService {
 mod tests {
     use super::*;
     use crate::proxy::ProxyGateway;
-    use crate::test_support::{
-        MemoryAgentSessionsRepository, MockAgentConfigLookup, MockProxyConfigLookup,
-    };
+    use crate::test_fixture::TestSettings;
+    use crate::test_support::MemoryAgentSessionsRepository;
 
     fn config(update_command: &str, acp_command: &str, command: &str) -> AgentRuntimeConfig {
         AgentRuntimeConfig {
@@ -825,8 +822,8 @@ mod tests {
             fixture.path(),
             &[("MOCK_NPM_LOG", log.to_str().expect("log path"))],
         );
-        let lookup = Arc::new(MockAgentConfigLookup::new());
-        lookup.insert(config(
+        let settings = TestSettings::new();
+        settings.insert_agent(&config(
             "npm install -g fake-cli@latest",
             "fake-cli",
             "fake-cli",
@@ -834,11 +831,11 @@ mod tests {
         let repo = Arc::new(MemoryAgentSessionsRepository::new());
         let launch_env = LaunchEnv::new(
             ProxyGateway::new(),
-            Arc::new(MockProxyConfigLookup::new()),
+            settings.settings(),
             env,
             data_dir.path().to_path_buf(),
         );
-        let service = CliService::new(lookup, repo, launch_env);
+        let service = CliService::new(settings.settings(), repo, launch_env);
         let (first, second) = tokio::join!(
             service.install_agent_cli("agent-test"),
             service.install_agent_cli("agent-test")
@@ -857,15 +854,15 @@ mod tests {
     #[tokio::test]
     async fn custom_update_command_and_missing_agent_errors() {
         let data_dir = tempfile::tempdir().expect("data dir");
+        let settings = TestSettings::new();
         let env = LaunchEnv::new(
             ProxyGateway::new(),
-            Arc::new(MockProxyConfigLookup::new()),
+            settings.settings(),
             std::env::vars().collect(),
             data_dir.path().to_path_buf(),
         );
-        let lookup = Arc::new(MockAgentConfigLookup::new());
         let repo = Arc::new(MemoryAgentSessionsRepository::new());
-        let service = CliService::new(lookup, repo, env);
+        let service = CliService::new(settings.settings(), repo, env);
         let missing = service.cli_status("missing").await.expect_err("missing");
         assert_eq!(missing.code(), "not_found");
         assert!(service

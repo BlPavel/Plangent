@@ -7,6 +7,8 @@
 //! optional partial overrides.
 
 use globset::Glob;
+use plangent_projects::models::ProjectKind;
+use plangent_projects::Projects;
 use plangent_utils::regex::{validate_user_pattern, PatternFlags};
 use uuid::Uuid;
 
@@ -15,7 +17,7 @@ use crate::models::{
     RestrictionRuleOverrides, RestrictionRuleRecord, RestrictionScope, SettingsError,
     SettingsResult,
 };
-use crate::repositories::{ProjectSettingsLookup, RestrictionRulesRepository};
+use crate::repositories::RestrictionRulesRepository;
 
 fn validation(message: impl Into<String>) -> SettingsError {
     SettingsError::Validation {
@@ -46,7 +48,7 @@ struct ScopeTarget {
 fn resolve_scope(
     scope: RestrictionScope,
     target_id: Option<&str>,
-    projects: &dyn ProjectSettingsLookup,
+    projects: &Projects,
 ) -> SettingsResult<ScopeTarget> {
     match scope {
         RestrictionScope::Global => {
@@ -69,22 +71,22 @@ fn resolve_scope(
                         scope.as_str()
                     ))
                 })?;
-            let record =
-                projects
-                    .get_project_settings(target)?
-                    .ok_or_else(|| SettingsError::NotFound {
-                        message: match scope {
-                            RestrictionScope::Group => "Group not found",
-                            RestrictionScope::Project => "Project not found",
-                            RestrictionScope::Global => unreachable!(),
-                        }
-                        .to_string(),
-                    })?;
+            let record = projects
+                .get_project(target)?
+                .ok_or_else(|| SettingsError::NotFound {
+                    message: match scope {
+                        RestrictionScope::Group => "Group not found",
+                        RestrictionScope::Project => "Project not found",
+                        RestrictionScope::Global => unreachable!(),
+                    }
+                    .to_string(),
+                })?;
+            let is_group = record.kind == ProjectKind::Group;
             match scope {
-                RestrictionScope::Group if !record.is_group => {
+                RestrictionScope::Group if !is_group => {
                     return Err(validation("Target is not a group"));
                 }
-                RestrictionScope::Project if record.is_group => {
+                RestrictionScope::Project if is_group => {
                     return Err(validation("Target is not a project"));
                 }
                 _ => {}
@@ -133,7 +135,7 @@ fn validate_pattern(
 /// the normalized target id.
 fn validate_input(
     input: &RestrictionRuleInput,
-    projects: &dyn ProjectSettingsLookup,
+    projects: &Projects,
 ) -> SettingsResult<Option<String>> {
     if input.title.trim().is_empty() {
         return Err(validation("Restriction rule title must not be empty"));
@@ -212,7 +214,7 @@ fn active_by_origin(
 /// UI can show rules excluded for that project.
 pub fn list_restriction_rules(
     repo: &dyn RestrictionRulesRepository,
-    projects: &dyn ProjectSettingsLookup,
+    projects: &Projects,
     scope: RestrictionScope,
     target_id: Option<&str>,
 ) -> SettingsResult<Vec<ResolvedRestrictionRule>> {
@@ -262,7 +264,7 @@ pub fn list_restriction_rules(
 /// the global level, its group and the project itself.
 pub fn effective_restriction_rules(
     repo: &dyn RestrictionRulesRepository,
-    projects: &dyn ProjectSettingsLookup,
+    projects: &Projects,
     project_id: &str,
 ) -> SettingsResult<Vec<ResolvedRestrictionRule>> {
     let target = resolve_scope(RestrictionScope::Project, Some(project_id), projects)?;
@@ -300,7 +302,7 @@ pub fn effective_restriction_rules(
 /// Creates a validated restriction rule.
 pub fn create_restriction_rule(
     repo: &dyn RestrictionRulesRepository,
-    projects: &dyn ProjectSettingsLookup,
+    projects: &Projects,
     input: RestrictionRuleInput,
 ) -> SettingsResult<RestrictionRuleRecord> {
     let target_id = validate_input(&input, projects)?;
@@ -329,7 +331,7 @@ pub fn create_restriction_rule(
 /// source.
 pub fn update_restriction_rule(
     repo: &dyn RestrictionRulesRepository,
-    projects: &dyn ProjectSettingsLookup,
+    projects: &Projects,
     id: &str,
     input: RestrictionRuleInput,
 ) -> SettingsResult<RestrictionRuleRecord> {
@@ -393,7 +395,7 @@ fn validate_inherited_target(
 /// Excludes or restores an inherited rule for one project.
 pub fn set_restriction_rule_excluded(
     repo: &dyn RestrictionRulesRepository,
-    projects: &dyn ProjectSettingsLookup,
+    projects: &Projects,
     rule_id: &str,
     project_id: &str,
     excluded: bool,
@@ -423,7 +425,7 @@ pub fn set_restriction_rule_excluded(
 /// optional partial overrides and excluding the parent for that project.
 pub fn detach_restriction_rule(
     repo: &dyn RestrictionRulesRepository,
-    projects: &dyn ProjectSettingsLookup,
+    projects: &Projects,
     rule_id: &str,
     project_id: &str,
     overrides: Option<RestrictionRuleOverrides>,
@@ -485,12 +487,12 @@ mod tests {
     use super::*;
     use crate::models::RestrictionAction;
     use crate::test_support::{
-        memory_restrictions_repository, record, MemoryRestrictionRulesRepository, StubProjects,
+        memory_restrictions_repository, record, MemoryRestrictionRulesRepository, TestProjects,
     };
     use std::sync::Arc;
 
-    fn fixture() -> (Arc<MemoryRestrictionRulesRepository>, StubProjects) {
-        let projects = StubProjects::new();
+    fn fixture() -> (Arc<MemoryRestrictionRulesRepository>, TestProjects) {
+        let projects = TestProjects::new();
         projects.insert(record(
             "group",
             true,
@@ -554,7 +556,7 @@ mod tests {
 
     fn create_global(
         repo: &dyn RestrictionRulesRepository,
-        projects: &StubProjects,
+        projects: &TestProjects,
     ) -> RestrictionRuleRecord {
         create_restriction_rule(
             repo,

@@ -29,6 +29,8 @@ onBroadcast(event => {
   if (event.type !== 'queue_finished' || event.failed || typeof event.taskId !== 'string') return;
   const task = getTask(event.taskId);
   if (!task || task.kind !== 'task' || !task.auto_review || task.closed_at || task.status === 'done') return;
+  // A multitask review runs per child repository in the execution barrier, not on the parent task.
+  if (getProject(task.project_id)?.kind === 'group') return;
   if (listSessions(task.project_id).some(s => s.task_id === task.id && s.role === 'task-reviewer')) return;
   void import('../review').then(module => module.codeTaskReview.launchIndependentReview(task.id, { skill_id: '' }))
     .catch(error => console.warn('[plangent] automatic plan review not started:', error instanceof Error ? error.message : error));

@@ -49,7 +49,7 @@ test('proxy settings encrypt credentials, keep API responses private, validate o
   assert.equal(agentProxySettings().hasPassword, true);
   assert.equal((await fetch(base, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: 'http://proxy.company:8080', username: 'employee', password: '' }) })).status, 200);
   assert.equal(agentProxySettings().hasPassword, false);
-  const agent = createAgent({ name: 'Proxy test', acp_command: 'node' });
+  const agent = await createAgent({ name: 'Proxy test', acp_command: 'node' });
   assert.equal(agent.use_proxy, false);
   await updateAgent(agent.id, { use_proxy: true });
   assert.equal(getAgent(agent.id)!.use_proxy, true);
@@ -101,7 +101,7 @@ test('missing proxy records a session error and route changes hold off new launc
   t.after(async () => { await host.shutdownSessions(); await shutdownAgentProxy(); closeDb(); });
   const folder = path.join(DATA_DIR, 'proxy-session-project'); fs.mkdirSync(folder, { recursive: true });
   const project = createProject({ name: 'Proxy session', repo_path: folder });
-  const agent = createAgent({ name: 'Proxy session agent', use_proxy: true, command: process.execPath,
+  const agent = await createAgent({ name: 'Proxy session agent', use_proxy: true, command: process.execPath,
     acp_command: process.execPath, acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs')] });
   const session = sessions.createSession({ project_id: project.id, agent_id: agent.id, role: 'chat', policy: 'ask' });
   saveAgentProxy({ url: '' });

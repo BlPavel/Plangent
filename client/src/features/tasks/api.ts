@@ -44,6 +44,13 @@ export const preparationApi = {
   save: (p: string, t: string, type: MaterialType, content: string, expected_version: number) => api.put<Endpoints['PUT /api/projects/:projectId/tasks/:taskId/materials/:type']['response']>(task(p, t) + '/materials/' + type, { content, expected_version }),
 }
 
+export const multitaskEndpoints = {
+  repos: endpoint('GET /api/projects/:groupId/tasks/:taskId/multitask/repos'),
+  approve: endpoint('POST /api/projects/:groupId/tasks/:taskId/multitask/repos/:childTaskId/approve'),
+  sync: endpoint('POST /api/projects/:groupId/tasks/:taskId/multitask/repos/:childTaskId/sync'),
+  close: endpoint('POST /api/projects/:groupId/tasks/:taskId/multitask/repos/:childTaskId/close'),
+}
+
 export const tasksEndpoints = {
   restart: endpoint('POST /api/projects/:projectId/tasks/:taskId/queue/sessions/:sessionId/restart'),
   skip: endpoint('POST /api/projects/:projectId/tasks/:taskId/queue/sessions/:sessionId/skip'),

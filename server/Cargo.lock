@@ -2011,8 +2011,8 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 name = "plangent-agent-instructions"
 version = "0.1.0"
 dependencies = [
- "async-trait",
  "base64 0.22.1",
+ "plangent-git",
  "plangent-utils",
  "serde",
  "serde_json",
@@ -2027,7 +2027,12 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
+ "plangent-git",
+ "plangent-integrations",
  "plangent-platform",
+ "plangent-projects",
+ "plangent-settings",
+ "plangent-terminals",
  "plangent-utils",
  "rusqlite",
  "rustls",
@@ -2043,6 +2048,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "plangent-builtins"
+version = "0.1.0"
+
+[[package]]
 name = "plangent-commands"
 version = "0.1.0"
 dependencies = [
@@ -2050,6 +2059,7 @@ dependencies = [
  "icu_collator",
  "icu_locale_core",
  "indexmap",
+ "plangent-terminals",
  "plangent-utils",
  "regex",
  "serde",
@@ -2120,6 +2130,7 @@ dependencies = [
  "napi-derive",
  "plangent-agent-instructions",
  "plangent-agents",
+ "plangent-builtins",
  "plangent-commands",
  "plangent-files",
  "plangent-git",
@@ -2129,6 +2140,8 @@ dependencies = [
  "plangent-settings",
  "plangent-terminals",
  "plangent-utils",
+ "plangent-workflows",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
@@ -2152,7 +2165,8 @@ dependencies = [
 name = "plangent-projects"
 version = "0.1.0"
 dependencies = [
- "async-trait",
+ "plangent-git",
+ "plangent-integrations",
  "plangent-platform",
  "plangent-utils",
  "regex",
@@ -2172,11 +2186,14 @@ dependencies = [
 name = "plangent-settings"
 version = "0.1.0"
 dependencies = [
- "async-trait",
  "base64 0.22.1",
  "globset",
  "percent-encoding",
+ "plangent-builtins",
+ "plangent-git",
+ "plangent-integrations",
  "plangent-platform",
+ "plangent-projects",
  "plangent-utils",
  "regex",
  "rusqlite",
@@ -2215,6 +2232,25 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "plangent-workflows"
+version = "0.1.0"
+dependencies = [
+ "plangent-agent-instructions",
+ "plangent-agents",
+ "plangent-git",
+ "plangent-integrations",
+ "plangent-platform",
+ "plangent-projects",
+ "plangent-settings",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

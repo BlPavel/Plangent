@@ -36,7 +36,7 @@ pub async fn sync_group_readme(ctx: &Context<'_>, group_id: &str) -> ProjectsRes
     let members = ctx.repo.group_members(group_id)?;
     let mut origins = HashMap::new();
     for member in members {
-        let origin = match ctx.git.origin(Path::new(&member.repo_path)).await {
+        let origin = match ctx.repository_origin(Path::new(&member.repo_path)).await {
             Ok(Some(raw)) if !raw.is_empty() => public_url(ctx, &raw),
             _ => String::new(),
         };
@@ -103,12 +103,11 @@ fn write_group_readme_with_origins(
 mod tests {
     use super::*;
     use crate::models::Project;
-    use crate::test_support::{git_remote, TestEnv};
+    use crate::test_support::TestEnv;
     use serde_json::json;
 
     fn group_via(env: &TestEnv, name: &str) -> Project {
-        env.projects
-            .create_project(&json!({ "kind": "group", "name": name }), &env.docs)
+        env.create_project(&json!({ "kind": "group", "name": name }), &env.docs)
             .expect("create group")
     }
 
@@ -138,17 +137,16 @@ mod tests {
     fn readme_lists_members_with_key_path_and_description() {
         let env = TestEnv::new();
         let group = group_via(&env, "Orders");
-        env.projects
-            .create_project(
-                &json!({
-                    "name": "Profile",
-                    "group_id": group.id,
-                    "repo_path": env.folder("profile"),
-                    "description": "Личный кабинет",
-                }),
-                &env.docs,
-            )
-            .expect("member");
+        env.create_project(
+            &json!({
+                "name": "Profile",
+                "group_id": group.id,
+                "repo_path": env.folder("profile"),
+                "description": "Личный кабинет",
+            }),
+            &env.docs,
+        )
+        .expect("member");
         let readme =
             fs::read_to_string(Path::new(&group.repo_path).join("README.md")).expect("README");
         assert!(readme.contains("- **Profile** (`@profile`): `"));
@@ -159,7 +157,6 @@ mod tests {
     fn description_is_rendered_after_the_header() {
         let env = TestEnv::new();
         let group = env
-            .projects
             .create_project(
                 &json!({ "kind": "group", "name": "Orders", "description": "Service group" }),
                 &env.docs,
@@ -173,13 +170,12 @@ mod tests {
     fn renaming_a_group_refreshes_the_readme() {
         let env = TestEnv::new();
         let group = group_via(&env, "Old");
-        env.projects
-            .update_project(
-                &group.id,
-                &json!({ "name": "New", "description": "Desc" }),
-                &env.docs,
-            )
-            .expect("update");
+        env.update_project(
+            &group.id,
+            &json!({ "name": "New", "description": "Desc" }),
+            &env.docs,
+        )
+        .expect("update");
         let readme = fs::read_to_string(Path::new(&group.repo_path).join("README.md")).unwrap();
         assert!(readme.starts_with("# New\n\nDesc\n\n"));
     }
@@ -189,7 +185,6 @@ mod tests {
         let env = TestEnv::new();
         let group = group_via(&env, "Orders");
         let member = env
-            .projects
             .create_project(
                 &json!({
                     "name": "Member",
@@ -199,17 +194,9 @@ mod tests {
                 &env.docs,
             )
             .unwrap();
-        env.git.set_origin(
+        env.init_repo_with_origin(
             Path::new(&member.repo_path),
-            Some("https://user:secret@example.com/team/member.git"),
-        );
-        env.git.register(
             "https://user:secret@example.com/team/member.git",
-            git_remote(
-                "https://example.com/team/member.git",
-                "example.com",
-                "team/member",
-            ),
         );
         env.projects
             .sync_group_readme(&group.id)
@@ -228,7 +215,6 @@ mod tests {
             .await
             .expect("missing group");
         let project = env
-            .projects
             .create_project(
                 &json!({ "name": "Project", "repo_path": env.folder("project") }),
                 &env.docs,
@@ -244,16 +230,15 @@ mod tests {
     async fn sync_group_readme_keeps_members_without_origin() {
         let env = TestEnv::new();
         let group = group_via(&env, "Orders");
-        env.projects
-            .create_project(
-                &json!({
-                    "name": "Member",
-                    "group_id": group.id,
-                    "repo_path": env.folder("member"),
-                }),
-                &env.docs,
-            )
-            .unwrap();
+        env.create_project(
+            &json!({
+                "name": "Member",
+                "group_id": group.id,
+                "repo_path": env.folder("member"),
+            }),
+            &env.docs,
+        )
+        .unwrap();
         env.projects.sync_group_readme(&group.id).await.unwrap();
         let readme = fs::read_to_string(Path::new(&group.repo_path).join("README.md")).unwrap();
         assert!(readme.contains("- **Member** (`@member`): `"));

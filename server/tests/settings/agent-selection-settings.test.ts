@@ -23,7 +23,7 @@ test('every role agent is resolved from global, group and project settings with 
       'global-queue', 'group-queue', 'project-queue',
       'explicit', 'saved',
     ];
-    const agents = Object.fromEntries(ids.map(name => [name, createAgent({ name, acp_command: 'node' })]));
+    const agents = Object.fromEntries(await Promise.all(ids.map(async name => [name, await createAgent({ name, acp_command: 'node' })] as const)));
     const group = createProject({ kind: 'group', name: 'Group', default_agent_id: agents['group-default'].id });
     const project = createProject({
       name: 'Project', repo_path: path.join(root, 'project'), group_id: group.id,
@@ -61,7 +61,7 @@ test('every role agent is resolved from global, group and project settings with 
     }
 
     // Group overrides global.
-    updateProject(group.id, {
+    await updateProject(group.id, {
       git_settings: {
         ...roleSettings('git', 'group'),
         ...roleSettings('review', 'group'),
@@ -79,7 +79,7 @@ test('every role agent is resolved from global, group and project settings with 
     assert.deepEqual(queueAgent(project.id), choice('group', 'queue'));
 
     // Project overrides group.
-    updateProject(project.id, {
+    await updateProject(project.id, {
       git_settings: {
         ...roleSettings('git', 'project'),
         ...roleSettings('review', 'project'),
@@ -100,9 +100,9 @@ test('every role agent is resolved from global, group and project settings with 
     }
 
     // The fixer falls back to the effective review agent and the conflict agent to the effective git agent.
-    updateProject(project.id, { git_settings: {} });
+    await updateProject(project.id, { git_settings: {} });
     assert.deepEqual(fixerAgent(project.id), choice('group', 'fixer'));
-    updateProject(group.id, {
+    await updateProject(group.id, {
       git_settings: {
         ...roleSettings('git', 'group'),
         ...roleSettings('review', 'group'),
@@ -110,7 +110,7 @@ test('every role agent is resolved from global, group and project settings with 
         conflict_agent_id: '', conflict_agent_model: '', conflict_agent_effort: '',
       },
     });
-    updateProject(project.id, { git_settings: {} });
+    await updateProject(project.id, { git_settings: {} });
     assert.deepEqual(fixerAgent(project.id), choice('group', 'review'));
     assert.deepEqual(conflictAgent(project.id), choice('group', 'git'));
 
@@ -123,15 +123,15 @@ test('every role agent is resolved from global, group and project settings with 
 
     // With no role agent left, the project default then the group default are used.
     saveGlobalGitSettings({});
-    updateProject(group.id, { git_settings: {} });
-    updateProject(project.id, { git_settings: {} });
+    await updateProject(group.id, { git_settings: {} });
+    await updateProject(project.id, { git_settings: {} });
     assert.deepEqual(gitAgent(project.id), { agentId: agents['project-default'].id, model: '', effort: '' });
     assert.deepEqual(reviewAgent(project.id), { agentId: agents['project-default'].id, model: '', effort: '' });
     assert.deepEqual(fixerAgent(project.id), { agentId: agents['project-default'].id, model: '', effort: '' });
     assert.deepEqual(conflictAgent(project.id), { agentId: agents['project-default'].id, model: '', effort: '' });
     assert.deepEqual(orchestratorAgent(project.id), { agentId: agents['project-default'].id, model: '', effort: '' });
     assert.deepEqual(queueAgent(project.id), { agentId: agents['project-default'].id, model: '', effort: '' });
-    updateProject(project.id, { default_agent_id: null });
+    await updateProject(project.id, { default_agent_id: null });
     assert.deepEqual(reviewAgent(project.id), { agentId: agents['group-default'].id, model: '', effort: '' });
   } finally {
     closeDb();

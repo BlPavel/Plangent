@@ -163,7 +163,7 @@ import { useAppStore } from '@core/stores/app'
 import { permissionPolicy, useAgentsStore } from '@features/agents'
 import { ChatView, ReviewAgentBar, UsageMeter, statusLabel, type ReviewAgentPick, type UsageInfo } from '@features/agent-chat'
 import { useReviewAgentChoice } from '@features/projects'
-import { useCodeStore } from '../stores/code'
+import { useCodeContext } from '../stores/context'
 import { useReviewAgentStore } from '../stores/review-agent'
 import type { CodeReviewItem, ExternalThreads } from '../types'
 import { isSendable } from '../utils/accepted'
@@ -184,8 +184,8 @@ const props = defineProps<{
   agentReview?: WorkAgentReview | null
 }>()
 const emit = defineEmits<{ goto: [item: CodeReviewItem]; 'open-ref': [ref: string]; 'show-change': [roundId: string, file?: string] }>()
-const store = useCodeStore()
-const agent = useReviewAgentStore()
+const store = useCodeContext()
+const agent = useReviewAgentStore(store.instance)
 const agents = useAgentsStore()
 const app = useAppStore()
 const configuredFixer = typeof useReviewAgentChoice === 'function'

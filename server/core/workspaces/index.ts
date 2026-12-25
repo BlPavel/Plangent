@@ -16,6 +16,7 @@ import { allocatePortSlot } from './ports';
 import { moduleDependencies } from './dependencies';
 export * from './roots';
 export * from './store';
+export * from './links';
 export { prepareWorkspace } from './prepare';
 export { workspaceEnv, PORT_STEP } from './ports';
 
@@ -28,8 +29,12 @@ async function validBranch(_root: string, branch: string) {
   // The Git module validates the exact name before creating a ref or a checkout.
   if (!branch || branch.startsWith('-') || /[\r\n\0]/.test(branch)) throw new DomainError('Invalid branch');
 }
-export async function createWorkspace(taskId: string, input: { branch: string; base: string; portSlot?: number }, options: GitOperationOptions = {}) {
+export interface CreateWorkspaceInput { branch: string; base: string; portSlot?: number; mode?: 'new' | 'existing' }
+export interface CreateWorkspaceOptions extends GitOperationOptions { mode?: 'new' | 'existing' }
+export async function createWorkspace(taskId: string, input: CreateWorkspaceInput, options: CreateWorkspaceOptions = {}) {
   const { task, project } = context(taskId), root = project.repo_path;
+  const mode = input.mode ?? options.mode;
+  if (mode !== undefined && mode !== 'new' && mode !== 'existing') throw new DomainError('Invalid workspace mode');
   return serializeGit(root, async () => {
     await validBranch(root, input.branch);
     await validBranch(root, input.base.replace(/^origin\//, ''));
@@ -40,11 +45,20 @@ export async function createWorkspace(taskId: string, input: { branch: string; b
     if (occupied.some(worktree => worktree.branch === input.branch) || occupied.some(worktree => worktree.reference === 'refs/heads/' + input.branch)) throw new DomainError('Ветка уже используется в другом рабочем месте', 409);
     const destination = workspaceFolder(project, task.key);
     if (await fs.lstat(destination).then(() => true, () => false)) throw new DomainError('Workspace folder already exists', 409);
+    if (mode) {
+      // Explicit modes validate the selected branch before creating a workspace record.
+      await fetchRepository(root, options);
+      const existing = await localBranchHead(root, input.branch);
+      const refs = await branches(root);
+      const remoteOnly = !existing && refs.some(branch => branch.remote && branch.name === 'origin/' + input.branch);
+      if (mode === 'new' && (existing || remoteOnly)) throw new DomainError('Ветка уже существует: ' + input.branch, 409);
+      if (mode === 'existing' && !existing && !remoteOnly) throw new DomainError('Ветка не найдена: ' + input.branch, 409);
+    }
     const port_slot = await allocatePortSlot(project.id, input.portSlot);
     const workspace = insertWorkspace({ project_id: project.id, task_id: taskId, branch: input.branch, base_branch: input.base, path: destination, port_slot });
     try {
       // Record preparation before the network request so a failed fetch remains visible and retryable.
-      await fetchRepository(root, options);
+      if (!mode) await fetchRepository(root, options);
       const existing = await localBranchHead(root, input.branch);
       const refs = await branches(root);
       // A branch that exists only in origin (pushed from elsewhere) is checked out as its local tracking copy.

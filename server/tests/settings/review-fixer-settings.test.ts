@@ -68,7 +68,7 @@ test('reviewAgent keeps review settings while fixerAgent uses its own agent or f
     assert.equal(inherited.values.fixer_agent_policy, 'ask');
     assert.equal(inherited.sources.fixer_agent_policy, 'group');
 
-    updateProject(project.id, {
+    await updateProject(project.id, {
       git_settings: {
         fixer_agent_id: 'project-fixer',
         fixer_agent_model: 'fixer-model',
@@ -91,7 +91,7 @@ test('reviewAgent keeps review settings while fixerAgent uses its own agent or f
 
     assert.deepEqual(fixerAgent(project.id, { agentId: 'explicit' }), { agentId: 'explicit', model: '', effort: '' });
 
-    updateProject(project.id, { git_settings: {} });
+    await updateProject(project.id, { git_settings: {} });
     assert.deepEqual(fixerAgent(project.id), { agentId: 'group-review', model: 'review-model', effort: 'low' });
   } finally {
     closeDb();

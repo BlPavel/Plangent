@@ -2,7 +2,7 @@
 import { tasksEndpoints } from '@features/tasks'
 import { agentChatEndpoints } from '@features/agent-chat'
 import { computed, ref, watch } from 'vue'
-import { defineStore } from 'pinia'
+import { defineStore, type Pinia } from 'pinia'
 import { useChatStore, type ChatSession, type NewChatRequest } from '@features/agent-chat'
 import { useCodeStore } from './code'
 import { isSendable } from '../utils/accepted'
@@ -19,8 +19,11 @@ const BUSY = ['starting', 'thinking']
  * (agent, model, permissions) on the first «Отправить» and receives every later batch. The
  * developer talks to it in the items' threads; its raw log is the «Журнал».
  */
-export const useReviewAgentStore = defineStore('code-review-agent', () => {
-  const code = useCodeStore()
+export const useReviewAgentStore = (instanceOrPinia: string | Pinia = 'main') => {
+  const pinia = typeof instanceOrPinia === 'object' && instanceOrPinia !== null ? instanceOrPinia : undefined
+  const instance = typeof instanceOrPinia === 'string' ? instanceOrPinia : 'main'
+  const useStore = defineStore(instance === 'main' ? 'code-review-agent' : 'code-review-agent:' + instance, () => {
+  const code = useCodeStore(instance)
   const chats = useChatStore()
   /** Items waiting for the agent to be set up (null: everything pending); shows the setup form. */
   const setup = ref<{ ids: string[] | null } | null>(null)
@@ -200,4 +203,6 @@ export const useReviewAgentStore = defineStore('code-review-agent', () => {
   }
 
   return { work, ownFixer, planned, workChat, setup, sending, awaiting, stopping, error, sessionId, session, busy, permissions, focusItem, send, start, answerPermission, stop }
-})
+  })
+  return pinia ? useStore(pinia) : useStore()
+}

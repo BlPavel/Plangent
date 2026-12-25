@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use plangent_platform::db::sqlite::SqliteDatabase;
+use plangent_settings::Settings;
 use serde_json::Value;
 
 use crate::models::{
@@ -20,10 +21,7 @@ use crate::models::{
     UpstreamProxyConfig,
 };
 use crate::repositories::sqlite::SqliteAgentSessionsRepository;
-use crate::repositories::{
-    AgentConfigLookup, AgentSessionsRepository, ProcessTreeTerminator, ProxyConfigLookup,
-    ReviewSessionCleaner, SessionHostCallbacks,
-};
+use crate::repositories::{AgentSessionsRepository, ReviewSessionCleaner, SessionHostCallbacks};
 pub use crate::sessions::guard::AgentMutationGuard;
 use crate::sessions::runtime::SessionsRuntime;
 
@@ -31,12 +29,8 @@ use crate::sessions::runtime::SessionsRuntime;
 pub struct AgentsConfig {
     /// Session, event, queue and cached-options storage.
     pub repository: Arc<dyn AgentSessionsRepository>,
-    /// Agent configuration lookup and ACP-args updates.
-    pub configs: Arc<dyn AgentConfigLookup>,
-    /// Global decrypted upstream proxy configuration.
-    pub proxies: Arc<dyn ProxyConfigLookup>,
-    /// Process tree termination port.
-    pub terminator: Arc<dyn ProcessTreeTerminator>,
+    /// Settings facade supplying agent configuration and proxy secrets.
+    pub settings: Arc<Settings>,
     /// Review session reference cleaner (temporary bridge).
     pub review_cleaner: Arc<dyn ReviewSessionCleaner>,
     /// Optional thin Node host callbacks; can be configured later.
@@ -61,9 +55,7 @@ impl Agents {
         Self {
             runtime: SessionsRuntime::new(
                 config.repository,
-                config.configs,
-                config.proxies,
-                config.terminator,
+                config.settings,
                 config.review_cleaner,
                 config.callbacks,
                 config.base_env,
@@ -76,9 +68,7 @@ impl Agents {
     #[allow(clippy::too_many_arguments)]
     pub fn with_sqlite(
         db: SqliteDatabase,
-        configs: Arc<dyn AgentConfigLookup>,
-        proxies: Arc<dyn ProxyConfigLookup>,
-        terminator: Arc<dyn ProcessTreeTerminator>,
+        settings: Arc<Settings>,
         review_cleaner: Arc<dyn ReviewSessionCleaner>,
         callbacks: Option<Arc<dyn SessionHostCallbacks>>,
         base_env: BTreeMap<String, String>,
@@ -86,9 +76,7 @@ impl Agents {
     ) -> Self {
         Self::new(AgentsConfig {
             repository: Arc::new(SqliteAgentSessionsRepository::new(db)),
-            configs,
-            proxies,
-            terminator,
+            settings,
             review_cleaner,
             callbacks,
             base_env,
@@ -367,7 +355,38 @@ impl Agents {
             .await
     }
 
-    // Internal hooks for the settings AgentRuntimeGuard
+    // Public coordination hooks for `AgentWorkflows`
+
+    /// Replaces the upstream proxy configuration and drops active tunnels.
+    pub fn on_proxy_config_changed(
+        &self,
+        connection: Option<UpstreamProxyConfig>,
+    ) -> AgentsResult<()> {
+        self.runtime.reconfigure_proxy(connection);
+        Ok(())
+    }
+
+    /// Acquires the exclusive mutation lock after refusing active work with
+    /// HTTP 409 and closing idle sessions of the agent.
+    pub async fn prepare_agent_mutation(&self, agent_id: &str) -> AgentsResult<AgentMutationGuard> {
+        self.runtime.acquire_agent_mutation_guard(agent_id).await
+    }
+
+    /// Records the deleted agent name, clears option cache and CLI state.
+    pub fn on_agent_deleted(&self, agent_id: &str, display_name: &str) -> AgentsResult<()> {
+        self.runtime.handle_agent_deleted(agent_id, display_name)
+    }
+
+    /// Resets caches affected by changed agent connection/install fields.
+    pub fn on_agent_updated(
+        &self,
+        agent_id: &str,
+        connection_changed: bool,
+        install_changed: bool,
+    ) -> AgentsResult<()> {
+        self.runtime
+            .handle_agent_updated(agent_id, connection_changed, install_changed)
+    }
 
     /// Acquires the exclusive mutation lock after refusing active work with
     /// HTTP 409 and closing idle sessions of the agent.

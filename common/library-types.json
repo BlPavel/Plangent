@@ -1,0 +1,22 @@
+{
+  "skill": { "scopes": ["global", "project"], "singlePerLevel": false, "text": false },
+  "command": { "scopes": ["global", "project"], "singlePerLevel": false, "text": false },
+  "main": { "scopes": ["global", "project"], "singlePerLevel": true, "text": false },
+  "instruction-guide": { "scopes": ["global", "project"], "singlePerLevel": true, "text": true },
+  "code-fixer-instruction": { "scopes": ["global", "project"], "singlePerLevel": true, "text": true },
+  "commit-rules": { "scopes": ["global", "project"], "singlePerLevel": true, "text": true },
+  "mr-rules": { "scopes": ["global", "project"], "singlePerLevel": true, "text": true },
+  "plan-template": { "scopes": ["global", "project"], "singlePerLevel": true, "text": true },
+  "plan-review-instruction": { "scopes": ["global", "project"], "singlePerLevel": true, "text": true },
+  "mr-review-instruction": { "scopes": ["global", "project"], "singlePerLevel": true, "text": true },
+  "interview-instruction": { "scopes": ["global"], "singlePerLevel": true, "text": true },
+  "architecture-template": { "scopes": ["global", "project"], "singlePerLevel": true, "text": true },
+  "qa-template": { "scopes": ["global", "project"], "singlePerLevel": true, "text": true },
+  "architecture-review-instruction": { "scopes": ["global", "project"], "singlePerLevel": true, "text": true },
+  "qa-review-instruction": { "scopes": ["global", "project"], "singlePerLevel": true, "text": true },
+  "review-skill": { "scopes": ["global", "project"], "singlePerLevel": false, "text": false },
+  "plan-review-skill": { "scopes": ["global", "project"], "singlePerLevel": false, "text": false },
+  "architecture-review-skill": { "scopes": ["global", "project"], "singlePerLevel": false, "text": false },
+  "qa-review-skill": { "scopes": ["global", "project"], "singlePerLevel": false, "text": false },
+  "queue-orchestrator-instruction": { "scopes": ["global", "project"], "singlePerLevel": true, "text": true }
+}

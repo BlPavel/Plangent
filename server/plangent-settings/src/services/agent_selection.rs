@@ -4,7 +4,9 @@ use crate::models::{
     AgentChoice, AgentChoiceInput, AgentPurpose, ExplicitAgentOverride, GitSettings, SettingsError,
     SettingsResult,
 };
-use crate::repositories::{ProjectSettingsLookup, SettingsRepository};
+use plangent_projects::Projects;
+
+use crate::repositories::SettingsRepository;
 use crate::services::git_settings::effective_git_settings;
 
 fn role_fields(settings: &GitSettings, purpose: AgentPurpose) -> (&str, &str, &str) {
@@ -53,11 +55,11 @@ fn non_empty(value: Option<String>) -> Option<String> {
 /// git role when no conflict agent is configured.
 pub fn resolve_agent_choice(
     repo: &dyn SettingsRepository,
-    projects: &dyn ProjectSettingsLookup,
+    projects: &Projects,
     project_id: &str,
     input: AgentChoiceInput,
 ) -> SettingsResult<AgentChoice> {
-    let project = projects.get_project_settings(project_id)?;
+    let project = projects.get_project(project_id)?;
     let settings = match input.purpose {
         Some(_) => Some(effective_git_settings(repo, projects, project_id)?.values),
         None => None,
@@ -87,7 +89,7 @@ pub fn resolve_agent_choice(
         .as_ref()
         .and_then(|record| record.group_id.as_deref())
     {
-        Some(group_id) => projects.get_project_settings(group_id)?,
+        Some(group_id) => projects.get_project(group_id)?,
         None => None,
     };
     let agent_id = non_empty(input.explicit)
@@ -131,7 +133,7 @@ fn require_choice(choice: AgentChoice, message: &str) -> SettingsResult<AgentCho
 /// Agent that prepares commits and merge requests.
 pub fn git_agent(
     repo: &dyn SettingsRepository,
-    projects: &dyn ProjectSettingsLookup,
+    projects: &Projects,
     project_id: &str,
 ) -> SettingsResult<AgentChoice> {
     let choice = resolve_agent_choice(
@@ -149,7 +151,7 @@ pub fn git_agent(
 /// Agent that reviews code with the developer.
 pub fn review_agent(
     repo: &dyn SettingsRepository,
-    projects: &dyn ProjectSettingsLookup,
+    projects: &Projects,
     project_id: &str,
     explicit: Option<ExplicitAgentOverride>,
 ) -> SettingsResult<AgentChoice> {
@@ -176,7 +178,7 @@ pub fn review_agent(
 /// Agent that executes review remarks.
 pub fn fixer_agent(
     repo: &dyn SettingsRepository,
-    projects: &dyn ProjectSettingsLookup,
+    projects: &Projects,
     project_id: &str,
     explicit: Option<ExplicitAgentOverride>,
 ) -> SettingsResult<AgentChoice> {
@@ -202,7 +204,7 @@ pub fn fixer_agent(
 /// Agent that resolves merge/rebase conflicts.
 pub fn conflict_agent(
     repo: &dyn SettingsRepository,
-    projects: &dyn ProjectSettingsLookup,
+    projects: &Projects,
     project_id: &str,
 ) -> SettingsResult<AgentChoice> {
     let choice = resolve_agent_choice(
@@ -220,7 +222,7 @@ pub fn conflict_agent(
 /// Agent that supervises stuck queue steps.
 pub fn orchestrator_agent(
     repo: &dyn SettingsRepository,
-    projects: &dyn ProjectSettingsLookup,
+    projects: &Projects,
     project_id: &str,
     explicit: Option<ExplicitAgentOverride>,
 ) -> SettingsResult<AgentChoice> {
@@ -251,7 +253,7 @@ pub fn orchestrator_agent(
 /// Agent that executes queue steps.
 pub fn queue_agent(
     repo: &dyn SettingsRepository,
-    projects: &dyn ProjectSettingsLookup,
+    projects: &Projects,
     project_id: &str,
     explicit: Option<ExplicitAgentOverride>,
 ) -> SettingsResult<AgentChoice> {
@@ -282,15 +284,15 @@ mod tests {
     use super::*;
     use crate::models::PartialGitSettings;
     use crate::services::git_settings::{save_global_git_settings, validate_git_settings};
-    use crate::test_support::{memory_repository, record, StubProjects};
+    use crate::test_support::{memory_repository, record, TestProjects};
     use serde_json::json;
 
     fn settings(value: serde_json::Value) -> PartialGitSettings {
         validate_git_settings(&value).expect("valid settings")
     }
 
-    fn projects_with_defaults() -> StubProjects {
-        let projects = StubProjects::default();
+    fn projects_with_defaults() -> TestProjects {
+        let projects = TestProjects::new();
         projects.insert(record(
             "group",
             true,
@@ -485,7 +487,7 @@ mod tests {
     #[test]
     fn missing_project_without_purpose_yields_an_empty_choice() {
         let repo = memory_repository();
-        let projects = StubProjects::default();
+        let projects = TestProjects::new();
         let choice = resolve_agent_choice(
             repo.as_ref(),
             &projects,
@@ -499,7 +501,7 @@ mod tests {
     #[test]
     fn missing_project_with_purpose_is_not_found() {
         let repo = memory_repository();
-        let projects = StubProjects::default();
+        let projects = TestProjects::new();
         let error = resolve_agent_choice(
             repo.as_ref(),
             &projects,
@@ -554,7 +556,7 @@ mod tests {
     #[test]
     fn all_role_methods_report_missing_configuration() {
         let repo = memory_repository();
-        let projects = StubProjects::default();
+        let projects = TestProjects::new();
         projects.insert(record(
             "project",
             false,

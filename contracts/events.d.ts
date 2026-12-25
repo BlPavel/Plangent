@@ -1,4 +1,4 @@
-import type { Task, PlanStep, TaskQueue, MaterialType, StageSummary, TaskDeviation } from './index';
+import type { Task, PlanStep, TaskQueue, MaterialType, StageSummary, TaskDeviation, MultitaskRepo, MultitaskFinishRun } from './index';
 export interface QueueEventBase {
     taskId: string;
     projectId?: string;
@@ -69,6 +69,16 @@ export type OrchestratorEvent = QueueEventBase & ({
 } | {
     type: 'stages_updated';
     stages: StageSummary[];
+} | {
+    type: 'multitask:repos_updated';
+    projectId: string;
+    taskId: string;
+    repos: MultitaskRepo[];
+} | {
+    type: 'multitask:finish_updated';
+    projectId: string;
+    taskId: string;
+    run: MultitaskFinishRun;
 });
 import type { Workspace } from './work';
 export interface ServerEvent {

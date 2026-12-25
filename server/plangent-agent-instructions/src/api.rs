@@ -1,21 +1,23 @@
 //! Facade over instruction layout synchronization and workspace overlays.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+
+use plangent_git::Git;
 
 use crate::models::{
-    AgentInstructionsResult, AgentLayoutDescriptor, FileBackupEntry, GitExcludeUpdater,
-    InstructionExportItem, ProjectExcludeTarget,
+    AgentInstructionsResult, AgentLayoutDescriptor, FileBackupEntry, InstructionExportItem,
+    ProjectExcludeTarget,
 };
 use crate::{syncer, workspace_snapshot};
 
 pub struct AgentInstructions {
-    git_excludes: Arc<dyn GitExcludeUpdater>,
+    git: Git,
 }
 
 impl AgentInstructions {
-    pub fn new(git_excludes: Arc<dyn GitExcludeUpdater>) -> Self {
-        Self { git_excludes }
+    pub fn new(git: Git) -> Self {
+        Self { git }
     }
 
     /// Синхронизирует один или несколько элементов на диск без изменения `.git/info/exclude`.
@@ -51,7 +53,26 @@ impl AgentInstructions {
         all_agents: &[AgentLayoutDescriptor],
         projects: &[ProjectExcludeTarget],
     ) -> AgentInstructionsResult<()> {
-        syncer::sync_all(self.git_excludes.as_ref(), items, all_agents, projects).await
+        syncer::sync_all(&self.git, items, all_agents, projects).await
+    }
+
+    /// Writes expected files and cleans orphaned entries without touching Git excludes.
+    pub fn sync_all_files(
+        &self,
+        items: &[InstructionExportItem],
+        all_agents: &[AgentLayoutDescriptor],
+        projects: &[ProjectExcludeTarget],
+    ) -> AgentInstructionsResult<()> {
+        syncer::sync_all_files(items, all_agents, projects)
+    }
+
+    /// Expected main-file section slugs per target file for active agents.
+    pub fn main_sections_by_path(
+        &self,
+        items: &[InstructionExportItem],
+        active_agents: &[AgentLayoutDescriptor],
+    ) -> AgentInstructionsResult<HashMap<PathBuf, HashSet<String>>> {
+        syncer::main_sections_by_path(items, active_agents)
     }
 
     /// Обновляет `.git/info/exclude` для указанных проектов по активным раскладкам.
@@ -60,7 +81,7 @@ impl AgentInstructions {
         projects: &[ProjectExcludeTarget],
         active_agents: &[AgentLayoutDescriptor],
     ) -> AgentInstructionsResult<()> {
-        syncer::sync_excludes(self.git_excludes.as_ref(), projects, active_agents).await
+        syncer::sync_excludes(&self.git, projects, active_agents).await
     }
 
     /// Материализует проектные инструкции в новом worktree (без изменения `global` и `.git/info/exclude`).
@@ -73,13 +94,25 @@ impl AgentInstructions {
         syncer::sync_workspace(root, items, active_agents)
     }
 
-    /// Удаляет все `plangent-*` файлы одной раскладки из проектных корней и глобальной папки.
+    /// Removes all `plangent-*` files of one layout from project roots and
+    /// global folders, preserving sections still expected by other active layouts.
     pub fn remove_agent_files(
         &self,
         agent: &AgentLayoutDescriptor,
         project_roots: &[PathBuf],
     ) -> AgentInstructionsResult<()> {
         syncer::remove_agent_files(agent, project_roots)
+    }
+
+    /// Removes one agent layout while keeping main-file sections listed in
+    /// `keep_main_sections` (sections of other active layouts).
+    pub fn remove_agent_files_keeping(
+        &self,
+        agent: &AgentLayoutDescriptor,
+        project_roots: &[PathBuf],
+        keep_main_sections: &HashMap<PathBuf, HashSet<String>>,
+    ) -> AgentInstructionsResult<()> {
+        syncer::remove_agent_files_keeping(agent, project_roots, keep_main_sections)
     }
 
     /// Временно накладывает инструкции в worktree: сохраняет исходный снимок путей из `LayoutProfile`

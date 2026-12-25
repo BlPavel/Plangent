@@ -39,6 +39,7 @@ import AppErrorNotice from '@shared/ui/AppErrorNotice.vue'
 import AppButton from '@shared/ui/AppButton.vue'
 import { AppChip, AppInput, AppSegmented, AppTextarea } from '@shared/ui'
 import { SuggestMenu, useMentionFiles, type SuggestItem } from '@features/agent-chat'
+import { useCodeContext } from '../stores/context'
 import { useCodeStore } from '../stores/code'
 import { extractRefs } from '../utils/refs'
 
@@ -55,7 +56,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ save: [value: { kind: 'fix' | 'question'; text: string; refs: string[] }]; cancel: [] }>()
 
-const store = useCodeStore()
+const store = useCodeContext() ?? useCodeStore()
 const areaComponent = ref<InstanceType<typeof AppTextarea>>()
 const area = computed(() => areaComponent.value?.element)
 const fileInput = ref<InstanceType<typeof AppInput>>()

@@ -43,6 +43,26 @@ test('GitLab: merge request creation returns the created MR or propagates a refu
   });
 });
 
+test('GitLab: updateMergeRequest sends PUT to the MR endpoint and maps the response', async () => {
+  const calls: { url: string; method?: string; body?: unknown }[] = [];
+  const updated = { iid: 7, title: 'New title', description: 'New description', web_url: 'https://host/team/repo/-/merge_requests/7', state: 'opened' };
+  const provider = new GitLab('connection', 'team/repo', async (connection, url, options) => {
+    assert.equal(connection, 'connection');
+    calls.push({ url, method: options?.method, body: options?.body ? JSON.parse(String(options.body)) : undefined });
+    return { status: 200, headers: new Headers(), body: JSON.stringify(updated), url, redirects: [] };
+  });
+  const result = await provider.updateMergeRequest(7, { description: 'New description' });
+  assert.deepEqual(result, updated);
+  assert.deepEqual(calls, [{
+    url: '/api/v4/projects/team%2Frepo/merge_requests/7',
+    method: 'PUT',
+    body: { description: 'New description' },
+  }]);
+  await provider.updateMergeRequest(7, { title: 'New title' });
+  assert.deepEqual(calls[1].body, { title: 'New title' });
+  await assert.rejects(provider.updateMergeRequest(0, { description: 'x' }), /Invalid merge request number/);
+});
+
 test('provider pagination, search paths, optional APIs and guarded bulk publishing', async () => {
   const calls: {
     url: string;

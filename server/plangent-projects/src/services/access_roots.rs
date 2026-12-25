@@ -117,11 +117,9 @@ mod tests {
     fn project_writer_is_its_own_folder_and_group_writer_covers_members() {
         let env = TestEnv::new();
         let group = env
-            .projects
             .create_project(&json!({ "kind": "group", "name": "Orders" }), &env.docs)
             .unwrap();
         let first = env
-            .projects
             .create_project(
                 &json!({
                     "name": "Profile",
@@ -132,7 +130,6 @@ mod tests {
             )
             .unwrap();
         let second = env
-            .projects
             .create_project(
                 &json!({
                     "name": "Storefront",
@@ -166,7 +163,6 @@ mod tests {
     fn read_only_roots_are_exactly_the_sources() {
         let env = TestEnv::new();
         let source = env
-            .projects
             .create_project(
                 &json!({
                     "kind": "source",
@@ -176,12 +172,11 @@ mod tests {
                 &env.docs,
             )
             .unwrap();
-        env.projects
-            .create_project(
-                &json!({ "name": "Project", "repo_path": env.folder("project") }),
-                &env.docs,
-            )
-            .unwrap();
+        env.create_project(
+            &json!({ "name": "Project", "repo_path": env.folder("project") }),
+            &env.docs,
+        )
+        .unwrap();
         assert_eq!(
             env.projects.read_only_roots().unwrap(),
             vec![source.repo_path.clone()]
@@ -198,14 +193,12 @@ mod tests {
     fn mentions_include_external_projects_and_sources_but_not_self_or_groups() {
         let env = TestEnv::new();
         let current = env
-            .projects
             .create_project(
                 &json!({ "name": "Current", "repo_path": env.folder("current") }),
                 &env.docs,
             )
             .unwrap();
         let other = env
-            .projects
             .create_project(
                 &json!({
                     "name": "Orders",
@@ -216,7 +209,6 @@ mod tests {
             )
             .unwrap();
         let source = env
-            .projects
             .create_project(
                 &json!({
                     "kind": "source",
@@ -226,8 +218,7 @@ mod tests {
                 &env.docs,
             )
             .unwrap();
-        env.projects
-            .create_project(&json!({ "kind": "group", "name": "Group" }), &env.docs)
+        env.create_project(&json!({ "kind": "group", "name": "Group" }), &env.docs)
             .unwrap();
 
         let text =
@@ -254,7 +245,6 @@ mod tests {
     fn mentions_return_empty_string_without_matches() {
         let env = TestEnv::new();
         let current = env
-            .projects
             .create_project(
                 &json!({ "name": "Current", "repo_path": env.folder("current") }),
                 &env.docs,
@@ -278,22 +268,20 @@ mod tests {
     fn mentions_are_case_insensitive_and_require_a_delimiter_after_the_key() {
         let env = TestEnv::new();
         let current = env
-            .projects
             .create_project(
                 &json!({ "name": "Current", "repo_path": env.folder("current") }),
                 &env.docs,
             )
             .unwrap();
-        env.projects
-            .create_project(
-                &json!({
-                    "name": "Orders",
-                    "repo_path": env.folder("orders"),
-                    "description": "Order storage",
-                }),
-                &env.docs,
-            )
-            .unwrap();
+        env.create_project(
+            &json!({
+                "name": "Orders",
+                "repo_path": env.folder("orders"),
+                "description": "Order storage",
+            }),
+            &env.docs,
+        )
+        .unwrap();
         let upper = env
             .projects
             .mentioned_references(&current, "See @ORDERS")

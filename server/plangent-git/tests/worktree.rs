@@ -202,7 +202,6 @@ async fn new_worktree_resolves_local_and_origin_base_branches() {
     std::fs::write(repository.root.join("file.txt"), "local\n").expect("local change");
     repository.git(&["add", "file.txt"]);
     repository.git(&["commit", "-q", "-m", "local base"]);
-    let local = repository.head();
     repository.git(&["update-ref", "refs/remotes/origin/feature", &initial]);
 
     worktrees
@@ -217,8 +216,8 @@ async fn new_worktree_resolves_local_and_origin_base_branches() {
         .expect("local base worktree");
     assert_eq!(
         repository.git(&["rev-parse", "refs/heads/task/from-local"]),
-        local,
-        "a plain branch name starts from the local branch"
+        initial,
+        "a plain branch name starts from the fetched origin branch when it exists"
     );
 
     worktrees

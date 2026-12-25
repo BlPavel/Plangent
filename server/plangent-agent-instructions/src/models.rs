@@ -85,7 +85,11 @@ pub struct AgentLayoutDescriptor {
     pub layout_profile: Option<LayoutProfile>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+fn empty_frontmatter() -> serde_json::Value {
+    serde_json::json!({})
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InstructionExportItem {
     pub slug: String,
     pub name: String,
@@ -97,6 +101,9 @@ pub struct InstructionExportItem {
     pub default_body: String,
     /// Переопределения текста по `agent_id`.
     pub overrides: BTreeMap<String, String>,
+    /// Дополнительные поля frontmatter, переопределяющие `name` и `description`.
+    #[serde(default = "empty_frontmatter")]
+    pub frontmatter: serde_json::Value,
     /// Корни проектов и worktree, куда должен попасть элемент (пусто для `Global`).
     pub target_roots: Vec<PathBuf>,
 }
@@ -106,25 +113,6 @@ pub struct ProjectExcludeTarget {
     pub repo_path: PathBuf,
     pub hide_from_git: bool,
     pub has_project_main: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ExcludeBlockUpdate {
-    pub start_marker: String,
-    pub end_marker: String,
-    /// `Some(lines)` — заменить управляемый блок; `None` — удалить блок.
-    pub lines: Option<Vec<String>>,
-}
-
-/// Кросс-доменный трейт обновления `.git/info/exclude` (мост в `plangent-git`).
-#[async_trait::async_trait]
-pub trait GitExcludeUpdater: Send + Sync {
-    /// Не-Git папки пропускаются без ошибки; реальные ошибки I/O/Git пробрасываются.
-    async fn update_excludes(
-        &self,
-        repo_path: &Path,
-        update: ExcludeBlockUpdate,
-    ) -> AgentInstructionsResult<()>;
 }
 
 /// Запись об исходном состоянии файла до мутации для отката транзакции.
@@ -422,6 +410,7 @@ mod tests {
             agent_filter: Vec::new(),
             default_body: String::new(),
             overrides: BTreeMap::new(),
+            frontmatter: json!({}),
             target_roots: Vec::new(),
         };
         assert!(item.validate().is_ok());

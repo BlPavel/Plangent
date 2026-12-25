@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "plangent-agent-instructions",
     "plangent-agents",
+    "plangent-builtins",
     "plangent-commands",
     "plangent-files",
     "plangent-git",
@@ -13,6 +14,7 @@ members = [
     "plangent-settings",
     "plangent-terminals",
     "plangent-utils",
+    "plangent-workflows",
 ]
 
 [workspace.package]

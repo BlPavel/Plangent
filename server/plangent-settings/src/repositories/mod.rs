@@ -3,19 +3,18 @@
 //! `SettingsRepository` owns the `app_settings` table,
 //! `RestrictionRulesRepository` owns the `restriction_rules` table and
 //! `AgentsRepository` owns the `agents` table; the SQLite implementations live
-//! in [`sqlite`]. `ProjectSettingsLookup` is a cross-domain dependency
-//! implemented at the composition level (`plangent-node`) over
-//! `plangent-projects`, so the settings crate never links another domain
-//! crate. `AgentRuntimeGuard` and `ProjectAgentCleaner` coordinate catalog
-//! mutations with the agent runtime and project defaults through compact
-//! traits; their no-op defaults keep the synchronous SQLite facade compatible
-//! until the composition root wires the real bridges.
+//! in [`sqlite`]. Project inheritance reads the direct `plangent-projects`
+//! facade. Cross-domain coordination of catalog mutations belongs to Level 3
+//! workflows.
 
 pub mod sqlite;
 
+use plangent_platform::db::sqlite::SqliteTransaction;
+
 use crate::models::{
-    AgentInput, AgentPatch, AgentPreset, AgentRecord, AppSetting, ProjectSettingsRecord,
-    ProxyConnection, RestrictionRuleRecord, SettingsResult,
+    AgentInput, AgentPatch, AgentPreset, AgentRecord, AppSetting, InstructionProjectInfo,
+    LibraryItemFilter, LibraryItemRecord, LibraryItemWithContent, LibraryItemWriteValues,
+    RestrictionRuleRecord, SettingsResult,
 };
 
 /// Storage of the `app_settings` key/value table.
@@ -24,6 +23,108 @@ pub trait SettingsRepository: Send + Sync {
     fn read(&self, key: &str) -> SettingsResult<Option<AppSetting>>;
     /// Inserts or updates one row and refreshes `updated_at`.
     fn write(&self, key: &str, value: &str) -> SettingsResult<()>;
+}
+
+/// Storage of the instruction library tables: `library_items`,
+/// `library_item_targets`, `library_item_exclusions` and `library_overrides`.
+///
+/// The `*_in_tx` primitives operate strictly on the supplied transaction
+/// connection and never acquire the database mutex again.
+pub trait InstructionsRepository: Send + Sync {
+    /// Lists metadata of items matching `filter`.
+    fn list_library_items(
+        &self,
+        filter: &LibraryItemFilter,
+    ) -> SettingsResult<Vec<LibraryItemRecord>>;
+
+    /// Lists metadata of items matching `filter` from the active transaction.
+    fn list_library_items_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        filter: &LibraryItemFilter,
+    ) -> SettingsResult<Vec<LibraryItemRecord>>;
+
+    /// Lists items matching `filter` with content and agent overrides.
+    fn list_library_items_with_content(
+        &self,
+        filter: &LibraryItemFilter,
+    ) -> SettingsResult<Vec<LibraryItemWithContent>>;
+
+    /// Reads one item with content and overrides.
+    fn get_library_item(&self, id: &str) -> SettingsResult<Option<LibraryItemWithContent>>;
+
+    /// Reads one item with content and overrides from the active transaction.
+    fn get_library_item_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        id: &str,
+    ) -> SettingsResult<Option<LibraryItemWithContent>>;
+
+    /// Lists items with content and overrides from the active transaction.
+    fn list_library_items_with_content_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        filter: &LibraryItemFilter,
+    ) -> SettingsResult<Vec<LibraryItemWithContent>>;
+
+    /// Looks up the project fields needed by instruction validation inside the
+    /// active transaction without touching the database mutex.
+    fn project_info_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        id: &str,
+    ) -> SettingsResult<Option<InstructionProjectInfo>>;
+
+    /// Inserts a new item and its targets inside the active transaction.
+    fn insert_library_item_in_tx(
+        &self,
+        tx: &mut SqliteTransaction<'_>,
+        values: &LibraryItemWriteValues,
+    ) -> SettingsResult<LibraryItemWithContent>;
+
+    /// Updates an existing item and replaces its targets inside the active
+    /// transaction.
+    fn update_library_item_in_tx(
+        &self,
+        tx: &mut SqliteTransaction<'_>,
+        values: &LibraryItemWriteValues,
+    ) -> SettingsResult<LibraryItemWithContent>;
+
+    /// Deletes an item and its dependent rows inside the active transaction.
+    fn delete_library_item_in_tx(
+        &self,
+        tx: &mut SqliteTransaction<'_>,
+        id: &str,
+    ) -> SettingsResult<bool>;
+
+    /// Adds or removes a project exclusion of a shared item inside the active
+    /// transaction.
+    fn set_library_excluded_in_tx(
+        &self,
+        tx: &mut SqliteTransaction<'_>,
+        item_id: &str,
+        project_id: &str,
+        excluded: bool,
+    ) -> SettingsResult<()>;
+
+    /// Stores or deletes one agent override inside the active transaction and
+    /// returns the updated item.
+    fn set_library_override_in_tx(
+        &self,
+        tx: &mut SqliteTransaction<'_>,
+        item_id: &str,
+        agent_type: &str,
+        content: Option<&str>,
+    ) -> SettingsResult<LibraryItemWithContent>;
+
+    /// Copies all agent overrides from one item to another inside the active
+    /// transaction, returning the copied agent types.
+    fn copy_library_overrides_in_tx(
+        &self,
+        tx: &mut SqliteTransaction<'_>,
+        from_id: &str,
+        to_id: &str,
+    ) -> SettingsResult<Vec<String>>;
 }
 
 /// Storage of the `restriction_rules` table.
@@ -78,88 +179,4 @@ pub trait AgentsRepository: Send + Sync {
     /// Seeds built-in agents without overwriting existing or soft-deleted
     /// records.
     fn seed_presets(&self, presets: &[AgentPreset]) -> SettingsResult<()>;
-}
-
-/// Cross-domain guard coordinating catalog and proxy mutations with the agent
-/// runtime (`plangent-node` implements it over `plangent-agents`).
-#[async_trait::async_trait]
-pub trait AgentRuntimeGuard: Send + Sync {
-    /// Acquires exclusive mutation access for `use_proxy` changes and agent
-    /// deletion. Returns `Conflict` (409) while the agent has active work,
-    /// loading, probes, queued prompts or pending permissions; idle sessions
-    /// are closed before returning.
-    async fn prepare_agent_mutation(&self, agent_id: &str) -> SettingsResult<Box<dyn Send + Sync>>;
-
-    /// Called after a soft-delete: stores `deletedAgentName` in session
-    /// metadata, clears cached ACP options and install state.
-    fn on_agent_deleted(&self, agent_id: &str, display_name: &str) -> SettingsResult<()>;
-
-    /// Called after an update with the connection/install change flags.
-    fn on_agent_updated(
-        &self,
-        agent_id: &str,
-        connection_changed: bool,
-        install_changed: bool,
-    ) -> SettingsResult<()>;
-
-    /// Called after proxy settings are saved or cleared so the runtime can
-    /// close tunnels using the previous upstream synchronously.
-    fn on_proxy_config_changed(&self, connection: Option<ProxyConnection>) -> SettingsResult<()>;
-}
-
-/// Cross-domain cleanup of `projects.default_agent_id` when an agent is
-/// deleted (`plangent-node` implements it over `plangent-projects`).
-pub trait ProjectAgentCleaner: Send + Sync {
-    /// Clears project defaults that pointed at the deleted agent.
-    fn clear_default_agent(&self, agent_id: &str) -> SettingsResult<()>;
-}
-
-/// Default no-op runtime guard used by the synchronous SQLite facade until the
-/// composition root installs the real bridge.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct NoopAgentRuntimeGuard;
-
-#[async_trait::async_trait]
-impl AgentRuntimeGuard for NoopAgentRuntimeGuard {
-    async fn prepare_agent_mutation(
-        &self,
-        _agent_id: &str,
-    ) -> SettingsResult<Box<dyn Send + Sync>> {
-        Ok(Box::new(()))
-    }
-
-    fn on_agent_deleted(&self, _agent_id: &str, _display_name: &str) -> SettingsResult<()> {
-        Ok(())
-    }
-
-    fn on_agent_updated(
-        &self,
-        _agent_id: &str,
-        _connection_changed: bool,
-        _install_changed: bool,
-    ) -> SettingsResult<()> {
-        Ok(())
-    }
-
-    fn on_proxy_config_changed(&self, _connection: Option<ProxyConnection>) -> SettingsResult<()> {
-        Ok(())
-    }
-}
-
-/// Default no-op project cleaner used by the synchronous SQLite facade until
-/// the composition root installs the real bridge.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct NoopProjectAgentCleaner;
-
-impl ProjectAgentCleaner for NoopProjectAgentCleaner {
-    fn clear_default_agent(&self, _agent_id: &str) -> SettingsResult<()> {
-        Ok(())
-    }
-}
-
-/// Access to the project/group slice required for settings inheritance.
-pub trait ProjectSettingsLookup: Send + Sync {
-    /// Reads the stored Git settings and defaults of a project or group;
-    /// `None` when the record does not exist.
-    fn get_project_settings(&self, id: &str) -> SettingsResult<Option<ProjectSettingsRecord>>;
 }

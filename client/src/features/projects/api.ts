@@ -1,5 +1,12 @@
 import { endpoint } from '@core/api/endpoint'
 
+export const repoLinksEndpoints = {
+  list: endpoint('GET /api/projects/:groupId/repo-links'),
+  create: endpoint('POST /api/projects/:groupId/repo-links'),
+  update: endpoint('PATCH /api/projects/:groupId/repo-links/:linkId'),
+  remove: endpoint('DELETE /api/projects/:groupId/repo-links/:linkId'),
+}
+
 export const projectsEndpoints = {
   postProjectsByIdDocsProbe: endpoint('POST /api/projects/:id/docs/probe'),
   postProjectsByIdDocsResolve: endpoint('POST /api/projects/:id/docs/resolve'),

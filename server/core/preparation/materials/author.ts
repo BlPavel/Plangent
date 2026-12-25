@@ -3,7 +3,7 @@ import type { AgentSession } from '../../agents';
 import { getTask } from '../../tasks';
 import { getProject } from '../../projects';
 import { analysisToolContext } from '../analysis-context';
-import { resolveMaterialTemplate } from '../../library';
+import { resolveMaterialTemplate } from '../../settings';
 import { getLatestMaterial, isMaterialType, parseMaterialIdentifiers, saveMaterial, MaterialConflict, type MaterialType } from './index';
 import { getReadyMaterials } from './stages';
 import { MATERIAL_KINDS } from './kinds';

@@ -1,13 +1,14 @@
 import { moduleDependencies } from './dependencies';
 import { transaction } from '../../infrastructure/db/repositories/tasks/transaction';
 import * as queries from '../../infrastructure/db/repositories/tasks/index';
+import { listMultitaskRepoRecords } from '../../infrastructure/db/repositories/tasks/multitask-repos';
 import type { activeWorkspace, removeWorkspace } from '../workspaces';
 import { broadcast } from '../shared';
 import { v4 as uuidv4 } from 'uuid';
 import type { createAnalysisSection } from '../preparation';
 import type { deletePlanFile } from '../preparation';
 import { getProject } from '../projects';
-import { Task } from '../../models';
+import { Task, Workspace } from '../../models';
 
 function parseTask(row: Record<string, unknown>): Task {
   return { ...row, auto_review: !!row.auto_review, review_agent: parseReviewAgent(row.review_agent),
@@ -34,6 +35,7 @@ function validateWorkFields(data: Partial<Task>): void {
   if (data.close_reason != null && !['done', 'cancelled'].includes(data.close_reason)) throw new Error('Invalid close reason');
   if (data.closed_at != null && (typeof data.closed_at !== 'string' || !Number.isFinite(Date.parse(data.closed_at)))) throw new Error('Invalid closed_at');
   if (data.origin_task_id != null && (typeof data.origin_task_id !== 'string' || !getTask(data.origin_task_id))) throw new Error('Origin task not found');
+  if (data.parent_task_id != null && (typeof data.parent_task_id !== 'string' || !getTask(data.parent_task_id))) throw new Error('Parent task not found');
   // Номер задачи: unique within a project (any short line: a tracker key, a number).
   if (data.external_key != null && (typeof data.external_key !== 'string' || data.external_key.length > 100 || /[\r\n\0]/.test(data.external_key))) throw new Error('Номер задачи: одна строка до 100 символов');
 }
@@ -62,7 +64,7 @@ export function getTask(id: string): Task | null {
   return row ? parseTask(row) : null;
 }
 
-export function createTask(data: { project_id: string; key?: string; title?: string; description?: string; jira_url?: string; branch_name?: string } & Partial<Pick<Task, 'kind' | 'auto_review' | 'review_agent' | 'review_reviewers' | 'review_context' | 'closed_at' | 'close_reason' | 'origin_task_id' | 'external_key'>>): Task {
+export function createTask(data: { project_id: string; key?: string; title?: string; description?: string; jira_url?: string; branch_name?: string } & Partial<Pick<Task, 'kind' | 'auto_review' | 'review_agent' | 'review_reviewers' | 'review_context' | 'closed_at' | 'close_reason' | 'origin_task_id' | 'external_key' | 'parent_task_id'>>): Task {
   const id = uuidv4();
   validateWorkFields(data);
   if (data.key !== undefined && (typeof data.key !== 'string' || !data.key.trim())) throw new Error('Invalid task key');
@@ -72,7 +74,7 @@ export function createTask(data: { project_id: string; key?: string; title?: str
     const lastNumber = (queries.lastNumberSelectTasks(data.project_id) as { key: string }[])
       .reduce((max, row) => { const match = /^Задача-(\d+)$/.exec(row.key); return match ? Math.max(max, Number(match[1])) : max; }, 0);
     const key = data.key ?? 'Задача-' + (lastNumber + 1);
-    queries.createTaskInsertTasks(id, data.project_id, key, data.title ?? null, data.description ?? null, data.jira_url ?? null, data.branch_name ?? null, data.kind ?? 'task', +(data.auto_review ?? false), data.closed_at ?? null, data.close_reason ?? null, data.origin_task_id ?? null, externalKey, data.review_agent ? JSON.stringify(data.review_agent) : null, data.review_reviewers ? JSON.stringify(data.review_reviewers) : null, data.review_context ?? null);
+    queries.createTaskInsertTasks(id, data.project_id, key, data.title ?? null, data.description ?? null, data.jira_url ?? null, data.branch_name ?? null, data.kind ?? 'task', +(data.auto_review ?? false), data.closed_at ?? null, data.close_reason ?? null, data.origin_task_id ?? null, externalKey, data.review_agent ? JSON.stringify(data.review_agent) : null, data.review_reviewers ? JSON.stringify(data.review_reviewers) : null, data.review_context ?? null, data.parent_task_id ?? null);
     if (data.description?.trim()) {
       moduleDependencies.preparation.createAnalysisSection({ task_id: id, title: 'Описание задачи', description: data.description, kind: 'source', author: 'developer' });
     }
@@ -101,9 +103,28 @@ export function updateTask(id: string, data: Partial<Task>): Task | null {
 }
 
 export async function deleteTask(id: string, input: { discard?: boolean } = {}): Promise<boolean> {
+  const task = getTask(id);
+  const multitaskRepos = listMultitaskRepoRecords(id);
+  if (multitaskRepos.length) {
+    const workspaces = multitaskRepos
+      .map(record => moduleDependencies.workspaces.activeWorkspace(record.child_task_id))
+      .filter((workspace): workspace is Workspace => !!workspace);
+    if (!input.discard) {
+      const blockers = { files: [] as string[], commits: [] as string[] };
+      for (const workspace of workspaces) {
+        const current = await moduleDependencies.workspaces.removalBlockers(workspace.id);
+        blockers.files.push(...current.files);
+        blockers.commits.push(...current.commits);
+      }
+      if (blockers.files.length) throw new moduleDependencies.workspaces.WorkspaceRemovalError(blockers);
+    }
+    for (const workspace of workspaces) {
+      await moduleDependencies.workspaces.removeWorkspace(workspace.id, { discard: input.discard });
+    }
+    await moduleDependencies.workspaces.removeSharedDir(id);
+  }
   const workspace = moduleDependencies.workspaces.activeWorkspace(id);
   if (workspace) await moduleDependencies.workspaces.removeWorkspace(workspace.id, { discard: input.discard });
-  const task = getTask(id);
   if (task) {
     const project = getProject(task.project_id);
     if (project) moduleDependencies.preparation.deletePlanFile(task, project.repo_path);
@@ -122,3 +143,4 @@ export { getTaskDirectory } from './task-files';
 export { migratePlanFile } from './task-files';
 export { initTaskFile } from './task-files-startup';
 export { configureDependencies as configureTasksDependencies } from './dependencies';
+export * from './multitask';

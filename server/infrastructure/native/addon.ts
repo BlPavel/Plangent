@@ -175,9 +175,6 @@ export interface NativeSettings {
   listAgents(activeOnly: boolean): NativeCallResult;
   listAllAgents(): NativeCallResult;
   getAgent(id: string): NativeCallResult;
-  createAgent(inputJson: string): NativeCallResult;
-  updateAgent(id: string, patchJson: string): Promise<NativeCallResult>;
-  deleteAgent(id: string): Promise<NativeCallResult>;
 
   globalGitSettings(): NativeCallResult;
   saveGlobalGitSettings(valueJson: string): NativeCallResult;
@@ -197,10 +194,6 @@ export interface NativeSettings {
 
   agentProxySettings(): NativeCallResult;
   agentProxyConnection(syncCallbacks?: NativeExternalVaultCallbacks): NativeCallResult;
-  saveAgentProxy(
-    inputJson: string,
-    syncCallbacks?: NativeExternalVaultCallbacks,
-  ): NativeCallResult;
 
   listRestrictionRules(scope: string, targetId?: string | null): NativeCallResult;
   effectiveRestrictionRules(projectId: string): NativeCallResult;
@@ -217,9 +210,72 @@ export interface NativeSettings {
     projectId: string,
     overridesJson?: string | null,
   ): NativeCallResult;
+
+  defaultInstructionText(itemType: string): NativeCallResult;
+  builtinProtocol(name: string): NativeCallResult;
+  listLibraryItems(filterJson: string): NativeCallResult;
+  getLibraryItem(id: string): NativeCallResult;
+  libraryItemsFor(projectId: string, itemType?: string | null): NativeCallResult;
+  resolveInstructionText(itemType: string, projectId?: string | null): NativeCallResult;
+  instructionTextState(
+    itemType: string,
+    scope: string,
+    projectId?: string | null,
+  ): NativeCallResult;
+  listReviewSkills(itemType: string, projectId: string): NativeCallResult;
+  resolveCodeReviewSkill(projectId: string, selectionJson: string): NativeCallResult;
+  resolveMaterialReviewSkill(
+    itemType: string,
+    projectId: string,
+    skillId?: string | null,
+  ): NativeCallResult;
+  validateLibraryAvailability(inputJson: string): NativeCallResult;
 }
 
 export type NativeSettingsConstructor = new () => NativeSettings;
+
+/** Workflows section of the addon: the Rust `NativeWorkflows` class. */
+export interface NativeWorkflows {
+  deleteConnection(id: string): NativeCallResult;
+  createProject(inputJson: string, docsHooks: NativeDocsHooks): NativeCallResult;
+  updateProject(
+    id: string,
+    inputJson: string,
+    docsHooks: NativeDocsHooks,
+  ): Promise<NativeCallResult>;
+  beginOperation(onOutput?: ((chunk: string) => void) | null): string;
+  cancelOperation(operationId: string): void;
+  finishOperation(operationId: string): void;
+  createProjectFromFolder(
+    operationId: string,
+    inputJson: string,
+    optionsJson: string,
+    docsHooks: NativeDocsHooks,
+  ): Promise<NativeCallResult>;
+  createAgent(inputJson: string): Promise<NativeCallResult>;
+  updateAgent(id: string, patchJson: string): Promise<NativeCallResult>;
+  deleteAgent(id: string): Promise<NativeCallResult>;
+  saveAgentProxy(
+    inputJson: string,
+    syncCallbacks?: NativeExternalVaultCallbacks,
+  ): NativeCallResult;
+
+  saveLibraryItem(inputJson: string): Promise<NativeCallResult>;
+  applyLibraryProposal(proposalId: string, overrideJson?: string | null): Promise<NativeCallResult>;
+  removeLibraryItem(id: string, projectId?: string | null): Promise<NativeCallResult>;
+  setLibraryOverride(
+    itemId: string,
+    agentType: string,
+    content: string | null,
+  ): Promise<NativeCallResult>;
+  syncAllInstructions(): Promise<NativeCallResult>;
+  syncExcludes(projectIdsJson?: string | null): Promise<NativeCallResult>;
+  syncWorkspaceInstructions(projectId: string, root: string): NativeCallResult;
+  cleanupAgentLayout(layoutJson: string): NativeCallResult;
+  resyncAfterRegroup(beforeJson: string, afterJson: string): Promise<NativeCallResult>;
+}
+
+export type NativeWorkflowsConstructor = new () => NativeWorkflows;
 
 /**
  * Host callbacks installed by `NativeAgents.configureHostCallbacks`.
@@ -340,8 +396,6 @@ export interface NativeProjects {
   groupMembers(groupId: string): NativeCallResult;
   listProjectsWithActiveTasks(): NativeCallResult;
 
-  createProject(inputJson: string, docsHooks: NativeDocsHooks): NativeCallResult;
-  updateProject(id: string, inputJson: string, docsHooks: NativeDocsHooks): NativeCallResult;
   deleteProject(id: string, docsHooks: NativeDocsHooks): NativeCallResult;
 
   groupFolder(id: string): NativeCallResult;
@@ -351,15 +405,6 @@ export interface NativeProjects {
   mentionedReferences(projectJson: string, text: string): NativeCallResult;
 
   inspectProjectGit(root: string): Promise<NativeCallResult>;
-  beginOperation(onOutput?: ((chunk: string) => void) | null): string;
-  cancelOperation(operationId: string): void;
-  finishOperation(operationId: string): void;
-  createProjectFromFolder(
-    operationId: string,
-    inputJson: string,
-    optionsJson: string,
-    docsHooks: NativeDocsHooks,
-  ): Promise<NativeCallResult>;
 }
 
 export type NativeProjectsConstructor = new () => NativeProjects;
@@ -424,7 +469,6 @@ export interface NativeIntegrations {
   requireConnection(id: string): NativeCallResult;
   effectiveCredential(connectionJson: string): NativeCallResult;
   saveConnection(inputJson: string, id?: string | null): NativeCallResult;
-  deleteConnection(id: string): NativeCallResult;
 
   beginOperation(): string;
   cancelOperation(operationId: string): void;
@@ -465,6 +509,7 @@ export interface NativeAddonBinding<GitConstructor extends new () => unknown = n
   NativeProjects: NativeProjectsConstructor;
   NativeAgents: NativeAgentsConstructor;
   NativeAgentInstructions: NativeAgentInstructionsConstructor;
+  NativeWorkflows: NativeWorkflowsConstructor;
 }
 
 // ---------------------------------------------------------------------------

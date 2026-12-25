@@ -10,19 +10,22 @@ use std::sync::Arc;
 
 use plangent_platform::db::sqlite::SqliteDatabase;
 use plangent_platform::secrets::SecretVault;
+use plangent_projects::Projects;
 use serde_json::Value;
 
 use crate::models::{
     AgentChoice, AgentChoiceInput, AgentInput, AgentPatch, AgentPreset, AgentProxySettings,
-    AgentRecord, AppSetting, ExplicitAgentOverride, GitSettings, PartialGitSettings,
-    ProxyConnection, ResolvedGitSettings, ResolvedRestrictionRule, RestrictionRuleInput,
-    RestrictionRuleOverrides, RestrictionRuleRecord, RestrictionScope, SavedAgentProxy,
+    AgentRecord, AppSetting, CodeReviewSkillSelection, ExplicitAgentOverride, GitSettings,
+    InstructionTextState, LibraryAvailability, LibraryItemFilter, LibraryItemRecord,
+    LibraryItemType, LibraryItemWithContent, LibraryScope, MaterialReviewSkillType,
+    PartialGitSettings, ProxyConnection, ResolvedGitSettings, ResolvedInstructionText,
+    ResolvedLibraryItem, ResolvedRestrictionRule, ResolvedReviewSkill, RestrictionRuleInput,
+    RestrictionRuleOverrides, RestrictionRuleRecord, RestrictionScope, ReviewSkillSummary,
     SettingsError, SettingsResult, WorkspacePort,
 };
 use crate::repositories::sqlite::{init_sqlite_schema, SqliteSettingsRepository};
 use crate::repositories::{
-    AgentRuntimeGuard, AgentsRepository, NoopAgentRuntimeGuard, NoopProjectAgentCleaner,
-    ProjectAgentCleaner, ProjectSettingsLookup, RestrictionRulesRepository, SettingsRepository,
+    AgentsRepository, InstructionsRepository, RestrictionRulesRepository, SettingsRepository,
 };
 use crate::services;
 
@@ -31,10 +34,9 @@ pub struct Settings {
     repo: Arc<dyn SettingsRepository>,
     restrictions: Arc<dyn RestrictionRulesRepository>,
     agents: Arc<dyn AgentsRepository>,
+    instructions: Arc<dyn InstructionsRepository>,
     vault: Arc<dyn SecretVault>,
-    projects: Arc<dyn ProjectSettingsLookup>,
-    runtime_guard: Arc<dyn AgentRuntimeGuard>,
-    project_cleaner: Arc<dyn ProjectAgentCleaner>,
+    projects: Arc<Projects>,
 }
 
 /// Placeholder used only by the legacy separate-repository constructor until
@@ -82,25 +84,144 @@ impl AgentsRepository for EmptyAgentsRepository {
     }
 }
 
+/// Placeholder used only by the legacy separate-repository constructor until
+/// callers use [`Settings::new`] or [`Settings::with_sqlite`].
+struct MissingInstructionsRepository;
+
+impl MissingInstructionsRepository {
+    fn error() -> SettingsError {
+        SettingsError::Internal {
+            message: "Instructions repository is not configured".to_string(),
+        }
+    }
+}
+
+impl InstructionsRepository for MissingInstructionsRepository {
+    fn list_library_items(
+        &self,
+        _filter: &LibraryItemFilter,
+    ) -> SettingsResult<Vec<LibraryItemRecord>> {
+        Err(Self::error())
+    }
+
+    fn list_library_items_in_tx(
+        &self,
+        _tx: &plangent_platform::db::sqlite::SqliteTransaction<'_>,
+        _filter: &LibraryItemFilter,
+    ) -> SettingsResult<Vec<LibraryItemRecord>> {
+        Err(Self::error())
+    }
+
+    fn list_library_items_with_content(
+        &self,
+        _filter: &LibraryItemFilter,
+    ) -> SettingsResult<Vec<LibraryItemWithContent>> {
+        Err(Self::error())
+    }
+
+    fn get_library_item(&self, _id: &str) -> SettingsResult<Option<LibraryItemWithContent>> {
+        Err(Self::error())
+    }
+
+    fn get_library_item_in_tx(
+        &self,
+        _tx: &plangent_platform::db::sqlite::SqliteTransaction<'_>,
+        _id: &str,
+    ) -> SettingsResult<Option<LibraryItemWithContent>> {
+        Err(Self::error())
+    }
+
+    fn list_library_items_with_content_in_tx(
+        &self,
+        _tx: &plangent_platform::db::sqlite::SqliteTransaction<'_>,
+        _filter: &LibraryItemFilter,
+    ) -> SettingsResult<Vec<LibraryItemWithContent>> {
+        Err(Self::error())
+    }
+
+    fn project_info_in_tx(
+        &self,
+        _tx: &plangent_platform::db::sqlite::SqliteTransaction<'_>,
+        _id: &str,
+    ) -> SettingsResult<Option<crate::models::InstructionProjectInfo>> {
+        Err(Self::error())
+    }
+
+    fn insert_library_item_in_tx(
+        &self,
+        _tx: &mut plangent_platform::db::sqlite::SqliteTransaction<'_>,
+        _values: &crate::models::LibraryItemWriteValues,
+    ) -> SettingsResult<LibraryItemWithContent> {
+        Err(Self::error())
+    }
+
+    fn update_library_item_in_tx(
+        &self,
+        _tx: &mut plangent_platform::db::sqlite::SqliteTransaction<'_>,
+        _values: &crate::models::LibraryItemWriteValues,
+    ) -> SettingsResult<LibraryItemWithContent> {
+        Err(Self::error())
+    }
+
+    fn delete_library_item_in_tx(
+        &self,
+        _tx: &mut plangent_platform::db::sqlite::SqliteTransaction<'_>,
+        _id: &str,
+    ) -> SettingsResult<bool> {
+        Err(Self::error())
+    }
+
+    fn set_library_excluded_in_tx(
+        &self,
+        _tx: &mut plangent_platform::db::sqlite::SqliteTransaction<'_>,
+        _item_id: &str,
+        _project_id: &str,
+        _excluded: bool,
+    ) -> SettingsResult<()> {
+        Err(Self::error())
+    }
+
+    fn set_library_override_in_tx(
+        &self,
+        _tx: &mut plangent_platform::db::sqlite::SqliteTransaction<'_>,
+        _item_id: &str,
+        _agent_type: &str,
+        _content: Option<&str>,
+    ) -> SettingsResult<LibraryItemWithContent> {
+        Err(Self::error())
+    }
+
+    fn copy_library_overrides_in_tx(
+        &self,
+        _tx: &mut plangent_platform::db::sqlite::SqliteTransaction<'_>,
+        _from_id: &str,
+        _to_id: &str,
+    ) -> SettingsResult<Vec<String>> {
+        Err(Self::error())
+    }
+}
+
 impl Settings {
     /// Builds the facade for a repository implementing all settings storage
     /// contracts, a vault and a project lookup (SQLite and the Node-owned
     /// vault today; mocks and PostgreSQL later).
-    pub fn new<R>(
-        repo: Arc<R>,
-        vault: Arc<dyn SecretVault>,
-        projects: Arc<dyn ProjectSettingsLookup>,
-    ) -> Self
+    pub fn new<R>(repo: Arc<R>, vault: Arc<dyn SecretVault>, projects: Arc<Projects>) -> Self
     where
-        R: SettingsRepository + RestrictionRulesRepository + AgentsRepository + 'static,
+        R: SettingsRepository
+            + RestrictionRulesRepository
+            + AgentsRepository
+            + InstructionsRepository
+            + 'static,
     {
         let settings_repo: Arc<dyn SettingsRepository> = repo.clone();
         let restrictions_repo: Arc<dyn RestrictionRulesRepository> = repo.clone();
-        let agents_repo: Arc<dyn AgentsRepository> = repo;
+        let agents_repo: Arc<dyn AgentsRepository> = repo.clone();
+        let instructions_repo: Arc<dyn InstructionsRepository> = repo;
         Self::assemble(
             settings_repo,
             restrictions_repo,
             agents_repo,
+            instructions_repo,
             vault,
             projects,
         )
@@ -111,12 +232,13 @@ impl Settings {
         repo: Arc<dyn SettingsRepository>,
         restrictions: Arc<dyn RestrictionRulesRepository>,
         vault: Arc<dyn SecretVault>,
-        projects: Arc<dyn ProjectSettingsLookup>,
+        projects: Arc<Projects>,
     ) -> Self {
         Self::assemble(
             repo,
             restrictions,
             Arc::new(EmptyAgentsRepository),
+            Arc::new(MissingInstructionsRepository),
             vault,
             projects,
         )
@@ -126,18 +248,34 @@ impl Settings {
         repo: Arc<dyn SettingsRepository>,
         restrictions: Arc<dyn RestrictionRulesRepository>,
         agents: Arc<dyn AgentsRepository>,
+        instructions: Arc<dyn InstructionsRepository>,
         vault: Arc<dyn SecretVault>,
-        projects: Arc<dyn ProjectSettingsLookup>,
+        projects: Arc<Projects>,
     ) -> Self {
         Self {
             repo,
             restrictions,
             agents,
+            instructions,
             vault,
             projects,
-            runtime_guard: Arc::new(NoopAgentRuntimeGuard),
-            project_cleaner: Arc::new(NoopProjectAgentCleaner),
         }
+    }
+
+    pub(crate) fn instructions_repository(&self) -> &dyn InstructionsRepository {
+        self.instructions.as_ref()
+    }
+
+    pub(crate) fn agents_repository(&self) -> &dyn AgentsRepository {
+        self.agents.as_ref()
+    }
+
+    pub(crate) fn settings_repository(&self) -> &dyn SettingsRepository {
+        self.repo.as_ref()
+    }
+
+    pub(crate) fn secret_vault(&self) -> &dyn SecretVault {
+        self.vault.as_ref()
     }
 
     /// Installs an explicit agent catalog repository (used with separate
@@ -147,23 +285,11 @@ impl Settings {
         self
     }
 
-    /// Installs the runtime guard used for catalog and proxy mutations.
-    pub fn with_runtime_guard(mut self, guard: Arc<dyn AgentRuntimeGuard>) -> Self {
-        self.runtime_guard = guard;
-        self
-    }
-
-    /// Installs the project cleaner invoked when an agent is deleted.
-    pub fn with_project_cleaner(mut self, cleaner: Arc<dyn ProjectAgentCleaner>) -> Self {
-        self.project_cleaner = cleaner;
-        self
-    }
-
     /// Convenience factory for the standard SQLite storage.
     pub fn with_sqlite(
         db: SqliteDatabase,
         vault: Arc<dyn SecretVault>,
-        projects: Arc<dyn ProjectSettingsLookup>,
+        projects: Arc<Projects>,
     ) -> Self {
         Self::new(Arc::new(SqliteSettingsRepository::new(db)), vault, projects)
     }
@@ -172,6 +298,118 @@ impl Settings {
     /// only; Node owns production migrations).
     pub fn init_sqlite_schema(db: &SqliteDatabase) -> SettingsResult<()> {
         init_sqlite_schema(db)
+    }
+
+    // Instruction library (`library_items`, targets, exclusions, overrides)
+
+    /// Lists stored library item metadata matching `filter`.
+    pub fn list_library_items(
+        &self,
+        filter: LibraryItemFilter,
+    ) -> SettingsResult<Vec<LibraryItemRecord>> {
+        services::instructions::list_library_items(self.instructions.as_ref(), &filter)
+    }
+
+    /// Reads one library item with content and agent overrides.
+    pub fn get_library_item(&self, id: &str) -> SettingsResult<Option<LibraryItemWithContent>> {
+        services::instructions::get_library_item(self.instructions.as_ref(), id)
+    }
+
+    /// Items applicable to a project or group, with their origin.
+    pub fn library_items_for(
+        &self,
+        project_id: &str,
+        item_type: Option<LibraryItemType>,
+    ) -> SettingsResult<Vec<ResolvedLibraryItem>> {
+        services::instructions::library_items_for(
+            self.instructions.as_ref(),
+            self.projects.as_ref(),
+            project_id,
+            item_type,
+        )
+    }
+
+    /// Effective instruction text with the built-in fallback.
+    pub fn resolve_instruction_text(
+        &self,
+        item_type: LibraryItemType,
+        project_id: Option<&str>,
+    ) -> SettingsResult<ResolvedInstructionText> {
+        services::instructions::resolve_instruction_text(
+            self.instructions.as_ref(),
+            self.projects.as_ref(),
+            item_type,
+            project_id,
+        )
+    }
+
+    /// Full state of the instruction editor for a type, scope and project.
+    pub fn instruction_text_state(
+        &self,
+        item_type: LibraryItemType,
+        scope: LibraryScope,
+        project_id: Option<&str>,
+    ) -> SettingsResult<InstructionTextState> {
+        services::instructions::instruction_text_state(
+            self.instructions.as_ref(),
+            self.projects.as_ref(),
+            item_type,
+            scope,
+            project_id,
+        )
+    }
+
+    /// Active review skills available to a project in `direct → group →
+    /// global` order.
+    pub fn list_review_skills(
+        &self,
+        item_type: LibraryItemType,
+        project_id: &str,
+    ) -> SettingsResult<Vec<ReviewSkillSummary>> {
+        services::instructions::list_review_skills(
+            self.instructions.as_ref(),
+            self.projects.as_ref(),
+            item_type,
+            project_id,
+        )
+    }
+
+    /// Resolves the code review skill without falling back to another skill.
+    pub fn resolve_code_review_skill(
+        &self,
+        project_id: &str,
+        selection: CodeReviewSkillSelection,
+    ) -> SettingsResult<Option<ResolvedReviewSkill>> {
+        services::instructions::resolve_code_review_skill(
+            self.instructions.as_ref(),
+            self.projects.as_ref(),
+            project_id,
+            selection,
+        )
+    }
+
+    /// Resolves a material review skill with nearest-available fallback.
+    pub fn resolve_material_review_skill(
+        &self,
+        item_type: MaterialReviewSkillType,
+        project_id: &str,
+        skill_id: Option<&str>,
+    ) -> SettingsResult<Option<ResolvedReviewSkill>> {
+        services::instructions::resolve_material_review_skill(
+            self.instructions.as_ref(),
+            self.projects.as_ref(),
+            item_type,
+            project_id,
+            skill_id,
+        )
+    }
+
+    /// Validates and normalizes requested item availability.
+    pub fn validate_library_availability(
+        &self,
+        input: LibraryAvailability,
+    ) -> SettingsResult<LibraryAvailability> {
+        services::instructions::validate_library_availability(self.projects.as_ref(), input)
     }
 
     // Agent catalog (`agents`) and presets
@@ -211,27 +449,26 @@ impl Settings {
         services::agents::create_agent(self.agents.as_ref(), input)
     }
 
-    /// Updates an agent; `use_proxy` changes are coordinated with the runtime
-    /// guard while other fields do not block active turns.
-    pub async fn update_agent(
-        &self,
-        id: &str,
-        patch: AgentPatch,
-    ) -> SettingsResult<Option<AgentRecord>> {
-        services::agents::update_agent(self.agents.as_ref(), self.runtime_guard.as_ref(), id, patch)
-            .await
+    /// Name of a soft-deleted agent whose file cleanup has not finished yet.
+    pub fn pending_deletion(&self, id: &str) -> SettingsResult<Option<String>> {
+        self.agents.pending_deletion(id)
     }
 
-    /// Coordinates soft-deletion with the runtime guard, project defaults and
-    /// session history cleanup.
-    pub async fn delete_agent(&self, id: &str) -> SettingsResult<bool> {
-        services::agents::delete_agent(
+    /// Stores adapter arguments discovered by the runtime CLI update.
+    pub fn persist_agent_acp_args(
+        &self,
+        id: &str,
+        acp_args: Vec<String>,
+    ) -> SettingsResult<Option<AgentRecord>> {
+        services::agents::update_agent(
             self.agents.as_ref(),
-            self.runtime_guard.as_ref(),
-            self.project_cleaner.as_ref(),
             id,
+            AgentPatch {
+                acp_args: Some(acp_args),
+                ..AgentPatch::default()
+            },
         )
-        .await
+        .map(|outcome| outcome.map(|outcome| outcome.agent))
     }
 
     // General app settings (`app_settings`)
@@ -409,32 +646,6 @@ impl Settings {
         services::agent_proxy::agent_proxy_connection(self.repo.as_ref(), vault)
     }
 
-    /// Validates, encrypts and stores the proxy settings using the facade's
-    /// vault.
-    pub fn save_agent_proxy(&self, input: &Value) -> SettingsResult<SavedAgentProxy> {
-        services::agent_proxy::save_agent_proxy(
-            self.repo.as_ref(),
-            self.vault.as_ref(),
-            self.runtime_guard.as_ref(),
-            input,
-        )
-    }
-
-    /// Validates, encrypts and stores the proxy settings using an explicitly
-    /// given vault.
-    pub fn save_agent_proxy_with(
-        &self,
-        input: &Value,
-        vault: &dyn SecretVault,
-    ) -> SettingsResult<SavedAgentProxy> {
-        services::agent_proxy::save_agent_proxy(
-            self.repo.as_ref(),
-            vault,
-            self.runtime_guard.as_ref(),
-            input,
-        )
-    }
-
     // Agent restriction rules (`restriction_rules`)
 
     /// Rules of a level or, for a project, its own and inherited rules.
@@ -535,16 +746,14 @@ mod tests {
         AgentPurpose, RestrictionAction, RestrictionMatchMode, RestrictionRuleKind, SettingSource,
         SettingsError,
     };
-    use crate::test_support::{
-        record, MockAgentRuntimeGuard, MockProjectAgentCleaner, StubProjects,
-    };
+    use crate::test_support::{record, TestProjects};
     use plangent_platform::secrets::InMemoryVault;
     use serde_json::json;
 
-    fn facade() -> (Settings, Arc<StubProjects>) {
+    fn facade() -> (Settings, TestProjects) {
         let db = SqliteDatabase::open_in_memory().expect("open database");
         Settings::init_sqlite_schema(&db).expect("schema");
-        let projects = Arc::new(StubProjects::new());
+        let projects = TestProjects::new();
         projects.insert(record(
             "project",
             false,
@@ -556,7 +765,7 @@ mod tests {
             .expect("settings"),
             Some("default-agent"),
         ));
-        let settings = Settings::with_sqlite(db, Arc::new(InMemoryVault::new()), projects.clone());
+        let settings = Settings::with_sqlite(db, Arc::new(InMemoryVault::new()), projects.shared());
         (settings, projects)
     }
 
@@ -710,13 +919,16 @@ mod tests {
         assert_eq!(error.status(), 400);
         assert!(matches!(error, SettingsError::Validation { .. }));
 
-        let saved = settings
-            .save_agent_proxy(&json!({
+        let saved = crate::unchecked::save_agent_proxy(
+            &settings,
+            &json!({
                 "url": "http://proxy.example:3128",
                 "username": "alice",
                 "password": "secret",
-            }))
-            .expect("save");
+            }),
+            None,
+        )
+        .expect("save");
         assert!(saved.settings.has_password);
         assert_eq!(saved.connection.unwrap().password, "secret");
         assert_eq!(
@@ -733,54 +945,23 @@ mod tests {
                 .code(),
             "vault_unavailable"
         );
-        let saved_with = settings
-            .save_agent_proxy_with(
-                &json!({
-                    "url": "socks5://proxy.example:1080",
-                    "username": "bob",
-                    "password": "other",
-                }),
-                &InMemoryVault::new(),
-            )
-            .expect("explicit vault");
+        let saved_with = crate::unchecked::save_agent_proxy(
+            &settings,
+            &json!({
+                "url": "socks5://proxy.example:1080",
+                "username": "bob",
+                "password": "other",
+            }),
+            Some(&InMemoryVault::new()),
+        )
+        .expect("explicit vault");
         assert_eq!(saved_with.settings.username, "bob");
         assert_eq!(saved_with.connection.unwrap().password, "other");
     }
 
     #[test]
-    fn notifies_runtime_guard_when_proxy_is_saved_and_cleared() {
+    fn delegates_agent_catalog_storage() {
         let (settings, _) = facade();
-        let guard = Arc::new(MockAgentRuntimeGuard::new());
-        let settings = settings.with_runtime_guard(guard.clone());
-        let saved = settings
-            .save_agent_proxy(&json!({
-                "url": "http://proxy.example:3128",
-                "username": "alice",
-                "password": "secret",
-            }))
-            .expect("save");
-        assert!(saved.connection.is_some());
-        let calls = guard.proxy_calls();
-        assert_eq!(calls.len(), 1);
-        assert_eq!(calls[0].as_ref().unwrap().url, "http://proxy.example:3128");
-
-        let cleared = settings
-            .save_agent_proxy(&json!({ "url": "" }))
-            .expect("clear");
-        assert_eq!(cleared.connection, None);
-        let calls = guard.proxy_calls();
-        assert_eq!(calls.len(), 2);
-        assert_eq!(calls[1], None);
-    }
-
-    #[tokio::test]
-    async fn delegates_agent_catalog_with_runtime_coordination() {
-        let (settings, _) = facade();
-        let guard = Arc::new(MockAgentRuntimeGuard::new());
-        let cleaner = Arc::new(MockProjectAgentCleaner::new());
-        let settings = settings
-            .with_runtime_guard(guard.clone())
-            .with_project_cleaner(cleaner.clone());
 
         assert_eq!(Settings::agent_presets().len(), 7);
         assert_eq!(
@@ -811,56 +992,7 @@ mod tests {
         assert_eq!(created.name, "API agent");
         assert!(!settings.list_agents(true).expect("active").is_empty());
         assert!(!settings.list_all_agents().expect("all").is_empty());
-
-        guard.mark_busy(&created.id);
-        let error = settings
-            .update_agent(
-                &created.id,
-                AgentPatch {
-                    use_proxy: Some(true),
-                    ..AgentPatch::default()
-                },
-            )
-            .await
-            .unwrap_err();
-        assert_eq!(error.status(), 409);
-        assert!(matches!(error, SettingsError::Conflict { .. }));
-
-        guard.clear_busy(&created.id);
-        let updated = settings
-            .update_agent(
-                &created.id,
-                AgentPatch {
-                    use_proxy: Some(true),
-                    model: Some("next".to_string()),
-                    ..AgentPatch::default()
-                },
-            )
-            .await
-            .expect("update")
-            .unwrap();
-        assert!(updated.use_proxy);
-        assert_eq!(updated.model, "next");
-        assert_eq!(
-            guard.updated_calls().last().unwrap(),
-            &(created.id.clone(), true, false)
-        );
-
-        assert!(settings.delete_agent(&created.id).await.expect("delete"));
-        assert_eq!(cleaner.cleared_agents(), vec![created.id.clone()]);
-        assert_eq!(
-            guard.deleted_calls(),
-            vec![(created.id.clone(), "API agent".to_string())]
-        );
-        assert!(!settings.delete_agent(&created.id).await.expect("missing"));
-        assert!(settings.get_agent(&created.id).expect("get").is_none());
-        assert_eq!(
-            settings
-                .update_agent(&created.id, AgentPatch::default())
-                .await
-                .expect("update missing"),
-            None
-        );
+        assert!(settings.pending_deletion(&created.id).unwrap().is_none());
     }
 
     fn restriction_input(scope: RestrictionScope, target_id: Option<&str>) -> RestrictionRuleInput {

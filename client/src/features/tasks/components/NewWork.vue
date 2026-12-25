@@ -206,7 +206,6 @@ async function submit() {
 .nw-reviewer-head > button { flex-shrink: 0; }
 .nw-reviewer-fields { display: grid; grid-template-columns: minmax(130px, 170px) minmax(0, 1fr); gap: var(--sp-2); align-items: start; }
 .nw-reviewer-skill, .nw-reviewer-context { min-width: 0; }
-.nw-reviewer-context { padding-block: 4px; }
 .nw-review-hint { color: var(--text-faint); font-size: var(--fs-xs); }
 .nw-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-sm); color: var(--text-faint); padding: 0 6px; white-space: nowrap; }
 .nw-owner { width: 200px; }

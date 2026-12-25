@@ -26,6 +26,7 @@ mod projects;
 mod runtime;
 mod settings;
 mod terminals;
+mod workflows;
 
 pub use agent_instructions::AgentInstructionsModule;
 pub use agents::AgentsModule;
@@ -37,3 +38,4 @@ pub use projects::ProjectsModule;
 pub use runtime::NativeRuntime;
 pub use settings::SettingsModule;
 pub use terminals::{NativeTerminalEvent, TerminalsModule};
+pub use workflows::WorkflowsModule;

@@ -190,25 +190,19 @@ test('workspace lifecycle, preparation, roots, permissions and library', async t
     });
     await t.test('library instructions are prepared and updated in active worktrees', async () => {
       const { project, task, repo } = fixture();
-      const library = await import('../../core-services').then(() => import('../../core/library'));
-      const { writeItemContent } = await import('../../core-services').then(() => import('../../core/library/library-manager'));
-      const { syncItem, unsyncItem, syncAll } = await import('../../core-services').then(() => import('../../core/library/syncer'));
-      const item = library.createLibraryItem({ type: 'main', slug: 'workspace-test', title: 'Workspace instructions', scope: 'project', targets: [project.id] });
-      writeItemContent(item, 'Initial instructions');
-      await syncItem(item);
+      const library = await import('../../core-services').then(() => import('../../core/settings'));
+      const item = await library.saveLibraryItem({ type: 'main', slug: 'workspace-test', title: 'Workspace instructions', scope: 'project', targets: [project.id], content: 'Initial instructions' });
       const created = await workspaces.createWorkspace(task.id, { branch: 'feature/library', base: 'main' });
       assert.match(fs.readFileSync(path.join(created.path, 'AGENTS.md'), 'utf8'), /Initial instructions/);
-      writeItemContent(item, 'Updated instructions');
-      await syncAll();
+      await library.saveLibraryItem({ content: 'Updated instructions' }, { id: item.id });
+      await library.syncAllInstructions();
       for (const root of [repo, created.path]) assert.match(fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8'), /Updated instructions/);
-      unsyncItem(item);
+      await library.removeLibraryItem(item.id);
       for (const root of [repo, created.path]) assert.ok(!fs.existsSync(path.join(root, 'AGENTS.md')));
     });
     await t.test('tracked CRLF CLAUDE.md and AGENTS.md stay clean after sync and watched workspaces remove cleanly', async () => {
       const { project, task, repo } = fixture();
-      const library = await import('../../core-services').then(() => import('../../core/library'));
-      const { writeItemContent } = await import('../../core-services').then(() => import('../../core/library/library-manager'));
-      const { syncAll } = await import('../../core-services').then(() => import('../../core/library/syncer'));
+      const library = await import('../../core-services').then(() => import('../../core/settings'));
       const { subscribeCode } = await import('../../core/files');
       git(repo, 'config', 'core.autocrlf', 'false');
       const body = 'Line one\nLine two';
@@ -218,10 +212,9 @@ test('workspace lifecycle, preparation, roots, permissions and library', async t
       git(repo, 'add', 'AGENTS.md', 'CLAUDE.md');
       git(repo, 'commit', '-m', 'Track main instructions with CRLF');
       git(repo, 'push', 'origin', 'main');
-      const item = library.createLibraryItem({ type: 'main', slug: 'main', title: 'Main', scope: 'project', targets: [project.id] });
-      writeItemContent(item, body);
+      await library.saveLibraryItem({ type: 'main', slug: 'main', title: 'Main', scope: 'project', targets: [project.id], content: body });
       const created = await workspaces.createWorkspace(task.id, { branch: 'feature/crlf-watch', base: 'main' });
-      await syncAll();
+      await library.syncAllInstructions();
       assert.equal(fs.readFileSync(path.join(created.path, 'AGENTS.md'), 'utf8'), tracked);
       assert.equal(fs.readFileSync(path.join(created.path, 'CLAUDE.md'), 'utf8'), tracked);
       assert.equal(git(created.path, 'status', '--porcelain'), '');
@@ -239,7 +232,7 @@ test('workspace lifecycle, preparation, roots, permissions and library', async t
     await t.test('copy globs, command, failure, readiness gate and session permissions', async () => {
       const { repo, project, task } = fixture();
       fs.writeFileSync(path.join(repo, '.env'), 'TOKEN=fixture');
-      projects.updateProject(project.id, { git_settings: { workspace_copy_files: ['.env'],
+      await projects.updateProject(project.id, { git_settings: { workspace_copy_files: ['.env'],
         workspace_setup_command: 'node -e "require(\'fs\').writeFileSync(\'setup.txt\',process.env.SETUP_VALUE);console.log(\'setup complete\')"' }, config: { extra_env: { SETUP_VALUE: 'configured' } } });
       const pending = await workspaces.createWorkspace(task.id, { branch: 'feature/setup', base: 'main' });
       // Creating the workspace is quick; files and the setup command wait until the work starts.
@@ -265,7 +258,7 @@ test('workspace lifecycle, preparation, roots, permissions and library', async t
       assert.equal(decision(path.join(repo, 'tracked.txt')), 'deny');
       assert.equal(decision(path.join(repo, '.plangent', task.key, 'plan.md')), 'allow');
       assert.equal(decision(path.join(repo, '.plangent', 'Other', 'plan.md')), 'deny');
-      projects.updateProject(project.id, { git_settings: { workspace_setup_command: 'node -e "process.exit(7)"' } });
+      await projects.updateProject(project.id, { git_settings: { workspace_setup_command: 'node -e "process.exit(7)"' } });
       assert.equal((await prepareWorkspace(created.id)).status, 'failed');
       assert.throws(() => workspaces.assertTaskWorkspaceReady(task.id), /code 7/);
       await assert.rejects(runSetupCommand('node -e "setInterval(()=>{},1000)"', created.path, process.env, () => {}, 100), /timed out/);
@@ -300,7 +293,7 @@ test('workspace lifecycle, preparation, roots, permissions and library', async t
       fs.writeFileSync(path.join(modules, '.package-lock.json'), '{}');
       fs.writeFileSync(path.join(modules, '.cache', 'entry'), 'cache');
       fs.symlinkSync(path.join(repo, 'packages', 'local'), path.join(modules, 'local'), 'junction');
-      projects.updateProject(project.id, { git_settings: { workspace_link_dirs: ['node_modules'], workspace_ports: ['PORT=3001', 'VITE_PORT=5173'],
+      await projects.updateProject(project.id, { git_settings: { workspace_link_dirs: ['node_modules'], workspace_ports: ['PORT=3001', 'VITE_PORT=5173'],
         workspace_setup_command: 'node -e "require(\'fs\').writeFileSync(\'ports.txt\',process.env.PORT+\' \'+process.env.VITE_PORT+\' \'+process.env.PLANGENT_PORT_SLOT)"' } });
       await workspaces.createWorkspace(task.id, { branch: 'feature/linked', base: 'main' });
       await workspaces.ensureWorkspaceSetup(task.id);

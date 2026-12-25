@@ -35,11 +35,11 @@ import AppInput from '@shared/ui/AppInput.vue'
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import BranchNameInput from '@shared/ui/BranchNameInput.vue'
 import BranchSelect from '@shared/ui/BranchSelect.vue'
-import { useGitStore } from '../stores/git'
+import { useGitContext } from '../stores/context'
 import type { GitBranch } from '../git-types'
 const props = defineProps<{ task?: { key: string } | null; /** open above the trigger (the branch row sits at the bottom) */ up?: boolean; onSelectBranch?: (branch: string) => Promise<void> }>()
 const emit = defineEmits<{ close: [] }>()
-const git = useGitStore(), search = ref(''), name = ref(''), base = ref(git.repository?.branch ?? ''), error = ref('')
+const git = useGitContext(), search = ref(''), name = ref(''), base = ref(git.repository?.branch ?? ''), error = ref('')
 const refreshing = ref(false)
 const selecting = ref(false)
 let disposed = false

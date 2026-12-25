@@ -55,23 +55,23 @@ test('queue supervisor: incidents, orchestration chat, decisions and fail-fast',
   git(repo, 'commit', '-m', 'Fixture');
 
   const mockAgentPath = path.resolve('server/tests/support/mock-acp-agent.mjs');
-  const makeAgent = (name: string, args: string[] = []) => agents.createAgent({
+  const makeAgent = async (name: string, args: string[] = []) => await agents.createAgent({
     name, command: process.execPath, acp_command: process.execPath, acp_args: [mockAgentPath, ...args],
   });
-  const plainAgent = makeAgent('Plain executor');
-  const deviationAgent = makeAgent('Deviation executor', ['--complete-with-deviation']);
-  const noReportAgent = makeAgent('No report executor', ['--inspect-workspace']);
-  const requestHelpAgent = makeAgent('Request help executor', ['--request-help']);
-  const failAgent = makeAgent('Fail prompt', ['--fail-prompt']);
-  const holdIncidentAgent = makeAgent('Holding orchestrator', ['--hold-incident']);
+  const plainAgent = await makeAgent('Plain executor');
+  const deviationAgent = await makeAgent('Deviation executor', ['--complete-with-deviation']);
+  const noReportAgent = await makeAgent('No report executor', ['--inspect-workspace']);
+  const requestHelpAgent = await makeAgent('Request help executor', ['--request-help']);
+  const failAgent = await makeAgent('Fail prompt', ['--fail-prompt']);
+  const holdIncidentAgent = await makeAgent('Holding orchestrator', ['--hold-incident']);
 
   const project = projects.createProject({
     name: 'Supervisor', repo_path: repo, default_agent_id: plainAgent.id,
     git_settings: { base_branch: 'main', orchestrator_enabled: true, orchestrator_agent_id: holdIncidentAgent.id },
   });
-  const configureOrchestrator = (patch: { enabled?: boolean; agentId?: string; model?: string; effort?: string } = {}) => {
+  const configureOrchestrator = async (patch: { enabled?: boolean; agentId?: string; model?: string; effort?: string } = {}) => {
     const current = projects.getProject(project.id)!.git_settings ?? {};
-    projects.updateProject(project.id, {
+    await projects.updateProject(project.id, {
       git_settings: {
         ...current,
         orchestrator_enabled: patch.enabled ?? true,
@@ -88,6 +88,9 @@ test('queue supervisor: incidents, orchestration chat, decisions and fail-fast',
       await new Promise(resolve => setTimeout(resolve, 25));
     }
   };
+  const untilTurn = (chatId: string) => until(() => {
+    try { host.captureTurn(chatId); return true; } catch { return false; }
+  }, 'orchestrator turn did not start');
   const orchestratorChats = (taskId: string) => listSessions(project.id).filter(session => session.task_id === taskId && session.role === 'queue-orchestrator');
   const stopOrchestrator = async (orch: InstanceType<typeof Orchestrator>) => {
     if (getOrchestrator(orch.queue.taskId) === orch) await orch.stop().catch(() => {});
@@ -168,7 +171,7 @@ test('queue supervisor: incidents, orchestration chat, decisions and fail-fast',
 
   try {
     await t.test('normal steps keep the orchestrator asleep, executor deviations are counted and old ones are superseded', async () => {
-      configureOrchestrator();
+      await configureOrchestrator();
       // A regular step auto-completes through complete_step without deviations.
       const regular = tasks.createTask({ project_id: project.id, title: 'Regular step' });
       preparation.createPlan({ task_id: regular.id, content: '- [ ] (p1) Implement' });
@@ -201,7 +204,7 @@ test('queue supervisor: incidents, orchestration chat, decisions and fail-fast',
     });
 
     await t.test('only running steps of kind steps are intercepted; review and review_first keep their flow', async () => {
-      configureOrchestrator();
+      await configureOrchestrator();
 
       // request_help followed by turn_end stays in orchestrating.
       const helpRun = await startQueue({ title: 'Help incident', agentId: requestHelpAgent.id });
@@ -274,7 +277,7 @@ test('queue supervisor: incidents, orchestration chat, decisions and fail-fast',
     });
 
     await t.test('the queue orchestrator config maps reasoningEffort to effort and builds the briefing', async () => {
-      configureOrchestrator({ enabled: false, agentId: plainAgent.id });
+      await configureOrchestrator({ enabled: false, agentId: plainAgent.id });
       const { task, sessions, orch, supervisor } = await directTask({
         title: 'Orchestrator config',
         sessions: [{ agentId: holdIncidentAgent.id, withChat: true, chatAgentId: noReportAgent.id }],
@@ -298,6 +301,7 @@ test('queue supervisor: incidents, orchestration chat, decisions and fail-fast',
       assert.equal(execution.getQueue(task.id, project.id).orchestratorSessionId, orchestratorChatId);
 
       await until(() => history(orchestratorChatId).filter(event => event.type === 'user').length === 1);
+      await untilTurn(orchestratorChatId);
       const recorded = supervisor.recordIncidentDeviation(orchestratorChatId, session.id, {
         summary: 'Compromise accepted', reason: 'Minor local adaptation',
       });
@@ -318,7 +322,7 @@ test('queue supervisor: incidents, orchestration chat, decisions and fail-fast',
     });
 
     await t.test('parallel incidents serialize through one chat and blockedQueues ignores orchestrating', async () => {
-      configureOrchestrator();
+      await configureOrchestrator();
       const run = await startQueue({
         title: 'Parallel incidents', plan: '- [ ] (p1) First\n- [ ] (p2) Second',
         sessions: [{ agentId: requestHelpAgent.id, points: ['p1'] }, { agentId: requestHelpAgent.id, points: ['p2'] }],
@@ -336,7 +340,7 @@ test('queue supervisor: incidents, orchestration chat, decisions and fail-fast',
     });
 
     await t.test('immediate repeated incidents see the incremented saved attempts and stop at the limit', async () => {
-      configureOrchestrator();
+      await configureOrchestrator();
       const { task, sessions, orch, supervisor } = await directTask({
         title: 'Attempt limit',
         sessions: [{ agentId: requestHelpAgent.id, withChat: true, chatAgentId: requestHelpAgent.id }],
@@ -346,8 +350,10 @@ test('queue supervisor: incidents, orchestration chat, decisions and fail-fast',
       await until(() => !!orch.queue.orchestratorSessionId);
       const chatId = orch.queue.orchestratorSessionId!;
       await until(() => history(chatId).filter(event => event.type === 'user').length === 1);
+      await untilTurn(chatId);
 
       for (let attempt = 1; attempt <= 3; attempt++) {
+        await untilTurn(chatId);
         await supervisor.applyDecision(chatId, session.id, { kind: 'reply', message: `Continue ${attempt}` });
         if (attempt < 3) {
           await until(() => session.status === 'orchestrating', 'the repeated incident should be accepted');
@@ -378,6 +384,7 @@ test('queue supervisor: incidents, orchestration chat, decisions and fail-fast',
       await until(() => !!restart.orch.queue.orchestratorSessionId);
       const restartOrchChat = restart.orch.queue.orchestratorSessionId!;
       await until(() => history(restartOrchChat).filter(event => event.type === 'user').length === 1);
+      await untilTurn(restartOrchChat);
       await restart.supervisor.applyDecision(restartOrchChat, restartSession.id, { kind: 'restart', reason: 'start over' });
       await until(() => restartSession.status === 'orchestrating' && restartSession.sessionId !== oldChatId);
       assert.equal(restartSession.orchestratorAttempts, 1);
@@ -386,7 +393,7 @@ test('queue supervisor: incidents, orchestration chat, decisions and fail-fast',
     });
 
     await t.test('concurrent decisions, cancellation and apply failures neither double-apply nor hang', async () => {
-      configureOrchestrator();
+      await configureOrchestrator();
 
       // Concurrent terminal decisions: only the first one is applied.
       const concurrent = await directTask({
@@ -398,6 +405,7 @@ test('queue supervisor: incidents, orchestration chat, decisions and fail-fast',
       await until(() => !!concurrent.orch.queue.orchestratorSessionId);
       const concurrentChat = concurrent.orch.queue.orchestratorSessionId!;
       await until(() => history(concurrentChat).filter(event => event.type === 'user').length === 1);
+      await untilTurn(concurrentChat);
       const results = await Promise.allSettled([
         concurrent.supervisor.applyDecision(concurrentChat, concurrentSession.id, {
           kind: 'escalate', summary: 'Developer required', options: ['Option A', 'Option B'],
@@ -424,6 +432,7 @@ test('queue supervisor: incidents, orchestration chat, decisions and fail-fast',
       await until(() => !!cancel.orch.queue.orchestratorSessionId);
       const cancelChat = cancel.orch.queue.orchestratorSessionId!;
       await until(() => history(cancelChat).filter(event => event.type === 'user').length === 1);
+      await untilTurn(cancelChat);
       cancel.supervisor.cancelStepIncident(secondSession.id);
       await cancel.supervisor.applyDecision(cancelChat, firstSession.id, { kind: 'escalate', summary: 'First escalated' });
       assert.equal(firstSession.status, 'waiting_for_developer');
@@ -442,6 +451,7 @@ test('queue supervisor: incidents, orchestration chat, decisions and fail-fast',
       await until(() => !!activeCancel.orch.queue.orchestratorSessionId);
       const activeCancelChat = activeCancel.orch.queue.orchestratorSessionId!;
       await until(() => history(activeCancelChat).filter(event => event.type === 'user').length === 1);
+      await untilTurn(activeCancelChat);
       activeCancel.supervisor.cancelStepIncident(activeSession.id);
       await assert.rejects(
         () => activeCancel.supervisor.applyDecision(activeCancelChat, activeSession.id, { kind: 'escalate', summary: 'Too late' }),
@@ -461,6 +471,7 @@ test('queue supervisor: incidents, orchestration chat, decisions and fail-fast',
       await until(() => !!failedApply.orch.queue.orchestratorSessionId);
       const failedApplyChat = failedApply.orch.queue.orchestratorSessionId!;
       await until(() => history(failedApplyChat).filter(event => event.type === 'user').length === 1);
+      await untilTurn(failedApplyChat);
       await assert.rejects(
         () => failedApply.supervisor.applyDecision(failedApplyChat, failedSession.id, { kind: 'reply', message: 'continue' }),
         /активного чата/,
@@ -473,7 +484,7 @@ test('queue supervisor: incidents, orchestration chat, decisions and fail-fast',
     });
 
     await t.test('a developer turn in the orchestrator chat handles the escalation and records human decisions', async () => {
-      configureOrchestrator();
+      await configureOrchestrator();
       const { task, sessions, orch, supervisor } = await directTask({
         title: 'Developer turn',
         sessions: [{ agentId: holdIncidentAgent.id }],
@@ -483,6 +494,7 @@ test('queue supervisor: incidents, orchestration chat, decisions and fail-fast',
       await until(() => !!orch.queue.orchestratorSessionId);
       const chatId = orch.queue.orchestratorSessionId!;
       await until(() => history(chatId).filter(event => event.type === 'user').length === 1);
+      await untilTurn(chatId);
       await supervisor.applyDecision(chatId, session.id, { kind: 'escalate', summary: 'Send to developer', options: ['Allow', 'Rework'] });
       assert.equal(session.status, 'waiting_for_developer');
       assert.match(session.reason ?? '', /Allow/);
@@ -514,7 +526,7 @@ test('queue supervisor: incidents, orchestration chat, decisions and fail-fast',
     });
 
     await t.test('orchestrator failures fail fast across the current and queued incidents without counting attempts', async () => {
-      configureOrchestrator({ agentId: plainAgent.id });
+      await configureOrchestrator({ agentId: plainAgent.id });
       const turnEnd = await directTask({
         title: 'Turn end without decision', plan: '- [ ] (p1) First\n- [ ] (p2) Second',
         sessions: [{ agentId: holdIncidentAgent.id, points: ['p1'] }, { agentId: holdIncidentAgent.id, points: ['p2'] }],
@@ -535,7 +547,7 @@ test('queue supervisor: incidents, orchestration chat, decisions and fail-fast',
       assert.equal(orchestratorChats(turnEnd.task.id).length, 1);
       await stopOrchestrator(turnEnd.orch);
 
-      configureOrchestrator({ agentId: failAgent.id });
+      await configureOrchestrator({ agentId: failAgent.id });
       const errorRun = await directTask({
         title: 'Orchestrator error',
         sessions: [{ agentId: holdIncidentAgent.id }],
@@ -550,7 +562,7 @@ test('queue supervisor: incidents, orchestration chat, decisions and fail-fast',
     });
 
     await t.test('a new start keeps the unfinished run orchestrator chat and initQueues stops orchestrating steps', async () => {
-      configureOrchestrator();
+      await configureOrchestrator();
       const task = tasks.createTask({ project_id: project.id, title: 'Kept orchestrator chat' });
       preparation.createPlan({ task_id: task.id, content: '- [ ] (p1) Implement' });
       const queue = execution.replaceStages(execution.getQueue(task.id, project.id), [{
@@ -597,7 +609,7 @@ test('queue supervisor: incidents, orchestration chat, decisions and fail-fast',
     });
 
     await t.test('finish disposes the supervisor and marks the orchestrator chat finished', async () => {
-      configureOrchestrator();
+      await configureOrchestrator();
       const { task, sessions, orch, supervisor } = await directTask({
         title: 'Finish dispose',
         sessions: [{ agentId: holdIncidentAgent.id }],
@@ -607,6 +619,7 @@ test('queue supervisor: incidents, orchestration chat, decisions and fail-fast',
       await until(() => !!orch.queue.orchestratorSessionId);
       const chatId = orch.queue.orchestratorSessionId!;
       await until(() => history(chatId).filter(event => event.type === 'user').length === 1);
+      await untilTurn(chatId);
       await supervisor.applyDecision(chatId, session.id, { kind: 'complete', summary: 'Orchestrator accepted the step' });
       await until(() => orch.queue.status === 'finished');
       assert.equal(getOrchestrator(task.id), undefined);

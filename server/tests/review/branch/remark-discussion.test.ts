@@ -26,7 +26,7 @@ test('branch remarks: rejected ones are kept but never published, a discussion c
   await fs.writeFile(path.join(root, 'a.txt'), 'one\ntwo\n'); git(root, 'add', '-A'); git(root, 'commit', '-m', 'work');
   getDb().prepare("INSERT INTO projects (id,kind,name,key,repo_path) VALUES ('p1','project','P','p',?)").run(root);
   const id = await review.ensureReview('p1', 'refs/heads/feature', 'refs/heads/main');
-  const agent = createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath });
+  const agent = await createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath });
   const session = createSession({ project_id: 'p1', agent_id: agent.id, role: 'chat', policy: 'read-only', metadata: { mr_private: true, branch_review: id } });
 
   let list = (await remarks().add('p1', id, { body: 'Зачем эта строка?', path: 'a.txt', side: 'new', line: 2 })).remarks;

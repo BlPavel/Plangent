@@ -10,12 +10,12 @@ import { Router, Request, Response, NextFunction } from 'express';
 import path from 'path';
 import fs from 'node:fs/promises';
 import { pathToFileURL } from 'url';
-import { listProjects, getProject, getProjectByKey, createProjectFromFolder, ExistingCloneError, updateProject, deleteProject, groupMembers, inspectProjectGit, syncGroupReadme, ProjectError } from '../../../core/projects';
+import { listProjects, getProject, getProjectByKey, createProjectFromFolder, ExistingCloneError, ProjectConflictError, updateProject, deleteProject, groupMembers, inspectProjectGit, syncGroupReadme, ProjectError } from '../../../core/projects';
 import { effectiveGitSettings, globalGitSettings, saveGlobalGitSettings } from '../../../core/settings';
 import { searchFiles, resolveProjectPath } from '../../../core/files';
 import { rootForViewing } from '../../../core/workspaces';
 import { DomainError } from '../../../models/domain-error';
-import { resyncAfterRegroup } from '../../../core/library/syncer';
+import { resyncAfterRegroup } from '../../../core/settings';
 import { listProjectsWithActiveTasks } from '../../../core/projects';
 import { docsRouter } from './docs-sources';
 import { cancelDocsSync } from '../../../core/projects/sources';
@@ -122,18 +122,15 @@ projectsRouterRoutes.json('POST /api/projects', async (req, res) => { try {
       onOutput: output => broadcast({ type: 'project:clone-progress', operationId, output }),
     });
   } finally { clones.delete(operationId); res.off('close', cancel); }
-
-  if (p.group_id) await resyncAfterRegroup({ ...p, group_id: null }, p);
   res.status(201).json(p);
  } catch (routeError) { return handleRouteError(routeError, res); } });
 
 projectsRouterRoutes.json('PATCH /api/projects/:id', async (req, res) => { try {
   const before = getProject(req.params.id);
-  const p = updateProject(req.params.id, req.body);
+  const p = await updateProject(req.params.id, req.body);
   if (!before || !p) return res.status(404).json({ error: 'Not found' });
   for (const group of new Set([before.group_id, p.group_id, p.kind === 'group' ? p.id : null]))
     if (group) await syncGroupReadme(group);
-  try { await resyncAfterRegroup(before, p); } catch (e) { console.error('[library] resync error:', e); }
   res.json(p);
  } catch (routeError) { return handleRouteError(routeError, res); } });
 
@@ -153,6 +150,7 @@ projectsRouterRoutes.empty('DELETE /api/projects/:id', async (req, res) => { try
  } catch (routeError) { return handleRouteError(routeError, res); } });
 
 function handleRouteError(e: unknown, res: ErrorResponse) {
+    if (e instanceof ProjectConflictError) return res.status(409).json({ error: e.message, code: e.code });
     if (e instanceof ProjectError || e instanceof DocsSourceError) return res.status(400).json({ error: e.message, ...(e instanceof ExistingCloneError ? { code: e.code } : {}) });
     if (e instanceof IntegrationError) return res.status(e.status).json({ error: e.message, code: e.code });
     if (e instanceof GitOperationError) return res.status(e.status).json({ error: e.message, output: e.output, code: e.code });

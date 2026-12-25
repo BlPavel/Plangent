@@ -1,6 +1,6 @@
 //! Projection of `skill`, `command` and `main` instructions onto the filesystem.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -8,10 +8,12 @@ use std::path::{Path, PathBuf};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
 
+use plangent_git::{ExcludeUpdate, Git, GitContext, GitError, RepoPath, Repository};
+
 use crate::models::{
-    AgentInstructionsError, AgentInstructionsResult, AgentLayoutDescriptor, ExcludeBlockUpdate,
-    FileBackupEntry, GitExcludeUpdater, InstructionExportItem, InstructionKind, InstructionScope,
-    LayoutProfile, LayoutSlot, ProjectExcludeTarget,
+    AgentInstructionsError, AgentInstructionsResult, AgentLayoutDescriptor, FileBackupEntry,
+    InstructionExportItem, InstructionKind, InstructionScope, LayoutProfile, LayoutSlot,
+    ProjectExcludeTarget,
 };
 
 const EXCLUDE_START: &str = "# >>> plangent";
@@ -181,16 +183,54 @@ fn is_our_file(path: &Path) -> bool {
     name_matches || parent_matches
 }
 
+fn set_frontmatter_field(
+    fields: &mut Vec<(String, serde_json::Value)>,
+    key: &str,
+    value: serde_json::Value,
+) {
+    if let Some(existing) = fields.iter_mut().find(|(name, _)| name == key) {
+        existing.1 = value;
+    } else {
+        fields.push((key.to_string(), value));
+    }
+}
+
 fn build_skill_file_content(item: &InstructionExportItem, body: &str) -> String {
     let description = if item.description.is_empty() {
         item.name.as_str()
     } else {
         item.description.as_str()
     };
-    format!(
-        "---\nname: {}\ndescription: {}\n---\n\n{}",
-        item.slug, description, body
-    )
+    let mut fields = Vec::new();
+    set_frontmatter_field(
+        &mut fields,
+        "name",
+        serde_json::Value::String(item.slug.clone()),
+    );
+    set_frontmatter_field(
+        &mut fields,
+        "description",
+        serde_json::Value::String(description.to_string()),
+    );
+    if let Some(extra) = item.frontmatter.as_object() {
+        for (key, value) in extra {
+            set_frontmatter_field(&mut fields, key, value.clone());
+        }
+    }
+    let mut result = String::from("---\n");
+    for (key, value) in fields {
+        let text = match value {
+            serde_json::Value::String(text) => text,
+            other => other.to_string(),
+        };
+        result.push_str(&key);
+        result.push_str(": ");
+        result.push_str(&text);
+        result.push('\n');
+    }
+    result.push_str("---\n\n");
+    result.push_str(body);
+    result
 }
 
 fn build_file_content(item: &InstructionExportItem, body: &str, as_skill: bool) -> String {
@@ -396,7 +436,13 @@ fn remove_main_section_content(existing: &str, slug: &str) -> MainSectionRemoval
         &existing[..start_index],
         &existing[end_index + end.len()..]
     );
-    let next = collapse_line_breaks(&joined, eol);
+    let collapsed = collapse_line_breaks(&joined, eol);
+    let trimmed = collapsed.trim_end_matches(['\r', '\n']);
+    let next = if trimmed.is_empty() || trimmed.len() == collapsed.len() {
+        collapsed
+    } else {
+        format!("{trimmed}{eol}")
+    };
     if next.trim().is_empty() {
         MainSectionRemoval::Delete
     } else if next != existing {
@@ -771,15 +817,101 @@ pub fn sync_workspace(
     }
 }
 
+pub fn main_sections_by_path(
+    items: &[InstructionExportItem],
+    active_agents: &[AgentLayoutDescriptor],
+) -> AgentInstructionsResult<HashMap<PathBuf, HashSet<String>>> {
+    validate_agents(active_agents)?;
+    let agents = active_agents
+        .iter()
+        .filter(|agent| agent.active)
+        .collect::<Vec<_>>();
+    let mut sections: HashMap<PathBuf, HashSet<String>> = HashMap::new();
+    for item in items {
+        if !item.enabled {
+            continue;
+        }
+        let roots = item_roots(item, None);
+        for agent in &agents {
+            for root in &roots {
+                for target in targets_for_item(item, agent, *root) {
+                    if let Some(slug) = target.main_slug {
+                        sections.entry(target.path).or_default().insert(slug);
+                    }
+                }
+            }
+        }
+    }
+    Ok(sections)
+}
+
+fn next_unkept_main_section(existing: &str, keep: &HashSet<String>) -> Option<String> {
+    let prefix = "<!-- plangent:";
+    let mut search = 0;
+    while let Some(offset) = existing[search..].find(prefix) {
+        let start = search + offset;
+        let after_prefix = start + prefix.len();
+        let rest = &existing[after_prefix..];
+        if let Some(marker) = rest.find(":start -->") {
+            let slug = &rest[..marker];
+            if !slug.is_empty()
+                && !slug.contains('\n')
+                && !slug.contains('\r')
+                && !slug.contains(':')
+                && !keep.contains(slug)
+            {
+                let content_start = after_prefix + marker + ":start -->".len();
+                let end_marker = marker_end(slug);
+                if existing[content_start..].contains(&end_marker) {
+                    return Some(slug.to_string());
+                }
+            }
+        }
+        search = after_prefix;
+    }
+    None
+}
+
+fn remove_unkept_main_sections(
+    main_file: &Path,
+    keep: &HashSet<String>,
+) -> AgentInstructionsResult<()> {
+    if !main_file.exists() {
+        return Ok(());
+    }
+    let original =
+        fs::read_to_string(main_file).map_err(|error| io_error("read", main_file, error))?;
+    let mut existing = original.clone();
+    while let Some(slug) = next_unkept_main_section(&existing, keep) {
+        match remove_main_section_content(&existing, &slug) {
+            MainSectionRemoval::Unchanged => break,
+            MainSectionRemoval::Updated(next) => existing = next,
+            MainSectionRemoval::Delete => {
+                fs::remove_file(main_file).map_err(|error| io_error("delete", main_file, error))?;
+                return Ok(());
+            }
+        }
+    }
+    if existing != original {
+        fs::write(main_file, existing).map_err(|error| io_error("write", main_file, error))?;
+    }
+    Ok(())
+}
+
 pub fn remove_agent_files(
     agent: &AgentLayoutDescriptor,
     project_roots: &[PathBuf],
 ) -> AgentInstructionsResult<()> {
+    remove_agent_files_keeping(agent, project_roots, &HashMap::new())
+}
+
+pub fn remove_agent_files_keeping(
+    agent: &AgentLayoutDescriptor,
+    project_roots: &[PathBuf],
+    keep_main_sections: &HashMap<PathBuf, HashSet<String>>,
+) -> AgentInstructionsResult<()> {
     agent.validate()?;
     let directories = layout_directories(agent.layout_profile.as_ref());
-    if directories.is_empty() {
-        return Ok(());
-    }
     let expected = HashSet::new();
     for (local, global) in &directories {
         if let Some(global) = global {
@@ -788,6 +920,21 @@ pub fn remove_agent_files(
         for root in project_roots {
             clean_plangent_directory(&root.join(local), &expected)?;
         }
+    }
+    let Some(main) = agent
+        .layout_profile
+        .as_ref()
+        .and_then(|profile| profile.main.as_ref())
+    else {
+        return Ok(());
+    };
+    let empty = HashSet::new();
+    let global = expand_home(&main.global);
+    remove_unkept_main_sections(&global, keep_main_sections.get(&global).unwrap_or(&empty))?;
+    let file = main.file.replace('\\', "/");
+    for root in project_roots {
+        let path = root.join(&file);
+        remove_unkept_main_sections(&path, keep_main_sections.get(&path).unwrap_or(&empty))?;
     }
     Ok(())
 }
@@ -829,47 +976,64 @@ fn exclude_lines(agents: &[&AgentLayoutDescriptor], has_project_main: bool) -> V
     lines
 }
 
+async fn update_excludes(
+    git: &Git,
+    repo_path: &Path,
+    update: ExcludeUpdate,
+) -> AgentInstructionsResult<()> {
+    let repo = RepoPath::from_verified(repo_path.to_path_buf());
+    match git
+        .repository(GitContext::new())
+        .update_excludes(&repo, update)
+        .await
+    {
+        Ok(()) => Ok(()),
+        // A plain folder outside Git has no exclude file to update.
+        Err(GitError::NotRepository) => Ok(()),
+        Err(GitError::Io { message }) => Err(AgentInstructionsError::Io { message }),
+        Err(error) => Err(AgentInstructionsError::Git {
+            message: error.to_string(),
+        }),
+    }
+}
+
 async fn apply_git_exclude(
-    git_excludes: &dyn GitExcludeUpdater,
+    git: &Git,
     project: &ProjectExcludeTarget,
     agents: &[&AgentLayoutDescriptor],
 ) -> AgentInstructionsResult<()> {
     if !project.repo_path.exists() {
         return Ok(());
     }
-    git_excludes
-        .update_excludes(
-            &project.repo_path,
-            ExcludeBlockUpdate {
-                start_marker: EXCLUDE_START.to_string(),
-                end_marker: EXCLUDE_END.to_string(),
-                lines: Some(exclude_lines(agents, project.has_project_main)),
-            },
-        )
-        .await
+    update_excludes(
+        git,
+        &project.repo_path,
+        ExcludeUpdate::replace_block(
+            EXCLUDE_START,
+            EXCLUDE_END,
+            exclude_lines(agents, project.has_project_main),
+        ),
+    )
+    .await
 }
 
 async fn remove_git_exclude(
-    git_excludes: &dyn GitExcludeUpdater,
+    git: &Git,
     project: &ProjectExcludeTarget,
 ) -> AgentInstructionsResult<()> {
     if !project.repo_path.exists() {
         return Ok(());
     }
-    git_excludes
-        .update_excludes(
-            &project.repo_path,
-            ExcludeBlockUpdate {
-                start_marker: EXCLUDE_START.to_string(),
-                end_marker: EXCLUDE_END.to_string(),
-                lines: None,
-            },
-        )
-        .await
+    update_excludes(
+        git,
+        &project.repo_path,
+        ExcludeUpdate::remove_block(EXCLUDE_START, EXCLUDE_END),
+    )
+    .await
 }
 
 pub async fn sync_excludes(
-    git_excludes: &dyn GitExcludeUpdater,
+    git: &Git,
     projects: &[ProjectExcludeTarget],
     active_agents: &[AgentLayoutDescriptor],
 ) -> AgentInstructionsResult<()> {
@@ -880,16 +1044,15 @@ pub async fn sync_excludes(
         .collect::<Vec<_>>();
     for project in projects {
         if project.hide_from_git {
-            apply_git_exclude(git_excludes, project, &agents).await?;
+            apply_git_exclude(git, project, &agents).await?;
         } else {
-            remove_git_exclude(git_excludes, project).await?;
+            remove_git_exclude(git, project).await?;
         }
     }
     Ok(())
 }
 
-pub async fn sync_all(
-    git_excludes: &dyn GitExcludeUpdater,
+fn write_all_files(
     items: &[InstructionExportItem],
     all_agents: &[AgentLayoutDescriptor],
     projects: &[ProjectExcludeTarget],
@@ -945,12 +1108,35 @@ pub async fn sync_all(
     for directory in directories_to_scan {
         clean_plangent_directory(&directory, &expected_paths)?;
     }
+    Ok(())
+}
 
+/// Writes all active instruction files and cleans orphaned `plangent-*`
+/// entries without touching `.git/info/exclude`.
+pub fn sync_all_files(
+    items: &[InstructionExportItem],
+    all_agents: &[AgentLayoutDescriptor],
+    projects: &[ProjectExcludeTarget],
+) -> AgentInstructionsResult<()> {
+    write_all_files(items, all_agents, projects)
+}
+
+pub async fn sync_all(
+    git: &Git,
+    items: &[InstructionExportItem],
+    all_agents: &[AgentLayoutDescriptor],
+    projects: &[ProjectExcludeTarget],
+) -> AgentInstructionsResult<()> {
+    write_all_files(items, all_agents, projects)?;
+    let agents = all_agents
+        .iter()
+        .filter(|agent| agent.active)
+        .collect::<Vec<_>>();
     for project in projects {
         if project.hide_from_git {
-            apply_git_exclude(git_excludes, project, &agents).await?;
+            apply_git_exclude(git, project, &agents).await?;
         } else {
-            remove_git_exclude(git_excludes, project).await?;
+            remove_git_exclude(git, project).await?;
         }
     }
     Ok(())
@@ -973,6 +1159,7 @@ mod tests {
             agent_filter: Vec::new(),
             default_body: "Body".to_string(),
             overrides: BTreeMap::new(),
+            frontmatter: serde_json::json!({}),
             target_roots: Vec::new(),
         }
     }
@@ -1034,6 +1221,22 @@ mod tests {
         assert_eq!(
             build_file_content(&fallback, "Command body", true),
             "---\nname: cmd\ndescription: Title cmd\n---\n\nCommand body"
+        );
+    }
+
+    #[test]
+    fn skill_frontmatter_merges_custom_fields_over_name_and_description() {
+        let mut skill = item(InstructionKind::Skill, InstructionScope::Project, "demo");
+        skill.description = "Demo description".to_string();
+        skill.frontmatter = serde_json::json!({
+            "name": "custom-name",
+            "description": "Custom description",
+            "license": "MIT",
+            "enabled": false,
+        });
+        assert_eq!(
+            build_skill_file_content(&skill, "Skill body"),
+            "---\nname: custom-name\ndescription: Custom description\nlicense: MIT\nenabled: false\n---\n\nSkill body"
         );
     }
 

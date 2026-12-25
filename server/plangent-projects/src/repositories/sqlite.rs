@@ -8,8 +8,9 @@
 //! owns migrations; [`init_sqlite_schema`] is only a test fixture
 //! (`CREATE TABLE IF NOT EXISTS` keeps it a no-op on a migrated database).
 
-use plangent_platform::db::sqlite::SqliteDatabase;
-use rusqlite::{params, OptionalExtension, Row};
+use plangent_platform::db::sqlite::{SqliteDatabase, SqliteTransaction};
+use plangent_platform::db::{DbError, DbResult};
+use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::Value;
 
 use crate::models::{Project, ProjectError, ProjectKind, ProjectsResult, SourceType};
@@ -167,80 +168,51 @@ impl ProjectsRepository for SqliteProjectsRepository {
     }
 
     fn insert(&self, record: &NewProjectRecord) -> ProjectsResult<()> {
-        let config = encode_json(&record.config)?;
-        let git_settings = encode_json(&record.git_settings)?;
-        let docs_config = encode_json(&record.docs_config)?;
-        let docs_selection = serde_json::to_string(&record.docs_selection)?;
         self.db
-            .with_connection(|conn| {
-                conn.execute(
-                    "INSERT INTO projects (id, kind, name, key, repo_path, group_id, icon, description, \
-                     default_agent_id, config, hide_from_git, clone_url, host_project_path, git_settings, \
-                     source_type, connection_id, docs_config, docs_selection) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
-                    params![
-                        record.id,
-                        record.kind.as_str(),
-                        record.name,
-                        record.key,
-                        record.repo_path,
-                        record.group_id,
-                        record.icon,
-                        record.description,
-                        record.default_agent_id,
-                        config,
-                        i64::from(record.hide_from_git),
-                        record.clone_url,
-                        record.host_project_path,
-                        git_settings,
-                        record.source_type.as_str(),
-                        record.connection_id,
-                        docs_config,
-                        docs_selection,
-                    ],
-                )?;
-                Ok(())
-            })
-            .map_err(ProjectError::from)?;
-        Ok(())
+            .with_connection(|conn| insert_project_conn(conn, record))
+            .map_err(ProjectError::from)
+    }
+
+    fn insert_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        record: &NewProjectRecord,
+    ) -> ProjectsResult<()> {
+        insert_project_conn(tx.conn(), record).map_err(ProjectError::from)
     }
 
     fn update(&self, id: &str, record: &UpdateProjectRecord) -> ProjectsResult<()> {
-        let config = encode_json(&record.config)?;
-        let git_settings = encode_json(&record.git_settings)?;
-        let docs_config = encode_json(&record.docs_config)?;
-        let docs_selection = serde_json::to_string(&record.docs_selection)?;
         self.db
-            .with_connection(|conn| {
-                conn.execute(
-                    "UPDATE projects SET name = ?1, key = ?2, repo_path = ?3, group_id = ?4, icon = ?5, \
-                     description = ?6, default_agent_id = ?7, config = ?8, hide_from_git = ?9, \
-                     clone_url = ?10, host_project_path = ?11, git_settings = ?12, source_type = ?13, \
-                     connection_id = ?14, docs_config = ?15, docs_selection = ?16 WHERE id = ?17",
-                    params![
-                        record.name,
-                        record.key,
-                        record.repo_path,
-                        record.group_id,
-                        record.icon,
-                        record.description,
-                        record.default_agent_id,
-                        config,
-                        i64::from(record.hide_from_git),
-                        record.clone_url,
-                        record.host_project_path,
-                        git_settings,
-                        record.source_type.as_str(),
-                        record.connection_id,
-                        docs_config,
-                        docs_selection,
-                        id,
-                    ],
-                )?;
-                Ok(())
-            })
-            .map_err(ProjectError::from)?;
-        Ok(())
+            .with_connection(|conn| update_project_conn(conn, id, record))
+            .map_err(ProjectError::from)
+    }
+
+    fn update_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        id: &str,
+        record: &UpdateProjectRecord,
+    ) -> ProjectsResult<()> {
+        update_project_conn(tx.conn(), id, record).map_err(ProjectError::from)
+    }
+
+    fn with_write_transaction(
+        &self,
+        work: &mut dyn FnMut(&mut SqliteTransaction<'_>) -> ProjectsResult<()>,
+    ) -> ProjectsResult<()> {
+        let mut work_error: Option<ProjectError> = None;
+        let result = self.db.in_transaction(|tx| match work(tx) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                let message = error.to_string();
+                work_error = Some(error);
+                Err(plangent_platform::db::DbError::Query { message })
+            }
+        });
+        match result {
+            Ok(()) => Ok(()),
+            Err(database_error) => Err(work_error.unwrap_or_else(|| database_error.into())),
+        }
     }
 
     fn delete(&self, id: &str) -> ProjectsResult<bool> {
@@ -254,17 +226,17 @@ impl ProjectsRepository for SqliteProjectsRepository {
     }
 
     fn is_connection_in_use(&self, connection_id: &str) -> ProjectsResult<bool> {
-        let found: i64 = self
-            .db
-            .with_connection(|conn| {
-                Ok(conn.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM projects WHERE connection_id = ?1)",
-                    params![connection_id],
-                    |row| row.get(0),
-                )?)
-            })
-            .map_err(ProjectError::from)?;
-        Ok(found != 0)
+        self.db
+            .with_connection(|conn| connection_in_use_conn(conn, connection_id))
+            .map_err(ProjectError::from)
+    }
+
+    fn is_connection_in_use_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        connection_id: &str,
+    ) -> ProjectsResult<bool> {
+        connection_in_use_conn(tx.conn(), connection_id).map_err(ProjectError::from)
     }
 
     fn clear_default_agent(&self, agent_id: &str) -> ProjectsResult<()> {
@@ -279,6 +251,88 @@ impl ProjectsRepository for SqliteProjectsRepository {
             .map_err(ProjectError::from)?;
         Ok(())
     }
+}
+
+fn insert_project_conn(conn: &Connection, record: &NewProjectRecord) -> DbResult<()> {
+    let config = encode_json_db(&record.config)?;
+    let git_settings = encode_json_db(&record.git_settings)?;
+    let docs_config = encode_json_db(&record.docs_config)?;
+    let docs_selection =
+        serde_json::to_string(&record.docs_selection).map_err(|error| DbError::Query {
+            message: error.to_string(),
+        })?;
+    conn.execute(
+        "INSERT INTO projects (id, kind, name, key, repo_path, group_id, icon, description, \
+         default_agent_id, config, hide_from_git, clone_url, host_project_path, git_settings, \
+         source_type, connection_id, docs_config, docs_selection) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+        params![
+            record.id,
+            record.kind.as_str(),
+            record.name,
+            record.key,
+            record.repo_path,
+            record.group_id,
+            record.icon,
+            record.description,
+            record.default_agent_id,
+            config,
+            i64::from(record.hide_from_git),
+            record.clone_url,
+            record.host_project_path,
+            git_settings,
+            record.source_type.as_str(),
+            record.connection_id,
+            docs_config,
+            docs_selection,
+        ],
+    )?;
+    Ok(())
+}
+
+fn update_project_conn(conn: &Connection, id: &str, record: &UpdateProjectRecord) -> DbResult<()> {
+    let config = encode_json_db(&record.config)?;
+    let git_settings = encode_json_db(&record.git_settings)?;
+    let docs_config = encode_json_db(&record.docs_config)?;
+    let docs_selection =
+        serde_json::to_string(&record.docs_selection).map_err(|error| DbError::Query {
+            message: error.to_string(),
+        })?;
+    conn.execute(
+        "UPDATE projects SET name = ?1, key = ?2, repo_path = ?3, group_id = ?4, icon = ?5, \
+         description = ?6, default_agent_id = ?7, config = ?8, hide_from_git = ?9, \
+         clone_url = ?10, host_project_path = ?11, git_settings = ?12, source_type = ?13, \
+         connection_id = ?14, docs_config = ?15, docs_selection = ?16 WHERE id = ?17",
+        params![
+            record.name,
+            record.key,
+            record.repo_path,
+            record.group_id,
+            record.icon,
+            record.description,
+            record.default_agent_id,
+            config,
+            i64::from(record.hide_from_git),
+            record.clone_url,
+            record.host_project_path,
+            git_settings,
+            record.source_type.as_str(),
+            record.connection_id,
+            docs_config,
+            docs_selection,
+            id,
+        ],
+    )?;
+    Ok(())
+}
+
+fn connection_in_use_conn(conn: &Connection, connection_id: &str) -> DbResult<bool> {
+    let found: i64 = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM projects WHERE connection_id = ?1)",
+        params![connection_id],
+        |row| row.get(0),
+    )?;
+    Ok(found != 0)
 }
 
 /// Raw row fields exactly as SQLite stores them.
@@ -383,8 +437,10 @@ impl TryFrom<RawProject> for Project {
     }
 }
 
-fn encode_json(value: &Value) -> ProjectsResult<String> {
-    Ok(serde_json::to_string(value)?)
+fn encode_json_db(value: &Value) -> DbResult<String> {
+    serde_json::to_string(value).map_err(|error| DbError::Query {
+        message: error.to_string(),
+    })
 }
 
 #[cfg(test)]

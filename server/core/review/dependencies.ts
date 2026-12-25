@@ -2,7 +2,7 @@
 import type * as work from '../work';
 
 export const moduleDependencies = {} as {
-  work: Pick<typeof work, 'withWorkStart'>;
+  work: Pick<typeof work, 'withWorkStart' | 'recomputeStaleForUpstream'>;
 };
 
 export function configureDependencies(dependencies: typeof moduleDependencies): void {

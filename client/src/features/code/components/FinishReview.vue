@@ -24,11 +24,11 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import AppButton from '@shared/ui/AppButton.vue'
 import AppPopover from '@shared/ui/AppPopover.vue'
 import { useAppStore } from '@core/stores/app'
-import { useCodeStore } from '../stores/code'
+import { useCodeContext } from '../stores/context'
 
 const props = withDefaults(defineProps<{ label?: string; variant?: 'primary' | 'blue' | 'ghost' | 'subtle'; inline?: boolean }>(), { label: 'Завершить ревью', variant: 'ghost', inline: false })
 const emit = defineEmits<{ 'open-items': [] }>()
-const store = useCodeStore()
+const store = useCodeContext()
 const app = useAppStore()
 const choosing = ref(false)
 const busy = ref(false)

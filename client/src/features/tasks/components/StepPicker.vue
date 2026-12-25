@@ -16,27 +16,34 @@
     </header>
 
     <div class="steps">
-      <div
-        v-for="s in steps"
-        :key="s.id ?? s.index"
-        class="step"
-        :class="{ done: s.done, selected: isSelected(s), queued: !s.done && stageOf(s) > 0 }"
-        :style="!s.done && stageOf(s) ? { '--stage-color': stageColor(stageOf(s) - 1) } : undefined"
-        :tabindex="s.id && !taskDone ? 0 : undefined"
-        role="checkbox"
-        :aria-checked="isSelected(s)"
-        :aria-disabled="!s.id || taskDone"
-        @click="toggle(s)"
-        @keydown.enter.prevent="toggle(s)"
-        @keydown.space.prevent="toggle(s)"
-      >
-        <span class="step-check" aria-hidden="true"><AppCheckbox :model-value="isSelected(s)" :disabled="!s.id || taskDone" tabindex="-1" /></span>
-        <code v-if="s.id" class="step-id">{{ s.id }}</code>
-        <span class="step-text">{{ s.text }}</span>
-        <AppBadge tone="open" v-if="s.parallelGroup"  :title="`Метка плана @parallel:${s.parallelGroup}`">∥ {{ s.parallelGroup }}</AppBadge>
-        <AppBadge tone="done" v-if="s.done" >✓ готово</AppBadge>
-        <AppBadge v-else-if="stageOf(s)" >этап {{ stageOf(s) }}</AppBadge>
-      </div>
+      <template v-for="group in stepGroups" :key="isMultitask ? 'repo:' + group.key : 'all'">
+        <div v-if="isMultitask" class="step-group-head" :data-repo-group="group.key">
+          <code class="step-group-key">{{ group.key ? `@repo:${group.key}` : 'Без репозитория' }}</code>
+          <span v-if="group.project" class="step-group-name">{{ group.project.name }}</span>
+          <span class="step-group-count">{{ group.steps.length }}</span>
+        </div>
+        <div
+          v-for="s in group.steps"
+          :key="s.id ?? s.index"
+          class="step"
+          :class="{ done: s.done, selected: isSelected(s), queued: !s.done && stageOf(s) > 0 }"
+          :style="!s.done && stageOf(s) ? { '--stage-color': stageColor(stageOf(s) - 1) } : undefined"
+          :tabindex="s.id && !taskDone ? 0 : undefined"
+          role="checkbox"
+          :aria-checked="isSelected(s)"
+          :aria-disabled="!s.id || taskDone"
+          @click="toggle(s)"
+          @keydown.enter.prevent="toggle(s)"
+          @keydown.space.prevent="toggle(s)"
+        >
+          <span class="step-check" aria-hidden="true"><AppCheckbox :model-value="isSelected(s)" :disabled="!s.id || taskDone" tabindex="-1" /></span>
+          <code v-if="s.id" class="step-id">{{ s.id }}</code>
+          <span class="step-text">{{ s.text }}</span>
+          <AppBadge tone="open" v-if="s.parallelGroup"  :title="`Метка плана @parallel:${s.parallelGroup}`">∥ {{ s.parallelGroup }}</AppBadge>
+          <AppBadge tone="done" v-if="s.done" >✓ готово</AppBadge>
+          <AppBadge v-else-if="stageOf(s)" >этап {{ stageOf(s) }}</AppBadge>
+        </div>
+      </template>
     </div>
 
     <div v-if="!taskDone" class="builder" :class="{ locked: !editable }">
@@ -84,7 +91,7 @@ import AppCheckbox from '@shared/ui/AppCheckbox.vue'
 import { tasksEndpoints } from '../api'
 
 import { computed, inject, ref, watch } from 'vue'
-import type { ExecutionPolicy, Plan, PlanStep, QueueSessionMode } from '@contracts'
+import type { ExecutionPolicy, Plan, PlanStep, Project, QueueSessionMode } from '@contracts'
 import { useAppStore } from '@core/stores/app'
 import { useAgentsStore } from '@features/agents'
 import { useChatStore, modelAndEffort } from '@features/agent-chat'
@@ -93,11 +100,13 @@ import AppSelect from '@shared/ui/AppSelect.vue'
 import { TaskQueueKey } from '../composables/useTaskQueue'
 import { MODE_OPTIONS, POLICY_OPTIONS, isReviewStage, stageColor } from '../utils/queue-status'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   plan: Plan; projectId: string; taskId: string; taskDone: boolean; defaultAgentId?: string | null
   /** The project's effective queue execution agent settings (global → group → project). */
   queueAgent?: { agentId: string; model?: string; effort?: string } | null
-}>()
+  multitask?: boolean
+  repos?: Project[]
+}>(), { multitask: false, repos: () => [] })
 const emit = defineEmits<{ planChanged: [plan: Plan] }>()
 
 const app = useAppStore()
@@ -107,8 +116,42 @@ const chatStore = useChatStore()
 
 const steps = computed(() => props.plan.steps)
 const doneCount = computed(() => steps.value.filter(s => s.done).length)
+const isMultitask = computed(() => props.multitask || props.repos.length > 0)
+const repoByKey = computed(() => {
+  const map = new Map<string, Project>()
+  for (const repo of props.repos) if (repo.key) map.set(repo.key.toLowerCase(), repo)
+  return map
+})
+function repoKeyOf(step: PlanStep): string {
+  return (step.repoKey ?? '').replace(/^@repo:/i, '').trim()
+}
+function projectForStep(step: PlanStep): Project | undefined {
+  const key = repoKeyOf(step).toLowerCase()
+  return key ? repoByKey.value.get(key) : undefined
+}
+function projectIdForStep(step: PlanStep): string | undefined {
+  return isMultitask.value ? projectForStep(step)?.id : undefined
+}
+const stepGroups = computed(() => {
+  if (!isMultitask.value) return [{ key: '', project: null as Project | null, steps: steps.value }]
+  const groups: { key: string; project: Project | null; steps: PlanStep[] }[] = []
+  const byKey = new Map<string, (typeof groups)[number]>()
+  for (const step of steps.value) {
+    const key = repoKeyOf(step)
+    const lookup = key.toLowerCase()
+    let group = byKey.get(lookup)
+    if (!group) {
+      group = { key, project: projectForStep(step) ?? null, steps: [] }
+      byKey.set(lookup, group)
+      groups.push(group)
+    }
+    group.steps.push(step)
+  }
+  return groups
+})
 const editable = computed(() => !queue.frozen.value)
-const freeSteps = computed(() => steps.value.filter(s => s.id && !s.done && !queue.assigned.value.has(s.id)))
+const freeSteps = computed(() => steps.value.filter(s => s.id && !s.done && !queue.assigned.value.has(s.id)
+  && (!isMultitask.value || !!projectIdForStep(s))))
 
 // ── Selection ──
 const selectedIds = ref(new Set<string>())
@@ -123,7 +166,9 @@ function clear() { selectedIds.value = new Set() }
 const selected = computed(() => steps.value.filter(isSelected))
 const selectedDone = computed(() => selected.value.filter(s => s.done))
 const selectedUndone = computed(() => selected.value.filter(s => !s.done))
-const addable = computed(() => selectedUndone.value.map(s => s.id!).filter(id => !queue.assigned.value.has(id)))
+const addable = computed(() => selectedUndone.value
+  .filter(s => s.id && !queue.assigned.value.has(s.id) && (!isMultitask.value || !!projectIdForStep(s)))
+  .map(s => s.id!))
 // Steps disappear or get renumbered when the plan changes: drop stale selections.
 watch(steps, list => {
   const ids = new Set(list.map(s => s.id))
@@ -204,10 +249,25 @@ function stepsWord(n: number) {
 
 async function add() {
   if (!agentId.value || !addable.value.length) return
-  await queue.addSessions([{ ...settings(), points: [...addable.value] }], target.value)
+  const base = settings()
+  if (!isMultitask.value) {
+    await queue.addSessions([{ ...base, points: [...addable.value] }], target.value)
+  } else {
+    const groups = new Map<string, string[]>()
+    for (const id of addable.value) {
+      const step = steps.value.find(s => s.id === id)
+      const projectId = step ? projectIdForStep(step) : undefined
+      if (!projectId) continue
+      const points = groups.get(projectId) ?? []
+      points.push(id)
+      groups.set(projectId, points)
+    }
+    const sessions = [...groups.entries()].map(([projectId, points]) => ({ ...base, projectId, points }))
+    if (sessions.length) await queue.addSessions(sessions, target.value)
+  }
   clear()
 }
-function addFromPlan() { void queue.addFromPlan(freeSteps.value, settings()) }
+function addFromPlan() { void queue.addFromPlan(freeSteps.value, settings(), isMultitask.value ? projectIdForStep : undefined) }
 
 async function setDone(done: boolean) {
   const list = done ? selectedUndone.value : selectedDone.value
@@ -230,6 +290,11 @@ async function setDone(done: boolean) {
 .spacer { flex: 1; }
 
 .steps { flex: 1; min-height: 80px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 2px; }
+.step-group-head { display: flex; align-items: center; gap: 6px; padding: 8px 4px 2px; font-size: var(--fs-xs); color: var(--text-muted); }
+.step-group-head:first-child { padding-top: 2px; }
+.step-group-key { font-family: var(--font-mono); color: var(--blue-hover); }
+.step-group-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.step-group-count { margin-left: auto; color: var(--text-faint); }
 .step { display: flex; align-items: center; line-height: var(--lh-normal); gap: 6px; font-size: var(--fs-md); padding: 6px 8px; border-radius: var(--radius-sm); border: 1px solid transparent; cursor: pointer; transition: background var(--motion-fast), border-color var(--motion-fast); }
 .step:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
 .step:hover { background: var(--bg3); }

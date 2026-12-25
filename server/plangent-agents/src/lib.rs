@@ -1,16 +1,18 @@
 //! Agent runtime engine for the Plangent server.
 //!
-//! Level 1 crate that depends locally only on `plangent-platform` and
-//! `plangent-utils`. It owns the loopback proxy gateway, the ACP client and
-//! adapter pool, session storage and lifecycle, CLI/pinned adapter management
-//! and subscription limits. Modules are connected incrementally: the session
-//! repository and proxy gateway, then ACP/CLI/limits and finally the `Agents`
-//! facade.
+//! Level 1 crate that depends locally on `plangent-platform`,
+//! `plangent-settings`, `plangent-terminals` and `plangent-utils`. It owns the
+//! loopback proxy gateway, the ACP client and adapter pool, session storage and
+//! lifecycle, CLI/pinned adapter management and subscription limits. Modules
+//! are connected incrementally: the session repository and proxy gateway, then
+//! ACP/CLI/limits and finally the `Agents` facade.
 
 #![forbid(unsafe_code)]
 
-// The crate declares its Level 0 dependencies ahead of the modules.
+// The crate declares its dependencies ahead of the modules.
 use plangent_platform as _;
+use plangent_settings as _;
+use plangent_terminals as _;
 use plangent_utils as _;
 
 pub mod acp;
@@ -21,7 +23,11 @@ pub mod models;
 pub mod proxy;
 pub mod repositories;
 pub mod sessions;
+mod settings;
 pub mod test_support;
+
+#[cfg(test)]
+mod test_fixture;
 
 pub use api::{AgentMutationGuard, Agents, AgentsConfig, AgentsDependencies};
 
@@ -38,7 +44,4 @@ pub use proxy::{
     connect_through_proxy, enforce_agent_proxy, resolved_agent_env, LocalCredentials, ProxyGateway,
     ResolvedAgentEnvRequest, DEFAULT_PROXY_CHECK_TARGETS, PROXY_UNAVAILABLE_MESSAGE,
 };
-pub use repositories::{
-    AgentConfigLookup, AgentSessionsRepository, ProcessTreeTerminator, ProxyConfigLookup,
-    ReviewSessionCleaner, SessionHostCallbacks,
-};
+pub use repositories::{AgentSessionsRepository, ReviewSessionCleaner, SessionHostCallbacks};
