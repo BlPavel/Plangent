@@ -125,7 +125,7 @@ Node composition.
   - `server/plangent-builtins/` — static built-in instruction texts and protocol
     constants compiled with `include_str!` from `.md` files: `BuiltinInstructionKind`,
     `default_instruction_text`, `default_instruction_text_by_type` (exact mapping of the
-    13 text types; `None` for non-text types such as `skill`, `command`,
+    text types; `None` for non-text types such as `skill`, `command`,
     `review-skill` and unknown identifiers), plus `PLAN_PROTOCOL_LOCKED`,
     `CODE_FIXER_PROTOCOL`, `REVIEW_SKILL_AUTHORING`, `PLAN_REVIEW_SKILL_AUTHORING`,
     `ARCHITECTURE_PROTOCOL`, `QA_PROTOCOL` and the architecture/QA review-skill

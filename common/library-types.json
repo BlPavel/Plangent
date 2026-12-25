@@ -6,6 +6,7 @@
   "code-fixer-instruction": { "scopes": ["global", "project"], "singlePerLevel": true, "text": true },
   "commit-rules": { "scopes": ["global", "project"], "singlePerLevel": true, "text": true },
   "mr-rules": { "scopes": ["global", "project"], "singlePerLevel": true, "text": true },
+  "mr-reply-instruction": { "scopes": ["global", "project"], "singlePerLevel": true, "text": true },
   "plan-template": { "scopes": ["global", "project"], "singlePerLevel": true, "text": true },
   "plan-review-instruction": { "scopes": ["global", "project"], "singlePerLevel": true, "text": true },
   "mr-review-instruction": { "scopes": ["global", "project"], "singlePerLevel": true, "text": true },

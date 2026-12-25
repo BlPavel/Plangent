@@ -34,6 +34,8 @@ pub enum LibraryItemType {
     CommitRules,
     /// Merge request rules.
     MrRules,
+    /// GitLab merge request discussion reply instruction.
+    MrReplyInstruction,
     /// Code review skill.
     ReviewSkill,
     /// Plan review skill.
@@ -62,7 +64,7 @@ pub enum LibraryItemType {
 
 impl LibraryItemType {
     /// Every library item type in shared-registry order.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::Skill,
         Self::Command,
         Self::Main,
@@ -71,6 +73,7 @@ impl LibraryItemType {
         Self::CodeFixerInstruction,
         Self::CommitRules,
         Self::MrRules,
+        Self::MrReplyInstruction,
         Self::ReviewSkill,
         Self::PlanReviewSkill,
         Self::PlanReviewInstruction,
@@ -96,6 +99,7 @@ impl LibraryItemType {
             Self::CodeFixerInstruction => "code-fixer-instruction",
             Self::CommitRules => "commit-rules",
             Self::MrRules => "mr-rules",
+            Self::MrReplyInstruction => "mr-reply-instruction",
             Self::ReviewSkill => "review-skill",
             Self::PlanReviewSkill => "plan-review-skill",
             Self::PlanReviewInstruction => "plan-review-instruction",

@@ -12,7 +12,7 @@ import type { LibraryScope } from '@contracts'
 import InstructionTextEditor from './InstructionTextEditor.vue'
 
 /** One editor for every rule text with project / group / global levels and a built-in default. */
-const props = withDefaults(defineProps<{ scope: LibraryScope; projectId?: string; type?: 'code-fixer-instruction' | 'commit-rules' | 'mr-rules' | 'plan-review-instruction' | 'mr-review-instruction' | 'architecture-review-instruction' | 'qa-review-instruction' | 'interview-instruction' | 'queue-orchestrator-instruction' }>(), { type: 'code-fixer-instruction' })
+const props = withDefaults(defineProps<{ scope: LibraryScope; projectId?: string; type?: 'code-fixer-instruction' | 'commit-rules' | 'mr-rules' | 'mr-reply-instruction' | 'plan-review-instruction' | 'mr-review-instruction' | 'architecture-review-instruction' | 'qa-review-instruction' | 'interview-instruction' | 'queue-orchestrator-instruction' }>(), { type: 'code-fixer-instruction' })
 const COMMON = 'Общая инструкция для всех проектов. Если своя не задана, применяется встроенная.'
 const LEVELS = 'Действует ближайший уровень: проект, группа, глобальный; если нигде не задано — предустановленный текст.'
 const CONFIG = {
@@ -33,6 +33,9 @@ const CONFIG = {
   },
   'mr-rules': {
     description: 'Как агент пишет заголовок и описание МР: формат заголовка, нужно ли тело, что в нём указывать. Действует ближайший уровень: проект, группа, глобальный; если нигде не задано — предустановленный текст.',
+  },
+  'mr-reply-instruction': {
+    description: 'Как агент пишет черновики ответов коллегам на замечания в GitLab. ' + LEVELS,
   },
   'commit-rules': {
     description: 'Как агент пишет сообщения коммитов: язык, длина, стиль, формат заголовка. Действует ближайший уровень: проект, группа, глобальный; если нигде не задано — предустановленный текст.',

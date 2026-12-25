@@ -7,7 +7,15 @@ export const SETTINGS_NAV: NavTreeItem[] = [
   { id: 'agents', label: 'Агенты', page: 'agents' },
   { id: 'connections', label: 'Подключения', page: 'connections' },
   { id: 'restrictions', label: 'Ограничения', page: 'restrictions' },
-  { id: 'git', label: 'Git', children: [{ page: 'git-agents', label: 'Агенты' }, { page: 'mr-rules', label: LIBRARY_SECTIONS.global['mr-rules'].title }, { page: 'commit-rules', label: LIBRARY_SECTIONS.global['commit-rules'].title }] },
+  {
+    id: 'git', label: 'Git',
+    children: [
+      { page: 'git-agents', label: 'Агенты' },
+      { page: 'mr-rules', label: LIBRARY_SECTIONS.global['mr-rules'].title },
+      { page: 'mr-reply', label: LIBRARY_SECTIONS.global['mr-reply'].title },
+      { page: 'commit-rules', label: LIBRARY_SECTIONS.global['commit-rules'].title },
+    ],
+  },
   {
     id: 'instructions', label: 'Инструкции',
     children: [

@@ -135,6 +135,9 @@
     <div v-show="tab === 'mr-rules'" class="tab-body">
       <CodeFixerInstructionEditor scope="global" :type="LIBRARY_SECTIONS.global['mr-rules'].types[0]" />
     </div>
+    <div v-if="tab === 'mr-reply'" class="tab-body">
+      <CodeFixerInstructionEditor scope="global" :type="LIBRARY_SECTIONS.global['mr-reply'].types[0]" />
+    </div>
 
     <div v-if="tab === 'git-agents'" class="tab-body"><GlobalGitAgent section="git" /></div>
     <div v-if="tab === 'review-agent'" class="tab-body"><GlobalGitAgent section="review" /></div>

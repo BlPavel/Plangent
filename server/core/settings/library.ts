@@ -265,6 +265,10 @@ export function resolveMrRules(projectId: string): string {
   return resolveInstructionText('mr-rules', projectId, defaultInstructionText('mr-rules'));
 }
 
+export function resolveMrReplyInstruction(projectId: string): string {
+  return resolveNative('mr-reply-instruction', projectId).content;
+}
+
 /** The nearest template; a saved empty plan template stays empty. */
 export function resolvePlanTemplate(projectId: string): string {
   return resolveInstructionText(

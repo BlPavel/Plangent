@@ -12,6 +12,7 @@
 pub enum BuiltinInstructionKind {
     CommitRules,
     MrRules,
+    MrReplyInstruction,
     CodeFixerInstruction,
     InstructionGuide,
     MrReviewInstruction,
@@ -30,6 +31,9 @@ pub fn default_instruction_text(kind: BuiltinInstructionKind) -> &'static str {
     match kind {
         BuiltinInstructionKind::CommitRules => include_str!("texts/commit-rules.md"),
         BuiltinInstructionKind::MrRules => include_str!("texts/mr-rules.md"),
+        BuiltinInstructionKind::MrReplyInstruction => {
+            include_str!("texts/mr-reply-instruction.md")
+        }
         BuiltinInstructionKind::CodeFixerInstruction => {
             include_str!("texts/code-fixer-instruction.md")
         }
@@ -69,6 +73,9 @@ pub fn default_instruction_text_by_type(item_type: &str) -> Option<&'static str>
             BuiltinInstructionKind::CommitRules,
         )),
         "mr-rules" => Some(default_instruction_text(BuiltinInstructionKind::MrRules)),
+        "mr-reply-instruction" => Some(default_instruction_text(
+            BuiltinInstructionKind::MrReplyInstruction,
+        )),
         "code-fixer-instruction" => Some(default_instruction_text(
             BuiltinInstructionKind::CodeFixerInstruction,
         )),
@@ -118,7 +125,7 @@ pub const CODE_FIXER_PROTOCOL: &[&str] = &[
     "Choosing is asking: when the developer picks one of the options you offered or agrees with the approach you recommended («согласен с 1 вариантом», «давай так», «ок, делай»), that is the request to implement it. Make the change and reply change. Only if the chosen option changes nothing in the code, reply answer.",
     "When the developer rejects your options and describes their own approach, that approach is their decision: never offer it back as one of new options. If they ask to do it, implement it; otherwise reply answer that you will do it so, and add your concerns only if there are real ones (disagree if it is mistaken). Offer options again only for a new open question their approach leaves.",
     "Items in history are context only; do not reply to them.",
-    "Items with external_source=gitlab are colleagues' remarks from the merge request (MR) in GitLab: read their comment history in external_notes with authors. In text, analyze for the developer: whether the colleague is right, whether the code should change, and what exactly is proposed. In external_reply, offer a short, polite, ready-to-send reply to the colleague in GitLab — give a reasoned explanation when no change is needed; after doing a change (kind=change), briefly report what was fixed.",
+    "Items with external_source=gitlab are colleagues' remarks from the merge request (MR) in GitLab: read their comment history in external_notes with authors. In text, analyze for the developer: whether the colleague is right, whether the code should change, and what exactly is proposed. Put the ready-to-send reply to the colleague in external_reply.",
 ];
 
 /// Authoring guidance for a code review skill.
@@ -144,9 +151,10 @@ pub const QA_REVIEW_SKILL_AUTHORING: &str = include_str!("texts/qa-review-skill-
 mod tests {
     use super::*;
 
-    const ALL_KINDS: [BuiltinInstructionKind; 13] = [
+    const ALL_KINDS: [BuiltinInstructionKind; 14] = [
         BuiltinInstructionKind::CommitRules,
         BuiltinInstructionKind::MrRules,
+        BuiltinInstructionKind::MrReplyInstruction,
         BuiltinInstructionKind::CodeFixerInstruction,
         BuiltinInstructionKind::InstructionGuide,
         BuiltinInstructionKind::MrReviewInstruction,
@@ -160,9 +168,13 @@ mod tests {
         BuiltinInstructionKind::QaReviewInstruction,
     ];
 
-    const TYPE_MAPPING: [(&str, BuiltinInstructionKind); 13] = [
+    const TYPE_MAPPING: [(&str, BuiltinInstructionKind); 14] = [
         ("commit-rules", BuiltinInstructionKind::CommitRules),
         ("mr-rules", BuiltinInstructionKind::MrRules),
+        (
+            "mr-reply-instruction",
+            BuiltinInstructionKind::MrReplyInstruction,
+        ),
         (
             "code-fixer-instruction",
             BuiltinInstructionKind::CodeFixerInstruction,

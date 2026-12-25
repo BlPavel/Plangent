@@ -28,7 +28,7 @@ effective code review instruction.
 The instruction library is split by architectural level:
 
 - **`plangent-builtins` (Level 0, static):** the single source of built-in
-  default texts (`commit-rules`, `mr-rules`, `code-fixer-instruction`,
+  default texts (`commit-rules`, `mr-rules`, `mr-reply-instruction`, `code-fixer-instruction`,
   `instruction-guide`, `mr-review-instruction`, `plan-template`,
   `plan-review-instruction`, `queue-orchestrator-instruction`,
   `interview-instruction`, `architecture-template`,

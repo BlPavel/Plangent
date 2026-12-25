@@ -304,6 +304,8 @@ test('get_review describes GitLab remarks and reply_review_item saves external_r
     const brief = await service.getAgentReview(session);
     assert.match(brief.protocol.join('\n'), /external_reply/);
     assert.match(brief.protocol.join('\n'), /GitLab/);
+    assert.match(brief.protocol.join('\n'), /Write the GitLab reply in Russian/);
+    assert.match(brief.protocol.join('\n'), /«Исправлено\.»/);
     const assigned = brief.assigned[0] as Record<string, any>;
     assert.equal(assigned.external_source, 'gitlab');
     assert.equal(assigned.external_notes[0].author, 'Пётр');
@@ -315,6 +317,8 @@ test('get_review describes GitLab remarks and reply_review_item saves external_r
     assert.equal(updated.status, 'answered');
     assert.equal(updated.external_reply_draft, 'Спасибо, здесь всё корректно.');
     assert.equal(store.getItem(item.id)!.external_reply_draft, 'Спасибо, здесь всё корректно.');
+    const nextBrief = await service.getAgentReview(session);
+    assert.doesNotMatch(nextBrief.protocol.join('\n'), /Write the GitLab reply in Russian/);
   } finally { db.close(); }
 });
 

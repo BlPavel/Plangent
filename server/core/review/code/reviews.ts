@@ -15,7 +15,7 @@ import { stopReviewTurns } from '../kernel/stop';
 import { captureRound } from './rounds';
 import type { AgentSession } from '../../agents';
 import { broadcast } from '../../shared';
-import { CODE_FIXER_PROTOCOL } from '../../settings';
+import { CODE_FIXER_PROTOCOL, resolveMrReplyInstruction } from '../../settings';
 import {
   externalColleagueText, externalThreadText, newExternalNotes, shouldImportThread, toThread,
   type ExternalNote, type ExternalThread,
@@ -435,13 +435,20 @@ export function createReviewService(records = createCodeReviewRepository(), depe
         ...(m.options.length ? { options: m.options } : {}), ...(m.choice !== null ? { choice: m.choice } : {}),
         ...(m.files.length ? { files: m.files } : {}) })) });
     const sent = store.listItems(review.id).filter(item => item.round_id);
-    const assigned = (item: CodeReviewItem) => mine.has(item.round_id!) && item.status === 'sent' && !item.closed;
-    return reviewBrief(session.role === 'task-reviewer'
+    const isAssigned = (item: CodeReviewItem) => mine.has(item.round_id!) && item.status === 'sent' && !item.closed;
+    const assigned = sent.filter(isAssigned);
+    const protocol = session.role === 'task-reviewer'
       ? ['Discuss the assigned findings with the developer. Use reply_review_item to answer in each thread. Read files only and keep the code unchanged.']
-      : CODE_FIXER_PROTOCOL, null, {
+      : CODE_FIXER_PROTOCOL;
+    const mrReplyInstruction = assigned.some(item => item.external_source === 'gitlab')
+      ? resolveMrReplyInstruction(session.project_id).trim()
+      : '';
+    return reviewBrief(mrReplyInstruction
+      ? [...protocol, 'Apply the following instruction only when drafting external_reply for an assigned item with external_source=gitlab:\n' + mrReplyInstruction]
+      : protocol, null, {
       review: { id: review.id, number: review.number, branch: review.branch },
-      assigned: sent.filter(assigned).map(brief),
-      history: sent.filter(item => !assigned(item)).map(brief) });
+      assigned: assigned.map(brief),
+      history: sent.filter(item => !isAssigned(item)).map(brief) });
   }
   /** An item handed to this chat in its latest round. */
   function assignedItem(session: AgentSession, itemId: string) {

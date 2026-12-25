@@ -136,6 +136,9 @@ queue new colleague comments into the thread for the next agent round, and reope
 the colleague writes again. The edited `external_reply_draft` is stored on the card. The review
 agent receives MR cards in the normal batch with the colleague's comment history; it gives the
 developer analysis in `text` and a ready-to-send reply to the colleague in `external_reply`, which
-`reply_review_item` saves as the draft. Sending a single reply or selected drafts in bulk goes
+`reply_review_item` saves as the draft. When the agent has an assigned GitLab item,
+`get_review` includes the effective `mr-reply-instruction` for `external_reply` only.
+Its built-in text requests replies in Russian. Git → «Ответы в GitLab» exposes the
+instruction in global, group and project settings. Sending a single reply or selected drafts in bulk goes
 through the code host, optionally resolves the discussion, refreshes notes and closes answered
 cards; bulk sending keeps already sent results when another reply fails.

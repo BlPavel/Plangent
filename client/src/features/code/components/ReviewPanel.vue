@@ -67,18 +67,24 @@
         </div>
       </section>
       <div v-else class="rp-actions">
-        <template v-if="externalEnabled">
-          <AppButton size="xs" variant="ghost" :disabled="externalImporting || readOnly" :title="readOnly ? 'Ревью только для чтения' : 'Подтянуть открытые обсуждения МР текущей ветки в замечания'" @click="importFromMr">{{ externalImporting ? 'Загрузка…' : externalLoaded ? 'Обновить из МР' : 'Подтянуть из МР' }}</AppButton>
-          <a v-if="externalMr" class="rp-mr-link" :href="externalMr.url" target="_blank" rel="noreferrer" :title="externalMr.title || 'Открыть МР в GitLab'">!{{ externalMr.iid }}</a>
-          <AppButton v-if="externalDraftItems.length" size="xs" variant="blue" :disabled="externalSending || readOnly" :title="`Отправить ответы в GitLab: ${externalDraftItems.length}`" @click="openExternalSend">Отправить в GitLab ({{ externalDraftItems.length }})</AppButton>
-        </template>
-        <AppButton size="xs" variant="ghost" :disabled="readOnly || composing" title="Замечание не к конкретной строке: структура, несколько файлов, общее впечатление" @click="composing = true">+ Общее</AppButton>
-        <AppButton
-          v-if="!readOnly" size="xs" variant="blue" :disabled="!pending || agent.busy || agent.sending"
-          :title="agent.busy ? 'Агент работает: дождитесь конца хода' : pending ? 'Отправить агенту новые пункты и ваши ответы в обсуждениях' : 'Нечего отправлять'"
-          @click="send"
-        >{{ agent.sending ? 'Отправка…' : `Отправить${pending ? ' ' + pending : ''}` }}</AppButton>
-        <FinishReview v-if="store.liveReview && !readOnly" class="rp-finish" />
+        <div v-if="externalEnabled" class="rp-action-row rp-mr-actions" role="group" aria-label="Обсуждения МР в GitLab">
+          <div class="rp-action-group">
+            <AppButton size="xs" variant="ghost" :disabled="externalImporting || readOnly" :title="readOnly ? 'Ревью только для чтения' : 'Подтянуть открытые обсуждения МР текущей ветки в замечания'" @click="importFromMr">{{ externalImporting ? 'Загрузка…' : externalLoaded ? 'Обновить из МР' : 'Подтянуть из МР' }}</AppButton>
+            <AppButton v-if="externalMr" as="a" size="xs" variant="link" :href="externalMr.url" target="_blank" rel="noreferrer" :title="externalMr.title || 'Открыть МР в GitLab'">!{{ externalMr.iid }}</AppButton>
+          </div>
+          <AppButton v-if="externalDraftItems.length" size="xs" variant="ghost" :disabled="externalSending || readOnly" :title="`Отправить ответы в GitLab: ${externalDraftItems.length}`" @click="openExternalSend">Отправить в GitLab ({{ externalDraftItems.length }})</AppButton>
+        </div>
+        <div class="rp-action-row" role="group" aria-label="Действия ревью">
+          <AppButton size="xs" variant="ghost" :disabled="readOnly || composing" title="Замечание не к конкретной строке: структура, несколько файлов, общее впечатление" @click="composing = true">+ Общее</AppButton>
+          <div v-if="!readOnly" class="rp-action-group">
+            <FinishReview v-if="store.liveReview" variant="subtle" />
+            <AppButton
+              size="xs" variant="blue" :disabled="!pending || agent.busy || agent.sending"
+              :title="agent.busy ? 'Агент работает: дождитесь конца хода' : pending ? 'Отправить агенту новые пункты и ваши ответы в обсуждениях' : 'Нечего отправлять'"
+              @click="send"
+            >{{ agent.sending ? 'Отправка…' : `Отправить${pending ? ' ' + pending : ''}` }}</AppButton>
+          </div>
+        </div>
       </div>
       <AppErrorNotice v-if="!agent.setup" :message="agent.error" class="rp-error" @dismiss="agent.error = ''" />
 
@@ -385,15 +391,15 @@ async function saveGeneral(value: { kind: 'fix' | 'question'; text: string; refs
 .rp-setup { flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--bg2); }
 .rp-setup-foot { display: flex; justify-content: flex-end; gap: 6px; }
 .rp-link { padding: 0; font: inherit; font-size: var(--fs-sm); font-weight: 400; color: var(--blue-hover); background: none; border: none; cursor: pointer; }
-.rp-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-shrink: 0; padding: 8px 12px 4px; }
-.rp-mr-link { font-size: var(--fs-xs); color: var(--blue-hover); text-decoration: none; white-space: nowrap; }
-.rp-mr-link:hover { text-decoration: underline; }
+.rp-actions { display: flex; flex-direction: column; gap: var(--sp-2); flex-shrink: 0; padding: var(--sp-2) var(--sp-3) var(--sp-1); }
+.rp-action-row, .rp-action-group { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
+.rp-action-row { justify-content: space-between; }
+.rp-mr-actions { padding-bottom: var(--sp-2); border-bottom: 1px solid var(--border); }
 .rp-ext-row { display: flex; flex-direction: column; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
 .rp-ext-row:last-of-type { border-bottom: 0; padding-bottom: 0; }
 .rp-ext-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .rp-ext-loc { min-width: 0; font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-muted); overflow-wrap: anywhere; }
 .rp-ext-actions { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px; }
-.rp-finish { margin-left: auto; }
 .rp-error { margin: 0 12px 4px; }
 .rp-permission { margin: 4px 12px; padding: 6px 8px; font-size: var(--fs-sm); border: 1px solid var(--blue); border-radius: var(--radius-sm); background: var(--blue-soft); }
 .rp-permission-head { font-size: var(--fs-xs); font-weight: 600; color: var(--text-muted); }

@@ -15,6 +15,7 @@ const labels = {
   'code-fixer-instruction': { title: 'Агент доработки', editorTitle: 'Агент доработки' },
   'commit-rules': { title: 'правила коммитов', editorTitle: 'Правила коммитов' },
   'mr-rules': { title: 'правила МР', editorTitle: 'Правила МР' },
+  'mr-reply-instruction': { title: 'ответы в GitLab', editorTitle: 'Ответы в GitLab' },
   'plan-template': { title: 'шаблон плана', editorTitle: 'Шаблон плана' },
   'plan-review-instruction': { title: 'ревью плана', editorTitle: 'Ревью плана' },
   'mr-review-instruction': { title: 'ревью кода', editorTitle: 'Ревью кода' },
@@ -51,6 +52,7 @@ export type TextInstructionType =
   | 'code-fixer-instruction'
   | 'commit-rules'
   | 'mr-rules'
+  | 'mr-reply-instruction'
   | 'plan-template'
   | 'plan-review-instruction'
   | 'mr-review-instruction'
@@ -71,6 +73,7 @@ export const LIBRARY_SECTIONS = {
     skills: section('Скиллы', ['skill']), 'instruction-guide': section('Руководство по инструкциям', ['instruction-guide']),
     'code-fixer': section('Агент доработки', ['code-fixer-instruction']), 'commit-rules': section('Коммиты', ['commit-rules']),
     'mr-rules': section('МР', ['mr-rules']),
+    'mr-reply': section('Ответы в GitLab', ['mr-reply-instruction']),
     'plan-template': section('Шаблон плана', ['plan-template']), 'architecture-template': section('Как писать', ['architecture-template']),
     'qa-template': section('Как писать', ['qa-template']), 'plan-review': section('Ревью плана', ['plan-review-instruction']),
     'mr-review': section('Код', ['mr-review-instruction']), 'architecture-review': section('Ревью', ['architecture-review-instruction']),
@@ -82,6 +85,7 @@ export const LIBRARY_SECTIONS = {
     'review-skills': section('Скиллы ревью', ['review-skill']),
     guide: section('Руководство для агента', ['instruction-guide']), fixer: section('Агент доработки', ['code-fixer-instruction']),
     commits: section('Коммиты', ['commit-rules']), mr: section('Merge request', ['mr-rules']),
+    'mr-reply': section('Ответы в GitLab', ['mr-reply-instruction']),
     'plan-template': section('Шаблон плана', ['plan-template']), 'architecture-template': section('Как писать', ['architecture-template']),
     'qa-template': section('Как писать', ['qa-template']),
     'mr-review': section('Код', ['mr-review-instruction']), 'plan-review': section('Ревью плана', ['plan-review-instruction']),

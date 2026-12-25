@@ -20,6 +20,7 @@
         <ProjectGitPanel :project-id="project.id" section="mr" />
         <CodeFixerInstructionEditor scope="project" :type="LIBRARY_SECTIONS.project.mr.types[0]" :project-id="project.id" />
       </template>
+      <CodeFixerInstructionEditor v-else-if="page === 'mr-reply'" scope="project" :type="LIBRARY_SECTIONS.project['mr-reply'].types[0]" :project-id="project.id" />
       <template v-else-if="page === 'queue'">
         <ProjectGitPanel :project-id="project.id" section="queue" />
         <h3 class="queue-section-title">Инструкция оркестратора очереди</h3>
@@ -54,7 +55,7 @@
 </template>
 
 <script lang="ts">
-export type ProjectSettingsPage = 'general' | 'git-agents' | 'review-agent' | 'queue' | 'workspace-files' | 'workspace-setup' | 'hosting' | 'branches' | 'mr' | 'repo-links' | 'items' | 'guide' | 'fixer' | 'commits' | 'restrictions' | 'plan-template' | 'architecture-template' | 'qa-template' | 'mr-review' | 'plan-review' | 'architecture-review' | 'qa-review'
+export type ProjectSettingsPage = 'general' | 'git-agents' | 'review-agent' | 'queue' | 'workspace-files' | 'workspace-setup' | 'hosting' | 'branches' | 'mr' | 'mr-reply' | 'repo-links' | 'items' | 'guide' | 'fixer' | 'commits' | 'restrictions' | 'plan-template' | 'architecture-template' | 'qa-template' | 'mr-review' | 'plan-review' | 'architecture-review' | 'qa-review'
 </script>
 
 <script setup lang="ts">
@@ -94,6 +95,7 @@ const nav = computed<NavTreeItem[]>(() => [
       ...(isProject.value ? [{ page: 'hosting', label: 'Хостинг кода' }] : []),
       { page: 'branches', label: 'Ветки' },
       { page: 'mr', label: 'Merge request' },
+      { page: 'mr-reply', label: LIBRARY_SECTIONS.project['mr-reply'].title },
       { page: 'commits', label: 'Коммиты' },
       ...(isGroup.value ? [{ page: 'repo-links', label: 'Связки репозиториев' }] : []),
     ],
