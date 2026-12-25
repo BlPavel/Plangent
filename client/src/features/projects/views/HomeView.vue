@@ -32,7 +32,7 @@
 
       <div v-show="activeTab === 'agents'" class="tab-content"><AgentChats :project-id="currentProject.id" :default-agent-id="projectsStore.agentFor(currentProject)" /></div>
       <div v-if="isGroup" v-show="activeTab === 'projects'" class="tab-content"><GroupProjects :group="currentProject" /></div>
-      <div v-if="!isGroup" v-show="activeTab === 'tasks'" class="tab-content">
+      <div v-show="activeTab === 'tasks'" class="tab-content">
         <WorkList :project="currentProject" :members="members" :agents="agentsStore.agents" :default-agent-id="projectsStore.agentFor(currentProject)" :owner-name="ownerName" @open="openWork" @changed="loadTasks" />
       </div>
 
@@ -108,7 +108,7 @@ const tasks = ref<Task[]>([])
 
 // Groups start on their projects; returning to the same entity restores an available tab.
 const defaultTab = (): HomeTab => isGroup.value ? 'projects' : 'tasks'
-const groupTabs: HomeTab[] = ['projects', 'agents', 'settings']
+const groupTabs: HomeTab[] = ['projects', 'tasks', 'agents', 'settings']
 const restoredTab = lastTab.projectId === currentProject.value?.id ? lastTab.tab : defaultTab()
 const activeTab = ref<HomeTab>(isGroup.value && !groupTabs.includes(restoredTab) ? 'projects' : restoredTab)
 // «Настройки» in the header opens the settings in place of the tabs' content; pressed again, it returns to the work tab.
@@ -134,7 +134,11 @@ const homeRoot = ref<HTMLElement>()
 useComposerReveal(homeRoot, () => ({ projectId: currentProject.value?.id ?? '' }), () => { activeTab.value = 'agents' })
 type TabItem = { id: HomeTab; label: string; count?: number; countTitle?: string }
 const tabs = computed<TabItem[]>(() => isGroup.value
-  ? [{ id: 'projects', label: `Проекты · ${members.value.length}` }, { id: 'agents', label: 'Чат' }]
+  ? [
+      { id: 'projects', label: `Проекты · ${members.value.length}` },
+      { id: 'tasks', label: 'Задачи', count: currentProject.value ? workAttention.countFor(currentProject.value.id) : 0, countTitle: 'Работы, которым нужно ваше действие' },
+      { id: 'agents', label: 'Чат' },
+    ]
   : [
       { id: 'tasks', label: 'Задачи', count: currentProject.value ? workAttention.countFor(currentProject.value.id) : 0, countTitle: 'Работы, которым нужно ваше действие' },
       { id: 'agents', label: 'Чат' },
@@ -168,7 +172,9 @@ watch(() => route.query, query => {
   }
   if (query.tab === 'tasks' || query.tab === 'agents' || query.tab === 'review') {
     const project = currentProject.value
-    const allowed = query.tab === 'agents' ? !!project && project.kind !== 'source' : project?.kind === 'project'
+    const allowed = query.tab === 'agents'
+      ? !!project && project.kind !== 'source'
+      : query.tab === 'tasks' ? project?.kind === 'project' || project?.kind === 'group' : project?.kind === 'project'
     if (allowed) activeTab.value = query.tab
     void router.replace({ path: '/' })
     return

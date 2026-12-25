@@ -614,7 +614,7 @@ test('attention follows each remark origin even when Code and tasks share a revi
   store.stop()
 })
 
-test('project tabs show work attention in Tasks and only Code remarks in Code', () => {
+test('tabs show work attention in Tasks and only Code remarks in Code; groups also have Tasks', () => {
   const { ref } = require('vue')
   const source = fs.readFileSync('client/src/features/projects/views/HomeView.vue', 'utf8')
   const declaration = source.match(/const tabs = computed<TabItem\[\]>\([\s\S]*?\n    \]\)/)[0]
@@ -629,7 +629,11 @@ test('project tabs show work attention in Tasks and only Code remarks in Code', 
   currentProject.value = { id: 'other' }
   assert.equal(tabs.value.find(tab => tab.id === 'tasks').count, 0)
   isGroup.value = true
-  assert.equal(tabs.value.some(tab => tab.id === 'tasks' || tab.id === 'code'), false)
+  assert.equal(tabs.value.some(tab => tab.id === 'code' || tab.id === 'review'), false)
+  assert.ok(tabs.value.some(tab => tab.id === 'projects'))
+  assert.equal(tabs.value.find(tab => tab.id === 'tasks').count, 0)
+  currentProject.value = { id: 'p' }
+  assert.equal(tabs.value.find(tab => tab.id === 'tasks').count, 2)
 })
 
 

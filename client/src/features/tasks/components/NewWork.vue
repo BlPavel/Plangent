@@ -1,8 +1,8 @@
 <template>
   <form class="nw" @submit.prevent="submit">
     <div class="nw-head">
-      <AppSegmented :model-value="kind" :options="[{ value: 'errand', label: '⚡ Поручение' }, { value: 'task', label: '📋 Задача с планом' }]" label="Что создать" @update:model-value="kind = $event as 'errand' | 'task'" />
-      <span class="nw-hint">{{ kind === 'errand' ? 'Сразу к делу, без анализа и плана. Подробности напишете агенту в чате.' : 'Анализ, план и очередь шагов.' }}</span>
+      <AppSegmented v-if="!isGroup" :model-value="kind" :options="[{ value: 'errand', label: '⚡ Поручение' }, { value: 'task', label: '📋 Задача с планом' }]" label="Что создать" @update:model-value="kind = $event as 'errand' | 'task'" />
+      <span class="nw-hint">{{ isGroup ? '📋 Задача с планом — анализ, план и очередь шагов.' : effectiveKind === 'errand' ? 'Сразу к делу, без анализа и плана. Подробности напишете агенту в чате.' : 'Анализ, план и очередь шагов.' }}</span>
     </div>
     <div class="nw-box">
       <div class="nw-fields">
@@ -13,22 +13,22 @@
         />
       </div>
       <div class="nw-bar">
-        <template v-if="kind === 'errand'">
+        <template v-if="effectiveKind === 'errand'">
           <AppSelect v-model="agentId" :options="agentList" size="sm" variant="subtle" heading="Агент, который выполнит поручение" placeholder="Агент" />
           <AgentSettingsBar class="nw-settings" placement="bottom" :policy="policy" :selects="resolvedSelects" @policy="policy = $event" @change="pick">
             <span v-if="optionsState === 'loading'" class="nw-note">Загружаю модели агента…</span>
             <span v-else-if="optionsState" class="nw-note" :title="optionsState">Нет настроек агента · <AppButton variant="link" size="xs" @click="retry">повторить</AppButton></span>
           </AgentSettingsBar>
         </template>
-        <FormField v-else-if="isGroup && members.length" v-model="owner" type="select" class="nw-owner" aria-label="Где">
+        <FormField v-else-if="isGroup && members.length" v-model="owner" type="select" size="sm" class="nw-owner" aria-label="Где">
           <option value="">🗂️ Вся группа</option>
           <option v-for="m in members" :key="m.id" :value="m.id">📁 {{ m.name }}</option>
         </FormField>
         <!-- The branch is chosen the same way for an errand and a task with a plan; a task chooses its review when the execution starts. -->
         <div class="nw-send">
           <WhereToWork ref="where" v-model="place" :project-id="project.id" :ordinary="!isGroup" :taken="taken" />
-          <AppSwitch v-if="kind === 'errand'" v-model="review" :title="review ? 'После выполнения агент-ревьюер проверит изменения' : 'Без автоматического ревью агентом'">Ревью</AppSwitch>
-          <AppButton type="submit" variant="blue" size="sm" :disabled="!canSubmit">{{ busy ? 'Создаю…' : kind === 'errand' ? '⚡ Поручить' : 'Создать задачу' }}</AppButton>
+          <AppSwitch v-if="effectiveKind === 'errand'" v-model="review" :title="review ? 'После выполнения агент-ревьюер проверит изменения' : 'Без автоматического ревью агентом'">Ревью</AppSwitch>
+          <AppButton type="submit" variant="blue" size="sm" :disabled="!canSubmit">{{ busy ? 'Создаю…' : effectiveKind === 'errand' ? '⚡ Поручить' : 'Создать задачу' }}</AppButton>
         </div>
       </div>
       <div v-if="reviewConfigured" class="nw-reviewers">
@@ -78,6 +78,8 @@ const work = useWorkStore()
 const isGroup = computed(() => props.project.kind === 'group')
 const kind = ref<'errand' | 'task'>(localStorage.getItem('work.newKind') === 'task' ? 'task' : 'errand')
 watch(kind, value => localStorage.setItem('work.newKind', value))
+/** A group has no errands: only a task with a plan that can run across repositories. */
+const effectiveKind = computed<'errand' | 'task'>(() => isGroup.value ? 'task' : kind.value)
 const number = useDraft(() => `project:${props.project.id}:new-work:number`, () => ''), title = useDraft(() => `project:${props.project.id}:new-work:title`, () => ''), owner = useDraft(() => `project:${props.project.id}:new-work:owner`, () => ''), busy = ref(false), error = ref('')
 
 // Errand: who does it and how — chosen every time, starting from the project's agent and its own settings.
@@ -90,7 +92,7 @@ const originLabels: Record<string, string> = { direct: 'проект', group: '�
 const defaultSkill = computed(() => reviewSkills.value.find(s => s.is_default)?.id ?? '')
 const skillOptions = computed(() => [{ value: '', label: 'Без скилла' },
   ...reviewSkills.value.map(s => ({ value: s.id, label: s.origin ? `${s.title} · ${originLabels[s.origin] ?? s.origin}` : s.title }))])
-const reviewConfigured = computed(() => kind.value === 'errand' && review.value && !isGroup.value)
+const reviewConfigured = computed(() => effectiveKind.value === 'errand' && review.value && !isGroup.value)
 function addReviewer() {
   reviewers.value.push({ id: nextReviewerId++, choice: { skill_id: defaultSkill.value }, skillTouched: false })
 }
@@ -145,7 +147,7 @@ watch(reviewConfigured, visible => {
 const placeReady = computed(() => isGroup.value || !where.value?.invalid)
 const reviewReady = computed(() => !reviewConfigured.value || (reviewers.value.length > 0 && reviewers.value.every(row => !!row.choice.agent_id)))
 const canSubmit = computed(() => !busy.value && !!(number.value.trim() || title.value.trim()) && placeReady.value && reviewReady.value
-  && (kind.value === 'task' || !!agentId.value))
+  && (effectiveKind.value === 'task' || !!agentId.value))
 
 function errandReviewers(): ErrandReviewer[] {
   return reviewers.value.map(row => ({
@@ -168,7 +170,7 @@ async function submit() {
       title: title.value.trim(), external_key: number.value.trim(),
       ...(isGroup.value ? {} : p.place === 'new' ? { place: 'new' as const, branch_name: p.branch_name, base_branch: p.base_branch } : { place: 'existing' as const, branch: p.branch, base_branch: p.base_branch }),
     }
-    if (kind.value === 'errand') {
+    if (effectiveKind.value === 'errand') {
       const chosen = reviewConfigured.value ? errandReviewers() : []
       const first = chosen[0]
       const { task } = await workApi.errand(props.project.id, { ...common, auto_review: review.value,
