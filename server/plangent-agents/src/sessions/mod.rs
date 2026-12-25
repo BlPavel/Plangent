@@ -20,10 +20,11 @@ pub use guard::{
     ProbeGuard,
 };
 pub use hooks::{
-    codex_hook_action, configure_antigravity_hook, configure_claude_hook, configure_codex_hook,
-    configure_opencode_permissions, configure_qwen_hook, ensure_codex_hook,
-    native_tool_hook_command, uses_antigravity_adapter, uses_claude_adapter, uses_codex_adapter,
-    uses_opencode_adapter, uses_qwen_adapter, CodexHookAction, HookSettings, NativeToolHook,
+    cleanup_antigravity_state, codex_hook_action, configure_antigravity_hook,
+    configure_claude_hook, configure_codex_hook, configure_opencode_permissions,
+    configure_qwen_hook, ensure_codex_hook, native_tool_hook_command, uses_antigravity_adapter,
+    uses_claude_adapter, uses_codex_adapter, uses_opencode_adapter, uses_qwen_adapter,
+    CodexHookAction, HookSettings, NativeToolHook,
 };
 pub use idle::{idle_deadline, idle_timeout, should_release_idle, IdleBlockers};
 pub use native_tool_policy::{

@@ -58,6 +58,8 @@ pub struct HookSettings {
     pub home_dir: Option<PathBuf>,
     /// Temporary root override for hook scratch directories.
     pub temp_dir: Option<PathBuf>,
+    /// Managed Plangent data directory for persistent harness state.
+    pub data_dir: Option<PathBuf>,
 }
 
 impl HookSettings {
@@ -75,6 +77,7 @@ impl HookSettings {
             command: native_tool_hook_command(),
             home_dir: None,
             temp_dir: None,
+            data_dir: None,
         }
     }
 
@@ -83,8 +86,10 @@ impl HookSettings {
         hook_url: Option<&str>,
         token: Option<&str>,
         command: Option<String>,
+        data_dir: &Path,
     ) -> Self {
         let mut defaults = Self::from_process_env();
+        defaults.data_dir = Some(data_dir.to_path_buf());
         if let Some(url) = hook_url.filter(|value| !value.trim().is_empty()) {
             let trimmed = url.trim().trim_end_matches('/').to_string();
             defaults.base_url = if trimmed.ends_with("/mcp/native-tool") {
@@ -114,6 +119,21 @@ impl HookSettings {
     fn temp_root(&self) -> PathBuf {
         self.temp_dir.clone().unwrap_or_else(std::env::temp_dir)
     }
+
+    fn state_root(&self) -> PathBuf {
+        self.data_dir
+            .clone()
+            .unwrap_or_else(|| self.temp_root().join("plangent"))
+    }
+}
+
+fn antigravity_session_dir(base: &Path, session_id: &str) -> PathBuf {
+    base.join("antigravity").join(encode_component(session_id))
+}
+
+/// Removes persistent Antigravity conversation state for a discarded session.
+pub fn cleanup_antigravity_state(data_dir: &Path, session_id: &str) {
+    let _ = std::fs::remove_dir_all(antigravity_session_dir(data_dir, session_id));
 }
 
 /// Generated native-tool hook description.
@@ -482,25 +502,23 @@ fn copy_file_best_effort(from: &Path, to: &Path) {
     let _ = std::fs::copy(from, to);
 }
 
-/// Antigravity reads lifecycle hooks from `<gemini-dir>/config/hooks.json`.
-/// Launch it against a session-local copy of the Gemini configuration with the
-/// PreToolUse gate merged in.
+/// Antigravity reads lifecycle hooks from `<gemini-dir>/config/hooks.json`
+/// and stores its conversations under `<gemini-dir>/antigravity-cli`. Launch
+/// it against a persistent per-session copy of the Gemini configuration with
+/// the PreToolUse gate merged in, so conversations survive process restarts.
 pub fn configure_antigravity_hook(
     env: &mut BTreeMap<String, String>,
     session_id: &str,
     settings: &HookSettings,
 ) -> AgentsResult<NativeToolHook> {
     let mut hook = configure_hook_environment(env, session_id, false, settings);
-    let temp_root = settings
-        .temp_root()
-        .join(format!("plangent-antigravity-{}", Uuid::new_v4().simple()));
-    let target_config = temp_root.join("config");
+    let gemini_dir = antigravity_session_dir(&settings.state_root(), session_id);
+    let target_config = gemini_dir.join("config");
     if let Err(error) = std::fs::create_dir_all(&target_config) {
         return Err(AgentsError::internal(format!(
             "Не удалось создать папку настроек Antigravity: {error}"
         )));
     }
-    hook.cleanup_dir = Some(temp_root.clone());
     let real_gemini = settings.home().join(".gemini");
     let source_config = real_gemini.join("config");
     if let Ok(entries) = std::fs::read_dir(&source_config) {
@@ -538,22 +556,21 @@ pub fn configure_antigravity_hook(
     let encoded = serde_json::to_string_pretty(&Value::Object(merged))
         .map_err(|error| AgentsError::internal(error.to_string()))?;
     std::fs::write(target_config.join("hooks.json"), encoded).map_err(|error| {
-        hook.cleanup();
         AgentsError::internal(format!(
             "Не удалось записать hooks.json Antigravity: {error}"
         ))
     })?;
     copy_file_best_effort(
         &real_gemini.join("antigravity-cli").join("settings.json"),
-        &temp_root.join("antigravity-cli").join("settings.json"),
+        &gemini_dir.join("antigravity-cli").join("settings.json"),
     );
     copy_file_best_effort(
         &real_gemini.join("settings.json"),
-        &temp_root.join("settings.json"),
+        &gemini_dir.join("settings.json"),
     );
     hook.args = vec![
         "--gemini-dir".to_string(),
-        temp_root.to_string_lossy().into_owned(),
+        gemini_dir.to_string_lossy().into_owned(),
     ];
     Ok(hook)
 }
@@ -719,6 +736,7 @@ mod tests {
             command: format!("node snake hook \"{HOOK_FILE}\""),
             home_dir: Some(temp.join("home")),
             temp_dir: Some(temp.join("temp")),
+            data_dir: Some(temp.join("data")),
         }
     }
 
@@ -911,9 +929,11 @@ mod tests {
     }
 
     #[test]
-    fn antigravity_hook_merges_existing_configuration_and_cleans_up() {
+    fn antigravity_hook_keeps_conversation_state_across_relaunches() {
         let temp = tempfile::tempdir().expect("temp dir");
-        let settings = settings(temp.path());
+        let mut settings = settings(temp.path());
+        let data_dir = temp.path().join("data");
+        settings.data_dir = Some(data_dir.clone());
         let gemini = temp.path().join("home").join(".gemini");
         let source_config = gemini.join("config");
         std::fs::create_dir_all(source_config.join("custom")).expect("config dir");
@@ -928,6 +948,7 @@ mod tests {
         let hook = configure_antigravity_hook(&mut env, "session-agy", &settings).expect("agy");
         assert_eq!(hook.args.first().map(String::as_str), Some("--gemini-dir"));
         let root = PathBuf::from(&hook.args[1]);
+        assert_eq!(root, data_dir.join("antigravity").join("session-agy"));
         let hooks: Value = serde_json::from_str(
             &std::fs::read_to_string(root.join("config").join("hooks.json")).expect("read hooks"),
         )
@@ -944,7 +965,41 @@ mod tests {
             .join("file.json")
             .is_file());
         assert!(root.join("settings.json").is_file());
-        hook.cleanup();
+        let conversation = root
+            .join("antigravity-cli")
+            .join("conversations")
+            .join("conversation.db");
+        std::fs::create_dir_all(conversation.parent().expect("conversation parent"))
+            .expect("conversation dir");
+        std::fs::write(&conversation, "history").expect("write conversation");
+
+        drop(hook);
+        assert!(conversation.is_file());
+
+        settings.token = "new-token".to_string();
+        settings.command = "node new-hook.cjs".to_string();
+        let relaunched =
+            configure_antigravity_hook(&mut env, "session-agy", &settings).expect("relaunch");
+        assert_eq!(PathBuf::from(&relaunched.args[1]), root);
+        let updated: Value = serde_json::from_str(
+            &std::fs::read_to_string(root.join("config").join("hooks.json")).expect("read hooks"),
+        )
+        .expect("json");
+        assert_eq!(
+            updated["plangent-restrictions"]["PreToolUse"][0]["hooks"][0]["command"],
+            json!("node new-hook.cjs")
+        );
+        assert_eq!(
+            env.get("PLANGENT_NATIVE_TOOL_TOKEN").map(String::as_str),
+            Some("new-token")
+        );
+        assert_eq!(
+            std::fs::read_to_string(&conversation).expect("conversation survives"),
+            "history"
+        );
+
+        drop(relaunched);
+        cleanup_antigravity_state(&data_dir, "session-agy");
         assert!(!root.exists());
     }
 

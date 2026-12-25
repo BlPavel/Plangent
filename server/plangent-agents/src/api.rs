@@ -37,7 +37,7 @@ pub struct AgentsConfig {
     pub callbacks: Option<Arc<dyn SessionHostCallbacks>>,
     /// Host environment used as the first layer of agent environments.
     pub base_env: BTreeMap<String, String>,
-    /// Managed data directory (`agent-cli/`, `adapters/`).
+    /// Managed data directory (`agent-cli/`, `adapters/`, `antigravity/`).
     pub data_dir: PathBuf,
 }
 

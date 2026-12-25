@@ -80,7 +80,7 @@ impl LaunchEnv {
         &self.base_env
     }
 
-    /// Plangent data directory (contains `agent-cli/` and `adapters/`).
+    /// Plangent data directory (contains `agent-cli/`, `adapters/` and `antigravity/`).
     pub fn data_dir(&self) -> &Path {
         &self.data_dir
     }

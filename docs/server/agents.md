@@ -331,7 +331,11 @@ developer approval on `ask`, and blocks on `deny` or any failed check.
 - Qwen Code receives the same hook through a session-local system settings
   file (`QWEN_CODE_SYSTEM_SETTINGS_PATH`).
 - Antigravity receives a session-local `config/hooks.json` through its
-  `--gemini-dir` launch copy, preserving the user's settings and hooks.
+  `--gemini-dir` launch copy under `data/antigravity/<session-id>`, preserving
+  the user's settings and hooks. Antigravity stores its conversations inside
+  that directory, so the copy persists across process restarts and idle stops
+  and is removed when the Plangent session is deleted or switched to another
+  agent.
 - OpenCode receives a session-local `OPENCODE_CONFIG_CONTENT` permission
   ruleset that asks for every tool action, routing its native tools through
   ACP permission requests.
@@ -379,7 +383,11 @@ stops the whole process tree. A failed session close removes the process from
 reuse but leaves siblings working until they release it. Process/transport
 failure fails all affected chats and releases pending permissions; the next
 message starts a new process and uses the existing session restoration rules.
-There is no new limit or queue for agent turns.
+When an adapter reports that a saved conversation is gone (`Resource not found`,
+`no rollout found` or Antigravity's `Session not found`), Plangent starts a
+fresh adapter session, records a notice and marks `needsContext` so the host
+replays the chat history with the next message. There is no new limit or queue
+for agent turns.
 
 Adapter, probe, one-shot, limit and CLI processes resolve their command against
 the supplied environment, trying executable extensions from `PATHEXT` before an

@@ -107,6 +107,10 @@ async function handleRequest(id, method, params) {
     return;
   }
   if (method === 'session/load') {
+    if (String(params.sessionId || '').startsWith('missing')) {
+      fail(id, -32000, 'Error: Session not found: ' + params.sessionId);
+      return;
+    }
     sessions.set(params.sessionId, { cwd: params.cwd, mode: 'default', cancelled: false });
     sendText(params.sessionId, 'replay:' + params.sessionId);
     respond(id, {});

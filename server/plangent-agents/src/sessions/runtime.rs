@@ -46,10 +46,11 @@ use super::guard::{
     ProbeGuard,
 };
 use super::hooks::{
-    codex_hook_action, configure_antigravity_hook, configure_claude_hook, configure_codex_hook,
-    configure_opencode_permissions, configure_qwen_hook, native_tool_hook_command,
-    uses_antigravity_adapter, uses_claude_adapter, uses_codex_adapter, uses_opencode_adapter,
-    uses_qwen_adapter, CodexHookAction, HookSettings, NativeToolHook,
+    cleanup_antigravity_state, codex_hook_action, configure_antigravity_hook,
+    configure_claude_hook, configure_codex_hook, configure_opencode_permissions,
+    configure_qwen_hook, native_tool_hook_command, uses_antigravity_adapter, uses_claude_adapter,
+    uses_codex_adapter, uses_opencode_adapter, uses_qwen_adapter, CodexHookAction, HookSettings,
+    NativeToolHook,
 };
 use super::idle::{should_release_idle, IdleBlockers};
 use super::session_modes::is_bypass_mode;
@@ -254,7 +255,9 @@ fn default_context() -> TurnLaunchContext {
 
 fn conversation_lost(error: &AgentsError) -> bool {
     let text = error.to_string().to_lowercase();
-    text.contains("resource not found") || text.contains("no rollout found")
+    text.contains("resource not found")
+        || text.contains("no rollout found")
+        || text.contains("session not found")
 }
 
 fn agent_failure(error: &AgentsError, stderr: &str) -> String {
@@ -838,7 +841,9 @@ impl SessionsRuntime {
     pub(crate) async fn delete_session(&self, id: &str) -> AgentsResult<()> {
         self.close_session(id).await?;
         let cleaner = Arc::clone(&self.inner.review_cleaner);
-        self.inner.repository.delete_session(id, cleaner.as_ref())
+        self.inner.repository.delete_session(id, cleaner.as_ref())?;
+        cleanup_antigravity_state(self.inner.launch_env.data_dir(), id);
+        Ok(())
     }
 
     pub(crate) fn add_event(
@@ -1025,6 +1030,7 @@ impl SessionsRuntime {
             ctx.native_tool_hook_url.as_deref(),
             ctx.native_tool_bearer_token.as_deref(),
             Some(native_tool_hook_command()),
+            self.inner.launch_env.data_dir(),
         );
         let mut codex_hook_command: Option<String> = None;
         let mut extra_args: Vec<String> = Vec::new();
@@ -2214,6 +2220,7 @@ impl SessionsRuntime {
             return Err(AgentsError::conflict("Дождитесь окончания хода"));
         }
         self.close_session(session_id).await?;
+        cleanup_antigravity_state(self.inner.launch_env.data_dir(), session_id);
         if get_agent_config(self.inner.settings.as_ref(), agent_id)?.is_none()
             || self.inner.guard_state.is_changing(agent_id)
         {

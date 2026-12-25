@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use plangent_agents::models::{
     AgentRuntimeConfig, AgentSessionRecord, AgentsError, CreateSessionInput, FsAuthDecision,
     FsAuthRequest, PermissionAuthRequest, PermissionAuthResponse, SessionEventRecord,
-    SessionIdlePolicy, TurnLaunchContext, TurnSignal,
+    SessionIdlePolicy, SessionPatch, TurnLaunchContext, TurnSignal,
 };
 use plangent_agents::repositories::sqlite::{init_sqlite_schema, SqliteAgentSessionsRepository};
 use plangent_agents::repositories::{AgentSessionsRepository, SessionHostCallbacks};
@@ -612,6 +612,100 @@ async fn switch_agent_closes_process_updates_record_and_preserves_history() {
     assert_eq!(stored.agent_id, "agent-b");
     assert_ne!(stored.acp_session_id, None);
 
+    fixture.agents.shutdown().await.expect("shutdown");
+}
+
+#[tokio::test]
+async fn missing_conversation_starts_fresh_and_requests_context_replay() {
+    let fixture = Fixture::new();
+    fixture.add_agent("agent-a", "Agent A", &[], "model-a");
+    let session = fixture.create_session("agent-a", "chat", "ask", Value::Null);
+    fixture
+        .agents
+        .add_event(&session.id, "user", json!({"text": "before"}))
+        .expect("user event");
+    fixture
+        .agents
+        .add_event(&session.id, "assistant", json!({"text": "answer"}))
+        .expect("assistant event");
+    fixture
+        .agents
+        .update_session(
+            &session.id,
+            SessionPatch {
+                acp_session_id: Some("missing-session".to_string()),
+                ..SessionPatch::default()
+            },
+            false,
+        )
+        .expect("preset acp id");
+
+    let started = fixture
+        .agents
+        .start_session(&session.id, fixture.context("echo:after"))
+        .await
+        .expect("session starts afresh");
+    assert_eq!(started.acp_session_id.as_deref(), Some("session-1"));
+    let stored = fixture.agents.get_session(&session.id).expect("stored");
+    assert_eq!(stored.status, "ready");
+    assert_eq!(stored.acp_session_id.as_deref(), Some("session-1"));
+    assert_eq!(stored.metadata["needsContext"], json!(true));
+    let notices: Vec<String> = fixture
+        .agents
+        .history(&session.id)
+        .expect("history")
+        .into_iter()
+        .filter(|event| event.event_type == "notice")
+        .filter_map(|event| {
+            event
+                .payload
+                .get("text")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .collect();
+    assert!(
+        notices
+            .iter()
+            .any(|text| text.contains("не нашёл прежнюю сессию")),
+        "notices: {notices:?}"
+    );
+
+    fixture
+        .agents
+        .run_turn(&session.id, fixture.context("echo:after"))
+        .await
+        .expect("fresh turn");
+    assert!(assistant_texts(&fixture.agents, &session.id).contains("after"));
+    let stored = fixture
+        .agents
+        .get_session(&session.id)
+        .expect("stored after turn");
+    assert_eq!(stored.metadata["needsContext"], json!(false));
+
+    fixture.agents.shutdown().await.expect("shutdown");
+}
+
+#[tokio::test]
+async fn deleting_a_session_removes_antigravity_state() {
+    let fixture = Fixture::new();
+    fixture.add_agent("agent-a", "Agent A", &[], "model-a");
+    let session = fixture.create_session("agent-a", "chat", "ask", Value::Null);
+    let state = fixture
+        ._temp
+        .path()
+        .join("data")
+        .join("antigravity")
+        .join(&session.id);
+    std::fs::create_dir_all(&state).expect("state dir");
+    std::fs::write(state.join("conversation.db"), "history").expect("state file");
+
+    fixture
+        .agents
+        .delete_session(&session.id)
+        .await
+        .expect("delete session");
+    assert!(!state.exists());
     fixture.agents.shutdown().await.expect("shutdown");
 }
 

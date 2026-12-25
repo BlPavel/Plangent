@@ -1264,7 +1264,7 @@ export async function agentOptions(agentId: string, refresh = false) {
 export function conversationLost(error: unknown): boolean {
   if ((error as { code?: number })?.code === -32002) return true;
   const data = error && typeof error === 'object' ? (error as { data?: unknown }).data : undefined;
-  return /resource not found|no rollout found/i.test(String(error) + ' ' + (typeof data === 'string' ? data : JSON.stringify(data ?? '')));
+  return /resource not found|no rollout found|session not found/i.test(String(error) + ' ' + (typeof data === 'string' ? data : JSON.stringify(data ?? '')));
 }
 
 export { isBypassMode };
