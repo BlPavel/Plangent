@@ -1,12 +1,14 @@
 //! Storage contracts of the integrations domain.
 //!
 //! The traits and record types here are database-independent: services work
-//! only through [`IntegrationsRepository`] and [`ConnectionUsageChecker`], so
-//! a future `postgres.rs` can replace `sqlite.rs` without touching business
-//! rules. Internal records carry encrypted secret blobs and never leave the
-//! domain boundary; public models expose only the `hasSecret` flag.
+//! only through [`IntegrationsRepository`], so a future `postgres.rs` can
+//! replace `sqlite.rs` without touching business rules. Internal records carry
+//! encrypted secret blobs and never leave the domain boundary; public models
+//! expose only the `hasSecret` flag.
 
 pub mod sqlite;
+
+use plangent_platform::db::sqlite::SqliteTransaction;
 
 use crate::models::{
     AuthConfig, AuthStrategy, ConnectionCheckStatus, CredentialMode, IntegrationConnection,
@@ -172,6 +174,25 @@ pub trait IntegrationsRepository: Send + Sync {
         id: &str,
         own_credential_id: Option<&str>,
     ) -> IntegrationsResult<()>;
+    /// Whether a connection row exists, read inside an active transaction.
+    fn connection_exists_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        connection_id: &str,
+    ) -> IntegrationsResult<bool>;
+    /// Reads one connection inside an active transaction.
+    fn get_connection_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        id: &str,
+    ) -> IntegrationsResult<Option<IntegrationConnection>>;
+    /// Deletes a connection and its own account inside the supplied transaction.
+    fn delete_connection_in_tx(
+        &self,
+        tx: &mut SqliteTransaction<'_>,
+        id: &str,
+        own_credential_id: Option<&str>,
+    ) -> IntegrationsResult<()>;
     /// Stores the result of the last connection check with a fresh timestamp.
     fn record_connection_check(
         &self,
@@ -224,45 +245,16 @@ pub trait IntegrationsRepository: Send + Sync {
     fn clear_session_if_matches(&self, session: &SessionRecord) -> IntegrationsResult<bool>;
 }
 
-/// Cross-domain check of connection usage (for example by `projects`).
-///
-/// The concrete implementation lives at the composition level
-/// (`plangent-node`); the domain itself never queries foreign tables.
-pub trait ConnectionUsageChecker: Send + Sync {
-    /// Whether an external domain still references the connection.
-    fn is_connection_in_use(&self, connection_id: &str) -> IntegrationsResult<bool>;
-}
-
-/// Default checker for standalone tests: no external domain exists.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct NoopUsageChecker;
-
-impl ConnectionUsageChecker for NoopUsageChecker {
-    fn is_connection_in_use(&self, _connection_id: &str) -> IntegrationsResult<bool> {
-        Ok(false)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn noop_usage_checker_reports_every_connection_free() {
-        let checker = NoopUsageChecker;
-        assert!(!checker.is_connection_in_use("conn-1").unwrap());
-        assert!(!checker.is_connection_in_use("").unwrap());
-    }
-
-    #[test]
     fn contracts_are_object_safe_and_thread_safe() {
         fn assert_send_sync<T: Send + Sync>() {}
-        assert_send_sync::<NoopUsageChecker>();
-        let _: Option<&dyn ConnectionUsageChecker> = Some(&NoopUsageChecker);
+        assert_send_sync::<IntegrationConnection>();
         // The repository trait stays usable behind an Arc for the facade.
         fn accepts_repository(_repo: std::sync::Arc<dyn IntegrationsRepository>) {}
-        fn accepts_checker(_checker: std::sync::Arc<dyn ConnectionUsageChecker>) {}
         let _ = accepts_repository;
-        let _ = accepts_checker;
     }
 }

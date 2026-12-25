@@ -54,7 +54,7 @@ import {
   watchPlanFile,
 } from '../preparation';
 import { captureTaskBaseCommit } from '../git';
-import { resolvePlanTemplate } from '../library';
+import { resolvePlanTemplate } from '../settings';
 import { effectiveGitSettings, reviewAgent } from '../settings';
 import { deleteBranch, repositoryInfo } from '../../infrastructure/git/operations';
 import {

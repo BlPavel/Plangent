@@ -28,7 +28,7 @@ import {
   waitForAgentTurn,
 } from '../agents';
 import { getLatestPlan } from '../preparation';
-import { resolveQueueOrchestratorInstruction } from '../library';
+import { resolveQueueOrchestratorInstruction } from '../settings';
 import type { QueueSupervisor } from './supervisor';
 
 export interface UpstreamSnapshot {

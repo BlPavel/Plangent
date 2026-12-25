@@ -22,7 +22,7 @@ test('idle processes stop after the turn, resume with load, and restart unsuppor
   }
   try {
     for (const load of [true, false]) {
-      const agent = api.createAgent({ name: 'Idle ' + load, command: process.execPath, acp_command: process.execPath,
+      const agent = await api.createAgent({ name: 'Idle ' + load, command: process.execPath, acp_command: process.execPath,
         acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs'), ...(!load ? ['--no-load'] : [])] });
       const session = api.createAgentSession({ project_id: project.id, agent_id: agent.id, role: 'executor', policy: 'ask' });
       const pid = (await host.startSession(session.id)).process.pid!;

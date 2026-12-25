@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-test('library file transactions roll back native sync snapshots and partial writes', async t => {
+test('library workflow mutations roll back database and file bytes on failures', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'plangent-library-rollback-'));
   const cwd = process.cwd();
   const previousData = process.env.PLANGENT_DATA_DIR;
@@ -18,10 +18,7 @@ test('library file transactions roll back native sync snapshots and partial writ
   process.env.USERPROFILE = home;
   const { getDb } = await import('../../infrastructure/db/schema');
   const projects = await import('../../core-services').then(() => import('../../core/projects'));
-  const library = await import('../../core-services').then(() => import('../../core/library'));
-  const files = await import('../../core-services').then(() => import('../../core/library/library-manager'));
-  const { syncItemFiles } = await import('../../core-services').then(() => import('../../core/library/syncer'));
-  const { withLibraryFiles } = await import('../../core-services').then(() => import('../../core/library/file-transaction'));
+  const library = await import('../../core-services').then(() => import('../../core/settings'));
   const agents = await import('../../core-services').then(() => import('../../core/agents'));
   t.after(() => {
     getDb().close();
@@ -41,7 +38,7 @@ test('library file transactions roll back native sync snapshots and partial writ
   const layout = (dir: string) => ({
     skills: { dir, global: `~/${dir}`, file: 'plangent-<slug>/SKILL.md' },
   });
-  const firstAgent = agents.createAgent({
+  await agents.createAgent({
     name: 'Rollback Agent',
     acp_command: 'test',
     acp_args: [],
@@ -53,7 +50,7 @@ test('library file transactions roll back native sync snapshots and partial writ
     model: '',
     reasoning_effort: '',
   });
-  const item = library.createLibraryItem({
+  const item = await library.saveLibraryItem({
     type: 'skill',
     slug: 'rollback-test',
     title: 'Rollback test',
@@ -64,50 +61,21 @@ test('library file transactions roll back native sync snapshots and partial writ
     frontmatter: {},
     agent_filter: [],
     enabled: true,
+    content: 'New skill body',
   });
-  files.writeItemContent(item, 'New skill body');
   const firstTarget = path.join(repoPath, '.rollback/skills/plangent-rollback-test/SKILL.md');
-  fs.mkdirSync(path.dirname(firstTarget), { recursive: true });
+  assert.match(fs.readFileSync(firstTarget, 'utf8'), /New skill body/);
 
-  await t.test('a failure after successful sync restores files through the accumulated backup entries', () => {
+  await t.test('a failure on a second projected file restores the database and earlier bytes', async () => {
     const original = Buffer.from('Original bytes before sync\r\n');
     fs.writeFileSync(firstTarget, original);
-    assert.throws(() => {
-      withLibraryFiles(() => {
-        syncItemFiles(item);
-        assert.match(fs.readFileSync(firstTarget, 'utf8'), /New skill body/);
-        throw new Error('simulated database commit failure');
-      });
-    }, /simulated database commit failure/);
+    const blocked = path.join(repoPath, '.rollback/skills/plangent-blocked/SKILL.md');
+    fs.mkdirSync(blocked, { recursive: true });
+    await assert.rejects(library.saveLibraryItem({ slug: 'blocked', content: 'Changed' }, { id: item.id }));
     assert.deepEqual(fs.readFileSync(firstTarget), original);
-  });
-
-  await t.test('a failure on the second write inside one native call restores the first file without leftovers', () => {
-    const secondAgent = agents.createAgent({
-      name: 'Rollback Second',
-      acp_command: 'test',
-      acp_args: [],
-      env: {},
-      use_proxy: false,
-      command: '',
-      update_command: '',
-      layout_profile: layout('.rollback-b/skills'),
-      model: '',
-      reasoning_effort: '',
-    });
-    const db = getDb();
-    db.prepare('UPDATE agents SET created_at = ? WHERE id = ?').run('2000-01-01 00:00:00', firstAgent.id);
-    db.prepare('UPDATE agents SET created_at = ? WHERE id = ?').run('2000-01-02 00:00:00', secondAgent.id);
-
-    const original = Buffer.from('Original bytes before inner failure\r\n');
-    fs.writeFileSync(firstTarget, original);
-    const secondTarget = path.join(repoPath, '.rollback-b/skills/plangent-rollback-test/SKILL.md');
-    // A directory at the second target path makes the write fail after the first file was written.
-    fs.mkdirSync(secondTarget, { recursive: true });
-
-    assert.throws(() => withLibraryFiles(() => syncItemFiles(item)));
-    assert.deepEqual(fs.readFileSync(firstTarget), original);
-    assert.deepEqual(fs.readdirSync(path.dirname(firstTarget)), ['SKILL.md']);
-    assert.equal(fs.statSync(secondTarget).isDirectory(), true);
+    const persisted = library.getLibraryItem(item.id)!;
+    assert.equal(persisted.slug, 'rollback-test');
+    assert.equal(persisted.content, 'New skill body');
+    assert.equal(fs.statSync(blocked).isDirectory(), true);
   });
 });

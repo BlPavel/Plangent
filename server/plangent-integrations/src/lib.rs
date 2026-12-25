@@ -5,6 +5,9 @@
 //! their own HTTP contracts; this module owns the integration state. It
 //! depends only on the platform crate, never on other domain crates.
 //!
+//! Low-level write primitives live in [`unchecked`] and are intended for
+//! `plangent-workflows` only.
+//!
 //! Layers follow the standard database-domain layout: `models/` (data types
 //! and errors), `services/` (business rules), `repositories/` (storage) and
 //! `http/` (network). The public facade is [`api::Integrations`], assembled
@@ -17,6 +20,7 @@ pub mod http;
 pub mod models;
 pub mod repositories;
 pub mod services;
+pub mod unchecked;
 
 #[cfg(test)]
 mod test_support;

@@ -16,7 +16,7 @@ test('task agent launch returns sessions for each purpose without legacy run rec
   const { deletePlanFile } = await import('../../core-services').then(() => import('../../core/preparation/plan-file'));
   agents.initSessions();
   agents.configureSessionHost({ mcp: () => [] });
-  const agent = agents.createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath,
+  const agent = await agents.createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath,
     acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs')] });
   const project = createProject({ name: 'Launch', repo_path: root, default_agent_id: agent.id });
   const task = createTask({ project_id: project.id, key: 'LAUNCH' });

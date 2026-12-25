@@ -1,28 +1,33 @@
 //! SQLite storage of the settings domain.
 //!
 //! All SQL and every use of `plangent_platform::db::sqlite` live in this
-//! file. The DDL fixture mirrors the `app_settings`, `restriction_rules` and
-//! `agents` tables of the Node schema migrations (`001-schema.ts`,
-//! `016-agent-proxy.ts`, `017-agent-deletion.ts` and
-//! `022-restriction-rules.ts`), so standalone `cargo test` runs on `:memory:`
-//! databases see the production shape. In the running server Node owns
-//! migrations; [`init_sqlite_schema`] is only a test fixture
+//! file. The DDL fixture mirrors the `app_settings`, `restriction_rules`,
+//! `agents` and post-025 instruction library tables of the Node schema
+//! migrations (`001-schema.ts`, `003-migrateWorkspaces.ts`,
+//! `016-agent-proxy.ts`, `017-agent-deletion.ts`, `022-restriction-rules.ts`
+//! and `025-library-content-sqlite.ts`), so standalone `cargo test` runs on
+//! `:memory:` databases see the production shape. In the running server Node
+//! owns migrations; [`init_sqlite_schema`] is only a test fixture
 //! (`CREATE TABLE IF NOT EXISTS` keeps it a no-op on an already migrated
 //! database).
 
 use std::collections::BTreeMap;
 
-use plangent_platform::db::sqlite::SqliteDatabase;
+use plangent_platform::db::sqlite::{SqliteDatabase, SqliteTransaction};
 use plangent_platform::db::{DbError, DbResult};
-use rusqlite::{params, OptionalExtension, Row};
+use rusqlite::{params, params_from_iter, OptionalExtension, Row};
 
 use crate::models::{
     duplicate_agent_name_error, AgentInput, AgentPatch, AgentPreset, AgentRecord, AppSetting,
-    LayoutProfile, RestrictionAction, RestrictionMatchMode, RestrictionRuleKind,
-    RestrictionRuleRecord, RestrictionScope, SettingsError, SettingsResult,
+    InstructionProjectInfo, LayoutProfile, LibraryItemFilter, LibraryItemRecord, LibraryItemType,
+    LibraryItemWithContent, LibraryItemWriteValues, LibraryScope, RestrictionAction,
+    RestrictionMatchMode, RestrictionRuleKind, RestrictionRuleRecord, RestrictionScope,
+    SettingsError, SettingsResult,
 };
 
-use super::{AgentsRepository, RestrictionRulesRepository, SettingsRepository};
+use super::{
+    AgentsRepository, InstructionsRepository, RestrictionRulesRepository, SettingsRepository,
+};
 
 /// Minimal DDL of the settings tables, mirroring the Node migrations.
 const SCHEMA: &str = "
@@ -69,6 +74,41 @@ CREATE TABLE IF NOT EXISTS agents (
   use_proxy INTEGER NOT NULL DEFAULT 0 CHECK(use_proxy IN (0,1)),
   deleted_at TEXT,
   deletion_cleaned INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS library_items (
+  id TEXT PRIMARY KEY,
+  type TEXT NOT NULL,
+  slug TEXT NOT NULL,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  scope TEXT NOT NULL DEFAULT 'global',
+  project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+  frontmatter TEXT NOT NULL DEFAULT '{}',
+  agent_filter TEXT NOT NULL DEFAULT '[]',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  detached_from TEXT,
+  content TEXT NOT NULL DEFAULT '',
+  UNIQUE(type, slug, scope, project_id)
+);
+CREATE TABLE IF NOT EXISTS library_item_targets (
+  item_id TEXT NOT NULL REFERENCES library_items(id) ON DELETE CASCADE,
+  target_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  own_only INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (item_id, target_id)
+);
+CREATE TABLE IF NOT EXISTS library_item_exclusions (
+  item_id TEXT NOT NULL REFERENCES library_items(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  PRIMARY KEY (item_id, project_id)
+);
+CREATE TABLE IF NOT EXISTS library_overrides (
+  item_id TEXT NOT NULL REFERENCES library_items(id) ON DELETE CASCADE,
+  agent_type TEXT NOT NULL,
+  file_path TEXT NOT NULL,
+  content TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (item_id, agent_type)
 );
 ";
 
@@ -696,6 +736,585 @@ impl AgentsRepository for SqliteSettingsRepository {
             })
             .map_err(SettingsError::from)?;
         Ok(())
+    }
+}
+
+const LIBRARY_ITEM_COLUMNS: &str = "id, type, slug, title, description, scope, project_id, \
+                                    frontmatter, agent_filter, enabled, created_at, updated_at, \
+                                    detached_from, content";
+const LIBRARY_ITEM_METADATA_COLUMNS: &str = "id, type, slug, title, description, scope, \
+                                    project_id, frontmatter, agent_filter, enabled, created_at, \
+                                    updated_at, detached_from, '' AS content";
+
+struct RawLibraryItem {
+    id: String,
+    kind: String,
+    slug: String,
+    title: String,
+    description: String,
+    scope: String,
+    project_id: Option<String>,
+    frontmatter: String,
+    agent_filter: String,
+    enabled: i64,
+    created_at: String,
+    updated_at: String,
+    detached_from: Option<String>,
+    content: String,
+}
+
+impl RawLibraryItem {
+    fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get("id")?,
+            kind: row.get("type")?,
+            slug: row.get("slug")?,
+            title: row.get("title")?,
+            description: row.get("description")?,
+            scope: row.get("scope")?,
+            project_id: row.get("project_id")?,
+            frontmatter: row.get("frontmatter")?,
+            agent_filter: row.get("agent_filter")?,
+            enabled: row.get("enabled")?,
+            created_at: row.get("created_at")?,
+            updated_at: row.get("updated_at")?,
+            detached_from: row.get("detached_from")?,
+            content: row.get("content")?,
+        })
+    }
+
+    fn into_record(self, conn: &rusqlite::Connection) -> SettingsResult<LibraryItemRecord> {
+        let item_type =
+            LibraryItemType::parse(&self.kind).ok_or_else(|| SettingsError::Internal {
+                message: format!("Invalid type value in library_items: {}", self.kind),
+            })?;
+        let scope = LibraryScope::parse(&self.scope).ok_or_else(|| SettingsError::Internal {
+            message: format!("Invalid scope value in library_items: {}", self.scope),
+        })?;
+        let frontmatter: serde_json::Value = if self.frontmatter.trim().is_empty() {
+            serde_json::json!({})
+        } else {
+            serde_json::from_str(&self.frontmatter).map_err(|error| SettingsError::Internal {
+                message: format!("Invalid frontmatter value in library_items: {error}"),
+            })?
+        };
+        let agent_filter: Vec<String> = if self.agent_filter.trim().is_empty() {
+            Vec::new()
+        } else {
+            serde_json::from_str(&self.agent_filter).map_err(|error| SettingsError::Internal {
+                message: format!("Invalid agent_filter value in library_items: {error}"),
+            })?
+        };
+        let mut target_statement = conn.prepare(
+            "SELECT target_id, own_only FROM library_item_targets WHERE item_id = ?1 ORDER BY rowid",
+        )?;
+        let target_rows = target_statement.query_map([&self.id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        let mut targets = Vec::new();
+        let mut own_only = Vec::new();
+        for row in target_rows {
+            let (target, own) = row?;
+            if own != 0 {
+                own_only.push(target.clone());
+            }
+            targets.push(target);
+        }
+        let mut exclusion_statement = conn.prepare(
+            "SELECT project_id FROM library_item_exclusions WHERE item_id = ?1 ORDER BY rowid",
+        )?;
+        let exclusion_rows =
+            exclusion_statement.query_map([&self.id], |row| row.get::<_, String>(0))?;
+        let mut excluded = Vec::new();
+        for row in exclusion_rows {
+            excluded.push(row?);
+        }
+        Ok(LibraryItemRecord {
+            id: self.id,
+            item_type,
+            slug: self.slug,
+            title: self.title,
+            description: self.description,
+            scope,
+            project_id: self.project_id,
+            targets,
+            own_only,
+            excluded,
+            detached_from: self.detached_from,
+            frontmatter,
+            agent_filter,
+            enabled: self.enabled != 0,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+        })
+    }
+}
+
+fn query_raw_library_items(
+    conn: &rusqlite::Connection,
+    filter: &LibraryItemFilter,
+) -> SettingsResult<Vec<RawLibraryItem>> {
+    query_raw_library_items_columns(conn, filter, LIBRARY_ITEM_COLUMNS)
+}
+
+fn query_raw_library_items_metadata(
+    conn: &rusqlite::Connection,
+    filter: &LibraryItemFilter,
+) -> SettingsResult<Vec<RawLibraryItem>> {
+    query_raw_library_items_columns(conn, filter, LIBRARY_ITEM_METADATA_COLUMNS)
+}
+
+fn library_item_records_from_raws(
+    conn: &rusqlite::Connection,
+    raws: Vec<RawLibraryItem>,
+) -> SettingsResult<Vec<LibraryItemRecord>> {
+    let mut items = Vec::with_capacity(raws.len());
+    for raw in raws {
+        items.push(raw.into_record(conn)?);
+    }
+    Ok(items)
+}
+
+fn query_raw_library_items_columns(
+    conn: &rusqlite::Connection,
+    filter: &LibraryItemFilter,
+    columns: &str,
+) -> SettingsResult<Vec<RawLibraryItem>> {
+    let mut conditions: Vec<&str> = Vec::new();
+    let mut params_values: Vec<rusqlite::types::Value> = Vec::new();
+    if let Some(item_type) = filter.item_type {
+        conditions.push("type = ?");
+        params_values.push(rusqlite::types::Value::Text(item_type.as_str().to_string()));
+    }
+    if let Some(scope) = filter.scope {
+        conditions.push("scope = ?");
+        params_values.push(rusqlite::types::Value::Text(scope.as_str().to_string()));
+    }
+    if let Some(project_id) = &filter.project_id {
+        if project_id.is_empty() {
+            conditions.push("scope = 'global'");
+        } else {
+            conditions.push(
+                "scope = 'project' AND id IN \
+                 (SELECT item_id FROM library_item_targets WHERE target_id = ?)",
+            );
+            params_values.push(rusqlite::types::Value::Text(project_id.clone()));
+        }
+    }
+    if filter.enabled_only {
+        conditions.push("enabled = 1");
+    }
+    let where_clause = if conditions.is_empty() {
+        String::new()
+    } else {
+        format!("WHERE {}", conditions.join(" AND "))
+    };
+    let sql = format!(
+        "SELECT {columns} FROM library_items {where_clause} \
+         ORDER BY created_at ASC, id ASC"
+    );
+    let mut statement = conn.prepare(&sql)?;
+    let mapped = statement.query_map(
+        params_from_iter(params_values.iter()),
+        RawLibraryItem::from_row,
+    )?;
+    let mut rows = Vec::new();
+    for row in mapped {
+        rows.push(row?);
+    }
+    Ok(rows)
+}
+
+fn load_overrides(
+    conn: &rusqlite::Connection,
+    item_id: &str,
+) -> SettingsResult<BTreeMap<String, String>> {
+    let mut statement = conn.prepare(
+        "SELECT agent_type, content FROM library_overrides WHERE item_id = ?1 ORDER BY agent_type",
+    )?;
+    let rows = statement.query_map([item_id], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut overrides = BTreeMap::new();
+    for row in rows {
+        let (agent_type, content) = row?;
+        overrides.insert(agent_type, content);
+    }
+    Ok(overrides)
+}
+
+fn load_library_item_with_content_conn(
+    conn: &rusqlite::Connection,
+    id: &str,
+) -> SettingsResult<Option<LibraryItemWithContent>> {
+    let raw = conn
+        .query_row(
+            &format!("SELECT {LIBRARY_ITEM_COLUMNS} FROM library_items WHERE id = ?1"),
+            params![id],
+            RawLibraryItem::from_row,
+        )
+        .optional()?;
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let content = raw.content.clone();
+    let record = raw.into_record(conn)?;
+    let overrides = load_overrides(conn, &record.id)?;
+    Ok(Some(LibraryItemWithContent {
+        item: record,
+        content,
+        overrides,
+    }))
+}
+
+fn list_library_items_with_content_conn(
+    conn: &rusqlite::Connection,
+    filter: &LibraryItemFilter,
+) -> SettingsResult<Vec<LibraryItemWithContent>> {
+    let raws = query_raw_library_items(conn, filter)?;
+    let mut items = Vec::with_capacity(raws.len());
+    for raw in raws {
+        let content = raw.content.clone();
+        let record = raw.into_record(conn)?;
+        let overrides = load_overrides(conn, &record.id)?;
+        items.push(LibraryItemWithContent {
+            item: record,
+            content,
+            overrides,
+        });
+    }
+    Ok(items)
+}
+
+fn replace_library_targets(
+    conn: &rusqlite::Connection,
+    item_id: &str,
+    scope: LibraryScope,
+    targets: &[String],
+    own_only: &[String],
+) -> SettingsResult<()> {
+    conn.execute(
+        "DELETE FROM library_item_targets WHERE item_id = ?1",
+        params![item_id],
+    )?;
+    if scope != LibraryScope::Project {
+        return Ok(());
+    }
+    for target in targets {
+        let own = own_only.iter().any(|id| id == target);
+        conn.execute(
+            "INSERT OR IGNORE INTO library_item_targets (item_id, target_id, own_only) \
+             VALUES (?1, ?2, ?3)",
+            params![item_id, target, i64::from(own)],
+        )?;
+    }
+    Ok(())
+}
+
+impl InstructionsRepository for SqliteSettingsRepository {
+    fn list_library_items(
+        &self,
+        filter: &LibraryItemFilter,
+    ) -> SettingsResult<Vec<LibraryItemRecord>> {
+        self.db.with_connection(|conn| {
+            Ok((|| {
+                let raws = query_raw_library_items_metadata(conn, filter)?;
+                library_item_records_from_raws(conn, raws)
+            })())
+        })?
+    }
+
+    fn list_library_items_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        filter: &LibraryItemFilter,
+    ) -> SettingsResult<Vec<LibraryItemRecord>> {
+        library_item_records_from_raws(
+            tx.conn(),
+            query_raw_library_items_metadata(tx.conn(), filter)?,
+        )
+    }
+
+    fn list_library_items_with_content(
+        &self,
+        filter: &LibraryItemFilter,
+    ) -> SettingsResult<Vec<LibraryItemWithContent>> {
+        self.db
+            .with_connection(|conn| Ok(list_library_items_with_content_conn(conn, filter)))?
+    }
+
+    fn get_library_item(&self, id: &str) -> SettingsResult<Option<LibraryItemWithContent>> {
+        self.db
+            .with_connection(|conn| Ok(load_library_item_with_content_conn(conn, id)))?
+    }
+
+    fn get_library_item_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        id: &str,
+    ) -> SettingsResult<Option<LibraryItemWithContent>> {
+        load_library_item_with_content_conn(tx.conn(), id)
+    }
+
+    fn list_library_items_with_content_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        filter: &LibraryItemFilter,
+    ) -> SettingsResult<Vec<LibraryItemWithContent>> {
+        list_library_items_with_content_conn(tx.conn(), filter)
+    }
+
+    fn project_info_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        id: &str,
+    ) -> SettingsResult<Option<InstructionProjectInfo>> {
+        let raw = tx
+            .conn()
+            .query_row(
+                "SELECT id, name, kind, group_id, git_settings FROM projects WHERE id = ?1",
+                params![id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                        row.get::<_, String>(4)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((id, name, kind, group_id, git_settings_raw)) = raw else {
+            return Ok(None);
+        };
+        let kind = kind
+            .parse::<plangent_projects::models::ProjectKind>()
+            .map_err(|message| SettingsError::Internal { message })?;
+        let git_settings: serde_json::Value = if git_settings_raw.trim().is_empty() {
+            serde_json::json!({})
+        } else {
+            serde_json::from_str(&git_settings_raw).map_err(|error| SettingsError::Internal {
+                message: format!("Invalid git_settings value in projects: {error}"),
+            })?
+        };
+        Ok(Some(InstructionProjectInfo {
+            id,
+            name,
+            kind,
+            group_id,
+            git_settings,
+        }))
+    }
+
+    fn insert_library_item_in_tx(
+        &self,
+        tx: &mut SqliteTransaction<'_>,
+        values: &LibraryItemWriteValues,
+    ) -> SettingsResult<LibraryItemWithContent> {
+        let conn = tx.conn();
+        let frontmatter = serde_json::to_string(&values.frontmatter).map_err(|error| {
+            SettingsError::Internal {
+                message: error.to_string(),
+            }
+        })?;
+        let agent_filter = serde_json::to_string(&values.agent_filter).map_err(|error| {
+            SettingsError::Internal {
+                message: error.to_string(),
+            }
+        })?;
+        conn.execute(
+            "INSERT INTO library_items (id, type, slug, title, description, scope, project_id, \
+             frontmatter, agent_filter, enabled, detached_from, content) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, ?7, ?8, ?9, ?10, ?11)",
+            params![
+                &values.id,
+                values.item_type.as_str(),
+                &values.slug,
+                &values.title,
+                &values.description,
+                values.scope.as_str(),
+                &frontmatter,
+                &agent_filter,
+                i64::from(values.enabled),
+                &values.detached_from,
+                &values.content,
+            ],
+        )?;
+        replace_library_targets(
+            conn,
+            &values.id,
+            values.scope,
+            &values.targets,
+            &values.own_only,
+        )?;
+        load_library_item_with_content_conn(conn, &values.id)?.ok_or_else(|| {
+            SettingsError::Internal {
+                message: "Created library item disappeared after insert".to_string(),
+            }
+        })
+    }
+
+    fn update_library_item_in_tx(
+        &self,
+        tx: &mut SqliteTransaction<'_>,
+        values: &LibraryItemWriteValues,
+    ) -> SettingsResult<LibraryItemWithContent> {
+        let conn = tx.conn();
+        let frontmatter = serde_json::to_string(&values.frontmatter).map_err(|error| {
+            SettingsError::Internal {
+                message: error.to_string(),
+            }
+        })?;
+        let agent_filter = serde_json::to_string(&values.agent_filter).map_err(|error| {
+            SettingsError::Internal {
+                message: error.to_string(),
+            }
+        })?;
+        let changed = conn.execute(
+            "UPDATE library_items SET type = ?2, slug = ?3, title = ?4, description = ?5, \
+             scope = ?6, frontmatter = ?7, agent_filter = ?8, enabled = ?9, detached_from = ?10, \
+             content = ?11, updated_at = datetime('now') WHERE id = ?1",
+            params![
+                &values.id,
+                values.item_type.as_str(),
+                &values.slug,
+                &values.title,
+                &values.description,
+                values.scope.as_str(),
+                &frontmatter,
+                &agent_filter,
+                i64::from(values.enabled),
+                &values.detached_from,
+                &values.content,
+            ],
+        )?;
+        if changed == 0 {
+            return Err(SettingsError::NotFound {
+                message: "Not found".to_string(),
+            });
+        }
+        replace_library_targets(
+            conn,
+            &values.id,
+            values.scope,
+            &values.targets,
+            &values.own_only,
+        )?;
+        load_library_item_with_content_conn(conn, &values.id)?.ok_or_else(|| {
+            SettingsError::Internal {
+                message: "Updated library item disappeared after update".to_string(),
+            }
+        })
+    }
+
+    fn delete_library_item_in_tx(
+        &self,
+        tx: &mut SqliteTransaction<'_>,
+        id: &str,
+    ) -> SettingsResult<bool> {
+        let conn = tx.conn();
+        conn.execute(
+            "DELETE FROM library_item_targets WHERE item_id = ?1",
+            params![id],
+        )?;
+        conn.execute(
+            "DELETE FROM library_item_exclusions WHERE item_id = ?1",
+            params![id],
+        )?;
+        conn.execute(
+            "DELETE FROM library_overrides WHERE item_id = ?1",
+            params![id],
+        )?;
+        let changed = conn.execute("DELETE FROM library_items WHERE id = ?1", params![id])?;
+        Ok(changed > 0)
+    }
+
+    fn set_library_excluded_in_tx(
+        &self,
+        tx: &mut SqliteTransaction<'_>,
+        item_id: &str,
+        project_id: &str,
+        excluded: bool,
+    ) -> SettingsResult<()> {
+        let conn = tx.conn();
+        if excluded {
+            conn.execute(
+                "INSERT OR IGNORE INTO library_item_exclusions (item_id, project_id) \
+                 VALUES (?1, ?2)",
+                params![item_id, project_id],
+            )?;
+            conn.execute(
+                "DELETE FROM library_item_targets WHERE item_id = ?1 AND target_id = ?2",
+                params![item_id, project_id],
+            )?;
+        } else {
+            conn.execute(
+                "DELETE FROM library_item_exclusions WHERE item_id = ?1 AND project_id = ?2",
+                params![item_id, project_id],
+            )?;
+        }
+        Ok(())
+    }
+
+    fn set_library_override_in_tx(
+        &self,
+        tx: &mut SqliteTransaction<'_>,
+        item_id: &str,
+        agent_type: &str,
+        content: Option<&str>,
+    ) -> SettingsResult<LibraryItemWithContent> {
+        let conn = tx.conn();
+        if let Some(content) = content {
+            conn.execute(
+                "INSERT INTO library_overrides (item_id, agent_type, file_path, content) \
+                 VALUES (?1, ?2, '', ?3) \
+                 ON CONFLICT(item_id, agent_type) DO UPDATE SET content = excluded.content",
+                params![item_id, agent_type, content],
+            )?;
+        } else {
+            conn.execute(
+                "DELETE FROM library_overrides WHERE item_id = ?1 AND agent_type = ?2",
+                params![item_id, agent_type],
+            )?;
+        }
+        load_library_item_with_content_conn(conn, item_id)?.ok_or_else(|| SettingsError::NotFound {
+            message: "Not found".to_string(),
+        })
+    }
+
+    fn copy_library_overrides_in_tx(
+        &self,
+        tx: &mut SqliteTransaction<'_>,
+        from_id: &str,
+        to_id: &str,
+    ) -> SettingsResult<Vec<String>> {
+        let conn = tx.conn();
+        let rows = {
+            let mut statement = conn.prepare(
+                "SELECT agent_type, content FROM library_overrides \
+                 WHERE item_id = ?1 ORDER BY agent_type",
+            )?;
+            let mapped = statement.query_map(params![from_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            let mut rows = Vec::new();
+            for row in mapped {
+                rows.push(row?);
+            }
+            rows
+        };
+        let mut copied = Vec::with_capacity(rows.len());
+        for (agent_type, content) in rows {
+            conn.execute(
+                "INSERT INTO library_overrides (item_id, agent_type, file_path, content) \
+                 VALUES (?1, ?2, '', ?3) \
+                 ON CONFLICT(item_id, agent_type) DO UPDATE SET content = excluded.content",
+                params![to_id, &agent_type, &content],
+            )?;
+            copied.push(agent_type);
+        }
+        Ok(copied)
     }
 }
 

@@ -10,9 +10,8 @@ test('groups, sources and sharing: keys, explicit references, library targets an
   const { getDb } = await import('../../infrastructure/db/schema');
   const projects = await import('../../core-services').then(() => import('../../core/projects/index'));
   const { mentionedReferences, writableRoots } = await import('../../core-services').then(() => import('../../core/projects/index'));
-  const library = await import('../../core-services').then(() => import('../../core/library'));
-  const { resolvePlanTemplate, DEFAULT_PLAN_TEMPLATE } = await import('../../core-services').then(() => import('../../core/library/plan-template'));
-  const { writeItemContent } = await import('../../core-services').then(() => import('../../core/library/library-manager'));
+  const library = await import('../../core-services').then(() => import('../../core/settings'));
+  const { resolvePlanTemplate, DEFAULT_PLAN_TEMPLATE } = library;
   const { initSessions } = await import('../../core-services').then(() => import('../../core/agents/sessions/sessions'));
   const { initQueues } = await import('../../core-services').then(() => import('../../core/execution/queue'));
   const { createTask, getTask } = await import('../../core-services').then(() => import('../../core/tasks'));
@@ -41,8 +40,8 @@ test('groups, sources and sharing: keys, explicit references, library targets an
     getDb().prepare('INSERT INTO source_targets (source_id,target_id) VALUES (?,?)').run(uiKit.id, group.id);
     assert.ok(!('available_everywhere' in projects.getProject(docs.id)!.config));
     assert.ok(!('targets' in projects.getProject(uiKit.id)!));
-    assert.throws(() => projects.updateProject(docs.id, { config: JSON.parse('{"available_everywhere":true}') }), /только вручную/);
-    assert.throws(() => projects.updateProject(docs.id, JSON.parse('{"targets":[]}')), /только вручную/);
+    await assert.rejects(projects.updateProject(docs.id, { config: JSON.parse('{"available_everywhere":true}') }), /только вручную/);
+    await assert.rejects(projects.updateProject(docs.id, JSON.parse('{"targets":[]}')), /только вручную/);
     assert.throws(() => projects.createProject({ kind: 'source', name: 'Rejected', repo_path: dir('rejected'), ...JSON.parse('{"targets":[]}') }), /только вручную/);
     assert.equal(mentionedReferences(solo, 'What is this application?'), '');
     assert.ok(mentionedReferences(solo, 'Compare with @docs').includes(docs.repo_path));
@@ -50,12 +49,10 @@ test('groups, sources and sharing: keys, explicit references, library targets an
     assert.ok(!mentionedReferences(solo, 'Compare with @docs').includes(uiKit.repo_path));
 
     // A plan template shared with the group applies to its projects, a direct one wins.
-    const groupTemplate = library.createLibraryItem({ type: 'plan-template', slug: 'g-tpl', title: 'g', scope: 'project', targets: [group.id] });
-    writeItemContent(groupTemplate, 'GROUP');
+    await library.saveLibraryItem({ type: 'plan-template', slug: 'g-tpl', title: 'g', scope: 'project', targets: [group.id], content: 'GROUP' });
     assert.equal(resolvePlanTemplate(orders.id), 'GROUP');
     assert.equal(resolvePlanTemplate(solo.id), DEFAULT_PLAN_TEMPLATE);
-    const own = library.createLibraryItem({ type: 'plan-template', slug: 'o-tpl', title: 'o', scope: 'project', targets: [orders.id] });
-    writeItemContent(own, 'OWN');
+    await library.saveLibraryItem({ type: 'plan-template', slug: 'o-tpl', title: 'o', scope: 'project', targets: [orders.id], content: 'OWN' });
     assert.equal(resolvePlanTemplate(orders.id), 'OWN');
     assert.deepEqual(library.libraryItemsFor(profile).map(i => i.origin), ['group']);
 

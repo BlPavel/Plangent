@@ -20,7 +20,7 @@ test('terminal output chunks are not stored or broadcast while the final tool st
   const events: Record<string, any>[] = [];
   const ws = Object.assign(new EventEmitter(), { readyState: 1, send: (data: string) => events.push(JSON.parse(data)) });
   addEventsClient(ws as unknown as WebSocket);
-  const agent = createAgent({ name: 'Mock terminal', command: process.execPath, acp_command: process.execPath,
+  const agent = await createAgent({ name: 'Mock terminal', command: process.execPath, acp_command: process.execPath,
     acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs')] });
   const project = createProject({ name: 'Terminal deltas', repo_path: root });
   const chat = sessions.createSession({ project_id: project.id, agent_id: agent.id, role: 'chat', policy: 'ask' });

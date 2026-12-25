@@ -18,7 +18,7 @@ import {
   onAgentEvent,
   runAgentWork,
 } from '../agents';
-import { resolveQueueOrchestratorInstruction } from '../library';
+import { resolveQueueOrchestratorInstruction } from '../settings';
 import { getLatestPlan, parsePlanSteps } from '../preparation';
 import { effectiveGitSettings, orchestratorAgent } from '../settings';
 import { getTask } from '../tasks';

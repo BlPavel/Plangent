@@ -36,9 +36,9 @@ test('execution roots, errands, task chats and independent review rounds', async
   const { sessionMcpConfig, allowed, mcpRouter } = await import('../../core-services').then(() => import('../../api/mcp/server'));
   sessions.initSessions(); queues.initQueues();
   host.configureSessionHost({ mcp: sessionMcpConfig });
-  const agent = createAgent({ name: 'Workflow fixture', command: process.execPath, acp_command: process.execPath,
+  const agent = await createAgent({ name: 'Workflow fixture', command: process.execPath, acp_command: process.execPath,
     acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs'), '--inspect-workspace', '--hold-task-review'] });
-  const completionAgent = createAgent({ name: 'Completion fixture', command: process.execPath, acp_command: process.execPath,
+  const completionAgent = await createAgent({ name: 'Completion fixture', command: process.execPath, acp_command: process.execPath,
     acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs'), '--hold-task-review'] });
   const repo = path.join(temporary, 'repo'); fs.mkdirSync(repo);
   git(repo, 'init', '-b', 'main'); git(repo, 'config', 'user.name', 'Test'); git(repo, 'config', 'user.email', 'test@example.invalid');
@@ -166,10 +166,10 @@ test('execution roots, errands, task chats and independent review rounds', async
       assert.notEqual(replaced.id, chat.id); assert.equal(replaced.role, 'task-chat');
       assert.equal((await taskChat(queueTask.id)).id, replaced.id);
       assert.equal((await taskChat(errand.task.id, undefined, { replace: true })).id, errand.session.id, 'an errand changes its agent in place');
-      const fixer = createAgent({ name: 'Fixer fixture', command: process.execPath, acp_command: process.execPath,
+      const fixer = await createAgent({ name: 'Fixer fixture', command: process.execPath, acp_command: process.execPath,
         acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs')] });
       const previous = projects.getProject(project.id)?.git_settings ?? {};
-      projects.updateProject(project.id, { git_settings: {
+      await projects.updateProject(project.id, { git_settings: {
         ...previous, fixer_agent_id: fixer.id, fixer_agent_model: 'fixer-model', fixer_agent_effort: 'high' } });
       try {
         sessions.updateSession(replaced.id, { status: 'ready' });
@@ -181,7 +181,7 @@ test('execution roots, errands, task chats and independent review rounds', async
         sessions.updateSession(configured.id, { status: 'ready' });
         const explicit = await taskChat(queueTask.id, agent.id, { replace: true });
         assert.equal(explicit.agent_id, agent.id, 'an explicit pick overrides the fixer settings');
-      } finally { projects.updateProject(project.id, { git_settings: previous }); }
+      } finally { await projects.updateProject(project.id, { git_settings: previous }); }
     });
     await t.test('manual reviews retain rounds including rejected, fixed and empty results', async () => {
       const task = errand.task, workspace = workspaces.activeWorkspace(task.id)!;
@@ -269,11 +269,11 @@ test('execution roots, errands, task chats and independent review rounds', async
     });
     await t.test('a task with a plan gets its branch and review agent at creation and one automatic review after its queue', async t => {
       const { updateProject, getProject } = await import('../../core/projects');
-      const library = await import('../../core/library');
+      const library = await import('../../core/settings');
       const previous = getProject(project.id)?.git_settings ?? {};
-      const skill = library.createLibraryItem({ type: 'review-skill', slug: 'manual', title: 'Manual review', scope: 'project', targets: [project.id] });
-      updateProject(project.id, { git_settings: { ...previous, review_skill_id: skill.id } });
-      t.after(() => { updateProject(project.id, { git_settings: previous }); library.deleteLibraryItem(skill.id); });
+      const skill = await library.saveLibraryItem({ type: 'review-skill', slug: 'manual', title: 'Manual review', scope: 'project', targets: [project.id] });
+      await updateProject(project.id, { git_settings: { ...previous, review_skill_id: skill.id } });
+      t.after(async () => { await updateProject(project.id, { git_settings: previous }); await library.removeLibraryItem(skill.id); });
       assert.equal(library.resolveReviewSkill(project.id)?.id, skill.id);
       git(repo, 'branch', 'feature/planned');
       const response = await post('/projects/' + project.id + '/plan-tasks', { title: 'Planned', place: 'existing', branch: 'feature/planned',
@@ -334,12 +334,12 @@ test('execution roots, errands, task chats and independent review rounds', async
       }
     });
     await t.test('errand automatic review runs its saved reviewers in order with their own skills and contexts', async () => {
-      const library = await import('../../core-services').then(() => import('../../core/library'));
-      const skill = library.createLibraryItem({ type: 'review-skill', slug: 'errand-reviewers', title: 'Errand review skill', scope: 'project', targets: [project.id] });
-      const secondAgent = createAgent({ name: 'Second review fixture', command: process.execPath, acp_command: process.execPath,
+      const library = await import('../../core-services').then(() => import('../../core/settings'));
+      const skill = await library.saveLibraryItem({ type: 'review-skill', slug: 'errand-reviewers', title: 'Errand review skill', scope: 'project', targets: [project.id] });
+      const secondAgent = await createAgent({ name: 'Second review fixture', command: process.execPath, acp_command: process.execPath,
         acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs'), '--hold-task-review'] });
       const previous = projects.getProject(project.id)?.git_settings ?? {};
-      projects.updateProject(project.id, { git_settings: { ...previous, review_skill_id: skill.id } });
+      await projects.updateProject(project.id, { git_settings: { ...previous, review_skill_id: skill.id } });
       let errandTaskId = '';
       try {
         await assert.rejects(createErrand(project.id, { title: 'Bad reviewers', agent_id: agent.id, review_reviewers: 'x' as never }), /Invalid review_reviewers/);
@@ -397,8 +397,8 @@ test('execution roots, errands, task chats and independent review rounds', async
       } finally {
         for (const reviewer of sessions.listSessions(project.id).filter(s => s.task_id === errandTaskId && s.role === 'task-reviewer'))
           await host.closeSession(reviewer.id).catch(() => {});
-        projects.updateProject(project.id, { git_settings: previous });
-        library.deleteLibraryItem(skill.id);
+        await projects.updateProject(project.id, { git_settings: previous });
+        await library.removeLibraryItem(skill.id);
       }
     });
     await t.test('explicit completion without automatic review still marks the work ready for checking', async () => {

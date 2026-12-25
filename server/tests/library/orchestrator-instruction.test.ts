@@ -11,12 +11,8 @@ test('queue orchestrator instruction: registered text type with built-in default
   process.env.PLANGENT_DATA_DIR = path.join(root, 'data');
   const { getDb } = await import('../../infrastructure/db/schema');
   const { createProject } = await import('../../core-services').then(() => import('../../core/projects'));
-  const library = await import('../../core-services').then(() => import('../../core/library/index'));
-  const files = await import('../../core-services').then(() => import('../../core/library/library-manager'));
-  const { syncItem } = await import('../../core-services').then(() => import('../../core/library/syncer'));
-  const { instructionTextState } = await import('../../core-services').then(() => import('../../core/library/instruction-texts'));
-  const { resolveQueueOrchestratorInstruction } = await import('../../core-services').then(() => import('../../core/library/index'));
-  const { DEFAULT_QUEUE_ORCHESTRATOR_INSTRUCTION } = await import('../../core-services').then(() => import('../../core/library/builtins'));
+  const library = await import('../../core-services').then(() => import('../../core/settings'));
+  const { instructionTextState, resolveQueueOrchestratorInstruction, DEFAULT_QUEUE_ORCHESTRATOR_INSTRUCTION } = library;
   const { librarySectionForType } = await import('../../../common/library-registry');
   try {
     const group = createProject({ name: 'Group', kind: 'group', hide_from_git: false });
@@ -39,12 +35,8 @@ test('queue orchestrator instruction: registered text type with built-in default
     assert.equal(projectDefault.source.level, 'default');
     assert.equal(projectDefault.own, null);
 
-    const make = async (scope: 'global' | 'project', targets: string[], content: string) => {
-      const item = library.createLibraryItem({ type: 'queue-orchestrator-instruction', slug: 'queue_orchestrator_instruction', title: 'Оркестратор очереди', scope, targets });
-      files.writeItemContent(item, content);
-      await syncItem(item);
-      return item;
-    };
+    const make = async (scope: 'global' | 'project', targets: string[], content: string) =>
+      library.saveLibraryItem({ type: 'queue-orchestrator-instruction', slug: 'queue_orchestrator_instruction', title: 'Оркестратор очереди', scope, targets, content });
 
     const global = await make('global', [], 'Global orchestrator rules');
     assert.equal(resolveQueueOrchestratorInstruction(project.id), 'Global orchestrator rules');
@@ -73,7 +65,7 @@ test('queue orchestrator instruction: registered text type with built-in default
     assert.equal(projectOwn.own?.content, 'Project orchestrator rules');
     assert.equal(projectOwn.inherited?.content, 'Group orchestrator rules');
 
-    library.updateLibraryItem(own.id, { enabled: false });
+    await library.saveLibraryItem({ enabled: false }, { id: own.id });
     assert.equal(resolveQueueOrchestratorInstruction(project.id), 'Group orchestrator rules');
 
     // The instruction is service-only: it never appears in agent folders.

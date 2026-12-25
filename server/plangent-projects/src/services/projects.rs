@@ -23,7 +23,7 @@ use crate::repositories::{
 };
 
 use super::groups;
-use super::Context;
+use super::{integration_to_project, Context};
 
 /// All projects, groups or sources, ordered by name.
 pub fn list_projects(ctx: &Context<'_>, kind: Option<ProjectKind>) -> ProjectsResult<Vec<Project>> {
@@ -48,6 +48,11 @@ pub fn group_members(ctx: &Context<'_>, group_id: &str) -> ProjectsResult<Vec<Pr
 /// Whether an integration connection is still referenced.
 pub fn is_connection_in_use(ctx: &Context<'_>, connection_id: &str) -> ProjectsResult<bool> {
     ctx.repo.is_connection_in_use(connection_id)
+}
+
+/// Clears `default_agent_id` on every project or group that points at the agent.
+pub fn clear_default_agent(ctx: &Context<'_>, agent_id: &str) -> ProjectsResult<()> {
+    ctx.repo.clear_default_agent(agent_id)
 }
 
 /// Projects with the number of their open tasks.
@@ -78,13 +83,14 @@ fn lock_writes<'a>(ctx: &'a Context<'_>) -> MutexGuard<'a, ()> {
 pub fn create_project(
     ctx: &Context<'_>,
     input: &Value,
+    git_settings: &Value,
     docs_hooks: &dyn DocsSourceHooks,
 ) -> ProjectsResult<Project> {
     let _write_guard = lock_writes(ctx);
     let kind = input_kind(input)?;
     validate_source_visibility(kind, input)?;
     let settings = docs_settings(ctx, input, None, docs_hooks)?;
-    let git = git_data(ctx, input, None)?;
+    let git = git_data(ctx, input, None, Some(git_settings))?;
     let id = Uuid::new_v4().to_string();
     let name = required_name(input, None)?;
 
@@ -149,7 +155,10 @@ pub fn create_project(
         docs_config: settings.config,
         docs_selection: settings.selection,
     };
-    ctx.repo.insert(&record)?;
+    ctx.repo.with_write_transaction(&mut |tx| {
+        ensure_connection_in_tx(ctx, tx, record.connection_id.as_deref())?;
+        ctx.repo.insert_in_tx(tx, &record)
+    })?;
 
     if settings.source_type == SourceType::Docs {
         fs::create_dir_all(&repo_path)?;
@@ -170,6 +179,7 @@ pub fn update_project(
     ctx: &Context<'_>,
     id: &str,
     input: &Value,
+    git_settings: Option<&Value>,
     docs_hooks: &dyn DocsSourceHooks,
 ) -> ProjectsResult<Option<Project>> {
     let _write_guard = lock_writes(ctx);
@@ -183,7 +193,7 @@ pub fn update_project(
         ));
     }
     let settings = docs_settings(ctx, input, Some(&current), docs_hooks)?;
-    let git = git_data(ctx, input, Some(&current))?;
+    let git = git_data(ctx, input, Some(&current), git_settings)?;
     let name = required_name(input, Some(&current.name))?;
 
     let group_id = merged_string(input, "group_id", current.group_id.clone());
@@ -264,7 +274,10 @@ pub fn update_project(
         docs_config: settings.config,
         docs_selection: settings.selection,
     };
-    ctx.repo.update(id, &record)?;
+    ctx.repo.with_write_transaction(&mut |tx| {
+        ensure_connection_in_tx(ctx, tx, record.connection_id.as_deref())?;
+        ctx.repo.update_in_tx(tx, id, &record)
+    })?;
 
     let mut groups_to_refresh = BTreeSet::new();
     groups_to_refresh.insert(current.group_id.clone());
@@ -330,6 +343,29 @@ pub fn delete_project(
         groups::write_group_readme(ctx, group)?;
     }
     Ok(deleted)
+}
+
+/// Verifies inside `tx` that a referenced integration connection exists.
+pub(crate) fn ensure_connection_in_tx(
+    ctx: &Context<'_>,
+    tx: &mut plangent_platform::db::sqlite::SqliteTransaction<'_>,
+    connection_id: Option<&str>,
+) -> ProjectsResult<()> {
+    let Some(connection_id) = connection_id.filter(|value| !value.is_empty()) else {
+        return Ok(());
+    };
+    let exists = ctx
+        .integrations
+        .connection_exists_in_tx(tx, connection_id)
+        .map_err(integration_to_project)?;
+    if !exists {
+        return Err(ProjectError::Integration {
+            code: "not_found".to_string(),
+            message: "Not found".to_string(),
+            status: 404,
+        });
+    }
+    Ok(())
 }
 
 /// Rejects changing or deleting a project that participates in an open multitask.
@@ -714,7 +750,10 @@ pub(crate) fn docs_settings(
             }
         };
         if let Some(connection) = connection.as_deref().filter(|value| !value.is_empty()) {
-            ctx.connections.require_connection(connection)?;
+            ctx.integrations
+                .require_connection(connection)
+                .map(|_| ())
+                .map_err(integration_to_project)?;
         }
         return Ok(DocsSettings {
             source_type,
@@ -744,7 +783,10 @@ pub(crate) fn docs_settings(
     }
     .filter(|value| !value.is_empty())
     .ok_or_else(|| ProjectError::validation("Choose a connection"))?;
-    ctx.connections.require_connection(&connection)?;
+    ctx.integrations
+        .require_connection(&connection)
+        .map(|_| ())
+        .map_err(integration_to_project)?;
 
     let config_input = match input.get("docs_config") {
         Some(Value::Null) | None => current
@@ -827,6 +869,7 @@ pub(crate) fn git_data(
     ctx: &Context<'_>,
     input: &Value,
     current: Option<&Project>,
+    validated_git_settings: Option<&Value>,
 ) -> ProjectsResult<GitData> {
     let clone_url = git_field(
         input,
@@ -838,14 +881,12 @@ pub(crate) fn git_data(
         "host_project_path",
         current.map(|project| &project.host_project_path),
     )?;
-    let settings_input = match input.get("git_settings") {
-        Some(Value::Null) => json!({}),
-        Some(value) => value.clone(),
+    let settings = match validated_git_settings {
+        Some(settings) => settings.clone(),
         None => current
             .map(|project| project.git_settings.clone())
             .unwrap_or_else(|| json!({})),
     };
-    let settings = ctx.git_settings.validate(&settings_input)?;
     let clone_url = public_url(ctx, &clone_url);
     Ok(GitData {
         clone_url,
@@ -859,9 +900,8 @@ pub(crate) fn public_url(ctx: &Context<'_>, raw: &str) -> String {
     if raw.is_empty() {
         return String::new();
     }
-    ctx.git
-        .parse_url(raw)
-        .map(|remote| remote.public_url)
+    ctx.parse_remote_url(raw)
+        .map(|remote| remote.public)
         .unwrap_or_else(|| raw.to_string())
 }
 
@@ -883,7 +923,7 @@ mod tests {
     use super::*;
     use crate::repositories::sqlite::{init_sqlite_schema, SqliteProjectsRepository};
     use crate::repositories::ProjectsRepository;
-    use crate::test_support::{git_remote, TestEnv};
+    use crate::test_support::TestEnv;
     use plangent_platform::db::sqlite::SqliteDatabase;
 
     fn env() -> TestEnv {
@@ -906,7 +946,6 @@ mod tests {
         let env = env();
         let folder = env.folder("orders");
         let project = env
-            .projects
             .create_project(&json!({ "name": "Заказы", "repo_path": folder }), &env.docs)
             .expect("create");
         assert_eq!(project.key.as_deref(), Some("zakazy"));
@@ -920,14 +959,12 @@ mod tests {
     fn unique_keys_get_numeric_suffixes() {
         let env = env();
         let first = env
-            .projects
             .create_project(
                 &json!({ "name": "Project", "repo_path": env.folder("one") }),
                 &env.docs,
             )
             .unwrap();
         let second = env
-            .projects
             .create_project(
                 &json!({ "name": "Project", "repo_path": env.folder("two") }),
                 &env.docs,
@@ -936,7 +973,6 @@ mod tests {
         assert_eq!(first.key.as_deref(), Some("project"));
         assert_eq!(second.key.as_deref(), Some("project-2"));
         let third = env
-            .projects
             .create_project(
                 &json!({ "name": "Other", "key": "project", "repo_path": env.folder("three") }),
                 &env.docs,
@@ -953,7 +989,6 @@ mod tests {
     fn rejects_invalid_keys_and_names() {
         let env = env();
         let invalid = env
-            .projects
             .create_project(
                 &json!({ "name": "Bad", "key": "Bad Key", "repo_path": env.folder("bad") }),
                 &env.docs,
@@ -961,12 +996,10 @@ mod tests {
             .unwrap_err();
         assert!(invalid.to_string().contains("Ключ"));
         let unnamed = env
-            .projects
             .create_project(&json!({ "repo_path": env.folder("unnamed") }), &env.docs)
             .unwrap_err();
         assert_eq!(unnamed.to_string(), "Укажите название");
         let no_folder = env
-            .projects
             .create_project(&json!({ "name": "No folder" }), &env.docs)
             .unwrap_err();
         assert_eq!(no_folder.to_string(), "Укажите папку");
@@ -977,26 +1010,22 @@ mod tests {
         let env = env();
         let folder = env.folder("shared");
         let project = env
-            .projects
             .create_project(
                 &json!({ "name": "Project", "repo_path": folder }),
                 &env.docs,
             )
             .unwrap();
         let duplicate = env
-            .projects
             .create_project(&json!({ "name": "Other", "repo_path": folder }), &env.docs)
             .unwrap_err();
         assert!(duplicate.to_string().contains("@project"));
         let source = env
-            .projects
             .create_project(
                 &json!({ "kind": "source", "name": "Source", "repo_path": env.folder("source") }),
                 &env.docs,
             )
             .unwrap();
         let duplicate_source = env
-            .projects
             .create_project(
                 &json!({ "kind": "source", "name": "Again", "repo_path": source.repo_path }),
                 &env.docs,
@@ -1011,12 +1040,10 @@ mod tests {
     fn duplicate_folder_check_is_case_insensitive_on_windows() {
         let env = env();
         let folder = env.folder("Case");
-        env.projects
-            .create_project(&json!({ "name": "Case", "repo_path": folder }), &env.docs)
+        env.create_project(&json!({ "name": "Case", "repo_path": folder }), &env.docs)
             .unwrap();
         let upper = folder.to_uppercase();
         let error = env
-            .projects
             .create_project(&json!({ "name": "Other", "repo_path": upper }), &env.docs)
             .unwrap_err();
         assert!(error.to_string().contains("уже добавлена"));
@@ -1026,14 +1053,12 @@ mod tests {
     fn groups_own_a_managed_folder_and_readme() {
         let env = env();
         let group = env
-            .projects
             .create_project(&json!({ "kind": "group", "name": "Group" }), &env.docs)
             .unwrap();
         assert_eq!(group.key, None);
         assert_eq!(group.repo_path, env.groups_folder(&group.id));
         assert!(Path::new(&group.repo_path).join("README.md").exists());
         let member = env
-            .projects
             .create_project(
                 &json!({
                     "name": "Member",
@@ -1053,11 +1078,9 @@ mod tests {
     fn only_projects_can_join_a_group() {
         let env = env();
         let group = env
-            .projects
             .create_project(&json!({ "kind": "group", "name": "Group" }), &env.docs)
             .unwrap();
         let source = env
-            .projects
             .create_project(
                 &json!({
                     "kind": "source",
@@ -1070,7 +1093,6 @@ mod tests {
             .unwrap_err();
         assert_eq!(source.to_string(), "В группу можно добавить только проект");
         let missing = env
-            .projects
             .create_project(
                 &json!({
                     "name": "Member",
@@ -1087,7 +1109,6 @@ mod tests {
     fn sources_reject_legacy_visibility_fields() {
         let env = env();
         let targets = env
-            .projects
             .create_project(
                 &json!({
                     "kind": "source",
@@ -1100,7 +1121,6 @@ mod tests {
             .unwrap_err();
         assert!(targets.to_string().contains("только вручную"));
         let config = env
-            .projects
             .create_project(
                 &json!({
                     "kind": "source",
@@ -1118,7 +1138,6 @@ mod tests {
     fn docs_sources_require_a_known_connection_and_create_their_folder() {
         let env = env();
         let missing = env
-            .projects
             .create_project(
                 &json!({
                     "kind": "source",
@@ -1130,16 +1149,14 @@ mod tests {
             .unwrap_err();
         assert_eq!(missing.to_string(), "Choose a connection");
 
-        env.connections.insert("connection");
+        env.insert_connection("connection");
         let unknown = env
-            .projects
             .create_project(&docs_input(&env, "Docs", "other"), &env.docs)
             .unwrap_err();
         assert_eq!(unknown.code(), "not_found");
         assert!(env.projects.list_projects(None).unwrap().is_empty());
 
         let docs = env
-            .projects
             .create_project(&docs_input(&env, "Docs", "connection"), &env.docs)
             .unwrap();
         assert_eq!(docs.source_type, SourceType::Docs);
@@ -1153,9 +1170,8 @@ mod tests {
     #[test]
     fn docs_type_is_only_for_sources() {
         let env = env();
-        env.connections.insert("connection");
+        env.insert_connection("connection");
         let error = env
-            .projects
             .create_project(
                 &json!({
                     "kind": "project",
@@ -1172,7 +1188,7 @@ mod tests {
     #[test]
     fn invalid_docs_selection_is_rejected_before_the_insert() {
         let env = env();
-        env.connections.insert("connection");
+        env.insert_connection("connection");
         for selection in [
             json!("nope"),
             json!([{ "id": "", "include_descendants": true }]),
@@ -1180,7 +1196,6 @@ mod tests {
             json!([{ "id": "1", "include_descendants": true, "excluded_ids": [1] }]),
         ] {
             let error = env
-                .projects
                 .create_project(
                     &json!({
                         "kind": "source",
@@ -1201,16 +1216,7 @@ mod tests {
     #[test]
     fn git_data_is_normalized_and_validated() {
         let env = env();
-        env.git.register(
-            "https://user:secret@example.com/group/repo.git",
-            git_remote(
-                "https://example.com/group/repo.git",
-                "example.com",
-                "group/repo",
-            ),
-        );
         let project = env
-            .projects
             .create_project(
                 &json!({
                     "name": "Project",
@@ -1230,7 +1236,6 @@ mod tests {
         );
 
         let too_long = env
-            .projects
             .create_project(
                 &json!({
                     "name": "Long",
@@ -1243,7 +1248,6 @@ mod tests {
         assert_eq!(too_long.to_string(), "Invalid git data");
 
         let wrong_type = env
-            .projects
             .create_project(
                 &json!({
                     "name": "Wrong",
@@ -1260,11 +1264,9 @@ mod tests {
     fn updates_fields_and_rejects_self_nesting() {
         let env = env();
         let group = env
-            .projects
             .create_project(&json!({ "kind": "group", "name": "Group" }), &env.docs)
             .unwrap();
         let project = env
-            .projects
             .create_project(
                 &json!({
                     "name": "Project",
@@ -1276,7 +1278,6 @@ mod tests {
             )
             .unwrap();
         let updated = env
-            .projects
             .update_project(
                 &project.id,
                 &json!({ "name": "Renamed", "description": "new", "hide_from_git": false }),
@@ -1289,7 +1290,6 @@ mod tests {
         assert!(!updated.hide_from_git);
         assert_eq!(updated.group_id.as_deref(), Some(group.id.as_str()));
         let self_nested = env
-            .projects
             .update_project(&group.id, &json!({ "group_id": group.id }), &env.docs)
             .unwrap_err();
         assert_eq!(
@@ -1297,7 +1297,6 @@ mod tests {
             "Группа не может входить в саму себя"
         );
         assert!(env
-            .projects
             .update_project("missing", &json!({}), &env.docs)
             .unwrap()
             .is_none());
@@ -1307,15 +1306,12 @@ mod tests {
     fn changing_group_of_a_project_refreshes_both_readmes() {
         let env = env();
         let first = env
-            .projects
             .create_project(&json!({ "kind": "group", "name": "First" }), &env.docs)
             .unwrap();
         let second = env
-            .projects
             .create_project(&json!({ "kind": "group", "name": "Second" }), &env.docs)
             .unwrap();
         let project = env
-            .projects
             .create_project(
                 &json!({
                     "name": "Project",
@@ -1325,8 +1321,7 @@ mod tests {
                 &env.docs,
             )
             .unwrap();
-        env.projects
-            .update_project(&project.id, &json!({ "group_id": second.id }), &env.docs)
+        env.update_project(&project.id, &json!({ "group_id": second.id }), &env.docs)
             .unwrap();
         let first_readme =
             fs::read_to_string(Path::new(&first.repo_path).join("README.md")).unwrap();
@@ -1339,13 +1334,11 @@ mod tests {
     #[test]
     fn docs_source_type_cannot_change() {
         let env = env();
-        env.connections.insert("connection");
+        env.insert_connection("connection");
         let docs = env
-            .projects
             .create_project(&docs_input(&env, "Docs", "connection"), &env.docs)
             .unwrap();
         let error = env
-            .projects
             .update_project(&docs.id, &json!({ "source_type": "folder" }), &env.docs)
             .unwrap_err();
         assert_eq!(error.to_string(), "Source type cannot be changed");
@@ -1355,7 +1348,6 @@ mod tests {
     fn sync_running_blocks_update_and_delete() {
         let env = env();
         let project = env
-            .projects
             .create_project(
                 &json!({ "name": "Project", "repo_path": env.folder("project") }),
                 &env.docs,
@@ -1363,7 +1355,6 @@ mod tests {
             .unwrap();
         env.docs.set_sync_running(&project.id);
         let update = env
-            .projects
             .update_project(&project.id, &json!({ "name": "Other" }), &env.docs)
             .unwrap_err();
         assert!(update.to_string().contains("Cancel sync"));
@@ -1379,9 +1370,8 @@ mod tests {
     #[test]
     fn deleting_a_source_removes_only_the_managed_folder() {
         let env = env();
-        env.connections.insert("connection");
+        env.insert_connection("connection");
         let docs = env
-            .projects
             .create_project(&docs_input(&env, "Docs", "connection"), &env.docs)
             .unwrap();
         let root = Path::new(&docs.repo_path);
@@ -1395,11 +1385,9 @@ mod tests {
     fn deleting_a_group_keeps_projects_and_removes_its_folder() {
         let env = env();
         let group = env
-            .projects
             .create_project(&json!({ "kind": "group", "name": "Group" }), &env.docs)
             .unwrap();
         let project = env
-            .projects
             .create_project(
                 &json!({
                     "name": "Project",
@@ -1418,9 +1406,8 @@ mod tests {
     #[test]
     fn deleting_a_source_symlink_is_rejected_and_keeps_the_target() {
         let env = env();
-        env.connections.insert("connection");
+        env.insert_connection("connection");
         let docs = env
-            .projects
             .create_project(&docs_input(&env, "Docs", "connection"), &env.docs)
             .unwrap();
         let root = PathBuf::from(&docs.repo_path);
@@ -1471,7 +1458,7 @@ mod tests {
     #[test]
     fn docs_source_creation_rejects_a_symlinked_sources_ancestor() {
         let env = env();
-        env.connections.insert("connection");
+        env.insert_connection("connection");
         let outside = env.folder("outside");
         let sources = Path::new(&env.data_dir).join("sources");
         fs::create_dir_all(Path::new(&env.data_dir)).unwrap();
@@ -1479,7 +1466,6 @@ mod tests {
             return;
         }
         let error = env
-            .projects
             .create_project(&docs_input(&env, "Docs", "connection"), &env.docs)
             .unwrap_err();
         assert_eq!(
@@ -1493,7 +1479,6 @@ mod tests {
     fn list_with_active_tasks_uses_the_counter() {
         let env = env();
         let project = env
-            .projects
             .create_project(
                 &json!({ "name": "Project", "repo_path": env.folder("project") }),
                 &env.docs,
@@ -1509,9 +1494,8 @@ mod tests {
     #[test]
     fn connection_usage_delegates_to_the_repository() {
         let env = env();
-        env.connections.insert("connection");
+        env.insert_connection("connection");
         let docs = env
-            .projects
             .create_project(&docs_input(&env, "Docs", "connection"), &env.docs)
             .unwrap();
         assert!(env.projects.is_connection_in_use("connection").unwrap());
@@ -1531,7 +1515,6 @@ mod tests {
     fn deleting_a_group_with_symlinked_folder_is_rejected_before_delete() {
         let env = env();
         let group = env
-            .projects
             .create_project(&json!({ "kind": "group", "name": "Group" }), &env.docs)
             .unwrap();
         let root = PathBuf::from(&group.repo_path);
@@ -1560,15 +1543,12 @@ mod tests {
     fn open_multitasks_block_delete_and_regroup_until_closed() {
         let env = env();
         let group = env
-            .projects
             .create_project(&json!({ "kind": "group", "name": "Group" }), &env.docs)
             .unwrap();
         let other = env
-            .projects
             .create_project(&json!({ "kind": "group", "name": "Other" }), &env.docs)
             .unwrap();
         let project = env
-            .projects
             .create_project(
                 &json!({
                     "name": "Project",
@@ -1582,7 +1562,6 @@ mod tests {
             .set_multitasks(&project.id, vec![("parent".into(), "M-1".into())]);
 
         let regroup = env
-            .projects
             .update_project(&project.id, &json!({ "group_id": other.id }), &env.docs)
             .unwrap_err();
         assert_eq!(regroup.code(), "conflict");
@@ -1590,14 +1569,13 @@ mod tests {
         assert!(regroup.to_string().contains("M-1"));
 
         // Other edits and keeping the same group stay allowed.
-        env.projects
-            .update_project(
-                &project.id,
-                &json!({ "group_id": group.id, "description": "ok" }),
-                &env.docs,
-            )
-            .unwrap()
-            .unwrap();
+        env.update_project(
+            &project.id,
+            &json!({ "group_id": group.id, "description": "ok" }),
+            &env.docs,
+        )
+        .unwrap()
+        .unwrap();
 
         let delete = env
             .projects
@@ -1607,8 +1585,7 @@ mod tests {
         assert!(delete.to_string().contains("M-1"));
 
         env.active_tasks.set_multitasks(&project.id, Vec::new());
-        env.projects
-            .update_project(&project.id, &json!({ "group_id": other.id }), &env.docs)
+        env.update_project(&project.id, &json!({ "group_id": other.id }), &env.docs)
             .unwrap()
             .unwrap();
         assert!(env.projects.delete_project(&project.id, &env.docs).unwrap());

@@ -24,7 +24,7 @@ test('Code agent reviews pin the selected range, keep history and obey lifecycle
   const { branchReviewRouter } = await import('../../../api/http/routes/branch-review');
   agents.initSessions();
   host.configureSessionHost({ mcp: () => [] });
-  const agent = agents.createAgent({ name: 'Reviewer', command: process.execPath, acp_command: process.execPath,
+  const agent = await agents.createAgent({ name: 'Reviewer', command: process.execPath, acp_command: process.execPath,
     acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs'), '--hold-task-review'] });
   const project = createProject({ name: 'Code review', repo_path: root });
   const input = { mode: 'worktree' as const, agent_id: agent.id };

@@ -21,16 +21,16 @@ test('preparation settings and interview: live MCP instructions, role access, ou
   const { initSessions, createSession, history, updateSession, addEvent } = await import('../../../core-services').then(() => import('../../../core/agents/sessions/sessions'));
   const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/host'));
   const { commandPrompt, sessionCommands } = await import('../../../core-services').then(() => import('../../../core/agents/sessions/commands'));
-  const { interviewGuide, interviewPending, DEFAULT_INTERVIEW_INSTRUCTION } = await import('../../../core-services').then(() => import('../../../core/library/interview-instruction'));
+  const { interviewGuide, interviewPending, DEFAULT_INTERVIEW_INSTRUCTION } = await import('../../../core-services').then(() => import('../../../core/preparation'));
   const { libraryRouter } = await import('../../../core-services').then(() => import('../../../api/http/routes/library'));
   const { mcpRouter, sessionMcpConfig, allowed } = await import('../../../core-services').then(() => import('../../../api/mcp/server'));
   const { MATERIAL_KINDS } = await import('../../../core-services').then(() => import('../../../core/preparation/materials/kinds'));
-  const { materialReviewSkills } = await import('../../../core-services').then(() => import('../../../core/library/section-settings'));
+  const { materialReviewSkills } = await import('../../../core-services').then(() => import('../../../core/settings'));
   initSessions();
   host.configureSessionHost({ mcp: () => [] });
   const project = createProject({ name: 'Interview', repo_path: root });
   const task = createTask({ project_id: project.id, key: 'INTERVIEW' });
-  const agent = createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath, acp_args: [mockAgent, '--inspect-workspace'] });
+  const agent = await createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath, acp_args: [mockAgent, '--inspect-workspace'] });
   const make = (role: 'material-author' | 'analyst' | 'planner' | 'executor', material_type?: string) => {
     const session = createSession({ project_id: project.id, task_id: task.id, agent_id: agent.id, role, policy: 'read-only', metadata: { material_type } });
     return updateSession(session.id, { status: 'thinking' });

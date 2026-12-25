@@ -15,7 +15,7 @@ import { effectiveGitSettings, globalGitSettings, saveGlobalGitSettings } from '
 import { searchFiles, resolveProjectPath } from '../../../core/files';
 import { rootForViewing } from '../../../core/workspaces';
 import { DomainError } from '../../../models/domain-error';
-import { resyncAfterRegroup } from '../../../core/library/syncer';
+import { resyncAfterRegroup } from '../../../core/settings';
 import { listProjectsWithActiveTasks } from '../../../core/projects';
 import { docsRouter } from './docs-sources';
 import { cancelDocsSync } from '../../../core/projects/sources';
@@ -122,18 +122,15 @@ projectsRouterRoutes.json('POST /api/projects', async (req, res) => { try {
       onOutput: output => broadcast({ type: 'project:clone-progress', operationId, output }),
     });
   } finally { clones.delete(operationId); res.off('close', cancel); }
-
-  if (p.group_id) await resyncAfterRegroup({ ...p, group_id: null }, p);
   res.status(201).json(p);
  } catch (routeError) { return handleRouteError(routeError, res); } });
 
 projectsRouterRoutes.json('PATCH /api/projects/:id', async (req, res) => { try {
   const before = getProject(req.params.id);
-  const p = updateProject(req.params.id, req.body);
+  const p = await updateProject(req.params.id, req.body);
   if (!before || !p) return res.status(404).json({ error: 'Not found' });
   for (const group of new Set([before.group_id, p.group_id, p.kind === 'group' ? p.id : null]))
     if (group) await syncGroupReadme(group);
-  try { await resyncAfterRegroup(before, p); } catch (e) { console.error('[library] resync error:', e); }
   res.json(p);
  } catch (routeError) { return handleRouteError(routeError, res); } });
 

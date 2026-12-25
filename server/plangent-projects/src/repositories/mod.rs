@@ -1,26 +1,20 @@
 //! Storage contracts of the projects domain.
 //!
 //! [`ProjectsRepository`] owns the `projects` table; the SQLite implementation
-//! lives in [`sqlite`]. Every other trait here is a cross-domain dependency
-//! declared by this crate and implemented at the composition level
-//! (`plangent-node`), so Level 1 crates never link each other: the Git
-//! settings validator comes from `plangent-settings`, connections from
-//! `plangent-integrations`, Git operations from `plangent-git`, docs hooks from
-//! the Node engine and the active-task counter from a temporary bridge.
+//! lives in [`sqlite`]. Level 1 crates may link each other: the services call
+//! the real `plangent-git` and `plangent-integrations` facades directly. Only
+//! the temporary Node bridges (docs hooks and active-task counting) remain
+//! traits implemented at the composition level.
 
 pub mod sqlite;
 
 use std::collections::HashMap;
-use std::path::Path;
-use std::time::Duration;
 
+use plangent_platform::db::sqlite::SqliteTransaction;
 use serde_json::Value;
 pub use tokio_util::sync::CancellationToken;
 
-use crate::models::{
-    ConnectionSummary, DocsSelection, OutputCallback, ParsedRemote, Project, ProjectKind,
-    ProjectsResult, SourceType,
-};
+use crate::models::{DocsSelection, Project, ProjectKind, ProjectsResult, SourceType};
 
 /// A row to insert into `projects`.
 #[derive(Debug, Clone, PartialEq)]
@@ -118,55 +112,39 @@ pub trait ProjectsRepository: Send + Sync {
     fn group_members(&self, group_id: &str) -> ProjectsResult<Vec<Project>>;
     /// Inserts a complete row.
     fn insert(&self, record: &NewProjectRecord) -> ProjectsResult<()>;
+    /// Inserts a complete row inside an active transaction.
+    fn insert_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        record: &NewProjectRecord,
+    ) -> ProjectsResult<()>;
     /// Updates every mutable field of an existing row.
     fn update(&self, id: &str, record: &UpdateProjectRecord) -> ProjectsResult<()>;
+    /// Updates every mutable field of an existing row inside an active
+    /// transaction.
+    fn update_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        id: &str,
+        record: &UpdateProjectRecord,
+    ) -> ProjectsResult<()>;
+    /// Runs `work` inside one top-level write transaction.
+    fn with_write_transaction(
+        &self,
+        work: &mut dyn FnMut(&mut SqliteTransaction<'_>) -> ProjectsResult<()>,
+    ) -> ProjectsResult<()>;
     /// Deletes a row; `false` when it did not exist.
     fn delete(&self, id: &str) -> ProjectsResult<bool>;
     /// Whether any project or source still references the connection.
     fn is_connection_in_use(&self, connection_id: &str) -> ProjectsResult<bool>;
+    /// Whether any project or source references the connection inside `tx`.
+    fn is_connection_in_use_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        connection_id: &str,
+    ) -> ProjectsResult<bool>;
     /// Clears `default_agent_id` on every row that still points at the agent.
     fn clear_default_agent(&self, agent_id: &str) -> ProjectsResult<()>;
-}
-
-/// Validation and normalization of `git_settings` (implemented over
-/// `plangent-settings` in `plangent-node`).
-pub trait GitSettingsValidator: Send + Sync {
-    /// Validates an arbitrary `git_settings` object and returns the stored
-    /// normalized form.
-    fn validate(&self, value: &Value) -> ProjectsResult<Value>;
-}
-
-/// Lookup of integration connections (implemented over
-/// `plangent-integrations` in `plangent-node`).
-pub trait ConnectionsLookup: Send + Sync {
-    /// Fails with an integration error when the connection does not exist.
-    fn require_connection(&self, id: &str) -> ProjectsResult<()>;
-    /// All connections, for host matching during Git inspection.
-    fn list_connections(&self) -> ProjectsResult<Vec<ConnectionSummary>>;
-}
-
-/// Git operations needed to inspect and clone project folders (implemented
-/// over `plangent-git` in `plangent-node`).
-#[async_trait::async_trait]
-pub trait ProjectGitOperations: Send + Sync {
-    /// Parses a supported SSH, SCP or HTTP(S) address; local paths and aliases
-    /// return `None`.
-    fn parse_url(&self, raw: &str) -> Option<ParsedRemote>;
-    /// Whether both addresses point to the same repository.
-    fn same_url(&self, left: &str, right: &str) -> bool;
-    /// Whether the folder is inside a Git repository.
-    async fn discover(&self, path: &Path) -> ProjectsResult<bool>;
-    /// The actual `origin` of the repository, if any.
-    async fn origin(&self, path: &Path) -> ProjectsResult<Option<String>>;
-    /// Clones a remote into a destination with a timeout, streaming the output.
-    async fn clone_repo(
-        &self,
-        source: &str,
-        destination: &Path,
-        cancel: Option<CancellationToken>,
-        timeout: Duration,
-        on_output: Option<OutputCallback>,
-    ) -> ProjectsResult<()>;
 }
 
 /// Boundary of the Node.js `docs-sources` engine that stays outside this crate.
@@ -204,15 +182,9 @@ mod tests {
         assert_send_sync::<UpdateProjectRecord>();
 
         fn accepts_repository(_repo: Arc<dyn ProjectsRepository>) {}
-        fn accepts_git_settings(_validator: Arc<dyn GitSettingsValidator>) {}
-        fn accepts_connections(_connections: Arc<dyn ConnectionsLookup>) {}
-        fn accepts_git(_git: Arc<dyn ProjectGitOperations>) {}
         fn accepts_docs(_hooks: Arc<dyn DocsSourceHooks>) {}
         fn accepts_tasks(_tasks: Arc<dyn ActiveTasksCounter>) {}
         let _ = accepts_repository;
-        let _ = accepts_git_settings;
-        let _ = accepts_connections;
-        let _ = accepts_git;
         let _ = accepts_docs;
         let _ = accepts_tasks;
     }

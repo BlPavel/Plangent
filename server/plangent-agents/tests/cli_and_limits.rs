@@ -1,24 +1,23 @@
 //! Integration tests of CLI status/update workflows and subscription limits
 //! reads through resolved agent environments.
 
+mod support;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use plangent_agents::acp::launch::LaunchEnv;
 use plangent_agents::cli::{agent_cli_path, is_command_available, CliService};
 use plangent_agents::limits::{LimitsService, LimitsTiming};
-use plangent_agents::models::{AgentRuntimeConfig, AgentsResult, UpstreamProxyConfig};
+use plangent_agents::models::AgentRuntimeConfig;
 use plangent_agents::proxy::ProxyGateway;
 use plangent_agents::repositories::sqlite::{init_sqlite_schema, SqliteAgentSessionsRepository};
-use plangent_agents::repositories::{
-    AgentConfigLookup, AgentSessionsRepository, ProcessTreeTerminator,
-};
-use plangent_agents::test_support::{MockAgentConfigLookup, MockProxyConfigLookup};
+use plangent_agents::repositories::AgentSessionsRepository;
 use plangent_platform::db::sqlite::SqliteDatabase;
 use serde_json::{json, Value};
+use support::TestSettings;
 
 const MOCK_CLI_SCRIPT: &str = include_str!("support/mock_agent_cli.cjs");
 
@@ -117,56 +116,14 @@ fn config(
 fn launch_env(
     base_env: BTreeMap<String, String>,
     data_dir: &Path,
-    proxy_lookup: Arc<dyn plangent_agents::repositories::ProxyConfigLookup>,
+    settings: Arc<plangent_settings::Settings>,
 ) -> LaunchEnv {
     LaunchEnv::new(
         ProxyGateway::new(),
-        proxy_lookup,
+        settings,
         base_env,
         data_dir.to_path_buf(),
     )
-}
-
-struct RealTerminator {
-    pids: Mutex<Vec<u32>>,
-}
-
-impl RealTerminator {
-    fn new() -> Self {
-        Self {
-            pids: Mutex::new(Vec::new()),
-        }
-    }
-
-    fn pids(&self) -> Vec<u32> {
-        self.pids.lock().expect("pids mutex").clone()
-    }
-}
-
-#[async_trait::async_trait]
-impl ProcessTreeTerminator for RealTerminator {
-    async fn kill_process_tree(&self, pid: u32) -> AgentsResult<()> {
-        self.pids.lock().expect("pids mutex").push(pid);
-        #[cfg(windows)]
-        {
-            let _ = tokio::process::Command::new("taskkill")
-                .args(["/PID", &pid.to_string(), "/T", "/F"])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .await;
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = tokio::process::Command::new("kill")
-                .args(["-9", &pid.to_string()])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .await;
-        }
-        Ok(())
-    }
 }
 
 fn log_lines(path: &Path) -> Vec<Value> {
@@ -219,8 +176,8 @@ async fn cli_status_and_command_availability_use_environment_path() {
         path_from_cli
     );
 
-    let lookup = Arc::new(MockAgentConfigLookup::new());
-    lookup.insert(config(
+    let settings = TestSettings::new();
+    settings.insert_agent(&config(
         "agent-installed",
         "node",
         "node",
@@ -229,7 +186,7 @@ async fn cli_status_and_command_availability_use_environment_path() {
         false,
         "",
     ));
-    lookup.insert(config(
+    settings.insert_agent(&config(
         "agent-missing",
         "missing-cli-xyz",
         "missing-cli-xyz",
@@ -240,12 +197,8 @@ async fn cli_status_and_command_availability_use_environment_path() {
     ));
     let repository: Arc<dyn AgentSessionsRepository> =
         Arc::new(plangent_agents::test_support::MemoryAgentSessionsRepository::new());
-    let env = launch_env(
-        base,
-        data_dir.path(),
-        Arc::new(MockProxyConfigLookup::new()),
-    );
-    let service = CliService::new(lookup, repository, env);
+    let env = launch_env(base, data_dir.path(), settings.settings());
+    let service = CliService::new(settings.settings(), repository, env);
 
     let installed = service
         .cli_status("agent-installed")
@@ -291,8 +244,8 @@ async fn update_agent_cli_updates_pinned_adapter_and_clears_options() {
         .write_agent_options("agent-update", "{}", 1)
         .expect("seed options cache");
     let repository_dyn: Arc<dyn AgentSessionsRepository> = repository.clone();
-    let lookup = Arc::new(MockAgentConfigLookup::new());
-    lookup.insert(config(
+    let settings = TestSettings::new();
+    settings.insert_agent(&config(
         "agent-update",
         "codex",
         "npx",
@@ -304,13 +257,8 @@ async fn update_agent_cli_updates_pinned_adapter_and_clears_options() {
         false,
         "npm install -g fake-codex@latest",
     ));
-    let configs: Arc<dyn AgentConfigLookup> = lookup.clone();
-    let env = launch_env(
-        base_env,
-        data_dir.path(),
-        Arc::new(MockProxyConfigLookup::new()),
-    );
-    let service = CliService::new(configs, repository_dyn, env);
+    let env = launch_env(base_env, data_dir.path(), settings.settings());
+    let service = CliService::new(settings.settings(), repository_dyn, env);
     let result = service
         .update_agent_cli("agent-update")
         .await
@@ -325,15 +273,17 @@ async fn update_agent_cli_updates_pinned_adapter_and_clears_options() {
         }))
     );
     assert_eq!(result.cli, Some(json!({"ok": true, "output": ""})));
+    let stored = settings
+        .settings()
+        .get_agent("agent-update")
+        .expect("get agent")
+        .expect("stored agent");
     assert_eq!(
-        lookup.updated_acp_args(),
-        vec![(
-            "agent-update".to_string(),
-            vec![
-                "--yes".to_string(),
-                "@agentclientprotocol/codex-acp@2.8.0".to_string()
-            ]
-        )]
+        stored.acp_args,
+        vec![
+            "--yes".to_string(),
+            "@agentclientprotocol/codex-acp@2.8.0".to_string()
+        ]
     );
     assert_eq!(
         repository
@@ -369,16 +319,9 @@ async fn limits_read_through_resolved_env_with_cache_min_gap_ttl_and_timeout() {
     );
     base_env.insert("PLANGENT_UI_TOKEN".to_string(), "secret".to_string());
 
-    let proxy_lookup = Arc::new(MockProxyConfigLookup::with_connection(
-        UpstreamProxyConfig {
-            url: "http://127.0.0.1:9".to_string(),
-            username: String::new(),
-            password: String::new(),
-            ca_cert_pem: None,
-        },
-    ));
-    let lookup = Arc::new(MockAgentConfigLookup::new());
-    lookup.insert(config(
+    let settings = TestSettings::new();
+    settings.save_proxy_url("http://127.0.0.1:9");
+    settings.insert_agent(&config(
         "agent-claude",
         "mock-cli",
         "mock-cli",
@@ -387,7 +330,7 @@ async fn limits_read_through_resolved_env_with_cache_min_gap_ttl_and_timeout() {
         true,
         "",
     ));
-    lookup.insert(config(
+    settings.insert_agent(&config(
         "agent-hang-claude",
         "mock-cli",
         "mock-cli",
@@ -396,18 +339,14 @@ async fn limits_read_through_resolved_env_with_cache_min_gap_ttl_and_timeout() {
         false,
         "",
     ));
-    let configs: Arc<dyn AgentConfigLookup> = lookup.clone();
-    let terminator = Arc::new(RealTerminator::new());
-    let terminator_dyn: Arc<dyn ProcessTreeTerminator> = terminator.clone();
-    let env = launch_env(base_env, data_dir.path(), proxy_lookup);
+    let env = launch_env(base_env, data_dir.path(), settings.settings());
 
     let timing = LimitsTiming {
         ttl: Duration::from_millis(2500),
         min_gap: Duration::from_millis(1000),
         timeout: Duration::from_millis(2000),
     };
-    let service =
-        LimitsService::with_timing(configs.clone(), env.clone(), terminator_dyn.clone(), timing);
+    let service = LimitsService::with_timing(settings.settings(), env.clone(), timing);
     let first = service
         .agent_limits("agent-claude", false, "1.0.0")
         .await
@@ -443,7 +382,7 @@ async fn limits_read_through_resolved_env_with_cache_min_gap_ttl_and_timeout() {
     assert_eq!(log_lines(&log).len(), 1);
 
     // After MIN_GAP: non-forced still uses TTL, forced refreshes.
-    tokio::time::sleep(Duration::from_millis(800)).await;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
     let still_cached = service
         .agent_limits("agent-claude", false, "1.0.0")
         .await
@@ -459,15 +398,13 @@ async fn limits_read_through_resolved_env_with_cache_min_gap_ttl_and_timeout() {
     assert_eq!(log_lines(&log).len(), 2);
 
     // After TTL: a normal call refreshes again.
-    tokio::time::sleep(Duration::from_millis(2350)).await;
+    tokio::time::sleep(Duration::from_millis(2700)).await;
     let expired = service
         .agent_limits("agent-claude", false, "1.0.0")
         .await
         .expect("expired refresh");
     assert_eq!(expired.error, None);
     assert_eq!(log_lines(&log).len(), 3);
-    let pids_before_timeout = terminator.pids().len();
-    assert!(pids_before_timeout >= 3);
 
     // A hanging CLI is terminated at TIMEOUT and reported as an error result.
     let fast_timing = LimitsTiming {
@@ -475,7 +412,7 @@ async fn limits_read_through_resolved_env_with_cache_min_gap_ttl_and_timeout() {
         min_gap: Duration::from_secs(1),
         timeout: Duration::from_millis(200),
     };
-    let timeout_service = LimitsService::with_timing(configs, env, terminator_dyn, fast_timing);
+    let timeout_service = LimitsService::with_timing(settings.settings(), env, fast_timing);
     let timed_out = timeout_service
         .agent_limits("agent-hang-claude", false, "1.0.0")
         .await
@@ -486,7 +423,6 @@ async fn limits_read_through_resolved_env_with_cache_min_gap_ttl_and_timeout() {
         .as_deref()
         .unwrap_or("")
         .contains("CLI не ответил вовремя"));
-    assert!(terminator.pids().len() > pids_before_timeout);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -502,8 +438,8 @@ async fn codex_antigravity_and_opencode_limits_read_through_cli() {
         log.to_string_lossy().into_owned(),
     );
 
-    let lookup = Arc::new(MockAgentConfigLookup::new());
-    lookup.insert(config(
+    let settings = TestSettings::new();
+    settings.insert_agent(&config(
         "agent-codex",
         "mock-cli",
         "mock-cli",
@@ -512,7 +448,7 @@ async fn codex_antigravity_and_opencode_limits_read_through_cli() {
         false,
         "",
     ));
-    lookup.insert(config(
+    settings.insert_agent(&config(
         "agent-agy",
         "mock-cli",
         "agy",
@@ -521,7 +457,7 @@ async fn codex_antigravity_and_opencode_limits_read_through_cli() {
         false,
         "",
     ));
-    lookup.insert(config(
+    settings.insert_agent(&config(
         "agent-opencode",
         "mock-cli",
         "opencode",
@@ -530,15 +466,8 @@ async fn codex_antigravity_and_opencode_limits_read_through_cli() {
         false,
         "",
     ));
-    let configs: Arc<dyn AgentConfigLookup> = lookup.clone();
-    let terminator = Arc::new(RealTerminator::new());
-    let terminator_dyn: Arc<dyn ProcessTreeTerminator> = terminator.clone();
-    let env = launch_env(
-        base_env,
-        data_dir.path(),
-        Arc::new(MockProxyConfigLookup::new()),
-    );
-    let service = LimitsService::new(configs, env, terminator_dyn);
+    let env = launch_env(base_env, data_dir.path(), settings.settings());
+    let service = LimitsService::new(settings.settings(), env);
 
     let codex = service
         .agent_limits("agent-codex", false, "1.0.0")

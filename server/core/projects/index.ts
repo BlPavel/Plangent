@@ -46,7 +46,10 @@ export function createProject(data: ProjectInput): Project {
   return adapter.createProject(data, docsHooks());
 }
 
-export function updateProject(id: string, data: Partial<ProjectInput>): Project | null {
+export async function updateProject(
+  id: string,
+  data: Partial<ProjectInput>,
+): Promise<Project | null> {
   return adapter.updateProject(id, data, docsHooks());
 }
 

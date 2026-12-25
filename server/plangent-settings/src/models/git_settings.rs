@@ -302,21 +302,6 @@ pub struct ResolvedGitSettings {
     pub sources: std::collections::BTreeMap<String, SettingSource>,
 }
 
-/// Minimal project/group slice required for inheritance.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ProjectSettingsRecord {
-    /// Project identifier.
-    pub id: String,
-    /// Whether the record is a group.
-    pub is_group: bool,
-    /// Parent group identifier, when any.
-    pub group_id: Option<String>,
-    /// Stored partial Git settings.
-    pub git_settings: PartialGitSettings,
-    /// Default agent of the project or group.
-    pub default_agent_id: Option<String>,
-}
-
 /// Parsed `NAME=PORT` entry of `workspace_ports`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspacePort {

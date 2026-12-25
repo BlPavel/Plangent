@@ -12,7 +12,7 @@
 //! work would use `SqliteTransaction::in_transaction` on the locked
 //! connection. Secret encryption/decryption never happens here.
 
-use plangent_platform::db::sqlite::SqliteDatabase;
+use plangent_platform::db::sqlite::{SqliteDatabase, SqliteTransaction};
 use plangent_platform::db::{DbError, DbResult};
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
 
@@ -349,21 +349,43 @@ impl IntegrationsRepository for SqliteIntegrationsRepository {
         id: &str,
         own_credential_id: Option<&str>,
     ) -> IntegrationsResult<()> {
-        Ok(self.db.in_transaction(|tx| {
-            let conn = tx.conn();
-            // Sessions of the connection cascade through the foreign key.
-            conn.execute(
-                "DELETE FROM integration_connections WHERE id=?1",
-                params![id],
-            )?;
-            if let Some(own_credential_id) = own_credential_id {
-                conn.execute(
-                    "DELETE FROM integration_credentials WHERE id=?1",
-                    params![own_credential_id],
-                )?;
-            }
-            Ok(())
-        })?)
+        Ok(self
+            .db
+            .in_transaction(|tx| delete_connection_conn(tx.conn(), id, own_credential_id))?)
+    }
+
+    fn connection_exists_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        connection_id: &str,
+    ) -> IntegrationsResult<bool> {
+        let found: i64 = tx
+            .conn()
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM integration_connections WHERE id=?1)",
+                params![connection_id],
+                |row| row.get(0),
+            )
+            .map_err(DbError::from)?;
+        Ok(found != 0)
+    }
+
+    fn get_connection_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        id: &str,
+    ) -> IntegrationsResult<Option<IntegrationConnection>> {
+        connection_conn(tx.conn(), id).map_err(IntegrationError::from)
+    }
+
+    fn delete_connection_in_tx(
+        &self,
+        tx: &mut SqliteTransaction<'_>,
+        id: &str,
+        own_credential_id: Option<&str>,
+    ) -> IntegrationsResult<()> {
+        delete_connection_conn(tx.conn(), id, own_credential_id)?;
+        Ok(())
     }
 
     fn record_connection_check(
@@ -692,6 +714,25 @@ fn connection_conn(conn: &Connection, id: &str) -> DbResult<Option<IntegrationCo
         .optional()?)
 }
 
+fn delete_connection_conn(
+    conn: &Connection,
+    id: &str,
+    own_credential_id: Option<&str>,
+) -> DbResult<()> {
+    // Sessions of the connection cascade through the foreign key.
+    conn.execute(
+        "DELETE FROM integration_connections WHERE id=?1",
+        params![id],
+    )?;
+    if let Some(own_credential_id) = own_credential_id {
+        conn.execute(
+            "DELETE FROM integration_credentials WHERE id=?1",
+            params![own_credential_id],
+        )?;
+    }
+    Ok(())
+}
+
 fn session_conn(conn: &Connection, connection_id: &str) -> DbResult<Option<SessionRecord>> {
     Ok(conn
         .query_row(
@@ -855,7 +896,7 @@ fn check_status_text(status: ConnectionCheckStatus) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::repositories::{ConnectionUsageChecker, NoopUsageChecker, OwnCredentialWrite};
+    use crate::repositories::OwnCredentialWrite;
 
     fn setup() -> (SqliteDatabase, SqliteIntegrationsRepository) {
         let db = SqliteDatabase::open_in_memory().unwrap();
@@ -1788,11 +1829,13 @@ mod tests {
     fn repository_is_send_sync_and_object_safe() {
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<SqliteIntegrationsRepository>();
-        let (_db, repo) = setup();
-        let _: std::sync::Arc<dyn IntegrationsRepository> = std::sync::Arc::new(repo);
-        let checker: std::sync::Arc<dyn ConnectionUsageChecker> =
-            std::sync::Arc::new(NoopUsageChecker);
-        assert!(!checker.is_connection_in_use("conn").unwrap());
+        let (db, repo) = setup();
+        let repo: std::sync::Arc<dyn IntegrationsRepository> = std::sync::Arc::new(repo);
+        db.in_transaction(|tx| {
+            assert!(!repo.connection_exists_in_tx(tx, "conn").unwrap());
+            Ok(())
+        })
+        .unwrap();
     }
 
     #[test]

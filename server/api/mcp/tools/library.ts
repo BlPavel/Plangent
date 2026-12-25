@@ -1,8 +1,7 @@
-import { libraryToolContext, libraryToolItem, proposeLibraryChange, PROPOSAL_TYPES, type ProposalInput } from '../../../core/library/proposals';
-import { instructionTextFor, isTextInstructionType, TEXT_INSTRUCTION_TYPES, type TextInstructionType } from '../../../core/library/instruction-texts';
+import { libraryToolContext, libraryToolItem, proposeLibraryChange, PROPOSAL_TYPES, librarianTargetTypes, type ProposalInput } from '../../../core/work';
+import { instructionTextFor, isTextInstructionType, TEXT_INSTRUCTION_TYPES, type TextInstructionType } from '../../../core/settings';
 import type { AgentSession } from '../../../core/agents';
 import { defineTools, type ToolEvent } from './types';
-import { librarianTargetTypes } from '../../../core/library';
 const definitions = {
 get_library: { description: 'Get the project library catalog, instruction authoring guide and available levels. Call first.', fields: {} },
 get_library_item: { description: 'Read an available library item, including content.', fields: { id: { type: 'string' } } },

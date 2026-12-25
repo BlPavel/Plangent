@@ -4,7 +4,6 @@ import * as files from './core/files';
 import * as integrations from './core/integrations';
 import * as settings from './core/settings';
 import * as projects from './core/projects';
-import * as library from './core/library';
 import * as agents from './core/agents';
 import * as tasks from './core/tasks';
 import * as workspaces from './core/workspaces';
@@ -22,7 +21,7 @@ settings.configureSettingsDependencies({
   addEvent: agents.addEvent,
 });
 
-agents.configureAgentsDependencies({ preparation, tasks, workspaces });
+agents.configureAgentsDependencies({ preparation, tasks, workspaces, librarianSectionBriefing: work.librarianSectionBriefing });
 agents.configureWorkCompletion({
   completeAgentWork: work.completeAgentWork,
   publishWorkCompletion: work.publishWorkCompletion,
@@ -43,8 +42,6 @@ git.configureGitDependencies({
 });
 
 files.onRootChanged(work.onWorkspaceRootChanged);
-
-library.configureLibraryDependencies({ agents, settings, preparation, workspaces });
 
 preparation.configurePreparationDependencies({ execution });
 

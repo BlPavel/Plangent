@@ -1,24 +1,47 @@
 //! SQLite integration tests of the agent catalog and preset seeding.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
 use std::sync::Arc;
 
+use plangent_git::Git;
+use plangent_integrations::Integrations;
 use plangent_platform::db::sqlite::SqliteDatabase;
 use plangent_platform::secrets::InMemoryVault;
+use plangent_projects::models::ProjectsResult;
+use plangent_projects::repositories::sqlite::{
+    init_sqlite_schema as init_projects_schema, SqliteProjectsRepository,
+};
+use plangent_projects::repositories::ActiveTasksCounter;
+use plangent_projects::Projects;
 use plangent_settings::models::{
-    AgentInput, AgentPatch, LayoutProfile, LayoutSlot, MainLayout, ProjectSettingsRecord,
-    SettingsError, SettingsResult,
+    AgentInput, AgentPatch, LayoutProfile, LayoutSlot, MainLayout, SettingsError,
 };
 use plangent_settings::repositories::sqlite::{init_sqlite_schema, SqliteSettingsRepository};
-use plangent_settings::repositories::{AgentsRepository, ProjectSettingsLookup};
+use plangent_settings::repositories::AgentsRepository;
 use plangent_settings::Settings;
 
-struct NoProjects;
+struct NoActiveTasks;
 
-impl ProjectSettingsLookup for NoProjects {
-    fn get_project_settings(&self, _id: &str) -> SettingsResult<Option<ProjectSettingsRecord>> {
-        Ok(None)
+impl ActiveTasksCounter for NoActiveTasks {
+    fn count_active_by_project(&self) -> ProjectsResult<HashMap<String, u64>> {
+        Ok(HashMap::new())
     }
+}
+
+fn projects(db: &SqliteDatabase) -> Arc<Projects> {
+    init_projects_schema(db).expect("projects schema");
+    let integrations = Arc::new(
+        Integrations::with_sqlite(db.clone(), Arc::new(InMemoryVault::new()))
+            .expect("integrations facade"),
+    );
+    Arc::new(Projects::new(
+        Arc::new(SqliteProjectsRepository::new(db.clone())),
+        integrations,
+        Git::default(),
+        Arc::new(NoActiveTasks),
+        PathBuf::from("test-data-dir"),
+    ))
 }
 
 fn database() -> SqliteDatabase {
@@ -32,7 +55,8 @@ fn repository(db: SqliteDatabase) -> SqliteSettingsRepository {
 }
 
 fn facade(db: SqliteDatabase) -> Settings {
-    Settings::with_sqlite(db, Arc::new(InMemoryVault::new()), Arc::new(NoProjects))
+    let projects = projects(&db);
+    Settings::with_sqlite(db, Arc::new(InMemoryVault::new()), projects)
 }
 
 fn input(name: &str) -> AgentInput {
@@ -351,19 +375,19 @@ async fn sqlite_seed_presets_is_idempotent_and_preserves_existing_and_deleted() 
     settings.initialize_agent_presets().expect("seed again");
     assert_eq!(settings.list_agents(false).expect("list").len(), 2);
 
-    let updated = settings
-        .update_agent(
-            "agent-claude",
-            AgentPatch {
-                name: Some("My Claude".to_string()),
-                command: Some("custom-claude".to_string()),
-                layout_profile: Some(None),
-                ..AgentPatch::default()
-            },
-        )
-        .await
-        .expect("update")
-        .expect("existing");
+    let updated = plangent_settings::unchecked::update_agent(
+        &settings,
+        "agent-claude",
+        &AgentPatch {
+            name: Some("My Claude".to_string()),
+            command: Some("custom-claude".to_string()),
+            layout_profile: Some(None),
+            ..AgentPatch::default()
+        },
+    )
+    .expect("update")
+    .expect("existing")
+    .agent;
     assert_eq!(updated.name, "My Claude");
     assert_eq!(updated.command, "custom-claude");
     assert_eq!(updated.layout_profile, None);
@@ -379,10 +403,11 @@ async fn sqlite_seed_presets_is_idempotent_and_preserves_existing_and_deleted() 
     assert_eq!(claude.command, "custom-claude");
     assert_eq!(claude.layout_profile, None);
 
-    assert!(settings
-        .delete_agent("agent-codex")
-        .await
-        .expect("delete codex"));
+    plangent_settings::unchecked::soft_delete_agent(&settings, "agent-codex")
+        .expect("soft delete codex")
+        .expect("existing");
+    plangent_settings::unchecked::finish_agent_deletion(&settings, "agent-codex")
+        .expect("finish deletion");
     settings
         .initialize_agent_presets()
         .expect("seed after delete");

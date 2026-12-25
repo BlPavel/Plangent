@@ -3,9 +3,8 @@
 //! `NativeAgentInstructions` owns one process-wide `plangent-agent-instructions`
 //! facade. Calls decode JSON arguments, delegate to the crate facade and return
 //! the public contract in a [`NativeCallResult`]. File writes and rollbacks are
-//! synchronous; `syncAll` and `syncExcludes` await the Git exclude updates.
-//! The `.git/info/exclude` bridge is backed by `plangent-git` through
-//! [`GitExcludeUpdaterBridge`], while plain folders outside Git are skipped.
+//! synchronous; `syncAll` and `syncExcludes` await the Git exclude updates of
+//! `plangent-git`, which directly skips plain folders outside Git.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -19,7 +18,6 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use crate::bridge::{NativeCallResult, NativeError};
-use crate::runtime::GitExcludeUpdaterBridge;
 
 /// The agent instructions section of the addon.
 #[napi(js_name = "NativeAgentInstructions")]
@@ -30,9 +28,7 @@ pub struct AgentInstructionsModule {
 impl Default for AgentInstructionsModule {
     fn default() -> Self {
         Self {
-            instructions: Arc::new(AgentInstructions::new(Arc::new(
-                GitExcludeUpdaterBridge::new(Git::default()),
-            ))),
+            instructions: Arc::new(AgentInstructions::new(Git::default())),
         }
     }
 }
@@ -245,128 +241,10 @@ impl AgentInstructionsModule {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::path::Path;
-    use std::process::Command;
 
-    use plangent_agent_instructions::{ExcludeBlockUpdate, GitExcludeUpdater};
     use tempfile::tempdir;
 
     use super::*;
-    use crate::runtime::GitExcludeUpdaterBridge;
-
-    fn block_on<F: std::future::Future>(future: F) -> F::Output {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("runtime");
-        runtime.block_on(future)
-    }
-
-    fn run_git(cwd: &Path, args: &[&str]) {
-        let output = Command::new("git")
-            .arg("-C")
-            .arg(cwd)
-            .args(args)
-            .output()
-            .expect("run git");
-        assert!(
-            output.status.success(),
-            "git {:?} failed: {}",
-            args,
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-
-    fn init_repo(path: &Path) {
-        fs::create_dir_all(path).expect("repo folder");
-        run_git(path, &["init", "-b", "main"]);
-    }
-
-    fn exclude_update(lines: Option<Vec<String>>) -> ExcludeBlockUpdate {
-        ExcludeBlockUpdate {
-            start_marker: "# >>> plangent".to_string(),
-            end_marker: "# <<< plangent".to_string(),
-            lines,
-        }
-    }
-
-    #[test]
-    fn bridge_writes_replaces_and_removes_managed_exclude_block() {
-        let temp = tempdir().expect("temp dir");
-        let repo = temp.path().join("repo");
-        init_repo(&repo);
-        let exclude = repo.join(".git").join("info").join("exclude");
-        fs::create_dir_all(exclude.parent().expect("info folder")).expect("info folder");
-        fs::write(&exclude, "# developer rule\n*.local\n").expect("user exclude");
-
-        let bridge = GitExcludeUpdaterBridge::new(Git::default());
-        block_on(bridge.update_excludes(
-            &repo,
-            exclude_update(Some(vec![
-                ".plangent/".to_string(),
-                ".claude/skills/plangent-*".to_string(),
-            ])),
-        ))
-        .expect("write exclude block");
-
-        let content = fs::read_to_string(&exclude).expect("exclude content");
-        assert!(content.contains("# developer rule\n*.local"));
-        assert!(content
-            .contains("# >>> plangent\n.plangent/\n.claude/skills/plangent-*\n# <<< plangent"));
-
-        block_on(
-            bridge.update_excludes(&repo, exclude_update(Some(vec![".plangent/".to_string()]))),
-        )
-        .expect("replace exclude block");
-        let content = fs::read_to_string(&exclude).expect("exclude content");
-        assert!(content.contains("# >>> plangent\n.plangent/\n# <<< plangent"));
-        assert!(!content.contains(".claude/skills/plangent-*"));
-
-        block_on(bridge.update_excludes(&repo, exclude_update(None)))
-            .expect("remove exclude block");
-        let content = fs::read_to_string(&exclude).expect("exclude content");
-        assert!(!content.contains("# >>> plangent"));
-        assert!(!content.contains("# <<< plangent"));
-        assert!(!content.contains(".plangent/"));
-        assert!(content.contains("# developer rule"));
-    }
-
-    #[test]
-    fn bridge_skips_plain_folder_and_propagates_git_and_io_errors() {
-        let temp = tempdir().expect("temp dir");
-        let bridge = GitExcludeUpdaterBridge::new(Git::default());
-        let plain = temp.path().join("plain");
-        fs::create_dir_all(&plain).expect("plain folder");
-        block_on(
-            bridge.update_excludes(&plain, exclude_update(Some(vec![".plangent/".to_string()]))),
-        )
-        .expect("non-Git folder is skipped");
-
-        let repo = temp.path().join("repo");
-        init_repo(&repo);
-        let git_error = block_on(
-            bridge.update_excludes(&repo, exclude_update(Some(vec!["bad\nline".to_string()]))),
-        )
-        .expect_err("invalid exclude line is a Git error");
-        assert!(
-            matches!(git_error, AgentInstructionsError::Git { .. }),
-            "unexpected error: {git_error}"
-        );
-
-        let exclude = repo.join(".git").join("info").join("exclude");
-        if exclude.exists() {
-            fs::remove_file(&exclude).expect("remove exclude file");
-        }
-        fs::create_dir(&exclude).expect("block exclude path with a directory");
-        let io_error = block_on(
-            bridge.update_excludes(&repo, exclude_update(Some(vec![".plangent/".to_string()]))),
-        )
-        .expect_err("unwritable exclude file is an I/O error");
-        assert!(
-            matches!(io_error, AgentInstructionsError::Io { .. }),
-            "unexpected error: {io_error}"
-        );
-    }
 
     #[test]
     fn native_module_round_trips_entries_and_rollback() {

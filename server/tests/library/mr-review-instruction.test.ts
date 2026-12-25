@@ -11,12 +11,9 @@ test('MR review: a global instruction with a built-in text applies to every revi
   process.env.PLANGENT_DATA_DIR = path.join(root, 'data');
   const { getDb } = await import('../../infrastructure/db/schema');
   const { createProject, updateProject } = await import('../../core-services').then(() => import('../../core/projects'));
-  const library = await import('../../core-services').then(() => import('../../core/library/index'));
-  const files = await import('../../core-services').then(() => import('../../core/library/library-manager'));
-  const { syncItem } = await import('../../core-services').then(() => import('../../core/library/syncer'));
-  const { resolveMrReviewInstruction, DEFAULT_MR_REVIEW_INSTRUCTION } = await import('../../core-services').then(() => import('../../core/library/mr-review-instruction'));
-  const { resolveReviewSkill } = await import('../../core-services').then(() => import('../../core/library/review-skill'));
-  const texts = await import('../../core-services').then(() => import('../../core/library/instruction-texts'));
+  const library = await import('../../core-services').then(() => import('../../core/settings'));
+  const texts = library;
+  const { resolveMrReviewInstruction, DEFAULT_MR_REVIEW_INSTRUCTION, resolveReviewSkill } = library;
   try {
     const project = createProject({ name: 'Project', repo_path: path.join(root, 'project') });
     assert.match(DEFAULT_MR_REVIEW_INSTRUCTION, /^# Code review/);
@@ -27,23 +24,19 @@ test('MR review: a global instruction with a built-in text applies to every revi
     assert.equal(texts.isGlobalOnlyType('mr-review-instruction'), false);
     assert.equal(texts.instructionTextFor('mr-review-instruction', project.id).level, 'default');
 
-    const instruction = library.createLibraryItem({ type: 'mr-review-instruction', slug: 'mr_review_instruction', title: 'Ревью МР', scope: 'global' });
-    files.writeItemContent(instruction, 'Only check security');
-    await syncItem(instruction);
+    const instruction = await library.saveLibraryItem({ type: 'mr-review-instruction', slug: 'mr_review_instruction', title: 'Ревью МР', scope: 'global', content: 'Only check security' });
     assert.equal(resolveMrReviewInstruction(project.id), 'Only check security');
     assert.equal(texts.instructionTextFor('mr-review-instruction', project.id).content, 'Only check security');
     // The project's own text is the nearest level and wins over the global one.
-    const own = library.createLibraryItem({ type: 'mr-review-instruction', slug: 'mr_review_instruction', title: 'Ревью МР', scope: 'project', targets: [project.id] });
-    files.writeItemContent(own, 'Only check performance');
+    const own = await library.saveLibraryItem({ type: 'mr-review-instruction', slug: 'mr_review_instruction', title: 'Ревью МР', scope: 'project', targets: [project.id], content: 'Only check performance' });
     assert.equal(resolveMrReviewInstruction(project.id), 'Only check performance');
     // It is a text for the app, never written into an agent's folders.
     assert.ok(!fs.existsSync(path.join(project.repo_path, '.claude')));
 
-    const skill = library.createLibraryItem({ type: 'review-skill', slug: 'project-focus', title: 'Focus', scope: 'project', targets: [project.id] });
-    files.writeItemContent(skill, 'Mind the module boundaries');
+    const skill = await library.saveLibraryItem({ type: 'review-skill', slug: 'project-focus', title: 'Focus', scope: 'project', targets: [project.id], content: 'Mind the module boundaries' });
     assert.equal(resolveReviewSkill(project.id, skill.id)?.content, 'Mind the module boundaries');
     assert.equal(resolveReviewSkill(project.id), null);
-    updateProject(project.id, { git_settings: { review_skill_id: skill.id } });
+    await updateProject(project.id, { git_settings: { review_skill_id: skill.id } });
     assert.equal(resolveReviewSkill(project.id)?.id, skill.id);
     assert.equal(resolveReviewSkill(project.id, ''), null);
     assert.equal(resolveReviewSkill(project.id, 'missing'), null);

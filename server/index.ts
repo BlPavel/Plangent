@@ -12,8 +12,7 @@ import { createApp } from './api/http/server';
 import { DATA_DIR, getDb } from './infrastructure/db/schema';
 import { configureSecretVault, DevFileVault, SecretVault } from './infrastructure/secrets';
 import { resetInterruptedDocsSyncs } from './core/projects/sources';
-import { syncAll } from './core/library/syncer';
-import { migratePlanReviewInstructionLevels } from './core/library/plan-review-instruction';
+import { syncAllInstructions } from './core/settings';
 import { agentCliPath, initSessions, shutdown as shutdownAgents } from './infrastructure/agents/adapter';
 
 process.on('uncaughtException', (err) => {
@@ -40,10 +39,8 @@ export async function startServer(port = DEFAULT_PORT, vault?: SecretVault): Pro
   initWorkEvents();
   configureSessionHost({ mcp: sessionMcpConfig });
   // `core-services` already supplies `closeTerminals` to the workspaces module.
-  migratePlanReviewInstructionLevels();
-
   try {
-    await syncAll();
+    await syncAllInstructions();
   } catch (e) {
     console.error('[startup] syncAll failed:', e);
   }

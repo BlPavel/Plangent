@@ -3,7 +3,7 @@ import { rootForWorkspace, rootForTask, activeWorkspace, cleanupLinkFilesAndRunB
 import { randomUUID } from 'node:crypto';
 import { getProject } from '../../projects';
 import { effectiveGitSettings, gitAgent } from '../../settings';
-import { resolveCommitRules } from '../../library';
+import { resolveCommitRules } from '../../settings';
 import { getTask, getMultitaskRepoByChildTask } from '../../tasks';
 import { taskMrs } from '../merge-requests';
 import { resolveCodeHost } from '../hosts';

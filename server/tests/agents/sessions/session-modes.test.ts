@@ -48,7 +48,7 @@ test('ACP applies the execution mode on start, after discussion and after restor
   const project = createProject({ name: 'Modes', repo_path: temp });
   try {
     for (const configOnly of [false, true]) {
-      const agent = createAgent({ name: `Codex mock ${configOnly ? 'config' : 'modes'}`, command: process.execPath, acp_command: process.execPath,
+      const agent = await createAgent({ name: `Codex mock ${configOnly ? 'config' : 'modes'}`, command: process.execPath, acp_command: process.execPath,
         acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs'), '--codex-modes', '--inspect-mode', ...(configOnly ? ['--config-only'] : [])] });
       const session = sessions.createSession({ project_id: project.id, agent_id: agent.id, role: 'executor', policy: 'allow-all' });
       const mode = () => (sessions.getSession(session.id).metadata.configOptions as { currentValue: string }[])[0].currentValue;

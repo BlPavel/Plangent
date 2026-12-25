@@ -40,7 +40,7 @@ test('clean migrations create the five agent tables and initSessions restores in
     agents.editQueuedPrompt(session.id, queued.id, JSON.stringify([{ type: 'text', text: 'edited' }]));
     assert.equal(JSON.parse(agents.queuedPrompts(session.id)[0].content)[0].text, 'edited');
 
-    const probeAgent = settings.createAgent({
+    const probeAgent = await settings.createAgent({
       name: 'Schema probe', command: process.execPath, acp_command: process.execPath,
       acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs')],
     });

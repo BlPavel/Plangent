@@ -32,7 +32,7 @@ test('ACP supplies reference sources only on explicit mention, with no discovery
   const hiddenPath = path.join(root, 'private-docs');
   fs.mkdirSync(hiddenPath);
   createProject({ kind: 'source', name: 'Private docs', key: 'private-docs', repo_path: hiddenPath });
-  const agent = createAgent({ name: 'Workspace inspector', command: process.execPath, acp_command: process.execPath,
+  const agent = await createAgent({ name: 'Workspace inspector', command: process.execPath, acp_command: process.execPath,
     acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs'), '--inspect-workspace'] });
   const chat = sessions.createSession({ project_id: project.id, agent_id: agent.id, role: 'chat', policy: 'ask' });
   const activeSessions = [chat.id];

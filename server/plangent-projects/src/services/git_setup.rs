@@ -22,10 +22,10 @@ use crate::models::{
 use crate::repositories::{CancellationToken, DocsSourceHooks};
 
 use super::projects::{
-    self, absolute_path, check_group, check_key, check_path, docs_settings, git_data,
-    lexical_normalize, path_text, public_url, strip_verbatim,
+    self, absolute_path, check_group, check_key, check_path, docs_settings, lexical_normalize,
+    path_text, public_url, strip_verbatim,
 };
-use super::{groups, Context};
+use super::{groups, integration_to_project, Context};
 
 /// Default clone timeout matching the former Node.js Git adapter.
 pub const DEFAULT_CLONE_TIMEOUT_MS: u64 = 120_000;
@@ -40,23 +40,27 @@ pub async fn inspect_project_git(
     }
     let path = Path::new(root);
     let repository = if path.exists() {
-        ctx.git.discover(path).await?
+        ctx.discover_repository(path).await?
     } else {
         false
     };
     let raw = if repository {
-        ctx.git.origin(path).await?
+        ctx.repository_origin(path).await?
     } else {
         None
     };
     let remote = raw
         .as_deref()
         .filter(|value| !value.is_empty())
-        .and_then(|value| ctx.git.parse_url(value));
+        .and_then(|value| ctx.parse_remote_url(value));
     let mut matches = Vec::new();
     if let Some(remote) = &remote {
         let remote_host = remote.host.to_ascii_lowercase();
-        for connection in ctx.connections.list_connections()? {
+        for connection in ctx
+            .integrations
+            .list_connections()
+            .map_err(integration_to_project)?
+        {
             if let Ok(url) = Url::parse(&connection.base_url) {
                 if let Some(host) = url.host_str() {
                     if host.to_ascii_lowercase() == remote_host {
@@ -92,6 +96,7 @@ pub async fn inspect_project_git(
 pub async fn create_project_from_folder(
     ctx: &Context<'_>,
     input: &Value,
+    git_settings: &Value,
     options: CreateFromFolderOptions,
     docs_hooks: &dyn DocsSourceHooks,
     cancel: Option<CancellationToken>,
@@ -103,7 +108,7 @@ pub async fn create_project_from_folder(
         if options.clone {
             return Err(ProjectError::validation("Only projects can be cloned"));
         }
-        let created = projects::create_project(ctx, input, docs_hooks)?;
+        let created = projects::create_project(ctx, input, git_settings, docs_hooks)?;
         if created.kind == ProjectKind::Group {
             groups::sync_group_readme(ctx, &created.id).await?;
         }
@@ -141,7 +146,6 @@ pub async fn create_project_from_folder(
         check_key(ctx, key, None)?;
     }
     docs_settings(ctx, input, None, docs_hooks)?;
-    git_data(ctx, input, None)?;
 
     let clone_timeout =
         Duration::from_millis(options.timeout_ms.unwrap_or(DEFAULT_CLONE_TIMEOUT_MS));
@@ -164,7 +168,7 @@ pub async fn create_project_from_folder(
         {
             return Err(ProjectError::validation("Invalid clone URL"));
         }
-        let parsed = ctx.git.parse_url(raw_clone_url);
+        let parsed = ctx.parse_remote_url(raw_clone_url);
         if parsed.is_none()
             && !Path::new(raw_clone_url).is_absolute()
             && !raw_clone_url.to_ascii_lowercase().starts_with("file://")
@@ -196,16 +200,16 @@ pub async fn create_project_from_folder(
             Err(error) => return Err(ProjectError::from(error)),
         };
         if exists {
-            if !ctx.git.discover(&destination).await? {
+            if !ctx.discover_repository(&destination).await? {
                 return Err(ProjectError::validation(
                     "Destination already exists. Choose another folder.",
                 ));
             }
-            let origin = ctx.git.origin(&destination).await?;
+            let origin = ctx.repository_origin(&destination).await?;
             let same = origin
                 .as_deref()
                 .filter(|value| !value.is_empty())
-                .is_some_and(|origin| ctx.git.same_url(origin, raw_clone_url));
+                .is_some_and(|origin| ctx.same_url(origin, raw_clone_url));
             if !same {
                 return Err(ProjectError::validation(
                     "Destination contains a different repository",
@@ -238,22 +242,21 @@ pub async fn create_project_from_folder(
     let result: ProjectsResult<Project> = async {
         if owned {
             let source = clone_source.as_deref().unwrap_or_default();
-            ctx.git
-                .clone_repo(
-                    source,
-                    &destination,
-                    cancel.clone(),
-                    clone_timeout,
-                    on_output.clone(),
-                )
-                .await?;
+            ctx.clone_repository(
+                source,
+                &destination,
+                cancel.clone(),
+                clone_timeout,
+                on_output.clone(),
+            )
+            .await?;
         }
         if cancel.as_ref().is_some_and(|token| token.is_cancelled()) {
             return Err(ProjectError::Cancelled);
         }
         let metadata = inspect_project_git(ctx, &path_text(&destination)).await?;
         let merged = build_merged_input(input, &destination, &metadata);
-        let project = projects::create_project(ctx, &merged, docs_hooks)?;
+        let project = projects::create_project(ctx, &merged, git_settings, docs_hooks)?;
         if let Some(group_id) = project
             .group_id
             .as_deref()
@@ -357,7 +360,6 @@ fn rollback_owned_folder(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::ParsedRemote;
     use crate::test_support::TestEnv;
     use serde_json::json;
     use std::sync::Arc;
@@ -394,19 +396,7 @@ mod tests {
     async fn inspect_selects_a_connection_only_for_a_unique_host_match() {
         let env = TestEnv::new();
         let folder = env.folder("repo");
-        env.git.set_repo(
-            Path::new(&folder),
-            true,
-            Some("git@example.com:team/app.git"),
-        );
-        env.git.register(
-            "git@example.com:team/app.git",
-            ParsedRemote {
-                public_url: "git@example.com:team/app.git".into(),
-                host: "example.com".into(),
-                project_path: "team/app".into(),
-            },
-        );
+        env.init_repo_with_origin(Path::new(&folder), "git@example.com:team/app.git");
 
         let none = env.projects.inspect_project_git(&folder).await.unwrap();
         assert!(none.repository);
@@ -414,14 +404,11 @@ mod tests {
         assert_eq!(none.host_project_path, "team/app");
         assert_eq!(none.connection_id, None);
 
-        env.connections
-            .insert_with_base("git", "https://example.com");
+        env.insert_connection_with_base("git", "https://example.com");
         let one = env.projects.inspect_project_git(&folder).await.unwrap();
         assert_eq!(one.connection_id.as_deref(), Some("git"));
 
-        env.connections
-            .insert_with_base("mirror", "https://EXAMPLE.com:8443/prefix");
-        env.connections.insert_with_base("broken", "not a url");
+        env.insert_connection_with_base("mirror", "https://EXAMPLE.com:8443/prefix");
         let two = env.projects.inspect_project_git(&folder).await.unwrap();
         assert_eq!(two.connection_id, None);
     }
@@ -430,10 +417,9 @@ mod tests {
     async fn inspect_strips_credentials_from_the_origin() {
         let env = TestEnv::new();
         let folder = env.folder("repo");
-        env.git.set_repo(
+        env.init_repo_with_origin(
             Path::new(&folder),
-            true,
-            Some("https://user:secret@example.com/team/app.git"),
+            "https://user:secret@example.com/team/app.git",
         );
         let result = env.projects.inspect_project_git(&folder).await.unwrap();
         assert!(result.repository);
@@ -445,16 +431,10 @@ mod tests {
     #[tokio::test]
     async fn connects_an_existing_folder_and_copies_git_metadata() {
         let env = TestEnv::new();
-        env.connections
-            .insert_with_base("conn", "https://example.com");
+        env.insert_connection_with_base("conn", "https://example.com");
         let folder = env.folder("existing");
-        env.git.set_repo(
-            Path::new(&folder),
-            true,
-            Some("https://example.com/team/app.git"),
-        );
+        env.init_repo_with_origin(Path::new(&folder), "https://example.com/team/app.git");
         let project = env
-            .projects
             .create_project_from_folder(
                 &json!({ "name": "App", "repo_path": folder }),
                 CreateFromFolderOptions::default(),
@@ -474,7 +454,6 @@ mod tests {
     async fn existing_folder_errors_are_user_facing() {
         let env = TestEnv::new();
         let relative = env
-            .projects
             .create_project_from_folder(
                 &json!({ "name": "App", "repo_path": "relative" }),
                 CreateFromFolderOptions::default(),
@@ -487,7 +466,6 @@ mod tests {
         assert_eq!(relative.to_string(), "Choose an absolute folder path");
 
         let missing_name = env
-            .projects
             .create_project_from_folder(
                 &json!({ "repo_path": env.folder("app") }),
                 CreateFromFolderOptions::default(),
@@ -500,7 +478,6 @@ mod tests {
         assert_eq!(missing_name.to_string(), "Enter a project name");
 
         let not_found = env
-            .projects
             .create_project_from_folder(
                 &json!({
                     "name": "App",
@@ -519,8 +496,7 @@ mod tests {
     #[tokio::test]
     async fn clone_creates_the_folder_streams_output_and_normalizes_git_metadata() {
         let env = TestEnv::new();
-        env.connections
-            .insert_with_base("conn", "https://example.com");
+        let source = env.repo_with_commit("source");
         let repo_path = Path::new(&env.folder("parent")).join("app");
         let repo_path_text = repo_path.to_string_lossy().into_owned();
         let outputs = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
@@ -532,12 +508,11 @@ mod tests {
                 .push(chunk.to_string());
         });
         let project = env
-            .projects
             .create_project_from_folder(
                 &json!({
                     "name": "App",
                     "repo_path": repo_path_text,
-                    "clone_url": "https://example.com/team/app.git",
+                    "clone_url": source.clone(),
                 }),
                 CreateFromFolderOptions {
                     clone: true,
@@ -550,24 +525,19 @@ mod tests {
             )
             .await
             .expect("clone project");
-        assert_eq!(env.git.clone_calls().len(), 1);
-        let call = env.git.clone_calls().pop().unwrap();
-        assert_eq!(call.source, "https://example.com/team/app.git");
-        assert_eq!(call.destination, repo_path);
-        assert!(!call.cancelled);
-        assert_eq!(
-            call.timeout,
-            Duration::from_millis(DEFAULT_CLONE_TIMEOUT_MS)
-        );
         assert!(outputs
             .lock()
             .unwrap()
             .iter()
-            .any(|chunk| chunk.contains("Cloning into")));
-        assert_eq!(project.clone_url, "https://example.com/team/app.git");
-        assert_eq!(project.host_project_path, "team/app");
-        assert_eq!(project.connection_id.as_deref(), Some("conn"));
+            .any(|chunk| !chunk.is_empty()));
+        assert_eq!(project.clone_url, source);
+        assert_eq!(project.host_project_path, "");
+        assert_eq!(project.connection_id, None);
         assert!(Path::new(&project.repo_path).is_dir());
+        assert_eq!(
+            fs::read_to_string(Path::new(&project.repo_path).join("file.txt")).unwrap(),
+            "initial"
+        );
     }
 
     #[tokio::test]
@@ -578,7 +548,6 @@ mod tests {
         let make = |clone_url: Value| json!({ "name": "App", "repo_path": destination, "clone_url": clone_url });
         for bad in [json!(""), json!("https://example.com/a\nb"), json!("-oops")] {
             let error = env
-                .projects
                 .create_project_from_folder(
                     &make(bad),
                     CreateFromFolderOptions {
@@ -594,7 +563,6 @@ mod tests {
             assert_eq!(error.to_string(), "Invalid clone URL");
         }
         let relative = env
-            .projects
             .create_project_from_folder(
                 &make(json!("relative/repo")),
                 CreateFromFolderOptions {
@@ -609,7 +577,6 @@ mod tests {
             .unwrap_err();
         assert_eq!(relative.to_string(), "Use an SSH or HTTPS Git URL");
         let credentials = env
-            .projects
             .create_project_from_folder(
                 &make(json!("https://user:secret@example.com/team/app.git")),
                 CreateFromFolderOptions {
@@ -633,9 +600,8 @@ mod tests {
         let env = TestEnv::new();
         let base = env.folder("parent");
         let destination = Path::new(&base).join("app");
-        fs::create_dir_all(&destination).unwrap();
         let url = "https://example.com/team/app.git";
-        env.git.set_repo(&destination, true, Some(url));
+        env.init_repo_with_origin(&destination, url);
         let input = json!({
             "name": "App",
             "repo_path": destination.to_string_lossy(),
@@ -643,7 +609,6 @@ mod tests {
         });
 
         let existing = env
-            .projects
             .create_project_from_folder(
                 &input,
                 CreateFromFolderOptions {
@@ -659,10 +624,8 @@ mod tests {
         assert_eq!(existing.code(), "reuse_existing");
         assert!(matches!(existing, ProjectError::ExistingClone { .. }));
         assert!(env.projects.list_projects(None).unwrap().is_empty());
-        assert!(env.git.clone_calls().is_empty());
 
         let reused = env
-            .projects
             .create_project_from_folder(
                 &input,
                 CreateFromFolderOptions {
@@ -677,7 +640,6 @@ mod tests {
             .await
             .expect("reuse existing");
         assert_eq!(reused.kind, ProjectKind::Project);
-        assert_eq!(env.git.clone_calls().len(), 0);
     }
 
     #[tokio::test]
@@ -691,7 +653,6 @@ mod tests {
             ..Default::default()
         };
         let not_repo = env
-            .projects
             .create_project_from_folder(
                 &json!({
                     "name": "App",
@@ -710,13 +671,8 @@ mod tests {
             "Destination already exists. Choose another folder."
         );
 
-        env.git.set_repo(
-            &destination,
-            true,
-            Some("https://example.com/team/other.git"),
-        );
+        env.init_repo_with_origin(&destination, "https://example.com/team/other.git");
         let different = env
-            .projects
             .create_project_from_folder(
                 &json!({
                     "name": "App",
@@ -737,16 +693,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn explicit_clone_timeout_is_passed_to_git() {
+    async fn clone_with_explicit_timeout_succeeds() {
         let env = TestEnv::new();
+        let source = env.repo_with_commit("source");
         let base = env.folder("parent");
         let destination = Path::new(&base).join("timed");
-        env.projects
+        let project = env
             .create_project_from_folder(
                 &json!({
                     "name": "Timed",
                     "repo_path": destination.to_string_lossy(),
-                    "clone_url": "https://example.com/team/app.git",
+                    "clone_url": source.clone(),
                 }),
                 CreateFromFolderOptions {
                     clone: true,
@@ -759,33 +716,26 @@ mod tests {
             )
             .await
             .expect("clone with explicit timeout");
-        let call = env.git.clone_calls().pop().expect("clone called");
-        assert_eq!(call.timeout, Duration::from_millis(4_321));
+        assert!(Path::new(&project.repo_path).join("file.txt").exists());
     }
 
     #[tokio::test]
     async fn clone_timeout_rolls_back_the_created_folder() {
         let env = TestEnv::new();
+        let source = env.repo_with_commit("source");
         let base = env.folder("parent");
         let destination = Path::new(&base).join("timed-out");
-        env.git.set_clone_error(ProjectError::Git {
-            code: "timeout".into(),
-            message: "Git operation timed out".into(),
-            output: Some("hanging clone".into()),
-            status: 409,
-        });
         let error = env
-            .projects
             .create_project_from_folder(
                 &json!({
                     "name": "Timed out",
                     "repo_path": destination.to_string_lossy(),
-                    "clone_url": "https://example.com/team/app.git",
+                    "clone_url": source.clone(),
                 }),
                 CreateFromFolderOptions {
                     clone: true,
                     reuse_existing: false,
-                    timeout_ms: None,
+                    timeout_ms: Some(0),
                 },
                 &env.docs,
                 None,
@@ -794,11 +744,6 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error.code(), "timeout");
-        let call = env.git.clone_calls().pop().expect("clone called");
-        assert_eq!(
-            call.timeout,
-            Duration::from_millis(DEFAULT_CLONE_TIMEOUT_MS)
-        );
         assert!(!destination.exists());
         assert!(env.projects.list_projects(None).unwrap().is_empty());
     }
@@ -808,19 +753,13 @@ mod tests {
         let env = TestEnv::new();
         let base = env.folder("parent");
         let destination = Path::new(&base).join("app");
-        env.git.set_clone_error(ProjectError::Git {
-            code: "git_failed".into(),
-            message: "clone failed".into(),
-            output: Some("fatal: bad".into()),
-            status: 409,
-        });
+        let missing_source = Path::new(&base).join("missing-source");
         let error = env
-            .projects
             .create_project_from_folder(
                 &json!({
                     "name": "App",
                     "repo_path": destination.to_string_lossy(),
-                    "clone_url": "https://example.com/team/app.git",
+                    "clone_url": missing_source.to_string_lossy(),
                 }),
                 CreateFromFolderOptions {
                     clone: true,
@@ -833,7 +772,7 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error.code(), "git_failed");
-        assert_eq!(error.output(), Some("fatal: bad"));
+        assert!(error.output().is_some());
         assert!(!destination.exists());
         assert!(env.projects.list_projects(None).unwrap().is_empty());
     }
@@ -843,15 +782,15 @@ mod tests {
         let env = TestEnv::new();
         let base = env.folder("parent");
         let destination = Path::new(&base).join("app");
+        let missing_source = Path::new(&base).join("missing-source");
         let token = CancellationToken::new();
         token.cancel();
         let error = env
-            .projects
             .create_project_from_folder(
                 &json!({
                     "name": "App",
                     "repo_path": destination.to_string_lossy(),
-                    "clone_url": "https://example.com/team/app.git",
+                    "clone_url": missing_source.to_string_lossy(),
                 }),
                 CreateFromFolderOptions {
                     clone: true,
@@ -873,15 +812,15 @@ mod tests {
         let env = TestEnv::new();
         let base = env.folder("parent");
         let destination = Path::new(&base).join("app");
+        let missing_source = Path::new(&base).join("missing-source");
         let token = CancellationToken::new();
         token.cancel();
-        let _ = env
-            .projects
+        let error = env
             .create_project_from_folder(
                 &json!({
                     "name": "App",
                     "repo_path": destination.to_string_lossy(),
-                    "clone_url": "https://example.com/team/app.git",
+                    "clone_url": missing_source.to_string_lossy(),
                 }),
                 CreateFromFolderOptions {
                     clone: true,
@@ -891,9 +830,9 @@ mod tests {
                 Some(token),
                 None,
             )
-            .await;
-        let call = env.git.clone_calls().pop().expect("clone called");
-        assert!(call.cancelled);
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "cancelled");
         assert!(!destination.exists());
     }
 
@@ -906,23 +845,15 @@ mod tests {
         let marker = destination.join("keep.txt");
         std::fs::write(&marker, "keep").unwrap();
         let url = "https://example.com/team/app.git";
-        env.git.set_repo(&destination, true, Some(url));
-        env.git.set_clone_error(ProjectError::Git {
-            code: "git_failed".into(),
-            message: "should not happen".into(),
-            output: None,
-            status: 409,
-        });
+        env.init_repo_with_origin(&destination, url);
         // Reuse does not clone, so force failure during creation with a
         // duplicate folder of another project and verify the folder stays.
-        env.projects
-            .create_project(
-                &json!({ "name": "Other", "repo_path": destination.to_string_lossy() }),
-                &env.docs,
-            )
-            .unwrap();
+        env.create_project(
+            &json!({ "name": "Other", "repo_path": destination.to_string_lossy() }),
+            &env.docs,
+        )
+        .unwrap();
         let error = env
-            .projects
             .create_project_from_folder(
                 &json!({
                     "name": "App",
@@ -965,7 +896,6 @@ mod tests {
     async fn non_project_kinds_go_through_create_project() {
         let env = TestEnv::new();
         let group = env
-            .projects
             .create_project_from_folder(
                 &json!({ "kind": "group", "name": "Group" }),
                 CreateFromFolderOptions::default(),
@@ -979,7 +909,6 @@ mod tests {
         assert!(Path::new(&group.repo_path).join("README.md").exists());
 
         let cloned = env
-            .projects
             .create_project_from_folder(
                 &json!({ "kind": "group", "name": "Group" }),
                 CreateFromFolderOptions {
@@ -999,17 +928,11 @@ mod tests {
     async fn group_membership_syncs_the_group_readme_after_creation() {
         let env = TestEnv::new();
         let group = env
-            .projects
             .create_project(&json!({ "kind": "group", "name": "Group" }), &env.docs)
             .unwrap();
         let folder = env.folder("member");
-        env.git.set_repo(
-            Path::new(&folder),
-            true,
-            Some("https://example.com/team/member.git"),
-        );
+        env.init_repo_with_origin(Path::new(&folder), "https://example.com/team/member.git");
         let member = env
-            .projects
             .create_project_from_folder(
                 &json!({
                     "name": "Member",

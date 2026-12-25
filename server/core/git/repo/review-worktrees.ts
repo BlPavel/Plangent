@@ -3,7 +3,7 @@ import os from 'node:os';
 import fs from 'node:fs/promises';
 import { createWorktree, removeWorktree, pruneWorktrees } from '../../../infrastructure/git/operations';
 import { hasReviewWorktree, registerReviewWorktree, activeReviewWorktrees, deactivateReviewWorktree, findReviewWorkspace } from '../../../infrastructure/db/repositories/git/review-worktrees';
-import { restoreReviewLibrary } from '../../library';
+import { restoreWorkspaceOverlay } from '../../../infrastructure/agent-instructions/adapter';
 import { DomainError } from '../../../models/domain-error';
 
 /** Caller serializes the complete workflow, including session creation or closure. */
@@ -34,7 +34,7 @@ export async function removeReviewWorktrees(root: string, reviewId: string): Pro
   let failure: unknown;
   for (const worktree of activeReviewWorktrees(reviewId)) {
     try {
-      restoreReviewLibrary(worktree.path);
+      restoreWorkspaceOverlay(worktree.path);
       await removeWorktreeAt(root, worktree.path);
       deactivateReviewWorktree(reviewId, worktree.head);
     } catch (error) { failure ??= error; }

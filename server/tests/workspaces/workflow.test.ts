@@ -145,7 +145,7 @@ test('work roots: task numbering, HTTP, subscriptions, review, baseline and para
       const { stopWatchPlanFile } = await import('../../core-services').then(() => import('../../core/preparation/plan-file'));
       const { taskReviewBrief, addTaskRemark, submitTaskReview } = await import('../../core-services').then(() => import('../../core/review/code/task-review'));
       queues.initQueues(); host.configureSessionHost({ mcp: () => [] });
-      const inspector = createAgent({ name: 'Root inspector', command: process.execPath, acp_command: process.execPath,
+      const inspector = await createAgent({ name: 'Root inspector', command: process.execPath, acp_command: process.execPath,
         acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs'), '--inspect-workspace', '--hold-task-review'] });
       createPlan({ task_id: first.id, content: '- [ ] (p1) Implement' });
       const queue = queues.replaceStages(queues.getQueue(first.id, project.id), [

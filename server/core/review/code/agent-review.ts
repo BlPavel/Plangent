@@ -5,7 +5,7 @@ import { getProject } from '../../projects';
 import { reviewAgent } from '../../settings';
 import { rootForWorkspace } from '../../workspaces';
 import { readCodeFile } from '../../files';
-import { resolveMrReviewInstruction, resolveReviewSkill } from '../../library';
+import { resolveMrReviewInstruction, resolveReviewSkill } from '../../settings';
 import { DomainError } from '../../../models/domain-error';
 import { diffFile, oldFile, repositoryInfo, reviewBase, snapshot, taskWorktreeChanges, treeChanges } from '../../../infrastructure/git/operations';
 import { sendReviewBatch } from '../kernel';

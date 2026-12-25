@@ -48,7 +48,7 @@ test('multitask lifecycle: WorkState, repo closing, aggregate close-check, delet
 
     agents.initSessions();
     execution.initQueues();
-    const agent = agents.createAgent({
+    const agent = await agents.createAgent({
       name: 'Multitask lifecycle agent',
       command: process.execPath,
       acp_command: process.execPath,

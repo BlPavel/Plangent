@@ -14,8 +14,7 @@ test('editing shared instructions isolates project content', async () => {
   process.env.PLANGENT_DATA_DIR = path.join(root, 'data');
   const { getDb } = await import('../../infrastructure/db/schema');
   const { createProject } = await import('../../core-services').then(() => import('../../core/projects/index'));
-  const library = await import('../../core-services').then(() => import('../../core/library'));
-  const files = await import('../../core-services').then(() => import('../../core/library/library-manager'));
+  const library = await import('../../core-services').then(() => import('../../core/settings'));
   const { libraryRouter } = await import('../../core-services').then(() => import('../../api/http/routes/library'));
   const group = createProject({ kind: 'group', name: 'Group' });
   const project = createProject({ name: 'Project', repo_path: path.join(root, 'project'), group_id: group.id });
@@ -32,21 +31,21 @@ test('editing shared instructions isolates project content', async () => {
   try {
     for (const type of ['main', 'skill', 'command', 'plan-template', 'instruction-guide'] as LibraryItemType[]) {
       for (const direct of [false, true]) {
-        const item = library.createLibraryItem({
+        const item = await library.saveLibraryItem({
           type, slug: `${type}-${direct}`, title: 'Shared', scope: 'project',
           targets: direct ? [group.id, project.id] : [group.id],
+          content: 'GROUP',
         });
-        files.writeItemContent(item, 'GROUP');
         assert.ok(library.libraryItemsFor(project).some(i => i.id === item.id));
         const response = await request(`/${item.id}/detach`, 'POST', { projectId: project.id });
         assert.equal(response.status, 201);
         const copy = await response.json() as LibraryItem;
         assert.equal(copy.detached_from, item.id);
         assert.deepEqual(copy.targets, [project.id]);
-        assert.equal(files.readItemContent(copy), 'GROUP');
+        assert.equal(library.getLibraryItem(copy.id)?.content, 'GROUP');
         assert.equal((await request(`/${copy.id}`, 'PUT', { content: 'PROJECT' })).status, 200);
-        assert.equal(files.readItemContent(item), 'GROUP');
-        assert.equal(files.readItemContent(copy), 'PROJECT');
+        assert.equal(library.getLibraryItem(item.id)?.content, 'GROUP');
+        assert.equal(library.getLibraryItem(copy.id)?.content, 'PROJECT');
         assert.deepEqual(library.getLibraryItem(item.id)!.targets, [group.id]);
         assert.ok(library.getLibraryItem(item.id)!.excluded.includes(project.id));
         assert.ok(!library.libraryItemsFor(project).some(i => i.id === item.id));
@@ -54,24 +53,25 @@ test('editing shared instructions isolates project content', async () => {
         assert.ok(library.libraryItemsFor(group).some(i => i.id === item.id));
         assert.ok(library.libraryItemsFor(sibling).some(i => i.id === item.id));
         // Main content and agent overrides must also live separately from the shared files.
-        files.writeOverrideContent(item, 'test-agent', 'GROUP OVERRIDE');
-        files.writeOverrideContent(copy, 'test-agent', 'PROJECT OVERRIDE');
-        assert.equal(files.readOverrideContent(item, 'test-agent'), 'GROUP OVERRIDE');
-        assert.equal(files.readOverrideContent(copy, 'test-agent'), 'PROJECT OVERRIDE');
+        await library.saveLibraryOverride(item.id, 'test-agent', 'GROUP OVERRIDE');
+        await library.saveLibraryOverride(copy.id, 'test-agent', 'PROJECT OVERRIDE');
+        assert.equal(library.getLibraryItemOverride(item.id, 'test-agent'), 'GROUP OVERRIDE');
+        assert.equal(library.getLibraryItemOverride(copy.id, 'test-agent'), 'PROJECT OVERRIDE');
         assert.equal((await request(`/${copy.id}`, 'DELETE', {})).status, 200);
         assert.equal(library.getLibraryItem(copy.id), null);
-        assert.equal(files.readItemContent(item), 'GROUP');
+        assert.equal(library.getLibraryItem(item.id)?.content, 'GROUP');
         assert.ok(!library.libraryItemsFor(project).some(i => i.id === item.id));
-        library.setExcluded(item.id, project.id, false);
+        getDb().prepare('DELETE FROM library_item_exclusions WHERE item_id = ? AND project_id = ?').run(item.id, project.id);
         // Exclusion works even if the project has an explicit target as well as its group.
-        library.updateLibraryItem(item.id, { targets: [group.id, project.id] });
+        await library.saveLibraryItem({ targets: [group.id, project.id] }, { id: item.id });
         assert.equal((await request(`/${item.id}/exclude`, 'POST', { projectId: project.id })).status, 200);
         assert.deepEqual(library.getLibraryItem(item.id)!.targets, [group.id]);
         assert.ok(!library.libraryItemsFor(project).some(i => i.id === item.id));
         assert.ok(library.libraryItemsFor(sibling).some(i => i.id === item.id));
+        await library.removeLibraryItem(item.id);
       }
     }
-    const own = library.createLibraryItem({ type: 'skill', slug: 'own', title: 'Own', scope: 'project', targets: [project.id] });
+    const own = await library.saveLibraryItem({ type: 'skill', slug: 'own', title: 'Own', scope: 'project', targets: [project.id] });
     assert.equal((await request(`/${own.id}/detach`, 'POST', { projectId: project.id })).status, 400);
     assert.deepEqual(library.getLibraryItem(own.id)!.targets, [project.id]);
   } finally {

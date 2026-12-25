@@ -5,7 +5,7 @@
 //! `server/core/integrations/index.ts`. The service resolves and validates the
 //! input; the atomic write (including the own-account lifecycle and the reset
 //! of the cached session and last-check fields) lives in the repository.
-//! Cross-domain usage is checked through [`ConnectionUsageChecker`] only.
+//! Cross-domain usage checks live in `plangent-workflows`.
 
 use std::sync::Arc;
 
@@ -13,12 +13,9 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::models::{
-    AuthStrategy, CredentialMode, IntegrationConnection, IntegrationCredential, IntegrationError,
-    IntegrationsResult,
+    AuthStrategy, CredentialMode, IntegrationConnection, IntegrationCredential, IntegrationsResult,
 };
-use crate::repositories::{
-    ConnectionUsageChecker, IntegrationsRepository, OwnCredentialWrite, SaveConnectionWrite,
-};
+use crate::repositories::{IntegrationsRepository, OwnCredentialWrite, SaveConnectionWrite};
 use crate::services::credentials::reject_secret_fields;
 use crate::services::organizations::resolve_organization_id;
 use crate::services::validation::{
@@ -26,22 +23,15 @@ use crate::services::validation::{
     validation,
 };
 
-/// Connections CRUD on top of the storage and usage-check contracts.
+/// Connections CRUD on top of the storage contract.
 pub struct ConnectionsService {
     repo: Arc<dyn IntegrationsRepository>,
-    usage_checker: Arc<dyn ConnectionUsageChecker>,
 }
 
 impl ConnectionsService {
-    /// Wraps the shared repository and the cross-domain usage checker.
-    pub fn new(
-        repo: Arc<dyn IntegrationsRepository>,
-        usage_checker: Arc<dyn ConnectionUsageChecker>,
-    ) -> Self {
-        Self {
-            repo,
-            usage_checker,
-        }
+    /// Wraps the shared repository.
+    pub fn new(repo: Arc<dyn IntegrationsRepository>) -> Self {
+        Self { repo }
     }
 
     /// All connections ordered by name.
@@ -270,22 +260,6 @@ impl ConnectionsService {
             remove_own_credential_id,
         })
     }
-
-    /// Deletes a connection unless an external domain still uses it; in `own`
-    /// mode the private account is deleted with it.
-    pub fn delete(&self, id: &str) -> IntegrationsResult<()> {
-        let connection = required(self.repo.get_connection(id)?)?;
-        if self.usage_checker.is_connection_in_use(id)? {
-            return Err(IntegrationError::InUse {
-                message: "Connection is used by a source".into(),
-            });
-        }
-        let own_credential_id = match connection.credential_mode {
-            CredentialMode::Own => connection.credential_id.as_deref(),
-            _ => None,
-        };
-        self.repo.delete_connection(id, own_credential_id)
-    }
 }
 
 /// Parses `credential_mode` exactly like the Node membership check.
@@ -316,7 +290,6 @@ mod tests {
     use super::*;
     use crate::models::{ConnectionCheckStatus, CredentialStatus};
     use crate::repositories::sqlite::{init_sqlite_schema, SqliteIntegrationsRepository};
-    use crate::repositories::NoopUsageChecker;
     use crate::services::credentials::CredentialsService;
     use crate::services::organizations::OrganizationsService;
     use plangent_platform::db::sqlite::SqliteDatabase;
@@ -332,42 +305,18 @@ mod tests {
     }
 
     fn setup() -> Fixture {
-        setup_with_checker(Arc::new(NoopUsageChecker))
-    }
-
-    fn setup_with_checker(usage_checker: Arc<dyn ConnectionUsageChecker>) -> Fixture {
         let db = SqliteDatabase::open_in_memory().unwrap();
         init_sqlite_schema(&db).unwrap();
         let repo = Arc::new(SqliteIntegrationsRepository::new(db.clone()));
         let organizations = OrganizationsService::new(repo.clone());
         let credentials = CredentialsService::new(repo.clone(), Arc::new(InMemoryVault::new()));
-        let connections = ConnectionsService::new(repo.clone(), usage_checker);
+        let connections = ConnectionsService::new(repo.clone());
         Fixture {
             db,
             repo,
             organizations,
             credentials,
             connections,
-        }
-    }
-
-    /// A checker that reports the listed connections as used by projects.
-    struct UsedConnections(Vec<&'static str>);
-
-    impl ConnectionUsageChecker for UsedConnections {
-        fn is_connection_in_use(&self, connection_id: &str) -> IntegrationsResult<bool> {
-            Ok(self.0.contains(&connection_id))
-        }
-    }
-
-    /// A checker whose query fails; the error must reach the caller.
-    struct FailingChecker;
-
-    impl ConnectionUsageChecker for FailingChecker {
-        fn is_connection_in_use(&self, _connection_id: &str) -> IntegrationsResult<bool> {
-            Err(IntegrationError::Internal {
-                message: "usage check failed".into(),
-            })
         }
     }
 
@@ -1071,91 +1020,6 @@ mod tests {
         assert_eq!(kept.auth_strategy, connection.auth_strategy);
         assert_eq!(kept.auth_config, connection.auth_config);
         assert_eq!(kept.created_at, connection.created_at);
-    }
-
-    #[test]
-    fn delete_missing_connection_is_not_found() {
-        let f = setup();
-        assert_not_found(f.connections.delete("missing"));
-    }
-
-    #[test]
-    fn delete_refuses_a_connection_used_by_projects() {
-        let f = setup_with_checker(Arc::new(UsedConnections(vec!["conn"])));
-        let mut input = connection_input("Service");
-        input["credential_mode"] = json!("own");
-        input["own_credential"] = json!({ "username": "bob" });
-        let connection = f.connections.save(&input, Some("conn")).unwrap();
-        let error = f.connections.delete("conn").unwrap_err();
-        assert_eq!(error.code(), "in_use");
-        assert_eq!(error.status(), 409);
-        assert_eq!(error.to_string(), "Connection is used by a source");
-        assert!(f.connections.get("conn").unwrap().is_some());
-        assert!(f
-            .credentials
-            .get(&connection.credential_id.unwrap())
-            .unwrap()
-            .is_some());
-    }
-
-    #[test]
-    fn delete_propagates_usage_checker_errors() {
-        let f = setup_with_checker(Arc::new(FailingChecker));
-        f.connections
-            .save(&connection_input("Service"), Some("conn"))
-            .unwrap();
-        let error = f.connections.delete("conn").unwrap_err();
-        assert_eq!(error.code(), "internal");
-        assert_eq!(error.to_string(), "usage check failed");
-        assert!(f.connections.get("conn").unwrap().is_some());
-    }
-
-    #[test]
-    fn delete_removes_the_connection_and_its_own_account_only() {
-        let f = setup();
-        f.organizations
-            .save(&json!({ "name": "Org" }), Some("org"))
-            .unwrap();
-        seed_credential(&f, "shared", Some("org"));
-        f.organizations
-            .save(&json!({ "credential_id": "shared" }), Some("org"))
-            .unwrap();
-
-        let mut own_input = connection_input("Own");
-        own_input["credential_mode"] = json!("own");
-        own_input["own_credential"] = json!({ "username": "bob" });
-        let own = f.connections.save(&own_input, None).unwrap();
-        let own_id = own.credential_id.clone().unwrap();
-        seed_session(&f.repo, &own.id, &own_id);
-
-        let mut explicit_input = connection_input("Explicit");
-        explicit_input["organization_id"] = json!("org");
-        explicit_input["credential_mode"] = json!("credential");
-        explicit_input["credential_id"] = json!("shared");
-        let explicit = f.connections.save(&explicit_input, None).unwrap();
-
-        let mut inherit_input = connection_input("Inherit");
-        inherit_input["organization_id"] = json!("org");
-        let inherit = f.connections.save(&inherit_input, None).unwrap();
-
-        f.connections.delete(&own.id).unwrap();
-        assert!(f.connections.get(&own.id).unwrap().is_none());
-        assert!(f.credentials.get(&own_id).unwrap().is_none());
-        assert!(f.repo.load_session(&own.id).unwrap().is_none());
-
-        f.connections.delete(&explicit.id).unwrap();
-        assert!(f.credentials.get("shared").unwrap().is_some());
-        f.connections.delete(&inherit.id).unwrap();
-        assert_eq!(
-            f.organizations
-                .get("org")
-                .unwrap()
-                .unwrap()
-                .credential_id
-                .as_deref(),
-            Some("shared")
-        );
-        assert!(f.connections.list().unwrap().is_empty());
     }
 
     #[test]

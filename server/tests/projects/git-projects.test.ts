@@ -69,7 +69,7 @@ test('project storage, clone conflicts/cleanup, busy guards and HTTP commit vali
     const project = await createProjectFromFolder({ name: 'Clone', repo_path: destination, clone_url: repo, group_id: group.id, git_settings: { base_branch: 'main', include_description: false } }, true);
     assert.equal(project.clone_url, repo); assert.equal(effectiveGitSettings(project.id).values.base_branch, 'main');
     assert.equal(effectiveGitSettings(project.id).values.include_description, false);
-    updateProject(project.id, { git_settings: {} });
+    await updateProject(project.id, { git_settings: {} });
     assert.equal(effectiveGitSettings(project.id).values.base_branch, '');
     assert.equal(effectiveGitSettings(project.id).values.include_description, true);
     assert.equal(getProject(project.id)?.repo_path, destination);
@@ -104,7 +104,7 @@ test('project storage, clone conflicts/cleanup, busy guards and HTTP commit vali
     assert.equal((await post(api + '/commit', { title: 'Generated with Claude Code' })).status, 409);
     assert.equal((await post(api + '/commit', { title: 'Generated with Claude Code', overrideForbidden: true })).status, 200);
     await fs.writeFile(path.join(destination, 'file'), 'changed again'); await post(api + '/stage', { paths: ['file'] });
-    updateProject(project.id, { git_settings: { commit_pattern: '^TASK-' } });
+    await updateProject(project.id, { git_settings: { commit_pattern: '^TASK-' } });
     // Team format is a warning; the same check drives the client's yellow highlight.
     const check = await (await post(api + '/commit-message', { title: 'fix' })).json() as { violations: { kind: string }[] }; assert.equal(check.violations[0].kind, 'format');
     assert.equal((await post(api + '/commit', { title: 'fix' })).status, 200);
@@ -120,7 +120,7 @@ test('project storage, clone conflicts/cleanup, busy guards and HTTP commit vali
     assert.equal(preview.connection_id, connection.id); assert.equal(preview.host_project_path, 'group/sub/repo');
     const metadataProject = await createProjectFromFolder({ name: 'Metadata', repo_path: repo });
     assert.equal(metadataProject.connection_id, connection.id);
-    updateProject(metadataProject.id, { connection_id: null }); assert.equal(getProject(metadataProject.id)?.connection_id, null);
+    await updateProject(metadataProject.id, { connection_id: null }); assert.equal(getProject(metadataProject.id)?.connection_id, null);
     saveConnection({ name: 'Another hosting connection', base_url: 'https://git.example:8443', auth_strategy: 'basic', auth_config: { check_path: '/api/v4/user' } });
     assert.equal((await inspectProjectGit(repo)).connection_id, null);
     assert.equal((await inspectProjectGit(nonrepo)).repository, false);

@@ -6,22 +6,9 @@ import {
 import { agentCliStatus, installAgentCliForAgent, updateAgentCli, agentLimits, AgentCliMissingError, agentOptions, cachedAgentOptions } from '../../../core/agents';
 import { DomainError } from '../../../models/domain-error';
 import type { Agent } from '../../../models';
-import { removeAgentLibraryFiles, syncAll } from '../../../core/library';
 
 export const agentsRouter = Router();
 const agentsRouterRoutes = typedRoutes(agentsRouter, '/api/agents');
-
-/** Keep synced library files and their Git excludes in step with the agent catalog. */
-async function resyncLibrary(): Promise<void> {
-  try { await syncAll(); }
-  catch (error) { console.error('[agents] library sync failed:', error); }
-}
-
-function forgetAgentFiles(agent: Agent | null): void {
-  if (!agent) return;
-  try { removeAgentLibraryFiles(agent); }
-  catch (error) { console.error('[agents] failed to remove library files:', error); }
-}
 
 agentsRouterRoutes.json('GET /api/agents', (_req, res) => {
   res.json(listAgents());
@@ -81,8 +68,7 @@ agentsRouterRoutes.json('POST /api/agents', async (req, res) => {
   if (!data.name?.trim()) return res.status(400).json({ error: 'Укажите название агента' });
   if (!data.acp_command?.trim()) return res.status(400).json({ error: 'Укажите команду ACP-адаптера' });
   try {
-    const agent = createAgent(data as AgentInput);
-    await resyncLibrary();
+    const agent = await createAgent(data as AgentInput);
     res.status(201).json(agent);
   }
   catch (e) { res.status(400).json({ error: /UNIQUE/.test(String(e)) ? 'Агент с таким названием уже есть' : String(e) }); }
@@ -91,12 +77,8 @@ agentsRouterRoutes.json('POST /api/agents', async (req, res) => {
 agentsRouterRoutes.json('PATCH /api/agents/:id', async (req, res) => {
   if (req.body?.use_proxy !== undefined && typeof req.body.use_proxy !== 'boolean') return res.status(400).json({ error: 'use_proxy must be a boolean' });
   try {
-    const before = getAgent(req.params.id);
     const a = await updateAgent(req.params.id, pick(req.body));
     if (!a) return res.status(404).json({ error: 'Not found' });
-    const layoutChanged = JSON.stringify(before?.layout_profile ?? null) !== JSON.stringify(a.layout_profile ?? null);
-    if (before && (layoutChanged || (before.active && !a.active))) forgetAgentFiles(before);
-    if (layoutChanged || before?.name !== a.name || before?.active !== a.active) await resyncLibrary();
     res.json(a);
   } catch (error) {
     if (error instanceof DomainError) return res.status(error.status).json({ error: error.message });
@@ -114,11 +96,8 @@ agentsRouterRoutes.json('POST /api/agents/:id/update', async (req, res) => {
 
 agentsRouterRoutes.empty('DELETE /api/agents/:id', async (req, res) => {
   try {
-    const before = getAgent(req.params.id);
     const ok = await deleteAgent(req.params.id);
     if (!ok) return res.status(404).json({ error: 'Not found' });
-    forgetAgentFiles(before);
-    await resyncLibrary();
     res.status(204).end();
   } catch (error: unknown) {
     if (error instanceof DomainError) return res.status(error.status).json({ error: error.message });

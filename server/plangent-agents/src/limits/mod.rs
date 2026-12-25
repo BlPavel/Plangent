@@ -12,6 +12,8 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use plangent_settings::Settings;
+use plangent_terminals::{ProcessTree, SystemProcessTree};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin};
@@ -24,7 +26,7 @@ use crate::acp::process::{
 };
 use crate::models::{AgentLimits, AgentRuntimeConfig, AgentsError, AgentsResult};
 use crate::proxy::enforce_agent_proxy;
-use crate::repositories::{AgentConfigLookup, ProcessTreeTerminator};
+use crate::settings::get_agent_config;
 
 /// Background cache lifetime of a limits snapshot.
 pub const TTL: Duration = Duration::from_secs(5 * 60);
@@ -546,14 +548,13 @@ pub fn parse_opencode_usage(payload: &Value) -> Result<Vec<Value>, String> {
     Ok(windows)
 }
 
-async fn stop_child(
-    pid: Option<u32>,
-    child: &mut Child,
-    terminator: &Arc<dyn ProcessTreeTerminator>,
-    already_waited: bool,
-) {
+async fn kill_process_tree(pid: u32) {
+    let _ = SystemProcessTree::new().kill_process_tree(pid).await;
+}
+
+async fn stop_child(pid: Option<u32>, child: &mut Child, already_waited: bool) {
     if let Some(pid) = pid {
-        let _ = terminator.kill_process_tree(pid).await;
+        kill_process_tree(pid).await;
     }
     if !already_waited {
         let _ = child.kill().await;
@@ -566,7 +567,6 @@ async fn run_json_command(
     command: &str,
     args: &[String],
     timeout_duration: Duration,
-    terminator: &Arc<dyn ProcessTreeTerminator>,
 ) -> Result<Value, String> {
     let mut builder = build_command(command, args, env, Some(&std::env::temp_dir()));
     builder
@@ -594,12 +594,12 @@ async fn run_json_command(
     .await;
     let bytes = match read_result {
         Err(_) => {
-            stop_child(pid, &mut child, terminator, false).await;
+            stop_child(pid, &mut child, false).await;
             let _ = stderr_task.await;
             return Err("CLI не ответил вовремя".to_string());
         }
         Ok(Err(error)) => {
-            stop_child(pid, &mut child, terminator, false).await;
+            stop_child(pid, &mut child, false).await;
             let _ = stderr_task.await;
             return Err(format!("CLI ошибка чтения: {error}"));
         }
@@ -609,18 +609,18 @@ async fn run_json_command(
     let status = match timeout(remaining, child.wait()).await {
         Ok(Ok(status)) => status,
         Ok(Err(error)) => {
-            stop_child(pid, &mut child, terminator, false).await;
+            stop_child(pid, &mut child, false).await;
             let _ = stderr_task.await;
             return Err(error.to_string());
         }
         Err(_) => {
-            stop_child(pid, &mut child, terminator, false).await;
+            stop_child(pid, &mut child, false).await;
             let _ = stderr_task.await;
             return Err("CLI не ответил вовремя".to_string());
         }
     };
     if let Some(pid) = pid {
-        let _ = terminator.kill_process_tree(pid).await;
+        kill_process_tree(pid).await;
     }
     let _ = stderr_task.await;
     let stderr = stderr_snapshot(&stderr_buffer);
@@ -669,7 +669,6 @@ async fn run_rpc(
     command: &str,
     args: &[String],
     timeout_duration: Duration,
-    terminator: &Arc<dyn ProcessTreeTerminator>,
     mut on_message: impl FnMut(Option<&Value>) -> Vec<Value>,
     mut pick: impl FnMut(&Value) -> Result<Option<Value>, String>,
 ) -> Result<Value, String> {
@@ -697,7 +696,7 @@ async fn run_rpc(
     let (stderr_buffer, stderr_task) = spawn_stderr_collector(stderr_stream, 2000);
     let initial = on_message(None);
     if let Err(error) = write_messages(&mut stdin, &initial).await {
-        stop_child(pid, &mut child, terminator, false).await;
+        stop_child(pid, &mut child, false).await;
         let _ = stderr_task.await;
         return Err(format!("CLI ошибка записи: {error}"));
     }
@@ -735,17 +734,17 @@ async fn run_rpc(
     };
     match timeout(timeout_duration, loop_future).await {
         Err(_) => {
-            stop_child(pid, &mut child, terminator, false).await;
+            stop_child(pid, &mut child, false).await;
             let _ = stderr_task.await;
             Err("CLI не ответил вовремя".to_string())
         }
         Ok(Ok(value)) => {
-            stop_child(pid, &mut child, terminator, false).await;
+            stop_child(pid, &mut child, false).await;
             let _ = stderr_task.await;
             Ok(value)
         }
         Ok(Err(RpcLoopError::Message(message))) => {
-            stop_child(pid, &mut child, terminator, false).await;
+            stop_child(pid, &mut child, false).await;
             let _ = stderr_task.await;
             Err(message)
         }
@@ -754,13 +753,13 @@ async fn run_rpc(
             let status = match timeout(remaining, child.wait()).await {
                 Ok(Ok(status)) => Some(status),
                 _ => {
-                    stop_child(pid, &mut child, terminator, false).await;
+                    stop_child(pid, &mut child, false).await;
                     None
                 }
             };
             if status.is_some() {
                 if let Some(pid) = pid {
-                    let _ = terminator.kill_process_tree(pid).await;
+                    kill_process_tree(pid).await;
                 }
             }
             let _ = stderr_task.await;
@@ -786,7 +785,6 @@ async fn claude_limits(
     config: &AgentRuntimeConfig,
     env: &BTreeMap<String, String>,
     timing: &LimitsTiming,
-    terminator: &Arc<dyn ProcessTreeTerminator>,
 ) -> Result<Vec<Value>, String> {
     let command = provider_command(config, "claude");
     let mut args = vec![
@@ -812,7 +810,6 @@ async fn claude_limits(
         command,
         &args,
         timing.timeout,
-        terminator,
         |message| match message {
             None => vec![json!({
                 "type": "control_request",
@@ -871,7 +868,6 @@ async fn codex_limits(
     config: &AgentRuntimeConfig,
     env: &BTreeMap<String, String>,
     timing: &LimitsTiming,
-    terminator: &Arc<dyn ProcessTreeTerminator>,
     client_version: &str,
 ) -> Result<Vec<Value>, String> {
     let command = provider_command(config, "codex");
@@ -889,7 +885,6 @@ async fn codex_limits(
         command,
         &args,
         timing.timeout,
-        terminator,
         |message| match message {
             None => vec![json!({
                 "id": 1,
@@ -934,7 +929,6 @@ async fn antigravity_limits(
     config: &AgentRuntimeConfig,
     env: &BTreeMap<String, String>,
     timing: &LimitsTiming,
-    terminator: &Arc<dyn ProcessTreeTerminator>,
 ) -> Result<Vec<Value>, String> {
     let command = provider_command(config, "agy");
     let args = vec![
@@ -943,7 +937,7 @@ async fn antigravity_limits(
         "--output-format".to_string(),
         "json".to_string(),
     ];
-    let payload = run_json_command(env, command, &args, timing.timeout, terminator).await?;
+    let payload = run_json_command(env, command, &args, timing.timeout).await?;
     parse_antigravity_usage(&payload)
 }
 
@@ -951,7 +945,6 @@ async fn opencode_limits(
     config: &AgentRuntimeConfig,
     env: &BTreeMap<String, String>,
     timing: &LimitsTiming,
-    terminator: &Arc<dyn ProcessTreeTerminator>,
 ) -> Result<Vec<Value>, String> {
     let command = provider_command(config, "opencode");
     let args = vec![
@@ -959,7 +952,7 @@ async fn opencode_limits(
         "get".to_string(),
         "/api/experimental/usage/limits".to_string(),
     ];
-    let payload = run_json_command(env, command, &args, timing.timeout, terminator).await?;
+    let payload = run_json_command(env, command, &args, timing.timeout).await?;
     parse_opencode_usage(&payload)
 }
 
@@ -984,7 +977,6 @@ fn normalize_windows(windows: Vec<Value>) -> Vec<Value> {
 async fn read_limits(
     config: AgentRuntimeConfig,
     env: LaunchEnv,
-    terminator: Arc<dyn ProcessTreeTerminator>,
     timing: LimitsTiming,
     client_version: String,
 ) -> AgentLimits {
@@ -1005,16 +997,12 @@ async fn read_limits(
             .await
             .map_err(|error| error.to_string())?;
         match kind {
-            LimitsProvider::Claude => claude_limits(&config, &env_map, &timing, &terminator).await,
+            LimitsProvider::Claude => claude_limits(&config, &env_map, &timing).await,
             LimitsProvider::Codex => {
-                codex_limits(&config, &env_map, &timing, &terminator, &client_version).await
+                codex_limits(&config, &env_map, &timing, &client_version).await
             }
-            LimitsProvider::Antigravity => {
-                antigravity_limits(&config, &env_map, &timing, &terminator).await
-            }
-            LimitsProvider::Opencode => {
-                opencode_limits(&config, &env_map, &timing, &terminator).await
-            }
+            LimitsProvider::Antigravity => antigravity_limits(&config, &env_map, &timing).await,
+            LimitsProvider::Opencode => opencode_limits(&config, &env_map, &timing).await,
         }
     }
     .await;
@@ -1044,9 +1032,8 @@ struct CacheSlot {
 }
 
 struct LimitsInner {
-    configs: Arc<dyn AgentConfigLookup>,
+    settings: Arc<Settings>,
     env: LaunchEnv,
-    terminator: Arc<dyn ProcessTreeTerminator>,
     timing: LimitsTiming,
     cache: Mutex<HashMap<String, CacheSlot>>,
 }
@@ -1078,27 +1065,17 @@ async fn await_limits(
 
 impl LimitsService {
     /// Creates a limits service with the production timing constants.
-    pub fn new(
-        configs: Arc<dyn AgentConfigLookup>,
-        env: LaunchEnv,
-        terminator: Arc<dyn ProcessTreeTerminator>,
-    ) -> Self {
-        Self::with_timing(configs, env, terminator, LimitsTiming::default())
+    pub fn new(settings: Arc<Settings>, env: LaunchEnv) -> Self {
+        Self::with_timing(settings, env, LimitsTiming::default())
     }
 
     /// Creates a limits service with custom cache/timeout timings (used by
     /// tests).
-    pub fn with_timing(
-        configs: Arc<dyn AgentConfigLookup>,
-        env: LaunchEnv,
-        terminator: Arc<dyn ProcessTreeTerminator>,
-        timing: LimitsTiming,
-    ) -> Self {
+    pub fn with_timing(settings: Arc<Settings>, env: LaunchEnv, timing: LimitsTiming) -> Self {
         Self {
             inner: Arc::new(LimitsInner {
-                configs,
+                settings,
                 env,
-                terminator,
                 timing,
                 cache: Mutex::new(HashMap::new()),
             }),
@@ -1113,10 +1090,7 @@ impl LimitsService {
         force: bool,
         client_version: &str,
     ) -> AgentsResult<AgentLimits> {
-        let config = self
-            .inner
-            .configs
-            .get_agent_config(agent_id)?
+        let config = get_agent_config(self.inner.settings.as_ref(), agent_id)?
             .ok_or_else(|| AgentsError::not_found("Агент не найден"))?;
         let inner = self.inner.clone();
         let config_for_read = config.clone();
@@ -1142,7 +1116,6 @@ impl LimitsService {
                     let result = read_limits(
                         config_for_read,
                         inner.env.clone(),
-                        Arc::clone(&inner.terminator),
                         inner.timing,
                         client_version,
                     )

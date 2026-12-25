@@ -32,7 +32,7 @@ test('done closes task agents, preserves documents/history and reopen restores f
   repository.initSessions();
   queues.initQueues();
   host.configureSessionHost({ mcp: () => [] });
-  const agent = createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath,
+  const agent = await createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath,
     acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs')] });
   const project = createProject({ name: 'Lifecycle', repo_path: root });
   const task = createTask({ project_id: project.id, key: 'LIFE' });

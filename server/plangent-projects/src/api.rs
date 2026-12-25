@@ -2,53 +2,49 @@
 //!
 //! [`Projects`] assembles the project lifecycle, group README generation,
 //! agent access roots and Git folder setup over a caller-provided
-//! `projects` repository, Git settings validator, integration connections
-//! lookup, Git operations and active-task counter. It contains no SQL and no
-//! business rules: every method delegates to `services/`.
+//! `projects` repository, the direct `plangent-git` and
+//! `plangent-integrations` facades, Git settings validation and the
+//! active-task counter. It contains no SQL and no business rules: every method
+//! delegates to `services/`.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use plangent_git::Git;
+use plangent_integrations::Integrations;
 use plangent_platform::db::sqlite::SqliteDatabase;
-use serde_json::Value;
 
 use crate::models::{
-    CreateFromFolderOptions, OutputCallback, Project, ProjectGitInspection, ProjectKind,
-    ProjectWithActiveTasks, ProjectsResult,
+    Project, ProjectGitInspection, ProjectKind, ProjectWithActiveTasks, ProjectsResult,
 };
 use crate::repositories::sqlite::{init_sqlite_schema, SqliteProjectsRepository};
-use crate::repositories::{
-    ActiveTasksCounter, CancellationToken, ConnectionsLookup, DocsSourceHooks,
-    GitSettingsValidator, ProjectGitOperations, ProjectsRepository,
-};
+use crate::repositories::{ActiveTasksCounter, DocsSourceHooks, ProjectsRepository};
 use crate::services::{self, Context};
 
 /// Fully assembled projects domain.
 pub struct Projects {
     repo: Arc<dyn ProjectsRepository>,
-    git_settings: Arc<dyn GitSettingsValidator>,
-    connections: Arc<dyn ConnectionsLookup>,
-    git: Arc<dyn ProjectGitOperations>,
+    integrations: Arc<Integrations>,
+    git: Git,
     active_tasks: Arc<dyn ActiveTasksCounter>,
     data_dir: PathBuf,
     write_lock: Mutex<()>,
 }
 
 impl Projects {
-    /// Builds the facade for any repository and cross-domain ports (SQLite
-    /// and the Node-owned docs engine today; mocks and PostgreSQL later).
+    /// Builds the facade for any repository, integrations and Git facades
+    /// (SQLite and the Node-owned docs engine today; mocks and PostgreSQL
+    /// later).
     pub fn new(
         repo: Arc<dyn ProjectsRepository>,
-        git_settings: Arc<dyn GitSettingsValidator>,
-        connections: Arc<dyn ConnectionsLookup>,
-        git: Arc<dyn ProjectGitOperations>,
+        integrations: Arc<Integrations>,
+        git: Git,
         active_tasks: Arc<dyn ActiveTasksCounter>,
         data_dir: PathBuf,
     ) -> Self {
         Self {
             repo,
-            git_settings,
-            connections,
+            integrations,
             git,
             active_tasks,
             data_dir,
@@ -59,16 +55,14 @@ impl Projects {
     /// Convenience factory for the standard SQLite storage.
     pub fn with_sqlite(
         db: SqliteDatabase,
-        git_settings: Arc<dyn GitSettingsValidator>,
-        connections: Arc<dyn ConnectionsLookup>,
-        git: Arc<dyn ProjectGitOperations>,
+        integrations: Arc<Integrations>,
+        git: Git,
         active_tasks: Arc<dyn ActiveTasksCounter>,
         data_dir: PathBuf,
     ) -> Self {
         Self::new(
             Arc::new(SqliteProjectsRepository::new(db)),
-            git_settings,
-            connections,
+            integrations,
             git,
             active_tasks,
             data_dir,
@@ -81,12 +75,11 @@ impl Projects {
         init_sqlite_schema(db)
     }
 
-    fn context(&self) -> Context<'_> {
+    pub(crate) fn context(&self) -> Context<'_> {
         Context {
             repo: self.repo.as_ref(),
-            git_settings: self.git_settings.as_ref(),
-            connections: self.connections.as_ref(),
-            git: self.git.as_ref(),
+            integrations: self.integrations.as_ref(),
+            git: &self.git,
             active_tasks: self.active_tasks.as_ref(),
             data_dir: &self.data_dir,
             write_lock: &self.write_lock,
@@ -128,23 +121,18 @@ impl Projects {
         services::projects::is_connection_in_use(&self.context(), connection_id)
     }
 
-    /// Creates a project, group or source after validating every invariant.
-    pub fn create_project(
+    /// Whether an integration connection is referenced, checked inside `tx`.
+    pub fn is_connection_in_use_in_tx(
         &self,
-        input: &Value,
-        docs_hooks: &dyn DocsSourceHooks,
-    ) -> ProjectsResult<Project> {
-        services::projects::create_project(&self.context(), input, docs_hooks)
+        tx: &mut plangent_platform::db::sqlite::SqliteTransaction<'_>,
+        connection_id: &str,
+    ) -> ProjectsResult<bool> {
+        self.repo.is_connection_in_use_in_tx(tx, connection_id)
     }
 
-    /// Updates an existing project; `None` when the identifier is unknown.
-    pub fn update_project(
-        &self,
-        id: &str,
-        input: &Value,
-        docs_hooks: &dyn DocsSourceHooks,
-    ) -> ProjectsResult<Option<Project>> {
-        services::projects::update_project(&self.context(), id, input, docs_hooks)
+    /// Clears `default_agent_id` on every row that still points at the agent.
+    pub fn clear_default_agent(&self, agent_id: &str) -> ProjectsResult<()> {
+        services::projects::clear_default_agent(&self.context(), agent_id)
     }
 
     /// Deletes a project; `false` when the identifier is unknown.
@@ -190,27 +178,6 @@ impl Projects {
         services::git_setup::inspect_project_git(&self.context(), root).await
     }
 
-    /// Connects an existing folder or clones a remote while creating a project.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn create_project_from_folder(
-        &self,
-        input: &Value,
-        options: CreateFromFolderOptions,
-        docs_hooks: &dyn DocsSourceHooks,
-        cancel: Option<CancellationToken>,
-        on_output: Option<OutputCallback>,
-    ) -> ProjectsResult<Project> {
-        services::git_setup::create_project_from_folder(
-            &self.context(),
-            input,
-            options,
-            docs_hooks,
-            cancel,
-            on_output,
-        )
-        .await
-    }
-
     /// Text of a managed docs source folder: `DATA_DIR/sources/<id>`.
     pub fn source_folder(&self, id: &str) -> ProjectsResult<PathBuf> {
         services::projects::source_folder(&self.data_dir, id)
@@ -233,7 +200,6 @@ mod tests {
     fn facade_delegates_crud_and_key_lookup() {
         let env = TestEnv::new();
         let project = env
-            .projects
             .create_project(
                 &json!({ "name": "Orders", "repo_path": env.folder("orders") }),
                 &env.docs,
@@ -260,7 +226,6 @@ mod tests {
             project.id
         );
         let updated = env
-            .projects
             .update_project(&project.id, &json!({ "name": "Renamed" }), &env.docs)
             .unwrap()
             .unwrap();
@@ -292,18 +257,18 @@ mod tests {
         let env = TestEnv::new();
         let facade = Projects::with_sqlite(
             db,
-            env.git_settings.clone(),
-            env.connections.clone(),
+            env.integrations.clone(),
             env.git.clone(),
             env.active_tasks.clone(),
             PathBuf::from(&env.data_dir),
         );
-        let project = facade
-            .create_project(
-                &json!({ "name": "Sqlite", "repo_path": env.folder("sqlite") }),
-                &env.docs,
-            )
-            .expect("create");
+        let project = crate::unchecked::create_project(
+            &facade,
+            &json!({ "name": "Sqlite", "repo_path": env.folder("sqlite") }),
+            &json!({ "validated": true }),
+            &env.docs,
+        )
+        .expect("create");
         assert_eq!(project.source_type, SourceType::Folder);
         assert_eq!(facade.list_projects(None).unwrap().len(), 1);
     }
@@ -312,11 +277,9 @@ mod tests {
     fn facade_group_members_and_active_task_listing() {
         let env = TestEnv::new();
         let group = env
-            .projects
             .create_project(&json!({ "kind": "group", "name": "Group" }), &env.docs)
             .unwrap();
         let member = env
-            .projects
             .create_project(
                 &json!({
                     "name": "Member",
@@ -351,8 +314,7 @@ mod tests {
         Projects::init_sqlite_schema(&db).expect("schema");
         let projects = Arc::new(Projects::with_sqlite(
             db,
-            env.git_settings.clone(),
-            env.connections.clone(),
+            env.integrations.clone(),
             env.git.clone(),
             env.active_tasks.clone(),
             PathBuf::from(&env.data_dir),
@@ -368,12 +330,14 @@ mod tests {
                     let docs = &env.docs;
                     scope.spawn(move || {
                         barrier.wait();
-                        projects.create_project(
+                        crate::unchecked::create_project(
+                            &projects,
                             &json!({
                                 "name": format!("Project {index}"),
                                 "key": "same",
                                 "repo_path": folder,
                             }),
+                            &json!({ "validated": true }),
                             docs,
                         )
                     })
@@ -387,26 +351,28 @@ mod tests {
         assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
         assert_eq!(projects.list_projects(None).unwrap().len(), 1);
 
-        let first = projects
-            .create_project(
-                &json!({
-                    "name": "First",
-                    "key": "first",
-                    "repo_path": env.folder("first"),
-                }),
-                &env.docs,
-            )
-            .unwrap();
-        let second = projects
-            .create_project(
-                &json!({
-                    "name": "Second",
-                    "key": "second",
-                    "repo_path": env.folder("second"),
-                }),
-                &env.docs,
-            )
-            .unwrap();
+        let first = crate::unchecked::create_project(
+            &projects,
+            &json!({
+                "name": "First",
+                "key": "first",
+                "repo_path": env.folder("first"),
+            }),
+            &json!({ "validated": true }),
+            &env.docs,
+        )
+        .unwrap();
+        let second = crate::unchecked::create_project(
+            &projects,
+            &json!({
+                "name": "Second",
+                "key": "second",
+                "repo_path": env.folder("second"),
+            }),
+            &json!({ "validated": true }),
+            &env.docs,
+        )
+        .unwrap();
         let barrier = std::sync::Barrier::new(2);
         let updates = std::thread::scope(|scope| {
             let handles: Vec<_> = [first.id.clone(), second.id.clone()]
@@ -417,7 +383,13 @@ mod tests {
                     let docs = &env.docs;
                     scope.spawn(move || {
                         barrier.wait();
-                        projects.update_project(&id, &json!({ "key": "taken" }), docs)
+                        crate::unchecked::update_project(
+                            &projects,
+                            &id,
+                            &json!({ "key": "taken" }),
+                            None,
+                            docs,
+                        )
                     })
                 })
                 .collect();

@@ -78,10 +78,10 @@ test('multitask stale tracking, approval guards and manual synchronization', asy
     host.configureSessionHost({ mcp: () => [] });
 
     const mockPath = path.resolve('server/tests/support/mock-acp-agent.mjs');
-    const plainAgent = agents.createAgent({
+    const plainAgent = await agents.createAgent({
       name: 'Plain sync agent', command: process.execPath, acp_command: process.execPath, acp_args: [mockPath],
     });
-    const holdAgent = agents.createAgent({
+    const holdAgent = await agents.createAgent({
       name: 'Hold sync agent', command: process.execPath, acp_command: process.execPath, acp_args: [mockPath, '--hold-task-sync'],
     });
 

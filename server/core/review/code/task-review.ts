@@ -21,7 +21,7 @@ import { analysisToolContext } from '../../preparation';
 import { repositoryInfo, reviewBase, taskWorktreeChanges } from '../../../infrastructure/git/operations';
 import type { WorkPOSTTasksTaskIdReviewBody } from '@contracts';
 import { reviews } from './reviews';
-import { resolveMrReviewInstruction, resolveReviewSkill } from '../../library';
+import { resolveMrReviewInstruction, resolveReviewSkill } from '../../settings';
 import { getOrchestrator } from '../../execution';
 import { isActive, saveQueue, getQueue, listTaskDeviations } from '../../execution';
 import { DomainError } from '../../../models/domain-error';

@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use plangent_settings::Settings;
 use serde_json::{json, Map, Value};
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
@@ -36,10 +37,8 @@ use crate::models::{
     UpstreamProxyConfig,
 };
 use crate::proxy::{check_agent_proxy as proxy_check, ProxyGateway, DEFAULT_PROXY_CHECK_TARGETS};
-use crate::repositories::{
-    AgentConfigLookup, AgentSessionsRepository, ProcessTreeTerminator, ProxyConfigLookup,
-    ReviewSessionCleaner, SessionHostCallbacks,
-};
+use crate::repositories::{AgentSessionsRepository, ReviewSessionCleaner, SessionHostCallbacks};
+use crate::settings::{get_agent_config, get_proxy_connection};
 
 use super::fs_guard::{resolve_physical_target, resolve_request_path};
 use super::guard::{
@@ -110,8 +109,7 @@ struct QueueWaiter {
 
 struct RuntimeInner {
     repository: Arc<dyn AgentSessionsRepository>,
-    configs: Arc<dyn AgentConfigLookup>,
-    proxies: Arc<dyn ProxyConfigLookup>,
+    settings: Arc<Settings>,
     review_cleaner: Arc<dyn ReviewSessionCleaner>,
     callbacks: Mutex<Option<Arc<dyn SessionHostCallbacks>>>,
     gateway: ProxyGateway,
@@ -301,32 +299,28 @@ impl SessionsRuntime {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         repository: Arc<dyn AgentSessionsRepository>,
-        configs: Arc<dyn AgentConfigLookup>,
-        proxies: Arc<dyn ProxyConfigLookup>,
-        terminator: Arc<dyn ProcessTreeTerminator>,
+        settings: Arc<Settings>,
         review_cleaner: Arc<dyn ReviewSessionCleaner>,
         callbacks: Option<Arc<dyn SessionHostCallbacks>>,
         base_env: BTreeMap<String, String>,
         data_dir: PathBuf,
     ) -> Self {
         let gateway = ProxyGateway::new();
-        let launch_env =
-            LaunchEnv::new(gateway.clone(), proxies.clone(), base_env, data_dir.clone());
-        let pool = Arc::new(AdapterPool::new(terminator.clone()));
-        let probes = ProbeService::new(
-            configs.clone(),
-            repository.clone(),
-            launch_env.clone(),
-            terminator.clone(),
+        let launch_env = LaunchEnv::new(
+            gateway.clone(),
+            settings.clone(),
+            base_env,
+            data_dir.clone(),
         );
-        let one_shot = OneShotService::new(configs.clone(), launch_env.clone(), terminator.clone());
-        let cli = CliService::new(configs.clone(), repository.clone(), launch_env.clone());
-        let limits = LimitsService::new(configs.clone(), launch_env.clone(), terminator);
+        let pool = Arc::new(AdapterPool::new());
+        let probes = ProbeService::new(settings.clone(), repository.clone(), launch_env.clone());
+        let one_shot = OneShotService::new(settings.clone(), launch_env.clone());
+        let cli = CliService::new(settings.clone(), repository.clone(), launch_env.clone());
+        let limits = LimitsService::new(settings.clone(), launch_env.clone());
         Self {
             inner: Arc::new(RuntimeInner {
                 repository,
-                configs,
-                proxies,
+                settings,
                 review_cleaner,
                 callbacks: Mutex::new(callbacks),
                 gateway,
@@ -802,7 +796,7 @@ impl SessionsRuntime {
         &self,
         input: CreateSessionInput,
     ) -> AgentsResult<AgentSessionRecord> {
-        let config = self.inner.configs.get_agent_config(&input.agent_id)?;
+        let config = get_agent_config(self.inner.settings.as_ref(), &input.agent_id)?;
         if config.is_none() {
             return Err(AgentsError::validation(
                 "Агент удалён или не найден. Выберите другого агента.",
@@ -974,10 +968,7 @@ impl SessionsRuntime {
             }
         }
         let session = self.inner.repository.get_session(session_id)?;
-        let config = self
-            .inner
-            .configs
-            .get_agent_config(&session.agent_id)?
+        let config = get_agent_config(self.inner.settings.as_ref(), &session.agent_id)?
             .ok_or_else(|| {
                 AgentsError::validation("Агент удалён или не найден. Выберите другого агента.")
             })?;
@@ -2193,10 +2184,7 @@ impl SessionsRuntime {
         if session.agent_id == agent_id {
             return Ok(session);
         }
-        let config = self
-            .inner
-            .configs
-            .get_agent_config(agent_id)?
+        let config = get_agent_config(self.inner.settings.as_ref(), agent_id)?
             .ok_or_else(|| AgentsError::not_found("Агент не найден"))?;
         let live_busy = self.live(session_id).is_some_and(|state| {
             state.busy.load(Ordering::SeqCst) || state.loading.load(Ordering::SeqCst)
@@ -2214,7 +2202,7 @@ impl SessionsRuntime {
             return Err(AgentsError::conflict("Дождитесь окончания хода"));
         }
         self.close_session(session_id).await?;
-        if self.inner.configs.get_agent_config(agent_id)?.is_none()
+        if get_agent_config(self.inner.settings.as_ref(), agent_id)?.is_none()
             || self.inner.guard_state.is_changing(agent_id)
         {
             return Err(AgentsError::conflict(
@@ -2761,7 +2749,7 @@ impl SessionsRuntime {
     }
 
     pub(crate) async fn check_agent_proxy(&self) -> AgentsResult<AgentProxyCheck> {
-        let connection = self.inner.proxies.get_proxy_connection()?;
+        let connection = get_proxy_connection(self.inner.settings.as_ref())?;
         Ok(proxy_check(&connection, &DEFAULT_PROXY_CHECK_TARGETS).await)
     }
 
@@ -2770,10 +2758,7 @@ impl SessionsRuntime {
         agent_id: &str,
         extra_env: &BTreeMap<String, String>,
     ) -> AgentsResult<BTreeMap<String, String>> {
-        let config = self
-            .inner
-            .configs
-            .get_agent_config(agent_id)?
+        let config = get_agent_config(self.inner.settings.as_ref(), agent_id)?
             .ok_or_else(|| AgentsError::not_found("Агент не найден"))?;
         self.inner.launch_env.resolve(&config, extra_env).await
     }

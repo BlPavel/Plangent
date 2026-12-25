@@ -20,16 +20,18 @@ use crate::models::{
     SecretStorageStatus,
 };
 use crate::repositories::sqlite::{init_sqlite_schema, SqliteIntegrationsRepository};
-use crate::repositories::{ConnectionUsageChecker, IntegrationsRepository};
+use crate::repositories::IntegrationsRepository;
 use crate::services::auth::AuthService;
 use crate::services::connections::ConnectionsService;
 use crate::services::credentials::CredentialsService;
 use crate::services::organizations::OrganizationsService;
 use crate::services::requests::RequestsService;
 use crate::services::{presets, validation};
+use plangent_platform::db::sqlite::SqliteTransaction;
 
 /// Fully assembled integrations domain.
 pub struct Integrations {
+    repo: Arc<dyn IntegrationsRepository>,
     organizations: OrganizationsService,
     credentials: CredentialsService,
     connections: Arc<ConnectionsService>,
@@ -39,15 +41,14 @@ pub struct Integrations {
 }
 
 impl Integrations {
-    /// Builds the facade for any database, vault, usage checker and transport
+    /// Builds the facade for any database, vault and transport
     /// (SQLite and `reqwest` today; mocks and PostgreSQL later).
     pub fn new(
         repo: Arc<dyn IntegrationsRepository>,
         vault: Arc<dyn SecretVault>,
-        usage_checker: Arc<dyn ConnectionUsageChecker>,
         transport: Arc<dyn HttpTransport>,
     ) -> Self {
-        let connections = Arc::new(ConnectionsService::new(repo.clone(), usage_checker));
+        let connections = Arc::new(ConnectionsService::new(repo.clone()));
         let auth = Arc::new(AuthService::new(
             repo.clone(),
             vault.clone(),
@@ -56,6 +57,7 @@ impl Integrations {
         ));
         let requests = RequestsService::new(repo.clone(), auth.clone(), connections.clone());
         Self {
+            repo: repo.clone(),
             organizations: OrganizationsService::new(repo.clone()),
             credentials: CredentialsService::new(repo, vault.clone()),
             connections,
@@ -69,11 +71,10 @@ impl Integrations {
     pub fn with_sqlite(
         db: SqliteDatabase,
         vault: Arc<dyn SecretVault>,
-        usage_checker: Arc<dyn ConnectionUsageChecker>,
     ) -> IntegrationsResult<Self> {
         let repo = Arc::new(SqliteIntegrationsRepository::new(db));
         let transport = Arc::new(ReqwestTransport::new()?);
-        Ok(Self::new(repo, vault, usage_checker, transport))
+        Ok(Self::new(repo, vault, transport))
     }
 
     /// Applies the minimal DDL of the four `integration_*` tables (standalone
@@ -206,9 +207,32 @@ impl Integrations {
         self.connections.save(&input, id)
     }
 
-    /// Deletes a connection unless an external domain uses it.
-    pub fn delete_connection(&self, id: &str) -> IntegrationsResult<()> {
-        self.connections.delete(id)
+    /// Whether a connection still exists, checked inside an active transaction.
+    pub fn connection_exists_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        connection_id: &str,
+    ) -> IntegrationsResult<bool> {
+        self.repo.connection_exists_in_tx(tx, connection_id)
+    }
+
+    /// Reads one connection inside an active transaction (workflow use only).
+    pub(crate) fn get_connection_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        id: &str,
+    ) -> IntegrationsResult<Option<IntegrationConnection>> {
+        self.repo.get_connection_in_tx(tx, id)
+    }
+
+    /// Deletes one connection inside an active transaction (workflow use only).
+    pub(crate) fn delete_connection_in_tx(
+        &self,
+        tx: &mut SqliteTransaction<'_>,
+        id: &str,
+        own_credential_id: Option<&str>,
+    ) -> IntegrationsResult<()> {
+        self.repo.delete_connection_in_tx(tx, id, own_credential_id)
     }
 
     // Requests and checks
@@ -292,7 +316,6 @@ impl std::fmt::Debug for Integrations {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::repositories::NoopUsageChecker;
     use plangent_platform::secrets::{InMemoryVault, SecretResult, SecretVaultError};
     use serde_json::json;
 
@@ -319,12 +342,9 @@ mod tests {
     #[test]
     fn storage_status_reports_kind_availability_and_dev_storage() {
         let vault = Arc::new(InMemoryVault::new());
-        let facade = Integrations::with_sqlite(
-            SqliteDatabase::open_in_memory().expect("database"),
-            vault,
-            Arc::new(NoopUsageChecker),
-        )
-        .expect("facade");
+        let facade =
+            Integrations::with_sqlite(SqliteDatabase::open_in_memory().expect("database"), vault)
+                .expect("facade");
         let status = facade.storage_status();
         assert_eq!(status.kind, VaultKind::InMemory);
         assert!(status.available);
@@ -354,12 +374,8 @@ mod tests {
         Integrations::init_sqlite_schema(&db).expect("schema");
         // Applying the DDL twice must stay a no-op.
         Integrations::init_sqlite_schema(&db).expect("schema again");
-        let facade = Integrations::with_sqlite(
-            db,
-            Arc::new(InMemoryVault::new()),
-            Arc::new(NoopUsageChecker),
-        )
-        .expect("facade");
+        let facade =
+            Integrations::with_sqlite(db.clone(), Arc::new(InMemoryVault::new())).expect("facade");
 
         let organization = facade
             .save_organization(json!({ "name": "Org" }), Some("org"))
@@ -430,7 +446,14 @@ mod tests {
             None
         )
         .expect("matches"));
-        facade.delete_connection(&connection.id).expect("delete");
+        db.in_transaction(|tx| {
+            crate::unchecked::delete_connection_in_tx(&facade, tx, &connection.id).map_err(
+                |error| plangent_platform::db::DbError::Query {
+                    message: error.to_string(),
+                },
+            )
+        })
+        .expect("delete");
         assert!(facade.list_connections().expect("list").is_empty());
     }
 }

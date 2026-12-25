@@ -10,14 +10,14 @@ import { createTask, updateTask } from '../../core/tasks';
 import { workAttention, workEntry } from '../../core/work';
 import { getDb } from '../../infrastructure/db/schema';
 
-test('work state uses only its task sessions in the existing order', () => {
+test('work state uses only its task sessions in the existing order', async () => {
   initSessions();
   initQueues();
   const project = createProject({ name: 'Work', repo_path: path.join(os.tmpdir(), 'work') });
   const other = createProject({ name: 'Other', repo_path: path.join(os.tmpdir(), 'other') });
   const task = createTask({ project_id: project.id, kind: 'errand' });
   const neighbor = createTask({ project_id: project.id });
-  const agent = createAgent({ name: 'Test agent', command: process.execPath, acp_command: process.execPath });
+  const agent = await createAgent({ name: 'Test agent', command: process.execPath, acp_command: process.execPath });
   const options = { agent_id: agent.id, project_id: project.id, policy: 'ask' } as const;
   const first = createAgentSession({ ...options, task_id: task.id, role: 'errand' });
   const newest = createAgentSession({ ...options, task_id: task.id, role: 'errand' });

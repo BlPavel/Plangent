@@ -48,7 +48,7 @@ test('macOS preset update installs and launches a CLI from Plangent data', { ski
   ].join('\n'), { mode: 0o755 });
   process.env.PATH = agentCliPath(`${fixture}${path.delimiter}${originalPath ?? ''}`);
   const preset = agentPresets().qwen;
-  const agent = createAgent({ name: preset.name, command: preset.command, acp_command: preset.acp_command,
+  const agent = await createAgent({ name: preset.name, command: preset.command, acp_command: preset.acp_command,
     acp_args: preset.acp_args, update_command: preset.update_command });
   getDb().prepare('INSERT INTO agent_acp_options(agent_id, options, updated_at) VALUES (?,?,?)').run(agent.id, '{}', Date.now());
   assert.deepEqual(await updateAgentCli(agent.id), { cli: { ok: true, output: '' }, adapter: null });
@@ -88,20 +88,20 @@ test('managed CLI folders follow the npm layout of each platform', () => {
 
 test('native agents report an install plan; npx adapters do not', async t => {
   t.after(closeDb);
-  const native = createAgent({
+  const native = await createAgent({
     name: 'OpenCode plan', acp_command: 'opencode', acp_args: ['acp'], command: 'opencode',
     update_command: 'npm install -g @opencode/cli@latest',
   });
   const nativeStatus = await agentCliStatus(native);
   assert.equal(nativeStatus.installable, true);
   assert.equal(nativeStatus.package, '@opencode/cli@latest');
-  const adapter = createAgent({
+  const adapter = await createAgent({
     name: 'Codex adapter plan', acp_command: 'npx', acp_args: ['--yes', '@agentclientprotocol/codex-acp@2.7.0'],
     command: 'codex', update_command: 'npm install -g @openai/codex@latest',
   });
   const adapterStatus = await agentCliStatus(adapter);
   assert.equal(adapterStatus.installable, false);
-  const custom = createAgent({
+  const custom = await createAgent({
     name: 'Custom update plan', acp_command: 'opencode', acp_args: ['acp'], command: 'opencode',
     update_command: 'opencode upgrade',
   });
@@ -124,7 +124,7 @@ test('a missing native CLI installs into Plangent data and becomes launchable', 
   } else {
     await fs.writeFile(path.join(fixture, 'npm'), '#!/bin/sh\nexec node "$(dirname "$0")/fake-npm.cjs" "$@"\n', { mode: 0o755 });
   }
-  const agent = createAgent({
+  const agent = await createAgent({
     name: 'Fake', acp_command: 'plangent-fake', acp_args: [],
     env: { PATH: agentCliPath(`${fixture}${path.delimiter}${process.env.PATH ?? ''}`) },
     use_proxy: false, command: 'plangent-fake', update_command: 'npm install -g plangent-fake@latest',
@@ -140,8 +140,8 @@ test('a missing native CLI installs into Plangent data and becomes launchable', 
 test('deleting an agent after run removal clears project defaults and cached options', async t => {
   t.after(closeDb);
   const db = getDb();
-  const agent = createAgent({ name: 'Agent to delete', acp_command: 'node' });
-  const other = createAgent({ name: 'Agent to keep', acp_command: 'node' });
+  const agent = await createAgent({ name: 'Agent to delete', acp_command: 'node' });
+  const other = await createAgent({ name: 'Agent to keep', acp_command: 'node' });
   const insertProject = db.prepare('INSERT INTO projects (id, name, repo_path, default_agent_id) VALUES (?, ?, ?, ?)');
   insertProject.run('delete-project', 'Delete project', '/delete-project', agent.id);
   insertProject.run('keep-project', 'Keep project', '/keep-project', other.id);
@@ -165,7 +165,7 @@ test('soft deletion preserves chats and history, hides the agent and allows a re
   t.after(closeDb);
   const db = getDb();
   initSessions();
-  const agent = createAgent({ name: 'Agent with a chat', acp_command: 'node' });
+  const agent = await createAgent({ name: 'Agent with a chat', acp_command: 'node' });
   db.prepare('INSERT INTO projects (id, name, repo_path, default_agent_id) VALUES (?, ?, ?, ?)')
     .run('chat-project', 'Chat project', '/chat-project', agent.id);
   const session = createSession({ project_id: 'chat-project', agent_id: agent.id, role: 'chat', policy: 'ask' });
@@ -186,7 +186,7 @@ test('soft deletion preserves chats and history, hides the agent and allows a re
   closeDb();
   assert.equal(getAgent(agent.id), null, 'deleted agents stay hidden after reopening the database');
   assert.equal(getSession(session.id).metadata.deletedAgentName, agent.name);
-  const replacement = createAgent({ name: agent.name, acp_command: 'node' });
+  const replacement = await createAgent({ name: agent.name, acp_command: 'node' });
   assert.notEqual(replacement.id, agent.id);
   assert.equal(replacement.name, agent.name);
   assert.deepEqual(getDb().pragma('foreign_key_check'), []);
@@ -200,7 +200,7 @@ test('built-in agent presets seed without overwriting existing rows', async t =>
   assert.ok(claude);
   assert.ok(codex);
   assert.equal(claude!.layout_profile?.main?.file, 'CLAUDE.md');
-  const created = createAgent({ name: 'Custom preset test', acp_command: 'node' });
+  const created = await createAgent({ name: 'Custom preset test', acp_command: 'node' });
   initializeAgentPresets();
   assert.equal(getAgent(created.id)?.name, 'Custom preset test');
 });

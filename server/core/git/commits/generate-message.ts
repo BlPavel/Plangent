@@ -3,7 +3,7 @@ import { effectiveGitSettings, gitAgent } from '../../settings';
 import { getTask } from '../../tasks';
 import { activeWorkspace, rootForTask, rootForWorkspace } from '../../workspaces';
 import { stagedDiff } from '../../../infrastructure/git/operations';
-import { resolveCommitRules } from '../../library';
+import { resolveCommitRules } from '../../settings';
 import { cleanCommitMessage, validateCommitMessage } from './commit-message';
 import { oneShot } from '../../agents';
 import { DomainError } from '../../../models/domain-error';

@@ -1,14 +1,16 @@
 //! Hierarchical Git settings: defaults, validation, storage and inheritance.
 
+use plangent_projects::models::ProjectKind;
+use plangent_projects::Projects;
 use plangent_utils::regex::{validate_user_pattern, PatternFlags};
 
 use serde_json::Value;
 
 use crate::models::{
-    GitSettings, PartialGitSettings, ProjectSettingsRecord, ResolvedGitSettings, SettingSource,
-    SettingsError, SettingsResult, WorkspacePort,
+    GitSettings, PartialGitSettings, ResolvedGitSettings, SettingSource, SettingsError,
+    SettingsResult, WorkspacePort,
 };
-use crate::repositories::{ProjectSettingsLookup, SettingsRepository};
+use crate::repositories::SettingsRepository;
 
 /// Key of the app-wide Git settings row in `app_settings`.
 pub const GIT_SETTINGS_KEY: &str = "git-settings";
@@ -387,24 +389,24 @@ pub fn save_global_git_settings(
 /// Effective settings of a project with its group and the app-wide level.
 pub fn effective_git_settings(
     repo: &dyn SettingsRepository,
-    projects: &dyn ProjectSettingsLookup,
+    projects: &Projects,
     project_id: &str,
 ) -> SettingsResult<ResolvedGitSettings> {
-    let project =
-        projects
-            .get_project_settings(project_id)?
-            .ok_or_else(|| SettingsError::NotFound {
-                message: "Project not found".to_string(),
-            })?;
-    let own = if project.is_group {
-        without_project_only(&project.git_settings)
+    let project = projects
+        .get_project(project_id)?
+        .ok_or_else(|| SettingsError::NotFound {
+            message: "Project not found".to_string(),
+        })?;
+    let stored = stored_git_settings(&project.git_settings);
+    let own = if project.kind == ProjectKind::Group {
+        without_project_only(&stored)
     } else {
-        project.git_settings.clone()
+        stored
     };
-    let group = match &project.group_id {
+    let group = match project.group_id.as_deref() {
         Some(group_id) => projects
-            .get_project_settings(group_id)?
-            .map(|record: ProjectSettingsRecord| record.git_settings)
+            .get_project(group_id)?
+            .map(|record| stored_git_settings(&record.git_settings))
             .unwrap_or_default(),
         None => PartialGitSettings::default(),
     };
@@ -415,7 +417,7 @@ pub fn effective_git_settings(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{memory_repository, record, StubProjects};
+    use crate::test_support::{memory_repository, record, TestProjects};
     use serde_json::json;
 
     fn settings(value: Value) -> PartialGitSettings {
@@ -858,7 +860,7 @@ mod tests {
         )
         .expect("global");
 
-        let projects = StubProjects::default();
+        let projects = TestProjects::new();
         projects.insert(record(
             "group",
             true,
@@ -894,7 +896,7 @@ mod tests {
     #[test]
     fn effective_settings_of_a_group_drop_project_only_fields() {
         let repo = memory_repository();
-        let projects = StubProjects::default();
+        let projects = TestProjects::new();
         projects.insert(record(
             "group",
             true,
@@ -916,7 +918,7 @@ mod tests {
     #[test]
     fn effective_settings_require_the_project() {
         let repo = memory_repository();
-        let projects = StubProjects::default();
+        let projects = TestProjects::new();
         let error =
             effective_git_settings(repo.as_ref(), &projects, "missing").expect_err("missing");
         assert!(matches!(error, SettingsError::NotFound { .. }));

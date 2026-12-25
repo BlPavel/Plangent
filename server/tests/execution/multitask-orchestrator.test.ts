@@ -88,12 +88,12 @@ test('multitask orchestrator: two-phase start, lazy links, parallel stage, step 
     };
 
     const mockPath = path.resolve('server/tests/support/mock-acp-agent.mjs');
-    const makeAgent = (name: string, args: string[] = []) => agents.createAgent({
+    const makeAgent = async (name: string, args: string[] = []) => await agents.createAgent({
       name, command: process.execPath, acp_command: process.execPath, acp_args: [mockPath, ...args],
     });
-    const plainAgent = makeAgent('Plain executor');
-    const holdExecutorAgent = makeAgent('Hold executor', ['--hold-executor']);
-    const holdReviewAgent = makeAgent('Hold reviewer', ['--hold-task-review']);
+    const plainAgent = await makeAgent('Plain executor');
+    const holdExecutorAgent = await makeAgent('Hold executor', ['--hold-executor']);
+    const holdReviewAgent = await makeAgent('Hold reviewer', ['--hold-task-review']);
 
     const group = projects.createProject({ kind: 'group', name: 'Multitask Group', repo_path: path.join(temporary, 'group') });
     fs.mkdirSync(group.repo_path, { recursive: true });
@@ -106,8 +106,8 @@ test('multitask orchestrator: two-phase start, lazy links, parallel stage, step 
       git_settings: { base_branch: 'main', workspace_ports: ['PORT=4101'] } });
     const projectC = projects.createProject({ name: 'Repo C', key: 'repo-c', repo_path: repoC, group_id: group.id, default_agent_id: plainAgent.id,
       git_settings: { base_branch: 'main', workspace_ports: ['PORT=5101'] } });
-    const l2Agent = makeAgent('L2 recorder', ['--l2-record', projectB.id]);
-    const l2EscalateAgent = makeAgent('L2 escalation', ['--l2-escalate']);
+    const l2Agent = await makeAgent('L2 recorder', ['--l2-record', projectB.id]);
+    const l2EscalateAgent = await makeAgent('L2 escalation', ['--l2-escalate']);
 
     const afterComplete = 'node -e "const fs=require(\'fs\'),path=require(\'path\');'
       + 'fs.writeFileSync(path.join(process.env.PLANGENT_SHARED_DIR,\'after-complete.txt\'),\'done\');console.log(\'after-complete-ran\')"';

@@ -32,7 +32,7 @@ test('librarian HTTP and MCP workflow keeps files read-only and briefs the first
   const events: Record<string, unknown>[] = [];
   const ws = Object.assign(new EventEmitter(), { readyState: 1, send: (data: string) => events.push(JSON.parse(data)) });
   addEventsClient(ws as unknown as WebSocket);
-  const agent = createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath, acp_args: [mock] });
+  const agent = await createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath, acp_args: [mock] });
   const group = createProject({ name: 'Group', kind: 'group' });
   const project = createProject({ name: 'Project', repo_path: path.join(root, 'project'), group_id: group.id });
   const app = express();

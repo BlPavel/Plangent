@@ -8,7 +8,7 @@ import { DomainError } from '../../../models/domain-error';
 import { APP_VERSION, broadcast } from '../../shared';
 import { moduleDependencies } from '../dependencies';
 import { commandPrompt, sessionCommands } from './commands';
-import { buildCodeFixerBriefing, librarianSectionBriefing } from '../../library';
+import { buildCodeFixerBriefing } from './code-fixer';
 import { getProject, mentionedReferences } from '../../projects';
 import { getAgent, isGlobalRestrictionChat, isRestrictionChat } from '../../settings';
 import {
@@ -575,7 +575,7 @@ async function buildPromptContext(id: string, content: ACP.ContentBlock[], gitFo
   const sectionBriefing = restrictions
     ? globalRestrictions ? 'Draft global rules using the conversation only. This chat has no project files or shell access.'
       : 'Use read-only project context when it helps identify real paths and commands. Never run the operations the developer wants to restrict.'
-    : session.role === 'librarian' ? librarianSectionBriefing(session.metadata) : '';
+    : session.role === 'librarian' ? moduleDependencies.librarianSectionBriefing(session.metadata) : '';
   const completedWorkBriefing = (session.role === 'errand' && (session.metadata.work_done || session.metadata.auto_review_turn)
     || session.role === 'executor' && session.metadata.step_completed)
     ? 'The assigned work has already been completed. You may read and edit files, answer questions and address follow-up requests or review remarks. Do not call complete_step again; finish with an ordinary reply.' : '';

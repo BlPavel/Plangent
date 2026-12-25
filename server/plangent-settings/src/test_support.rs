@@ -1,20 +1,30 @@
-//! Shared test fixtures: an in-memory settings repository and a project
-//! lookup stub implementing the cross-domain trait.
+//! Shared test fixtures: an in-memory settings repository and a real
+//! `plangent-projects` facade over an in-memory SQLite database.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+use std::ops::Deref;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use plangent_git::Git;
+use plangent_integrations::Integrations;
+use plangent_platform::db::sqlite::SqliteDatabase;
+use plangent_platform::secrets::InMemoryVault;
+use plangent_projects::models::{ProjectError, ProjectsResult};
+use plangent_projects::repositories::sqlite::{
+    init_sqlite_schema as init_projects_schema, SqliteProjectsRepository,
+};
+use plangent_projects::repositories::ActiveTasksCounter;
+use plangent_projects::Projects;
+use rusqlite::params;
 use uuid::Uuid;
 
 use crate::models::{
     duplicate_agent_name_error, AgentInput, AgentPatch, AgentPreset, AgentRecord, AppSetting,
-    PartialGitSettings, ProjectSettingsRecord, ProxyConnection, RestrictionRuleRecord,
-    SettingsError, SettingsResult,
+    PartialGitSettings, RestrictionRuleRecord, SettingsError, SettingsResult,
 };
-use crate::repositories::{
-    AgentRuntimeGuard, AgentsRepository, ProjectAgentCleaner, ProjectSettingsLookup,
-    RestrictionRulesRepository, SettingsRepository,
-};
+use crate::repositories::{AgentsRepository, RestrictionRulesRepository, SettingsRepository};
+use std::collections::HashMap;
 
 /// In-memory `SettingsRepository` used by the service tests.
 #[derive(Debug, Default)]
@@ -53,30 +63,107 @@ pub fn memory_repository() -> Arc<MemorySettingsRepository> {
     Arc::new(MemorySettingsRepository::new())
 }
 
-/// `ProjectSettingsLookup` stub backed by an in-memory map.
-#[derive(Debug, Default)]
-pub struct StubProjects {
-    records: Mutex<BTreeMap<String, ProjectSettingsRecord>>,
+struct TestProjectsActiveTasks;
+
+impl ActiveTasksCounter for TestProjectsActiveTasks {
+    fn count_active_by_project(&self) -> ProjectsResult<HashMap<String, u64>> {
+        Ok(HashMap::new())
+    }
 }
 
-impl StubProjects {
-    /// Creates an empty lookup.
+/// Real `Projects` facade backed by an in-memory SQLite database.
+pub struct TestProjects {
+    projects: Arc<Projects>,
+    db: SqliteDatabase,
+}
+
+impl TestProjects {
+    /// Creates an empty projects table behind the real facade.
     pub fn new() -> Self {
-        Self::default()
+        let db = SqliteDatabase::open_in_memory().expect("open projects database");
+        init_projects_schema(&db).expect("projects schema");
+        let integrations = Arc::new(
+            Integrations::with_sqlite(db.clone(), Arc::new(InMemoryVault::new()))
+                .expect("integrations facade"),
+        );
+        let projects = Arc::new(Projects::new(
+            Arc::new(SqliteProjectsRepository::new(db.clone())),
+            integrations,
+            Git::default(),
+            Arc::new(TestProjectsActiveTasks),
+            PathBuf::from("test-data-dir"),
+        ));
+        Self { projects, db }
+    }
+
+    /// Shared handle to the real facade over the fixture database.
+    pub fn shared(&self) -> Arc<Projects> {
+        self.projects.clone()
     }
 
     /// Inserts or replaces one project/group record.
-    pub fn insert(&self, record: ProjectSettingsRecord) {
-        let mut records = self.records.lock().expect("projects mutex");
-        records.insert(record.id.clone(), record);
+    pub fn insert(&self, seed: ProjectSeed) {
+        let ProjectSeed {
+            id,
+            is_group,
+            group_id,
+            git_settings,
+            default_agent_id,
+        } = seed;
+        let git_settings = serde_json::to_string(&git_settings).expect("serialize git settings");
+        let kind = if is_group { "group" } else { "project" };
+        let key = if is_group { None } else { Some(id.clone()) };
+        self.db
+            .with_connection(|conn| {
+                conn.execute(
+                    "INSERT OR REPLACE INTO projects \
+                     (id, name, kind, key, repo_path, group_id, git_settings, default_agent_id) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    params![
+                        id,
+                        id,
+                        kind,
+                        key,
+                        format!("/test/{id}"),
+                        group_id,
+                        git_settings,
+                        default_agent_id,
+                    ],
+                )?;
+                Ok(())
+            })
+            .map_err(ProjectError::from)
+            .expect("insert test project");
     }
 }
 
-impl ProjectSettingsLookup for StubProjects {
-    fn get_project_settings(&self, id: &str) -> SettingsResult<Option<ProjectSettingsRecord>> {
-        let records = self.records.lock().expect("projects mutex");
-        Ok(records.get(id).cloned())
+impl Default for TestProjects {
+    fn default() -> Self {
+        Self::new()
     }
+}
+
+impl Deref for TestProjects {
+    type Target = Projects;
+
+    fn deref(&self) -> &Self::Target {
+        &self.projects
+    }
+}
+
+/// Seed of one project/group row inserted into [`TestProjects`].
+#[derive(Debug, Clone)]
+pub struct ProjectSeed {
+    /// Project identifier.
+    pub id: String,
+    /// Whether the record is a group.
+    pub is_group: bool,
+    /// Parent group identifier, when any.
+    pub group_id: Option<String>,
+    /// Stored partial Git settings.
+    pub git_settings: PartialGitSettings,
+    /// Default agent of the project or group.
+    pub default_agent_id: Option<String>,
 }
 
 /// In-memory `RestrictionRulesRepository` used by the service tests.
@@ -163,15 +250,15 @@ pub fn memory_restrictions_repository() -> Arc<MemoryRestrictionRulesRepository>
     Arc::new(MemoryRestrictionRulesRepository::new())
 }
 
-/// Builds a project/group slice for [`StubProjects`].
+/// Builds a project/group seed for [`TestProjects`].
 pub fn record(
     id: &str,
     is_group: bool,
     group_id: Option<&str>,
     git_settings: PartialGitSettings,
     default_agent_id: Option<&str>,
-) -> ProjectSettingsRecord {
-    ProjectSettingsRecord {
+) -> ProjectSeed {
+    ProjectSeed {
         id: id.to_string(),
         is_group,
         group_id: group_id.map(str::to_string),
@@ -383,152 +470,6 @@ impl AgentsRepository for MemoryAgentsRepository {
                 deletion_cleaned: false,
             });
         }
-        Ok(())
-    }
-}
-
-/// Recording `AgentRuntimeGuard` mock used by the service and facade tests.
-#[derive(Debug, Default)]
-pub struct MockAgentRuntimeGuard {
-    state: Mutex<MockGuardState>,
-}
-
-#[derive(Debug, Default)]
-struct MockGuardState {
-    busy_agents: BTreeSet<String>,
-    prepare_calls: Vec<String>,
-    deleted_calls: Vec<(String, String)>,
-    updated_calls: Vec<(String, bool, bool)>,
-    proxy_calls: Vec<Option<ProxyConnection>>,
-}
-
-impl MockAgentRuntimeGuard {
-    /// Creates an idle guard mock.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Marks an agent as busy so `prepare_agent_mutation` returns `Conflict`.
-    pub fn mark_busy(&self, agent_id: &str) {
-        self.state
-            .lock()
-            .expect("guard mutex")
-            .busy_agents
-            .insert(agent_id.to_string());
-    }
-
-    /// Clears a previously marked busy agent.
-    pub fn clear_busy(&self, agent_id: &str) {
-        self.state
-            .lock()
-            .expect("guard mutex")
-            .busy_agents
-            .remove(agent_id);
-    }
-
-    /// Agent ids passed to `prepare_agent_mutation` in call order.
-    pub fn prepare_calls(&self) -> Vec<String> {
-        self.state
-            .lock()
-            .expect("guard mutex")
-            .prepare_calls
-            .clone()
-    }
-
-    /// `(agent_id, display_name)` pairs passed to `on_agent_deleted`.
-    pub fn deleted_calls(&self) -> Vec<(String, String)> {
-        self.state
-            .lock()
-            .expect("guard mutex")
-            .deleted_calls
-            .clone()
-    }
-
-    /// `(agent_id, connection_changed, install_changed)` tuples of updates.
-    pub fn updated_calls(&self) -> Vec<(String, bool, bool)> {
-        self.state
-            .lock()
-            .expect("guard mutex")
-            .updated_calls
-            .clone()
-    }
-
-    /// Connections passed to `on_proxy_config_changed`.
-    pub fn proxy_calls(&self) -> Vec<Option<ProxyConnection>> {
-        self.state.lock().expect("guard mutex").proxy_calls.clone()
-    }
-}
-
-#[async_trait::async_trait]
-impl AgentRuntimeGuard for MockAgentRuntimeGuard {
-    async fn prepare_agent_mutation(&self, agent_id: &str) -> SettingsResult<Box<dyn Send + Sync>> {
-        let mut state = self.state.lock().expect("guard mutex");
-        state.prepare_calls.push(agent_id.to_string());
-        if state.busy_agents.contains(agent_id) {
-            return Err(SettingsError::Conflict {
-                message: "Агент занят активной работой".to_string(),
-            });
-        }
-        Ok(Box::new(()))
-    }
-
-    fn on_agent_deleted(&self, agent_id: &str, display_name: &str) -> SettingsResult<()> {
-        self.state
-            .lock()
-            .expect("guard mutex")
-            .deleted_calls
-            .push((agent_id.to_string(), display_name.to_string()));
-        Ok(())
-    }
-
-    fn on_agent_updated(
-        &self,
-        agent_id: &str,
-        connection_changed: bool,
-        install_changed: bool,
-    ) -> SettingsResult<()> {
-        self.state.lock().expect("guard mutex").updated_calls.push((
-            agent_id.to_string(),
-            connection_changed,
-            install_changed,
-        ));
-        Ok(())
-    }
-
-    fn on_proxy_config_changed(&self, connection: Option<ProxyConnection>) -> SettingsResult<()> {
-        self.state
-            .lock()
-            .expect("guard mutex")
-            .proxy_calls
-            .push(connection);
-        Ok(())
-    }
-}
-
-/// Recording `ProjectAgentCleaner` mock used by the service and facade tests.
-#[derive(Debug, Default)]
-pub struct MockProjectAgentCleaner {
-    cleared: Mutex<Vec<String>>,
-}
-
-impl MockProjectAgentCleaner {
-    /// Creates an empty cleaner mock.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Agent ids passed to `clear_default_agent`.
-    pub fn cleared_agents(&self) -> Vec<String> {
-        self.cleared.lock().expect("cleaner mutex").clone()
-    }
-}
-
-impl ProjectAgentCleaner for MockProjectAgentCleaner {
-    fn clear_default_agent(&self, agent_id: &str) -> SettingsResult<()> {
-        self.cleared
-            .lock()
-            .expect("cleaner mutex")
-            .push(agent_id.to_string());
         Ok(())
     }
 }

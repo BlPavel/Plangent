@@ -7,7 +7,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import type { McpServer } from '../../models/acp';
 import { getSession, addEvent, history, checkNativeTool, checkNativeToolByRequest } from '../../core/agents';
 import { isRestrictionChat } from '../../core/settings';
-import { interviewBlocksTool } from '../../core/library';
+import { interviewBlocksTool } from '../../core/preparation';
 import { getProject } from '../../core/projects';
 import type { AgentSession } from '../../core/agents';
 import { getFinish } from '../../core/git/finish';

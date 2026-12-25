@@ -24,7 +24,7 @@ test('developer merge/rebase: detection, blocked writes, agent tools, edit scope
   const conflicts = await import('../../../core-services').then(() => import('../../../core/git/conflicts/index'));
   sessions.initSessions();
   host.configureSessionHost({ mcp: () => [] });
-  const agent = createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath, acp_args: [mock] });
+  const agent = await createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath, acp_args: [mock] });
   const project = createProject({ name: 'Project', repo_path: path.join(root, 'project') });
   const repo = project.repo_path;
   fs.mkdirSync(repo, { recursive: true });
@@ -64,8 +64,8 @@ test('developer merge/rebase: detection, blocked writes, agent tools, edit scope
     assert.equal(state.session, null); assert.deepEqual(state.files.map(f => f.conflicted), [true, true]);
     await assert.rejects(conflicts.resolveConflicts(project.id), /агента для конфликтов/);
     await assert.rejects(conflicts.resolveConflicts(project.id, { agent_id: 'missing-agent' }), /не найден/);
-    const explicit = createAgent({ name: 'Explicit', command: process.execPath, acp_command: process.execPath, acp_args: [mock] });
-    updateProject(project.id, { git_settings: { conflict_agent_id: agent.id } });
+    const explicit = await createAgent({ name: 'Explicit', command: process.execPath, acp_command: process.execPath, acp_args: [mock] });
+    await updateProject(project.id, { git_settings: { conflict_agent_id: agent.id } });
     state = await conflicts.resolveConflicts(project.id, { agent_id: explicit.id, effort: 'high', config: { effort: 'low' } });
     const id = state.session!.id;
     await waitIdle(id);

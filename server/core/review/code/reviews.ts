@@ -15,7 +15,7 @@ import { stopReviewTurns } from '../kernel/stop';
 import { captureRound } from './rounds';
 import type { AgentSession } from '../../agents';
 import { broadcast } from '../../shared';
-import { CODE_FIXER_PROTOCOL } from '../../library';
+import { CODE_FIXER_PROTOCOL } from '../../settings';
 
 type Draft = { comparison_ref?: string } & Omit<CreateCodeReviewItem, 'review_id' | 'round_id' | 'author' | 'status' | 'answer' | 'carried_from_item_id' | 'outdated'>;
 type AgentRound = { reviewId: string; roundId: string; sessionId: string };

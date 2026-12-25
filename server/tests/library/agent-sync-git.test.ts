@@ -25,8 +25,7 @@ test('agent catalog changes sync library files and keep hidden layouts out of Gi
   const { initSessions } = await import('../../core/agents/sessions/sessions');
   initSessions();
   const projects = await import('../../core/projects');
-  const library = await import('../../core/library');
-  const { writeItemContent } = await import('../../core/library/library-manager');
+  const library = await import('../../core/settings');
   const { agentsRouter } = await import('../../api/http/routes/agents');
   const { agentPresets } = await import('../../core/settings');
   const { createTestRepository } = await import('../support/git');
@@ -36,12 +35,12 @@ test('agent catalog changes sync library files and keep hidden layouts out of Gi
   repo.git('commit', '-m', 'Initial');
   const project = projects.createProject({ name: 'Agent sync project', repo_path: repo.root });
   assert.equal(project.hide_from_git, true);
-  const item = library.createLibraryItem({
+  await library.saveLibraryItem({
     type: 'skill', slug: 'visible-check', title: 'Visible check', description: '',
     scope: 'project', targets: [project.id], own_only: [], frontmatter: {}, agent_filter: [], enabled: true,
+    content: 'Skill body',
   });
-  writeItemContent(item, 'Skill body');
-  await library.syncAll();
+  await library.syncAllInstructions();
   assert.ok(fs.existsSync(path.join(repo.root, '.claude/skills/plangent-visible-check/SKILL.md')));
   assert.equal(repo.git('status', '--porcelain'), '');
 
@@ -88,7 +87,7 @@ test('agent catalog changes sync library files and keep hidden layouts out of Gi
     const orphan = path.join(repo.root, '.opencode/skills/plangent-orphan/SKILL.md');
     fs.mkdirSync(path.dirname(orphan), { recursive: true });
     fs.writeFileSync(orphan, 'orphan');
-    await library.syncAll();
+    await library.syncAllInstructions();
     assert.ok(!fs.existsSync(orphan));
     assert.equal(repo.git('status', '--porcelain'), '');
 

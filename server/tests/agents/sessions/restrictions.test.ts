@@ -48,7 +48,7 @@ test('agent sessions enforce plangent-commands restrictions across permissions, 
   const repoRoot = path.join(root, 'repo');
   fs.mkdirSync(path.join(repoRoot, 'server', 'migrations'), { recursive: true });
   const project = createProject({ name: 'Restrictions', repo_path: repoRoot });
-  const agent = api.createAgent({
+  const agent = await api.createAgent({
     name: 'Mock restrictions',
     command: process.execPath,
     acp_command: process.execPath,
@@ -197,6 +197,9 @@ test('agent sessions enforce plangent-commands restrictions across permissions, 
       const holdEnds = turnEnds();
       await host.sendPrompt(sessionId, [{ type: 'text', text: 'hold' }]);
       await until(() => repository.getSession(sessionId).status === 'thinking');
+      await until(() => {
+        try { host.captureTurn(sessionId); return true; } catch { return false; }
+      });
 
       const readCall = api.runSessionCommand(repository.getSession(sessionId),
         { command: `node -e "require('fs').readFileSync('../.env')"`, cwd: 'server' }, new AbortController().signal);
@@ -289,7 +292,7 @@ test('agent sessions enforce plangent-commands restrictions across permissions, 
         scope: 'project', target_id: smokeProject.id, kind: 'read_file', pattern: '.env',
         match_mode: 'glob', action: 'deny', enabled: true, title: 'Smoke env denied', description: '',
       });
-      const claude = api.createAgent({ name: 'Claude restriction smoke', command: process.execPath, acp_command: process.execPath, acp_args: [bin] });
+      const claude = await api.createAgent({ name: 'Claude restriction smoke', command: process.execPath, acp_command: process.execPath, acp_args: [bin] });
       const smokeSession = repository.createSession({ project_id: smokeProject.id, agent_id: claude.id, role: 'chat', policy: 'allow-all' });
       try {
         await host.startSession(smokeSession.id);

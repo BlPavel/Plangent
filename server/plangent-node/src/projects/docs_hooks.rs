@@ -126,19 +126,29 @@ pub fn prevalidate_docs_config(
 /// It never calls JavaScript, so it is safe to use from a Tokio worker thread.
 pub struct PrevalidatedDocsHooks {
     validated: Option<Value>,
+    sync_running: bool,
 }
 
 impl PrevalidatedDocsHooks {
     /// Wraps the configuration validated on the Node.js thread, if the source
     /// is a docs source.
     pub fn new(validated: Option<Value>) -> Self {
-        Self { validated }
+        Self {
+            validated,
+            sync_running: false,
+        }
+    }
+
+    /// Carries the `isSyncRunning` snapshot captured on the Node.js thread.
+    pub fn with_sync_running(mut self, sync_running: bool) -> Self {
+        self.sync_running = sync_running;
+        self
     }
 }
 
 impl DocsSourceHooks for PrevalidatedDocsHooks {
     fn is_sync_running(&self, _project_id: &str) -> ProjectsResult<bool> {
-        Ok(false)
+        Ok(self.sync_running)
     }
 
     fn validate_config(&self, value: &Value) -> ProjectsResult<Value> {

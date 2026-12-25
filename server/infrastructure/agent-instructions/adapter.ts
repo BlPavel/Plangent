@@ -45,6 +45,7 @@ export interface InstructionExportItem {
   agent_filter: string[];
   default_body: string;
   overrides: Record<string, string>;
+  frontmatter?: Record<string, unknown>;
   target_roots: string[];
 }
 

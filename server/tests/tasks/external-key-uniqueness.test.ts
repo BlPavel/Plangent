@@ -28,7 +28,7 @@ test('task and errand external_key must be unique within a project', async () =>
   const projectB = createProject({ name: 'Project B', repo_path: dirs[1] });
   const group = createProject({ name: 'Group', repo_path: dirs[2], kind: 'group' });
   const member = createProject({ name: 'Member', repo_path: dirs[3], group_id: group.id });
-  const agent = createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath });
+  const agent = await createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath });
 
   // Multiple works without a number (null / empty / whitespace) are allowed.
   const noNum1 = createTask({ project_id: projectA.id, title: 'No number 1', external_key: null });

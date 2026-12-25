@@ -1,4 +1,4 @@
-import { interviewGuide, interviewRound } from '../../../core/library';
+import { interviewGuide, interviewRound } from '../../../core/preparation';
 import type { AgentSession } from '../../../core/agents';
 import { defineTools, type ToolEvent } from './types';
 const option = { type: 'object', additionalProperties: false, required: ['label'], properties: {

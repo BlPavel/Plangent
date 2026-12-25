@@ -16,9 +16,11 @@ use plangent_files::{ContentSearchEvent, FilesError, FilesResult, ReadBytesOutco
 use plangent_git::{GitContext, GitError, IndexStages};
 use plangent_integrations::{IntegrationError, IntegrationsResult};
 use plangent_projects::{ProjectError, ProjectsResult};
-use plangent_settings::{SettingsError, SettingsResult};
+use plangent_settings::SettingsError;
+use plangent_settings::SettingsResult;
 use plangent_terminals::{TerminalError, TerminalResult};
 use plangent_utils::paths::{PathError, PathResult};
+use plangent_workflows::{WorkflowError, WorkflowResult};
 
 /// Progress receiver with plain `(chunk: string)` JavaScript callback.
 ///
@@ -528,6 +530,30 @@ impl NativeCallResult {
         }
     }
 
+    /// Encodes a workflows result as a successful JSON payload or a typed error.
+    pub fn workflows<T: serde::Serialize>(result: WorkflowResult<T>) -> Self {
+        match result {
+            Ok(value) => match serde_json::to_string(&value) {
+                Ok(json) => Self {
+                    ok: true,
+                    error: None,
+                    json: Some(json),
+                    bytes: None,
+                },
+                Err(error) => Self::failure(
+                    "internal",
+                    format!("Could not serialize the workflows result: {error}"),
+                    500,
+                ),
+            },
+            Err(error) => Self {
+                ok: false,
+                error: Some(error.into()),
+                json: None,
+                bytes: None,
+            },
+        }
+    }
     /// Encodes an agents result as a successful JSON payload or a typed error.
     pub fn agents<T: serde::Serialize>(result: AgentsResult<T>) -> Self {
         match result {
@@ -733,6 +759,24 @@ impl NativeCallResult {
             }),
             json: None,
             bytes: None,
+        }
+    }
+}
+
+/// A workflows failure that crossed the Node boundary.
+impl From<WorkflowError> for NativeError {
+    fn from(error: WorkflowError) -> Self {
+        let code = error.code().to_owned();
+        let status = u32::from(error.status());
+        let output = error.output().map(str::to_owned);
+        let details = error.details().map(str::to_owned);
+        let message = error.to_string();
+        Self {
+            code,
+            message,
+            output,
+            status,
+            details,
         }
     }
 }

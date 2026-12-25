@@ -3,69 +3,46 @@
 //! One process-wide [`Runtime`] owns the only [`SqliteDatabase`] connection,
 //! the configured [`SecretVault`] and the managed `data_dir`. The `Settings`,
 //! `Projects` and `Integrations` facades are assembled over shared
-//! repositories and bridges so Level 1 crates never depend on each other and
-//! no `Arc` cycle is formed:
+//! repositories and remain at the composition boundary:
 //!
-//! - `plangent-settings` reads projects and their groups through
-//!   [`ProjectSettingsLookup`];
-//! - `plangent-projects` validates Git settings through [`GitSettingsValidator`]
-//!   and resolves connections through [`ConnectionsLookup`];
-//! - `plangent-projects` inspects and clones repositories through
-//!   [`ProjectGitOperations`];
-//! - `plangent-integrations` checks connection usage through
-//!   [`ConnectionUsageChecker`];
+//! - `plangent-projects` uses the direct `plangent-git` and
+//!   `plangent-integrations` facades;
+//! - `plangent-settings` reads projects and their groups directly through
+//!   `plangent-projects`;
+//! - cross-domain mutations (connection deletion, project writes with validated
+//!   Git settings, agent catalog mutations) are orchestrated by the Level 3
+//!   `plangent-workflows` services;
 //! - the temporary [`SqliteActiveTasksCounter`] queries the Node-owned `tasks`
 //!   table until the `tasks` domain moves to Rust.
 //!
 //! The N-API class [`NativeRuntime`] opens, closes and reconfigures the single
-//! runtime shared by the `NativeSettings`, `NativeProjects` and `Integrations`
-//! sections.
+//! runtime shared by the `NativeSettings`, `NativeProjects`, `Integrations`
+//! and `NativeWorkflows` sections.
 
 use std::collections::HashMap;
-use std::future::Future;
-use std::path::{Path, PathBuf};
-use std::pin::Pin;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
-use std::time::Duration;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use plangent_agent_instructions::{
-    AgentInstructionsError, AgentInstructionsResult, ExcludeBlockUpdate, GitExcludeUpdater,
-};
-use plangent_agents::models::{AgentRuntimeConfig, AgentsError, AgentsResult, UpstreamProxyConfig};
-use plangent_agents::repositories::{
-    AgentConfigLookup, ProcessTreeTerminator as AgentsProcessTreeTerminator, ProxyConfigLookup,
-    ReviewSessionCleaner,
-};
+use plangent_agent_instructions::AgentInstructions;
+use plangent_agents::models::AgentsResult;
+use plangent_agents::repositories::ReviewSessionCleaner;
 use plangent_agents::Agents;
-use plangent_commands::{CommandsError, CommandsResult, ProcessTreeTerminator};
-use plangent_git::{
-    CloneRequest, ExcludeUpdate, Git, GitContext, GitError, Remotes, RepoPath, Repository,
-};
-use plangent_integrations::repositories::ConnectionUsageChecker;
-use plangent_integrations::{IntegrationError, Integrations, IntegrationsResult};
-use plangent_platform::db::sqlite::SqliteDatabase;
+use plangent_git::Git;
+use plangent_integrations::{IntegrationError, Integrations};
+use plangent_platform::db::sqlite::{SqliteDatabase, SqliteTransaction};
 use plangent_platform::secrets::{InMemoryVault, SecretVault};
-use plangent_projects::models::{
-    ConnectionSummary, OutputCallback, ParsedRemote, ProjectError, ProjectKind, ProjectsResult,
-};
-use plangent_projects::repositories::sqlite::SqliteProjectsRepository;
-use plangent_projects::repositories::{
-    ActiveTasksCounter, CancellationToken, ConnectionsLookup, GitSettingsValidator,
-    ProjectGitOperations, ProjectsRepository,
-};
+use plangent_projects::models::{ProjectError, ProjectsResult};
+use plangent_projects::repositories::ActiveTasksCounter;
 use plangent_projects::Projects;
-use plangent_settings::models::{
-    AgentPatch, ProjectSettingsRecord, ProxyConnection, SettingsError, SettingsResult,
-};
-use plangent_settings::repositories::sqlite::SqliteSettingsRepository;
-use plangent_settings::repositories::{
-    AgentRuntimeGuard, AgentsRepository, ProjectAgentCleaner, ProjectSettingsLookup,
-};
 use plangent_settings::Settings;
-use plangent_terminals::{ProcessTree, SystemProcessTree};
-use serde_json::Value;
+use plangent_workflows::{
+    AgentWorkflows, ConnectionWorkflows, InstructionWorkflows, LibraryProposalApplyContext,
+    LibraryProposalBridge, ProjectWorkflows, WorkflowError, WorkflowResult, WorkspaceRootsLookup,
+};
+use rusqlite::{params, OptionalExtension};
+use serde_json::{json, Value};
 
-use crate::bridge::{NativeCallResult, NativeError};
+use crate::bridge::NativeCallResult;
 use crate::integrations::vault::{build_vault, NativeVaultConfig};
 
 /// The assembled domains over one shared database, vault and data directory.
@@ -77,6 +54,10 @@ pub(crate) struct Runtime {
     projects: Arc<Projects>,
     integrations: Arc<Integrations>,
     agents: Arc<Agents>,
+    instructions: Arc<InstructionWorkflows>,
+    connections: Arc<ConnectionWorkflows>,
+    project_workflows: Arc<ProjectWorkflows>,
+    agent_workflows: Arc<AgentWorkflows>,
 }
 
 impl Runtime {
@@ -91,53 +72,52 @@ impl Runtime {
         external_vault: bool,
         data_dir: PathBuf,
     ) -> Result<Self, IntegrationError> {
-        let projects_repo = Arc::new(SqliteProjectsRepository::new(db.clone()));
-        let usage_checker = Arc::new(ConnectionUsageCheckerBridge::new(projects_repo.clone()));
-        let integrations = Arc::new(Integrations::with_sqlite(
+        let integrations = Arc::new(Integrations::with_sqlite(db.clone(), vault.clone())?);
+        let projects = Arc::new(Projects::with_sqlite(
             db.clone(),
-            vault.clone(),
-            usage_checker,
-        )?);
-        let settings_repo = Arc::new(SqliteSettingsRepository::new(db.clone()));
-        let guard_bridge = Arc::new(AgentRuntimeGuardBridge::new());
-        let runtime_guard: Arc<dyn AgentRuntimeGuard> = guard_bridge.clone();
-        let settings = Arc::new(
-            Settings::new(
-                settings_repo.clone(),
-                vault,
-                Arc::new(ProjectSettingsLookupBridge::new(projects_repo.clone())),
-            )
-            .with_runtime_guard(runtime_guard)
-            .with_project_cleaner(Arc::new(ProjectAgentCleanerBridge::new(
-                projects_repo.clone(),
-            ))),
-        );
-        let configs = Arc::new(AgentConfigLookupBridge::new(
-            settings.clone(),
-            settings_repo,
+            integrations.clone(),
+            Git::default(),
+            Arc::new(SqliteActiveTasksCounter::new(db.clone())),
+            data_dir.clone(),
         ));
-        let proxies = Arc::new(ProxyConfigLookupBridge::new(settings.clone()));
-        let terminator: Arc<dyn AgentsProcessTreeTerminator> =
-            Arc::new(ProcessTreeTerminatorBridge::new());
+        let settings = Arc::new(Settings::with_sqlite(db.clone(), vault, projects.clone()));
         let review_cleaner = Arc::new(ReviewSessionCleanerBridge::new(db.clone()));
         let agents = Arc::new(Agents::with_sqlite(
             db.clone(),
-            configs,
-            proxies,
-            terminator,
+            settings.clone(),
             review_cleaner,
             None,
             std::env::vars().collect(),
             data_dir.clone(),
         ));
-        guard_bridge.set_agents(Arc::downgrade(&agents));
-        let projects = Arc::new(Projects::new(
-            projects_repo,
-            Arc::new(GitSettingsValidatorBridge),
-            Arc::new(ConnectionsLookupBridge::new(integrations.clone())),
-            Arc::new(ProjectGitOperationsBridge::new(Git::default())),
-            Arc::new(SqliteActiveTasksCounter::new(db.clone())),
-            data_dir.clone(),
+        let agent_instructions = Arc::new(AgentInstructions::new(Git::default()));
+        let workspaces: Arc<dyn WorkspaceRootsLookup> =
+            Arc::new(SqliteWorkspaceRootsLookup::new(db.clone()));
+        let proposals: Arc<dyn LibraryProposalBridge> =
+            Arc::new(SqliteLibraryProposalBridge::new(db.clone()));
+        let instructions = Arc::new(InstructionWorkflows::new(
+            db.clone(),
+            settings.clone(),
+            projects.clone(),
+            agent_instructions,
+            workspaces,
+            proposals,
+        ));
+        let connections = Arc::new(ConnectionWorkflows::new(
+            db.clone(),
+            integrations.clone(),
+            projects.clone(),
+        ));
+        let project_workflows = Arc::new(ProjectWorkflows::new(
+            projects.clone(),
+            settings.clone(),
+            instructions.clone(),
+        ));
+        let agent_workflows = Arc::new(AgentWorkflows::new(
+            settings.clone(),
+            agents.clone(),
+            projects.clone(),
+            instructions.clone(),
         ));
         Ok(Self {
             db,
@@ -147,6 +127,10 @@ impl Runtime {
             projects,
             integrations,
             agents,
+            instructions,
+            connections,
+            project_workflows,
+            agent_workflows,
         })
     }
 
@@ -169,6 +153,22 @@ impl Runtime {
 
     pub(crate) fn agents(&self) -> Arc<Agents> {
         self.agents.clone()
+    }
+
+    pub(crate) fn instructions(&self) -> Arc<InstructionWorkflows> {
+        self.instructions.clone()
+    }
+
+    pub(crate) fn connections(&self) -> Arc<ConnectionWorkflows> {
+        self.connections.clone()
+    }
+
+    pub(crate) fn project_workflows(&self) -> Arc<ProjectWorkflows> {
+        self.project_workflows.clone()
+    }
+
+    pub(crate) fn agent_workflows(&self) -> Arc<AgentWorkflows> {
+        self.agent_workflows.clone()
     }
 
     pub(crate) fn external_vault(&self) -> bool {
@@ -295,245 +295,6 @@ impl NativeRuntime {
     }
 }
 
-/// Project/group settings lookup backed by the shared projects repository.
-struct ProjectSettingsLookupBridge {
-    repo: Arc<SqliteProjectsRepository>,
-}
-
-impl ProjectSettingsLookupBridge {
-    fn new(repo: Arc<SqliteProjectsRepository>) -> Self {
-        Self { repo }
-    }
-}
-
-impl ProjectSettingsLookup for ProjectSettingsLookupBridge {
-    fn get_project_settings(&self, id: &str) -> SettingsResult<Option<ProjectSettingsRecord>> {
-        let project = self.repo.get(id).map_err(|error| SettingsError::Internal {
-            message: error.to_string(),
-        })?;
-        let Some(project) = project else {
-            return Ok(None);
-        };
-        let git_settings = Settings::parse_stored_git_settings(&project.git_settings);
-        Ok(Some(ProjectSettingsRecord {
-            id: project.id,
-            is_group: project.kind == ProjectKind::Group,
-            group_id: project.group_id,
-            git_settings,
-            default_agent_id: project.default_agent_id,
-        }))
-    }
-}
-
-fn settings_error_to_agents(error: SettingsError) -> AgentsError {
-    match error {
-        SettingsError::Validation { message } => AgentsError::Validation { message },
-        SettingsError::NotFound { message } => AgentsError::NotFound { message },
-        SettingsError::AgentNotConfigured { message } => AgentsError::Validation { message },
-        SettingsError::Conflict { message } => AgentsError::Conflict { message },
-        SettingsError::VaultUnavailable { message } => AgentsError::Proxy { message },
-        SettingsError::Internal { message } => AgentsError::Internal { message },
-    }
-}
-
-fn agents_error_to_settings(error: AgentsError) -> SettingsError {
-    match error {
-        AgentsError::Validation { message } => SettingsError::Validation { message },
-        AgentsError::NotFound { message } => SettingsError::NotFound { message },
-        AgentsError::Conflict { message } => SettingsError::Conflict { message },
-        AgentsError::CliMissing { message, .. } => SettingsError::Validation { message },
-        AgentsError::Proxy { message } | AgentsError::Acp { message } => {
-            SettingsError::Internal { message }
-        }
-        AgentsError::Cancelled => SettingsError::Internal {
-            message: "cancelled".to_string(),
-        },
-        AgentsError::Internal { message } => SettingsError::Internal { message },
-    }
-}
-
-/// Agent configuration lookup and ACP-args updates backed by
-/// `plangent-settings`.
-struct AgentConfigLookupBridge {
-    settings: Arc<Settings>,
-    repository: Arc<SqliteSettingsRepository>,
-}
-
-impl AgentConfigLookupBridge {
-    fn new(settings: Arc<Settings>, repository: Arc<SqliteSettingsRepository>) -> Self {
-        Self {
-            settings,
-            repository,
-        }
-    }
-}
-
-impl AgentConfigLookup for AgentConfigLookupBridge {
-    fn get_agent_config(&self, agent_id: &str) -> AgentsResult<Option<AgentRuntimeConfig>> {
-        let agent = self
-            .settings
-            .get_agent(agent_id)
-            .map_err(settings_error_to_agents)?;
-        Ok(agent.map(|agent| {
-            let preset = Settings::preset_for_agent_id(&agent.id);
-            AgentRuntimeConfig {
-                id: agent.id,
-                name: agent.name,
-                acp_command: agent.acp_command,
-                acp_args: agent.acp_args,
-                env: agent.env,
-                use_proxy: agent.use_proxy,
-                command: agent.command,
-                update_command: agent.update_command,
-                model: agent.model,
-                reasoning_effort: agent.reasoning_effort,
-                preset_acp_command: preset.as_ref().map(|preset| preset.acp_command.clone()),
-                preset_acp_args: preset.map(|preset| preset.acp_args).unwrap_or_default(),
-            }
-        }))
-    }
-
-    fn update_agent_acp_args(&self, agent_id: &str, acp_args: Vec<String>) -> AgentsResult<()> {
-        let updated = self
-            .repository
-            .update(
-                agent_id,
-                &AgentPatch {
-                    acp_args: Some(acp_args),
-                    ..AgentPatch::default()
-                },
-            )
-            .map_err(settings_error_to_agents)?;
-        if updated.is_none() {
-            return Err(AgentsError::not_found("Агент не найден"));
-        }
-        Ok(())
-    }
-}
-
-/// Decrypted global proxy lookup backed by `plangent-settings`.
-struct ProxyConfigLookupBridge {
-    settings: Arc<Settings>,
-}
-
-impl ProxyConfigLookupBridge {
-    fn new(settings: Arc<Settings>) -> Self {
-        Self { settings }
-    }
-}
-
-impl ProxyConfigLookup for ProxyConfigLookupBridge {
-    fn get_proxy_connection(&self) -> AgentsResult<UpstreamProxyConfig> {
-        let connection = self
-            .settings
-            .agent_proxy_connection()
-            .map_err(|error| match error {
-                SettingsError::Validation { message }
-                | SettingsError::VaultUnavailable { message } => AgentsError::Proxy { message },
-                other => AgentsError::Internal {
-                    message: other.to_string(),
-                },
-            })?;
-        Ok(UpstreamProxyConfig {
-            url: connection.url,
-            username: connection.username,
-            password: connection.password,
-            ca_cert_pem: connection.ca,
-        })
-    }
-}
-
-/// Runtime coordination of settings catalog and proxy mutations backed by
-/// `plangent-agents`.
-///
-/// The bridge keeps only a weak reference to the assembled agents facade, so
-/// the mutual dependency of settings and agents never forms an `Arc` cycle.
-struct AgentRuntimeGuardBridge {
-    agents: OnceLock<Weak<Agents>>,
-}
-
-impl AgentRuntimeGuardBridge {
-    fn new() -> Self {
-        Self {
-            agents: OnceLock::new(),
-        }
-    }
-
-    fn set_agents(&self, agents: Weak<Agents>) {
-        let _ = self.agents.set(agents);
-    }
-
-    fn agents(&self) -> SettingsResult<Arc<Agents>> {
-        self.agents
-            .get()
-            .and_then(Weak::upgrade)
-            .ok_or_else(|| SettingsError::Internal {
-                message: "Agents runtime is not available".to_string(),
-            })
-    }
-}
-
-#[async_trait::async_trait]
-impl AgentRuntimeGuard for AgentRuntimeGuardBridge {
-    async fn prepare_agent_mutation(&self, agent_id: &str) -> SettingsResult<Box<dyn Send + Sync>> {
-        let agents = self.agents()?;
-        let guard = agents
-            .acquire_agent_mutation_guard(agent_id)
-            .await
-            .map_err(agents_error_to_settings)?;
-        Ok(Box::new(guard))
-    }
-
-    fn on_agent_deleted(&self, agent_id: &str, display_name: &str) -> SettingsResult<()> {
-        self.agents()?
-            .handle_agent_deleted(agent_id, display_name)
-            .map_err(agents_error_to_settings)
-    }
-
-    fn on_agent_updated(
-        &self,
-        agent_id: &str,
-        connection_changed: bool,
-        install_changed: bool,
-    ) -> SettingsResult<()> {
-        self.agents()?
-            .handle_agent_updated(agent_id, connection_changed, install_changed)
-            .map_err(agents_error_to_settings)
-    }
-
-    fn on_proxy_config_changed(&self, connection: Option<ProxyConnection>) -> SettingsResult<()> {
-        self.agents()?
-            .reconfigure_proxy(connection.map(|connection| UpstreamProxyConfig {
-                url: connection.url,
-                username: connection.username,
-                password: connection.password,
-                ca_cert_pem: connection.ca,
-            }));
-        Ok(())
-    }
-}
-
-/// Project default cleanup backed by the shared projects repository.
-struct ProjectAgentCleanerBridge {
-    repo: Arc<SqliteProjectsRepository>,
-}
-
-impl ProjectAgentCleanerBridge {
-    fn new(repo: Arc<SqliteProjectsRepository>) -> Self {
-        Self { repo }
-    }
-}
-
-impl ProjectAgentCleaner for ProjectAgentCleanerBridge {
-    fn clear_default_agent(&self, agent_id: &str) -> SettingsResult<()> {
-        self.repo
-            .clear_default_agent(agent_id)
-            .map_err(|error| SettingsError::Internal {
-                message: error.to_string(),
-            })
-    }
-}
-
 /// Temporary review session reference cleanup over the shared database.
 struct ReviewSessionCleanerBridge {
     db: SqliteDatabase,
@@ -562,265 +323,6 @@ impl ReviewSessionCleaner for ReviewSessionCleanerBridge {
             Ok(())
         })?;
         Ok(())
-    }
-}
-
-/// Process-tree termination backed by `plangent-terminals`.
-pub(crate) struct ProcessTreeTerminatorBridge {
-    process_tree: SystemProcessTree,
-}
-
-impl ProcessTreeTerminatorBridge {
-    pub(crate) fn new() -> Self {
-        Self {
-            process_tree: SystemProcessTree::new(),
-        }
-    }
-}
-
-impl ProcessTreeTerminator for ProcessTreeTerminatorBridge {
-    fn kill_process_tree(
-        &self,
-        pid: u32,
-    ) -> Pin<Box<dyn Future<Output = CommandsResult<()>> + Send + '_>> {
-        let process_tree = self.process_tree;
-        Box::pin(async move {
-            process_tree
-                .kill_process_tree(pid)
-                .await
-                .map_err(|error| CommandsError::Io {
-                    message: error.to_string(),
-                })
-        })
-    }
-}
-
-#[async_trait::async_trait]
-impl AgentsProcessTreeTerminator for ProcessTreeTerminatorBridge {
-    async fn kill_process_tree(&self, pid: u32) -> AgentsResult<()> {
-        self.process_tree
-            .kill_process_tree(pid)
-            .await
-            .map_err(|error| AgentsError::Internal {
-                message: error.to_string(),
-            })
-    }
-}
-
-/// Git settings validation backed by `plangent-settings`.
-struct GitSettingsValidatorBridge;
-
-impl GitSettingsValidator for GitSettingsValidatorBridge {
-    fn validate(&self, value: &Value) -> ProjectsResult<Value> {
-        let settings = Settings::validate_git_settings(value)
-            .map_err(|error| ProjectError::validation(error.to_string()))?;
-        serde_json::to_value(&settings).map_err(ProjectError::from)
-    }
-}
-
-/// Connection lookup backed by `plangent-integrations`.
-struct ConnectionsLookupBridge {
-    integrations: Arc<Integrations>,
-}
-
-impl ConnectionsLookupBridge {
-    fn new(integrations: Arc<Integrations>) -> Self {
-        Self { integrations }
-    }
-}
-
-fn integration_to_project(error: IntegrationError) -> ProjectError {
-    ProjectError::Integration {
-        code: error.code().to_owned(),
-        message: error.to_string(),
-        status: error.status(),
-    }
-}
-
-impl ConnectionsLookup for ConnectionsLookupBridge {
-    fn require_connection(&self, id: &str) -> ProjectsResult<()> {
-        self.integrations
-            .require_connection(id)
-            .map(|_| ())
-            .map_err(integration_to_project)
-    }
-
-    fn list_connections(&self) -> ProjectsResult<Vec<ConnectionSummary>> {
-        self.integrations
-            .list_connections()
-            .map(|connections| {
-                connections
-                    .into_iter()
-                    .map(|connection| ConnectionSummary {
-                        id: connection.id,
-                        base_url: connection.base_url,
-                    })
-                    .collect()
-            })
-            .map_err(integration_to_project)
-    }
-}
-
-/// Connection usage check backed by the shared projects repository.
-struct ConnectionUsageCheckerBridge {
-    repo: Arc<SqliteProjectsRepository>,
-}
-
-impl ConnectionUsageCheckerBridge {
-    fn new(repo: Arc<SqliteProjectsRepository>) -> Self {
-        Self { repo }
-    }
-}
-
-impl ConnectionUsageChecker for ConnectionUsageCheckerBridge {
-    fn is_connection_in_use(&self, connection_id: &str) -> IntegrationsResult<bool> {
-        self.repo
-            .is_connection_in_use(connection_id)
-            .map_err(|error| IntegrationError::Internal {
-                message: error.to_string(),
-            })
-    }
-}
-
-fn project_git_error(error: GitError) -> ProjectError {
-    let native: NativeError = error.into();
-    ProjectError::Git {
-        code: native.code,
-        message: native.message,
-        output: native.output,
-        status: u16::try_from(native.status).unwrap_or(409),
-    }
-}
-
-/// Git exclude updates backed by `plangent-git`.
-pub(crate) struct GitExcludeUpdaterBridge {
-    git: Git,
-}
-
-impl GitExcludeUpdaterBridge {
-    pub(crate) fn new(git: Git) -> Self {
-        Self { git }
-    }
-}
-
-#[async_trait::async_trait]
-impl GitExcludeUpdater for GitExcludeUpdaterBridge {
-    async fn update_excludes(
-        &self,
-        repo_path: &Path,
-        update: ExcludeBlockUpdate,
-    ) -> AgentInstructionsResult<()> {
-        let update = match update.lines {
-            Some(lines) => ExcludeUpdate::ReplaceBlock {
-                start: update.start_marker,
-                end: update.end_marker,
-                lines,
-            },
-            None => ExcludeUpdate::RemoveBlock {
-                start: update.start_marker,
-                end: update.end_marker,
-            },
-        };
-        let repo = RepoPath::from_verified(repo_path.to_path_buf());
-        match self
-            .git
-            .repository(GitContext::new())
-            .update_excludes(&repo, update)
-            .await
-        {
-            Ok(()) => Ok(()),
-            // A plain folder outside Git has no exclude file to update.
-            Err(GitError::NotRepository) => Ok(()),
-            Err(GitError::Io { message }) => Err(AgentInstructionsError::Io { message }),
-            Err(error) => Err(AgentInstructionsError::Git {
-                message: error.to_string(),
-            }),
-        }
-    }
-}
-
-/// Git operations backed by `plangent-git`.
-struct ProjectGitOperationsBridge {
-    git: Git,
-}
-
-impl ProjectGitOperationsBridge {
-    fn new(git: Git) -> Self {
-        Self { git }
-    }
-}
-
-#[async_trait::async_trait]
-impl ProjectGitOperations for ProjectGitOperationsBridge {
-    fn parse_url(&self, raw: &str) -> Option<ParsedRemote> {
-        self.git
-            .remotes(GitContext::new())
-            .parse_url(raw)
-            .ok()
-            .map(|remote| ParsedRemote {
-                public_url: remote.public,
-                host: remote.host,
-                project_path: remote.project_path,
-            })
-    }
-
-    fn same_url(&self, left: &str, right: &str) -> bool {
-        self.git.remotes(GitContext::new()).same_url(left, right)
-    }
-
-    async fn discover(&self, path: &Path) -> ProjectsResult<bool> {
-        self.git
-            .repository(GitContext::new())
-            .discover(path)
-            .await
-            .map(|repository| repository.is_some())
-            .map_err(project_git_error)
-    }
-
-    async fn origin(&self, path: &Path) -> ProjectsResult<Option<String>> {
-        let repository = RepoPath::from_verified(path.to_path_buf());
-        self.git
-            .remotes(GitContext::new())
-            .origin(&repository)
-            .await
-            .map_err(project_git_error)
-    }
-
-    async fn clone_repo(
-        &self,
-        source: &str,
-        destination: &Path,
-        cancel: Option<CancellationToken>,
-        timeout: Duration,
-        on_output: Option<OutputCallback>,
-    ) -> ProjectsResult<()> {
-        let mut context = GitContext::new().with_timeout(timeout);
-        if let Some(callback) = on_output {
-            context = context.with_progress(move |chunk: &str| callback(chunk));
-        }
-        if cancel.as_ref().is_some_and(|token| token.is_cancelled()) {
-            context.cancel();
-        }
-        let watcher = cancel
-            .clone()
-            .filter(|token| !token.is_cancelled())
-            .map(|token| {
-                let context = context.clone();
-                tokio::spawn(async move {
-                    token.cancelled().await;
-                    context.cancel();
-                })
-            });
-        let request = CloneRequest::new(source.to_string(), destination.to_path_buf());
-        let result = self.git.remotes(context).clone(request).await;
-        if let Some(watcher) = watcher {
-            watcher.abort();
-        }
-        match result {
-            Ok(_) => Ok(()),
-            Err(GitError::Cancelled { .. }) => Err(ProjectError::Cancelled),
-            Err(error) => Err(project_git_error(error)),
-        }
     }
 }
 
@@ -886,14 +388,147 @@ impl ActiveTasksCounter for SqliteActiveTasksCounter {
     }
 }
 
+/// Active task/worktree folders of a project from the Node-owned `workspaces`
+/// table until the `workspaces` domain moves to Level 2.
+struct SqliteWorkspaceRootsLookup {
+    db: SqliteDatabase,
+}
+
+impl SqliteWorkspaceRootsLookup {
+    fn new(db: SqliteDatabase) -> Self {
+        Self { db }
+    }
+}
+
+impl WorkspaceRootsLookup for SqliteWorkspaceRootsLookup {
+    fn list_workspace_roots(&self, project_id: &str) -> WorkflowResult<Vec<PathBuf>> {
+        let paths = self.db.with_connection(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT path FROM workspaces \
+                 WHERE project_id = ?1 AND status <> 'removed' \
+                 ORDER BY created_at",
+            )?;
+            let rows = statement.query_map([project_id], |row| row.get::<_, String>(0))?;
+            let mut paths = Vec::new();
+            for row in rows {
+                paths.push(row?);
+            }
+            Ok(paths)
+        })?;
+        Ok(paths
+            .into_iter()
+            .map(PathBuf::from)
+            .filter(|root| root.join(".git").exists())
+            .collect())
+    }
+}
+
+/// Transactional library proposal access over the Node-owned
+/// `library_proposals` table. Every method uses the supplied transaction and
+/// never acquires the database mutex again.
+struct SqliteLibraryProposalBridge {
+    _db: SqliteDatabase,
+}
+
+impl SqliteLibraryProposalBridge {
+    fn new(db: SqliteDatabase) -> Self {
+        Self { _db: db }
+    }
+}
+
+fn proposal_sql_error(error: rusqlite::Error) -> WorkflowError {
+    WorkflowError::Internal {
+        message: error.to_string(),
+    }
+}
+
+impl LibraryProposalBridge for SqliteLibraryProposalBridge {
+    fn load_for_apply_in_tx(
+        &self,
+        tx: &mut SqliteTransaction<'_>,
+        proposal_id: &str,
+    ) -> WorkflowResult<LibraryProposalApplyContext> {
+        let row = tx
+            .conn()
+            .query_row(
+                "SELECT project_id, status, data FROM library_proposals WHERE id = ?1",
+                params![proposal_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(proposal_sql_error)?;
+        let Some((project_id, status, data)) = row else {
+            return Err(WorkflowError::NotFound {
+                message: "Proposal not found".to_string(),
+            });
+        };
+        if status != "pending" {
+            return Err(WorkflowError::conflict(format!("Proposal is {status}")));
+        }
+        let mut value: Value =
+            serde_json::from_str(&data).map_err(|error| WorkflowError::Internal {
+                message: error.to_string(),
+            })?;
+        if let Value::Object(map) = &mut value {
+            map.entry("project_id".to_string())
+                .or_insert_with(|| json!(project_id));
+        }
+        serde_json::from_value(value).map_err(|error| WorkflowError::Internal {
+            message: format!("Invalid library proposal data: {error}"),
+        })
+    }
+
+    fn mark_stale_in_tx(
+        &self,
+        tx: &mut SqliteTransaction<'_>,
+        proposal_id: &str,
+    ) -> WorkflowResult<()> {
+        tx.conn()
+            .execute(
+                "UPDATE library_proposals \
+                 SET status = 'stale', updated_at = datetime('now') WHERE id = ?1",
+                params![proposal_id],
+            )
+            .map_err(proposal_sql_error)?;
+        Ok(())
+    }
+
+    fn mark_applied_in_tx(
+        &self,
+        tx: &mut SqliteTransaction<'_>,
+        proposal_id: &str,
+        applied_item_id: &str,
+    ) -> WorkflowResult<()> {
+        tx.conn()
+            .execute(
+                "UPDATE library_proposals \
+                 SET status = 'applied', applied_item_id = ?2, updated_at = datetime('now') \
+                 WHERE id = ?1",
+                params![proposal_id, applied_item_id],
+            )
+            .map_err(proposal_sql_error)?;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::Path;
     use std::process::Command;
+    use std::time::Duration;
 
     use plangent_agents::models::{CreateSessionInput, TurnLaunchContext};
     use plangent_projects::models::CreateFromFolderOptions;
-    use plangent_settings::models::{AgentChoiceInput, AgentInput, AgentPurpose, SettingSource};
+    use plangent_settings::models::{
+        AgentChoiceInput, AgentInput, AgentPatch, AgentPurpose, SettingSource,
+    };
     use serde_json::json;
     use tempfile::TempDir;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -940,6 +575,13 @@ mod tests {
                      n INTEGER NOT NULL, \
                      snapshot_tree TEXT, \
                      session_id TEXT\
+                     );\
+                     CREATE TABLE IF NOT EXISTS workspaces (\
+                     id TEXT PRIMARY KEY, \
+                     project_id TEXT NOT NULL, \
+                     path TEXT NOT NULL, \
+                     status TEXT NOT NULL, \
+                     created_at TEXT NOT NULL DEFAULT (datetime('now'))\
                      );",
                 )?;
                 Ok(())
@@ -1070,7 +712,9 @@ mod tests {
                 ..AgentInput::default()
             })
             .expect("create agent");
-        let project = projects
+        let project = app
+            .runtime
+            .project_workflows()
             .create_project(
                 &json!({
                     "name": "Deletion",
@@ -1104,7 +748,9 @@ mod tests {
         .expect("cached options fixture");
 
         block_on(async {
-            assert!(settings
+            assert!(app
+                .runtime
+                .agent_workflows()
                 .delete_agent(&agent.id)
                 .await
                 .expect("delete agent"));
@@ -1137,7 +783,6 @@ mod tests {
     fn deleting_or_proxying_an_agent_during_active_turn_returns_conflict() {
         let app = TestApp::new();
         let settings = app.runtime.settings();
-        let projects = app.runtime.projects();
         let agents = app.runtime.agents();
         let docs = PrevalidatedDocsHooks::new(None);
         let agent = settings
@@ -1149,7 +794,9 @@ mod tests {
                 ..AgentInput::default()
             })
             .expect("create agent");
-        let project = projects
+        let project = app
+            .runtime
+            .project_workflows()
             .create_project(
                 &json!({
                     "name": "Busy",
@@ -1193,14 +840,18 @@ mod tests {
             }
             assert!(thinking, "turn must be running before mutation");
 
-            let delete_error = settings
+            let delete_error = app
+                .runtime
+                .agent_workflows()
                 .delete_agent(&agent.id)
                 .await
                 .expect_err("deleting an active agent conflicts");
             assert_eq!(delete_error.code(), "conflict");
             assert_eq!(delete_error.status(), 409);
 
-            let proxy_error = settings
+            let proxy_error = app
+                .runtime
+                .agent_workflows()
                 .update_agent(
                     &agent.id,
                     AgentPatch {
@@ -1228,7 +879,6 @@ mod tests {
     #[test]
     fn saving_proxy_reconfigures_the_agent_gateway() {
         let app = TestApp::new();
-        let settings = app.runtime.settings();
         let agents = app.runtime.agents();
         block_on(async {
             let upstream = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -1245,10 +895,14 @@ mod tests {
                     let _ = stream.flush().await;
                 }
             });
-            settings
-                .save_agent_proxy(&json!({
-                    "url": format!("http://{upstream_address}"),
-                }))
+            app.runtime
+                .agent_workflows()
+                .save_agent_proxy(
+                    &json!({
+                        "url": format!("http://{upstream_address}"),
+                    }),
+                    None,
+                )
                 .expect("save proxy");
             let local_url = agents.local_proxy_url().await.expect("local proxy url");
             let response = connect_through_local_gateway(&local_url, "example.test:443").await;
@@ -1258,8 +912,9 @@ mod tests {
             );
             upstream_task.abort();
 
-            settings
-                .save_agent_proxy(&json!({ "url": "" }))
+            app.runtime
+                .agent_workflows()
+                .save_agent_proxy(&json!({ "url": "" }), None)
                 .expect("clear proxy");
             let response = connect_through_local_gateway(&local_url, "example.test:443").await;
             assert!(
@@ -1274,7 +929,6 @@ mod tests {
     fn deleting_a_session_clears_review_round_references() {
         let app = TestApp::new();
         let settings = app.runtime.settings();
-        let projects = app.runtime.projects();
         let agents = app.runtime.agents();
         let docs = PrevalidatedDocsHooks::new(None);
         let agent = settings
@@ -1285,7 +939,9 @@ mod tests {
                 ..AgentInput::default()
             })
             .expect("create agent");
-        let project = projects
+        let project = app
+            .runtime
+            .project_workflows()
             .create_project(
                 &json!({
                     "name": "Review",
@@ -1358,10 +1014,11 @@ mod tests {
     fn settings_read_effective_git_settings_and_agents_from_projects() {
         let app = TestApp::new();
         let settings = app.runtime.settings();
-        let projects = app.runtime.projects();
         let docs = PrevalidatedDocsHooks::new(None);
         let folder = app.folder("project");
-        let group = projects
+        let group = app
+            .runtime
+            .project_workflows()
             .create_project(
                 &json!({
                     "kind": "group",
@@ -1377,7 +1034,9 @@ mod tests {
                 &docs,
             )
             .expect("group");
-        let project = projects
+        let project = app
+            .runtime
+            .project_workflows()
             .create_project(
                 &json!({
                     "name": "Project",
@@ -1464,7 +1123,9 @@ mod tests {
         let app = TestApp::new();
         let projects = app.runtime.projects();
         let docs = PrevalidatedDocsHooks::new(None);
-        let project = projects
+        let project = app
+            .runtime
+            .project_workflows()
             .create_project(
                 &json!({
                     "name": "Validated",
@@ -1483,7 +1144,9 @@ mod tests {
             json!({ "auto_review": true, "base_branch": "main" })
         );
 
-        let invalid = projects
+        let invalid = app
+            .runtime
+            .project_workflows()
             .create_project(
                 &json!({
                     "name": "Invalid",
@@ -1493,35 +1156,43 @@ mod tests {
                 &docs,
             )
             .expect_err("invalid pattern");
-        assert!(matches!(invalid, ProjectError::Validation { .. }));
+        assert!(matches!(invalid, WorkflowError::Validation { .. }));
 
-        let unknown = projects
-            .update_project(
-                &project.id,
-                &json!({ "git_settings": { "unknown": true } }),
-                &docs,
-            )
-            .expect_err("unknown setting");
-        assert!(matches!(unknown, ProjectError::Validation { .. }));
-        assert_eq!(unknown.to_string(), "Unknown git setting: unknown");
-        assert_eq!(
-            projects
-                .get_project(&project.id)
-                .expect("get")
-                .expect("row")
-                .git_settings,
-            project.git_settings
-        );
+        block_on(async {
+            let unknown = app
+                .runtime
+                .project_workflows()
+                .update_project(
+                    &project.id,
+                    &json!({ "git_settings": { "unknown": true } }),
+                    &docs,
+                )
+                .await
+                .expect_err("unknown setting");
+            assert!(matches!(unknown, WorkflowError::Validation { .. }));
+            assert_eq!(unknown.to_string(), "Unknown git setting: unknown");
+            assert_eq!(
+                projects
+                    .get_project(&project.id)
+                    .expect("get")
+                    .expect("row")
+                    .git_settings,
+                project.git_settings
+            );
 
-        let updated = projects
-            .update_project(
-                &project.id,
-                &json!({ "git_settings": { "auto_review": false } }),
-                &docs,
-            )
-            .expect("update")
-            .expect("row");
-        assert_eq!(updated.git_settings, json!({ "auto_review": false }));
+            let updated = app
+                .runtime
+                .project_workflows()
+                .update_project(
+                    &project.id,
+                    &json!({ "git_settings": { "auto_review": false } }),
+                    &docs,
+                )
+                .await
+                .expect("update")
+                .expect("row");
+            assert_eq!(updated.git_settings, json!({ "auto_review": false }));
+        });
     }
 
     #[test]
@@ -1552,7 +1223,9 @@ mod tests {
                 None,
             )
             .expect("free connection");
-        let project = projects
+        let project = app
+            .runtime
+            .project_workflows()
             .create_project(
                 &json!({
                     "name": "Project",
@@ -1565,21 +1238,26 @@ mod tests {
         assert!(projects
             .is_connection_in_use(&connection.id)
             .expect("usage check"));
-        let blocked = integrations
+        let blocked = app
+            .runtime
+            .connections()
             .delete_connection(&connection.id)
             .expect_err("connection is used");
-        assert!(matches!(blocked, IntegrationError::InUse { .. }));
+        assert_eq!(blocked.code(), "conflict");
+        assert_eq!(blocked.status(), 409);
         assert!(integrations
             .get_connection(&connection.id)
             .expect("get")
             .is_some());
-        integrations
+        app.runtime
+            .connections()
             .delete_connection(&free.id)
             .expect("unused connection deleted");
         assert!(projects
             .delete_project(&project.id, &docs)
             .expect("delete project"));
-        integrations
+        app.runtime
+            .connections()
             .delete_connection(&connection.id)
             .expect("released connection deleted");
         assert!(!projects
@@ -1657,7 +1335,9 @@ mod tests {
                 Some(connection.id.as_str())
             );
 
-            let connected = projects
+            let connected = app
+                .runtime
+                .project_workflows()
                 .create_project_from_folder(
                     &json!({ "name": "Connected", "repo_path": source_text }),
                     CreateFromFolderOptions::default(),
@@ -1679,7 +1359,9 @@ mod tests {
                 "repo_path": clone_destination_text,
                 "clone_url": source_text
             });
-            let cloned = projects
+            let cloned = app
+                .runtime
+                .project_workflows()
                 .create_project_from_folder(
                     &clone_input,
                     CreateFromFolderOptions {
@@ -1706,7 +1388,9 @@ mod tests {
                 "repo_path": existing_text,
                 "clone_url": source_text
             });
-            let existing_error = projects
+            let existing_error = app
+                .runtime
+                .project_workflows()
                 .create_project_from_folder(
                     &existing_input,
                     CreateFromFolderOptions {
@@ -1720,7 +1404,9 @@ mod tests {
                 .await
                 .expect_err("existing clone needs confirmation");
             assert_eq!(existing_error.code(), "reuse_existing");
-            let reused = projects
+            let reused = app
+                .runtime
+                .project_workflows()
                 .create_project_from_folder(
                     &existing_input,
                     CreateFromFolderOptions {
@@ -1736,31 +1422,6 @@ mod tests {
                 .expect("reuse existing clone");
             assert_eq!(reused.name, "Existing");
         });
-    }
-
-    #[test]
-    fn git_errors_keep_status_and_kind_across_the_bridge() {
-        let unavailable = project_git_error(GitError::GitUnavailable {
-            message: "git missing".into(),
-        });
-        assert_eq!(unavailable.code(), "git_unavailable");
-        assert_eq!(unavailable.status(), 500);
-        let native: NativeError = unavailable.into();
-        assert_eq!(native.status, 500);
-        let details: serde_json::Value =
-            serde_json::from_str(native.details.as_deref().expect("details"))
-                .expect("valid details JSON");
-        assert_eq!(details["kind"], serde_json::json!("git"));
-
-        let not_repository = project_git_error(GitError::NotRepository);
-        assert_eq!(not_repository.code(), "not_repository");
-        assert_eq!(not_repository.status(), 400);
-        let native: NativeError = not_repository.into();
-        assert_eq!(native.status, 400);
-        let details: serde_json::Value =
-            serde_json::from_str(native.details.as_deref().expect("details"))
-                .expect("valid details JSON");
-        assert_eq!(details["kind"], serde_json::json!("git"));
     }
 
     #[test]
@@ -1786,7 +1447,9 @@ mod tests {
         let source_text = source.to_string_lossy().into_owned();
 
         block_on(async {
-            let error = projects
+            let error = app
+                .runtime
+                .project_workflows()
                 .create_project_from_folder(
                     &json!({
                         "name": "Cloned",
@@ -1816,12 +1479,15 @@ mod tests {
     #[test]
     fn active_task_counter_excludes_children_and_lists_open_multitask_participation() {
         let app = TestApp::new();
-        let projects = app.runtime.projects();
         let docs = PrevalidatedDocsHooks::new(None);
-        let group = projects
+        let group = app
+            .runtime
+            .project_workflows()
             .create_project(&json!({ "kind": "group", "name": "Group" }), &docs)
             .expect("group");
-        let repo = projects
+        let repo = app
+            .runtime
+            .project_workflows()
             .create_project(
                 &json!({
                     "name": "Repo",
@@ -1929,5 +1595,185 @@ mod tests {
         let result = settings.read_setting("improvement-notes".into());
         assert!(!result.ok);
         assert_eq!(result.error.expect("error").code, "internal");
+    }
+
+    #[test]
+    fn workspace_roots_lookup_returns_only_existing_git_worktrees_of_the_project() {
+        let app = TestApp::new();
+        let db = app.runtime.database();
+        let root = app.temp.path();
+        let git_dir = root.join("worktree-git");
+        let git_file = root.join("worktree-file");
+        let plain = root.join("plain");
+        let missing = root.join("missing");
+        for folder in [&git_dir, &git_file, &plain] {
+            fs::create_dir_all(folder).expect("folder");
+        }
+        fs::create_dir_all(git_dir.join(".git")).expect("git directory worktree");
+        fs::write(git_file.join(".git"), "gitdir: elsewhere").expect("git file worktree");
+        db.with_connection(|connection| {
+            connection.execute_batch(
+                "CREATE TABLE IF NOT EXISTS workspaces (\
+                 id TEXT PRIMARY KEY, project_id TEXT NOT NULL, status TEXT NOT NULL, \
+                 path TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now'))\
+                 );",
+            )?;
+            let insert = "INSERT INTO workspaces (id, project_id, status, path, created_at) \
+                          VALUES (?1, ?2, ?3, ?4, ?5)";
+            for (id, project, status, path, order) in [
+                (
+                    "a",
+                    "p1",
+                    "ready",
+                    git_dir.to_string_lossy().into_owned(),
+                    "1",
+                ),
+                (
+                    "b",
+                    "p1",
+                    "preparing",
+                    git_file.to_string_lossy().into_owned(),
+                    "2",
+                ),
+                (
+                    "c",
+                    "p1",
+                    "ready",
+                    plain.to_string_lossy().into_owned(),
+                    "3",
+                ),
+                (
+                    "d",
+                    "p1",
+                    "ready",
+                    missing.to_string_lossy().into_owned(),
+                    "4",
+                ),
+                (
+                    "e",
+                    "p1",
+                    "removed",
+                    git_dir.to_string_lossy().into_owned(),
+                    "5",
+                ),
+                (
+                    "f",
+                    "p2",
+                    "ready",
+                    git_dir.to_string_lossy().into_owned(),
+                    "6",
+                ),
+            ] {
+                connection.execute(insert, params![id, project, status, path, order])?;
+            }
+            Ok(())
+        })
+        .expect("workspaces fixture");
+
+        let lookup = SqliteWorkspaceRootsLookup::new(db);
+        assert_eq!(
+            lookup.list_workspace_roots("p1").expect("roots"),
+            vec![git_dir.clone(), git_file]
+        );
+        assert_eq!(
+            lookup.list_workspace_roots("p2").expect("other project"),
+            vec![git_dir]
+        );
+        assert!(lookup
+            .list_workspace_roots("missing")
+            .expect("unknown project")
+            .is_empty());
+    }
+
+    #[test]
+    fn library_proposal_bridge_loads_and_marks_status_inside_supplied_transaction() {
+        let app = TestApp::new();
+        let db = app.runtime.database();
+        let data = json!({
+            "action": "create",
+            "type": "skill",
+            "slug": "demo",
+            "title": "Demo",
+            "description": "Demo skill",
+            "content": "body",
+            "frontmatter": {},
+            "scope": "project",
+            "targets": ["project"],
+            "own_only": [],
+            "item_id": null,
+            "snapshot": null,
+            "instruction_snapshot": null,
+        })
+        .to_string();
+        db.with_connection(|connection| {
+            connection.execute_batch(
+                "CREATE TABLE library_proposals (\
+                 id TEXT PRIMARY KEY, project_id TEXT NOT NULL, session_id TEXT NOT NULL, \
+                 status TEXT NOT NULL, data TEXT NOT NULL, applied_item_id TEXT, \
+                 created_at TEXT NOT NULL DEFAULT (datetime('now')), \
+                 updated_at TEXT NOT NULL DEFAULT (datetime('now'))\
+                 );",
+            )?;
+            let insert = "INSERT INTO library_proposals \
+                (id, project_id, session_id, status, data) VALUES (?1, ?2, 'session', ?3, ?4)";
+            connection.execute(insert, params!["pending-one", "project-a", "pending", data])?;
+            connection.execute(insert, params!["pending-two", "project-b", "pending", data])?;
+            connection.execute(insert, params!["applied-one", "project-a", "applied", data])?;
+            Ok(())
+        })
+        .expect("proposals fixture");
+
+        let bridge = SqliteLibraryProposalBridge::new(db.clone());
+        db.in_transaction(|tx| {
+            let context = bridge
+                .load_for_apply_in_tx(tx, "pending-one")
+                .expect("pending proposal");
+            assert_eq!(context.project_id, "project-a");
+            assert_eq!(context.item_type.as_str(), "skill");
+            assert_eq!(context.slug, "demo");
+            assert_eq!(context.content, "body");
+            bridge
+                .mark_stale_in_tx(tx, "pending-one")
+                .expect("mark stale in tx");
+            let conflict = bridge
+                .load_for_apply_in_tx(tx, "applied-one")
+                .expect_err("non-pending proposal conflicts");
+            assert_eq!(conflict.status(), 409);
+            bridge
+                .mark_applied_in_tx(tx, "pending-two", "item-2")
+                .expect("mark applied in tx");
+            Ok(())
+        })
+        .expect("transaction");
+
+        let rows = db
+            .with_connection(|connection| {
+                let mut statement = connection.prepare(
+                    "SELECT id, status, applied_item_id FROM library_proposals ORDER BY id",
+                )?;
+                let rows = statement.query_map([], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                    ))
+                })?;
+                let mut rows = rows.collect::<Result<Vec<_>, _>>()?;
+                rows.sort();
+                Ok(rows)
+            })
+            .expect("proposal rows");
+        assert_eq!(
+            rows,
+            vec![
+                ("applied-one".to_string(), "applied".to_string(), None),
+                ("pending-one".to_string(), "stale".to_string(), None),
+                (
+                    "pending-two".to_string(),
+                    "applied".to_string(),
+                    Some("item-2".to_string())
+                ),
+            ]
+        );
     }
 }

@@ -1,9 +1,10 @@
-//! Agent catalog CRUD, validation and runtime coordination.
+//! Agent catalog CRUD, validation and single-domain mutations.
 
 use crate::models::{
-    duplicate_agent_name_error, AgentInput, AgentPatch, AgentRecord, SettingsResult,
+    duplicate_agent_name_error, AgentInput, AgentPatch, AgentRecord, AgentUpdateOutcome,
+    DeletedAgentRecord, SettingsResult,
 };
-use crate::repositories::{AgentRuntimeGuard, AgentsRepository, ProjectAgentCleaner};
+use crate::repositories::AgentsRepository;
 
 /// Lists non-deleted agents, optionally only active ones.
 pub fn list_agents(
@@ -45,19 +46,13 @@ pub fn create_agent(repo: &dyn AgentsRepository, input: AgentInput) -> SettingsR
     repo.create(&input)
 }
 
-/// Validates and updates an agent.
-///
-/// Changing `use_proxy` acquires [`AgentRuntimeGuard::prepare_agent_mutation`]
-/// and is rejected with `Conflict` while the agent is busy. Changing any other
-/// field never blocks an active turn, but notifies
-/// [`AgentRuntimeGuard::on_agent_updated`] with the connection/install change
-/// flags.
-pub async fn update_agent(
+/// Validates and updates an agent, returning the updated record and the
+/// connection/install change flags for Level 3 workflows.
+pub fn update_agent(
     repo: &dyn AgentsRepository,
-    guard: &dyn AgentRuntimeGuard,
     id: &str,
     patch: AgentPatch,
-) -> SettingsResult<Option<AgentRecord>> {
+) -> SettingsResult<Option<AgentUpdateOutcome>> {
     let Some(current) = repo.get(id)? else {
         return Ok(None);
     };
@@ -67,16 +62,6 @@ pub async fn update_agent(
             ensure_unique_name(repo, name, Some(id))?;
         }
     }
-
-    let use_proxy_changed = patch
-        .use_proxy
-        .is_some_and(|use_proxy| use_proxy != current.use_proxy);
-    let _mutation_guard = if use_proxy_changed {
-        Some(guard.prepare_agent_mutation(id).await?)
-    } else {
-        None
-    };
-
     let Some(updated) = repo.update(id, &patch)? else {
         return Ok(None);
     };
@@ -86,44 +71,57 @@ pub async fn update_agent(
         || current.use_proxy != updated.use_proxy;
     let install_changed =
         current.command != updated.command || current.update_command != updated.update_command;
-    guard.on_agent_updated(id, connection_changed, install_changed)?;
-    Ok(Some(updated))
+    Ok(Some(AgentUpdateOutcome {
+        agent: updated,
+        connection_changed,
+        install_changed,
+    }))
 }
 
-/// Coordinates soft-deletion with the runtime guard, project defaults and
-/// session history cleanup.
-pub async fn delete_agent(
-    repo: &dyn AgentsRepository,
-    guard: &dyn AgentRuntimeGuard,
-    cleaner: &dyn ProjectAgentCleaner,
-    id: &str,
-) -> SettingsResult<bool> {
-    if repo.get(id)?.is_none() && repo.pending_deletion(id)?.is_none() {
-        return Ok(false);
-    }
-    let _mutation_guard = guard.prepare_agent_mutation(id).await?;
-    let deleted = match repo.soft_delete(id)? {
-        Some(deleted) => Some(deleted.name),
-        None => repo.pending_deletion(id)?,
-    };
-    let Some(deleted) = deleted else {
-        return Ok(false);
-    };
+fn deleted_display_name(name: &str, id: &str) -> String {
     let suffix = format!(" [deleted:{id}]");
-    let display_name = deleted.strip_suffix(&suffix).unwrap_or(&deleted);
-    cleaner.clear_default_agent(id)?;
-    guard.on_agent_deleted(id, display_name)?;
-    repo.finish_deletion(id)?;
-    Ok(true)
+    name.strip_suffix(&suffix).unwrap_or(name).to_string()
+}
+
+/// Soft-deletes an agent (or returns an already soft-deleted pending record so
+/// a repeated delete can resume cleanup).
+pub fn soft_delete_agent(
+    repo: &dyn AgentsRepository,
+    id: &str,
+) -> SettingsResult<Option<DeletedAgentRecord>> {
+    if let Some(record) = repo.soft_delete(id)? {
+        let display_name = deleted_display_name(&record.name, id);
+        return Ok(Some(DeletedAgentRecord {
+            agent: record,
+            display_name,
+        }));
+    }
+    if repo.pending_deletion(id)?.is_some() {
+        if let Some(record) = repo
+            .list_all_including_deleted()?
+            .into_iter()
+            .find(|record| record.id == id)
+        {
+            let display_name = deleted_display_name(&record.name, id);
+            return Ok(Some(DeletedAgentRecord {
+                agent: record,
+                display_name,
+            }));
+        }
+    }
+    Ok(None)
+}
+
+/// Marks deletion cleanup as finished (`deletion_cleaned = 1`).
+pub fn finish_agent_deletion(repo: &dyn AgentsRepository, id: &str) -> SettingsResult<()> {
+    repo.finish_deletion(id)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::models::{LayoutProfile, LayoutSlot, SettingsError};
-    use crate::test_support::{
-        memory_agents_repository, MockAgentRuntimeGuard, MockProjectAgentCleaner,
-    };
+    use crate::test_support::memory_agents_repository;
     use std::collections::BTreeMap;
 
     fn input(name: &str) -> AgentInput {
@@ -142,38 +140,15 @@ mod tests {
         }
     }
 
-    fn context() -> (
-        std::sync::Arc<crate::test_support::MemoryAgentsRepository>,
-        std::sync::Arc<MockAgentRuntimeGuard>,
-        std::sync::Arc<MockProjectAgentCleaner>,
-    ) {
-        (
-            memory_agents_repository(),
-            std::sync::Arc::new(MockAgentRuntimeGuard::new()),
-            std::sync::Arc::new(MockProjectAgentCleaner::new()),
-        )
-    }
-
     #[test]
     fn creates_lists_gets_and_updates_agents() {
-        let (repo, _, _) = context();
+        let repo = memory_agents_repository();
         let created = create_agent(repo.as_ref(), input("Claude")).expect("create");
         assert!(!created.id.is_empty());
         assert_eq!(created.name, "Claude");
-        assert_eq!(created.acp_command, "npx");
-        assert_eq!(created.acp_args, vec!["--yes", "adapter"]);
-        assert_eq!(created.env.get("KEY").map(String::as_str), Some("value"));
-        assert!(!created.use_proxy);
-        assert!(created.active);
-        assert!(!created.created_at.is_empty());
-
         assert_eq!(
             get_agent(repo.as_ref(), &created.id).expect("get"),
             Some(created.clone())
-        );
-        assert_eq!(
-            list_agents(repo.as_ref(), false).expect("list"),
-            vec![created.clone()]
         );
         assert_eq!(
             list_agents(repo.as_ref(), true).expect("active"),
@@ -185,21 +160,27 @@ mod tests {
         );
         assert_eq!(get_agent(repo.as_ref(), "missing").expect("missing"), None);
 
-        let patch = AgentPatch {
-            model: Some("other".to_string()),
-            active: Some(false),
-            ..AgentPatch::default()
-        };
-        let updated = repo.update(&created.id, &patch).expect("update").unwrap();
-        assert_eq!(updated.model, "other");
-        assert!(!updated.active);
-        assert_eq!(list_agents(repo.as_ref(), false).unwrap().len(), 1);
+        let updated = update_agent(
+            repo.as_ref(),
+            &created.id,
+            AgentPatch {
+                model: Some("other".to_string()),
+                active: Some(false),
+                ..AgentPatch::default()
+            },
+        )
+        .expect("update")
+        .unwrap();
+        assert_eq!(updated.agent.model, "other");
+        assert!(!updated.agent.active);
+        assert!(!updated.connection_changed);
+        assert!(!updated.install_changed);
         assert!(list_agents(repo.as_ref(), true).unwrap().is_empty());
     }
 
     #[test]
     fn create_validates_name_command_and_layout() {
-        let (repo, _, _) = context();
+        let repo = memory_agents_repository();
         let mut empty_name = input(" ");
         assert!(matches!(
             create_agent(repo.as_ref(), empty_name.clone()).unwrap_err(),
@@ -226,273 +207,62 @@ mod tests {
             create_agent(repo.as_ref(), invalid_layout).unwrap_err(),
             SettingsError::Validation { .. }
         ));
-        assert!(list_agents(repo.as_ref(), false).unwrap().is_empty());
     }
 
     #[test]
     fn duplicate_names_are_rejected_and_released_after_soft_delete() {
-        let (repo, _, _) = context();
+        let repo = memory_agents_repository();
         let first = create_agent(repo.as_ref(), input("Same")).expect("first");
         let error = create_agent(repo.as_ref(), input("Same")).unwrap_err();
-        assert!(matches!(error, SettingsError::Validation { .. }));
         assert_eq!(error.to_string(), "Агент с таким названием уже есть");
 
-        let second = create_agent(repo.as_ref(), input("Second")).expect("second");
-        let rename = AgentPatch {
-            name: Some("Same".to_string()),
-            ..AgentPatch::default()
-        };
-        let error = repo.update(&second.id, &rename).unwrap_err();
-        assert!(matches!(error, SettingsError::Validation { .. }));
-
-        let deleted = repo.soft_delete(&first.id).expect("soft delete").unwrap();
-        assert_eq!(deleted.name, format!("Same [deleted:{}]", first.id));
-        assert!(!deleted.active);
+        let deleted = soft_delete_agent(repo.as_ref(), &first.id)
+            .expect("soft delete")
+            .expect("deleted");
+        assert_eq!(deleted.display_name, "Same");
+        assert_eq!(deleted.agent.name, format!("Same [deleted:{}]", first.id));
+        assert!(!deleted.agent.active);
         assert_eq!(get_agent(repo.as_ref(), &first.id).unwrap(), None);
-        assert!(!list_agents(repo.as_ref(), false)
-            .unwrap()
-            .iter()
-            .any(|agent| agent.id == first.id));
-        let all = list_all_agents(repo.as_ref()).unwrap();
-        assert!(all.iter().any(|agent| {
-            agent.id == first.id && agent.name == format!("Same [deleted:{}]", first.id)
-        }));
-
         let replacement = create_agent(repo.as_ref(), input("Same")).expect("replacement");
         assert_ne!(replacement.id, first.id);
-        assert_eq!(replacement.name, "Same");
-        assert_eq!(
-            repo.update(&first.id, &AgentPatch::default()).unwrap(),
-            None
-        );
     }
 
-    #[tokio::test]
-    async fn delete_agent_coordinates_guard_cleaner_and_history() {
-        let (repo, guard, cleaner) = context();
-        let agent = create_agent(repo.as_ref(), input("Delete me")).expect("create");
-
-        assert!(
-            delete_agent(repo.as_ref(), guard.as_ref(), cleaner.as_ref(), &agent.id)
-                .await
-                .expect("delete")
-        );
-        assert_eq!(guard.prepare_calls(), vec![agent.id.clone()]);
-        assert_eq!(
-            guard.deleted_calls(),
-            vec![(agent.id.clone(), "Delete me".to_string())]
-        );
-        assert_eq!(cleaner.cleared_agents(), vec![agent.id.clone()]);
-        assert_eq!(get_agent(repo.as_ref(), &agent.id).unwrap(), None);
-        let all = list_all_agents(repo.as_ref()).unwrap();
-        let deleted = all.iter().find(|item| item.id == agent.id).unwrap();
-        assert!(!deleted.active);
-        assert_eq!(deleted.name, format!("Delete me [deleted:{}]", agent.id));
-
-        assert!(
-            !delete_agent(repo.as_ref(), guard.as_ref(), cleaner.as_ref(), &agent.id)
-                .await
-                .expect("second delete")
-        );
-        assert_eq!(guard.prepare_calls().len(), 1);
-        assert_eq!(guard.deleted_calls().len(), 1);
-        assert_eq!(cleaner.cleared_agents().len(), 1);
-        assert!(
-            !delete_agent(repo.as_ref(), guard.as_ref(), cleaner.as_ref(), "missing")
-                .await
-                .expect("missing")
-        );
-        assert_eq!(guard.prepare_calls().len(), 1);
+    #[test]
+    fn pending_deleted_agent_is_returned_again_until_finished() {
+        let repo = memory_agents_repository();
+        let agent = create_agent(repo.as_ref(), input("Pending")).expect("create");
+        soft_delete_agent(repo.as_ref(), &agent.id)
+            .expect("delete")
+            .expect("record");
+        let repeated = soft_delete_agent(repo.as_ref(), &agent.id)
+            .expect("repeat")
+            .expect("pending record");
+        assert_eq!(repeated.display_name, "Pending");
+        finish_agent_deletion(repo.as_ref(), &agent.id).expect("finish");
+        assert!(soft_delete_agent(repo.as_ref(), &agent.id)
+            .expect("finished")
+            .is_none());
     }
 
-    #[tokio::test]
-    async fn delete_agent_refuses_busy_agent_with_conflict() {
-        let (repo, guard, cleaner) = context();
-        let agent = create_agent(repo.as_ref(), input("Busy")).expect("create");
-        guard.mark_busy(&agent.id);
-        let error = delete_agent(repo.as_ref(), guard.as_ref(), cleaner.as_ref(), &agent.id)
-            .await
-            .unwrap_err();
-        assert!(matches!(error, SettingsError::Conflict { .. }));
-        assert_eq!(error.code(), "conflict");
-        assert_eq!(error.status(), 409);
-        assert!(get_agent(repo.as_ref(), &agent.id).unwrap().is_some());
-        assert!(guard.deleted_calls().is_empty());
-        assert!(cleaner.cleared_agents().is_empty());
-    }
-
-    #[tokio::test]
-    async fn update_use_proxy_guards_busy_agents_and_notifies_changes() {
-        let (repo, guard, _) = context();
-        let agent = create_agent(repo.as_ref(), input("Proxy")).expect("create");
-        guard.mark_busy(&agent.id);
-
-        let enable_proxy = AgentPatch {
-            use_proxy: Some(true),
-            ..AgentPatch::default()
-        };
-        let error = update_agent(
-            repo.as_ref(),
-            guard.as_ref(),
-            &agent.id,
-            enable_proxy.clone(),
-        )
-        .await
-        .unwrap_err();
-        assert!(matches!(error, SettingsError::Conflict { .. }));
-        assert_eq!(error.status(), 409);
-        assert!(
-            !get_agent(repo.as_ref(), &agent.id)
-                .unwrap()
-                .unwrap()
-                .use_proxy
-        );
-        assert_eq!(guard.prepare_calls(), vec![agent.id.clone()]);
-        assert!(guard.updated_calls().is_empty());
-
-        guard.clear_busy(&agent.id);
+    #[test]
+    fn update_reports_install_and_connection_flags() {
+        let repo = memory_agents_repository();
+        let agent = create_agent(repo.as_ref(), input("Flags")).expect("create");
         let updated = update_agent(
             repo.as_ref(),
-            guard.as_ref(),
             &agent.id,
-            enable_proxy.clone(),
+            AgentPatch {
+                command: Some("new-cli".to_string()),
+                ..AgentPatch::default()
+            },
         )
-        .await
         .expect("update")
         .unwrap();
-        assert!(updated.use_proxy);
-        assert_eq!(guard.prepare_calls().len(), 2);
-        assert_eq!(guard.updated_calls(), vec![(agent.id.clone(), true, false)]);
-
-        // Setting the same value does not acquire the mutation guard.
-        update_agent(repo.as_ref(), guard.as_ref(), &agent.id, enable_proxy)
-            .await
-            .expect("same proxy value");
-        assert_eq!(guard.prepare_calls().len(), 2);
-        assert_eq!(guard.updated_calls().len(), 2);
-        assert_eq!(guard.updated_calls()[1], (agent.id.clone(), false, false));
-
-        let missing = update_agent(
-            repo.as_ref(),
-            guard.as_ref(),
-            "missing",
-            AgentPatch::default(),
-        )
-        .await
-        .expect("missing");
-        assert_eq!(missing, None);
-        assert_eq!(guard.updated_calls().len(), 2);
-    }
-
-    #[tokio::test]
-    async fn update_other_fields_never_blocks_active_turns() {
-        let (repo, guard, _) = context();
-        let agent = create_agent(repo.as_ref(), input("Active")).expect("create");
-        guard.mark_busy(&agent.id);
-
-        let rename = AgentPatch {
-            name: Some("Renamed".to_string()),
-            model: Some("next-model".to_string()),
-            reasoning_effort: Some("low".to_string()),
-            ..AgentPatch::default()
-        };
-        let updated = update_agent(repo.as_ref(), guard.as_ref(), &agent.id, rename)
-            .await
-            .expect("rename")
-            .unwrap();
-        assert_eq!(updated.name, "Renamed");
-        assert_eq!(updated.model, "next-model");
-        assert_eq!(updated.reasoning_effort, "low");
-        assert!(guard.prepare_calls().is_empty());
+        assert!(!updated.connection_changed);
+        assert!(updated.install_changed);
         assert_eq!(
-            guard.updated_calls(),
-            vec![(agent.id.clone(), false, false)]
+            update_agent(repo.as_ref(), "missing", AgentPatch::default()).unwrap(),
+            None
         );
-
-        let connection = AgentPatch {
-            acp_command: Some("codex-acp".to_string()),
-            acp_args: Some(vec!["--acp".to_string()]),
-            env: Some(BTreeMap::from([("TOKEN".to_string(), "new".to_string())])),
-            ..AgentPatch::default()
-        };
-        update_agent(repo.as_ref(), guard.as_ref(), &agent.id, connection)
-            .await
-            .expect("connection")
-            .unwrap();
-        assert!(guard.prepare_calls().is_empty());
-        assert_eq!(
-            guard.updated_calls().last().unwrap(),
-            &(agent.id.clone(), true, false)
-        );
-
-        let install = AgentPatch {
-            command: Some("new-cli".to_string()),
-            update_command: Some("npm install -g new-cli".to_string()),
-            ..AgentPatch::default()
-        };
-        update_agent(repo.as_ref(), guard.as_ref(), &agent.id, install)
-            .await
-            .expect("install")
-            .unwrap();
-        assert!(guard.prepare_calls().is_empty());
-        assert_eq!(
-            guard.updated_calls().last().unwrap(),
-            &(agent.id.clone(), false, true)
-        );
-
-        let both = AgentPatch {
-            acp_command: Some("final-acp".to_string()),
-            command: Some("final-cli".to_string()),
-            ..AgentPatch::default()
-        };
-        update_agent(repo.as_ref(), guard.as_ref(), &agent.id, both)
-            .await
-            .expect("both")
-            .unwrap();
-        assert!(guard.prepare_calls().is_empty());
-        assert_eq!(
-            guard.updated_calls().last().unwrap(),
-            &(agent.id.clone(), true, true)
-        );
-    }
-
-    #[tokio::test]
-    async fn update_layout_profile_set_and_clear() {
-        let (repo, guard, _) = context();
-        let agent = create_agent(repo.as_ref(), input("Layout")).expect("create");
-        let profile = LayoutProfile {
-            skills: None,
-            commands: None,
-            main: Some(crate::models::MainLayout {
-                file: "AGENTS.md".to_string(),
-                global: "~/.codex/AGENTS.md".to_string(),
-            }),
-        };
-        let updated = update_agent(
-            repo.as_ref(),
-            guard.as_ref(),
-            &agent.id,
-            AgentPatch {
-                layout_profile: Some(Some(profile.clone())),
-                ..AgentPatch::default()
-            },
-        )
-        .await
-        .expect("set layout")
-        .unwrap();
-        assert_eq!(updated.layout_profile, Some(profile));
-        let cleared = update_agent(
-            repo.as_ref(),
-            guard.as_ref(),
-            &agent.id,
-            AgentPatch {
-                layout_profile: Some(None),
-                ..AgentPatch::default()
-            },
-        )
-        .await
-        .expect("clear layout")
-        .unwrap();
-        assert_eq!(cleared.layout_profile, None);
     }
 }

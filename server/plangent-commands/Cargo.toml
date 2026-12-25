@@ -15,6 +15,7 @@ globset = "0.4"
 icu_collator = "2"
 icu_locale_core = "2"
 indexmap = "2"
+plangent-terminals = { path = "../plangent-terminals" }
 plangent-utils = { path = "../plangent-utils" }
 regex = "1"
 serde = { version = "1", features = ["derive"] }

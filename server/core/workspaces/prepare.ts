@@ -8,7 +8,7 @@ import { validateGitSettings } from '../settings';
 import { isInside } from '../shared';
 import { getWorkspace, updateWorkspace } from './store';
 import { workspaceEnv } from './ports';
-import { syncWorkspaceLibrary } from '../library';
+import { syncWorkspaceLibrary } from '../settings';
 import { serializeGit } from '../../infrastructure/git/operations';
 import { gitAdapter } from '../../infrastructure/git/adapter';
 

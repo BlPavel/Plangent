@@ -43,7 +43,7 @@ test('branch questions: queued thread, edits, agent replies through the session'
   assert.deepEqual(state.questions.map(x => x.id), [line.id]);
 
   // As if sent: the agent session of the review picks the thread up through the MCP view.
-  const agent = createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath });
+  const agent = await createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath });
   const session = createSession({ project_id: 'p1', agent_id: agent.id, role: 'chat', policy: 'read-only', metadata: { mr_private: true, branch_review: id } });
   getDb().prepare('UPDATE branch_question_messages SET sent=1 WHERE id=?').run(first.id);
   const { allowed } = await import('../../../core-services').then(() => import('../../../api/mcp/server'));

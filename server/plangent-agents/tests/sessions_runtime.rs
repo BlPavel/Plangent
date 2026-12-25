@@ -2,6 +2,8 @@
 //! SQLite, a real stdio mock ACP adapter, temporary filesystem and a mocked
 //! host-callback boundary.
 
+mod support;
+
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,15 +16,12 @@ use plangent_agents::models::{
     SessionIdlePolicy, TurnLaunchContext, TurnSignal,
 };
 use plangent_agents::repositories::sqlite::{init_sqlite_schema, SqliteAgentSessionsRepository};
-use plangent_agents::repositories::{
-    AgentSessionsRepository, ProcessTreeTerminator, SessionHostCallbacks,
-};
-use plangent_agents::test_support::{
-    MockAgentConfigLookup, MockProxyConfigLookup, MockReviewSessionCleaner,
-};
+use plangent_agents::repositories::{AgentSessionsRepository, SessionHostCallbacks};
+use plangent_agents::test_support::MockReviewSessionCleaner;
 use plangent_agents::{Agents, AgentsConfig};
 use plangent_platform::db::sqlite::SqliteDatabase;
 use serde_json::{json, Value};
+use support::TestSettings;
 use tokio::sync::{mpsc, Semaphore};
 
 fn script_path() -> String {
@@ -39,20 +38,6 @@ fn wall_now_ms() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis() as i64)
         .unwrap_or(0)
-}
-
-struct RecordingTerminator {
-    pids: Mutex<Vec<u32>>,
-    sender: mpsc::UnboundedSender<u32>,
-}
-
-#[async_trait::async_trait]
-impl ProcessTreeTerminator for RecordingTerminator {
-    async fn kill_process_tree(&self, pid: u32) -> plangent_agents::AgentsResult<()> {
-        self.pids.lock().expect("pids mutex").push(pid);
-        let _ = self.sender.send(pid);
-        Ok(())
-    }
 }
 
 struct DropFlag<'a>(&'a AtomicBool);
@@ -215,9 +200,8 @@ struct Fixture {
     _temp: tempfile::TempDir,
     repo: Arc<SqliteAgentSessionsRepository>,
     agents: Arc<Agents>,
-    configs: Arc<MockAgentConfigLookup>,
+    settings: TestSettings,
     callbacks: Arc<TestCallbacks>,
-    terminator: Arc<RecordingTerminator>,
     permission_rx: mpsc::UnboundedReceiver<(String, PermissionAuthRequest)>,
     cwd: PathBuf,
 }
@@ -228,13 +212,7 @@ impl Fixture {
         let db = SqliteDatabase::open_in_memory().expect("open database");
         init_sqlite_schema(&db).expect("schema fixture");
         let repo = Arc::new(SqliteAgentSessionsRepository::new(db));
-        let configs = Arc::new(MockAgentConfigLookup::new());
-        let proxies = Arc::new(MockProxyConfigLookup::new());
-        let (killed_tx, _killed_rx) = mpsc::unbounded_channel();
-        let terminator = Arc::new(RecordingTerminator {
-            pids: Mutex::new(Vec::new()),
-            sender: killed_tx,
-        });
+        let settings = TestSettings::new();
         let (permission_tx, permission_rx) = mpsc::unbounded_channel();
         let callbacks = Arc::new(TestCallbacks::new(permission_tx));
         let cwd = temp.path().join("workspace");
@@ -243,9 +221,7 @@ impl Fixture {
         std::fs::create_dir_all(&data_dir).expect("data dir");
         let agents = Arc::new(Agents::new(AgentsConfig {
             repository: repo.clone(),
-            configs: configs.clone(),
-            proxies,
-            terminator: terminator.clone(),
+            settings: settings.settings(),
             review_cleaner: Arc::new(MockReviewSessionCleaner::new()),
             callbacks: Some(callbacks.clone()),
             base_env: std::env::vars().collect(),
@@ -255,9 +231,8 @@ impl Fixture {
             _temp: temp,
             repo,
             agents,
-            configs,
+            settings,
             callbacks,
-            terminator,
             permission_rx,
             cwd,
         }
@@ -266,7 +241,7 @@ impl Fixture {
     fn add_agent(&self, id: &str, name: &str, extra_args: &[&str], model: &str) {
         let mut args = vec![script_path()];
         args.extend(extra_args.iter().map(|value| (*value).to_string()));
-        self.configs.insert(AgentRuntimeConfig {
+        self.settings.insert_agent(&AgentRuntimeConfig {
             id: id.to_string(),
             name: name.to_string(),
             acp_command: "node".to_string(),
@@ -670,14 +645,7 @@ async fn process_crash_marks_error_requests_needs_context_and_recovers() {
         .iter()
         .any(|signal| matches!(signal, TurnSignal::ErrorState { .. })));
     wait_for(
-        || {
-            !fixture
-                .terminator
-                .pids
-                .lock()
-                .expect("pids mutex")
-                .is_empty()
-        },
+        || !fixture.agents.session_live(&session.id),
         "crashed process stopped",
     )
     .await;
@@ -734,25 +702,19 @@ async fn idle_timers_release_finished_work_after_60s_and_chat_after_300s() {
     tokio::time::pause();
     tokio::time::advance(Duration::from_secs(59)).await;
     wait_for_paused(
-        || {
-            fixture
-                .terminator
-                .pids
-                .lock()
-                .expect("pids mutex")
-                .is_empty()
-        },
+        || fixture.agents.session_live(&executor.id) && fixture.agents.session_live(&chat.id),
         "no release before 60s",
     )
     .await;
     for _ in 0..50 {
         tokio::task::yield_now().await;
     }
-    assert_eq!(fixture.terminator.pids.lock().expect("pids mutex").len(), 0);
+    assert!(fixture.agents.session_live(&executor.id));
+    assert!(fixture.agents.session_live(&chat.id));
 
     tokio::time::advance(Duration::from_secs(2)).await;
     wait_for_paused(
-        || fixture.terminator.pids.lock().expect("pids mutex").len() == 1,
+        || !fixture.agents.session_live(&executor.id),
         "executor released after 60s",
     )
     .await;
@@ -761,14 +723,13 @@ async fn idle_timers_release_finished_work_after_60s_and_chat_after_300s() {
     for _ in 0..50 {
         tokio::task::yield_now().await;
     }
-    assert_eq!(
-        fixture.terminator.pids.lock().expect("pids mutex").len(),
-        1,
+    assert!(
+        fixture.agents.session_live(&chat.id),
         "chat lives past its earlier deadline"
     );
     tokio::time::advance(Duration::from_secs(30)).await;
     wait_for_paused(
-        || fixture.terminator.pids.lock().expect("pids mutex").len() == 2,
+        || !fixture.agents.session_live(&chat.id),
         "chat released after 300s",
     )
     .await;
@@ -803,12 +764,7 @@ async fn pending_permission_holds_idle_release_until_turn_finishes() {
         tokio::task::yield_now().await;
     }
     assert!(
-        fixture
-            .terminator
-            .pids
-            .lock()
-            .expect("pids mutex")
-            .is_empty(),
+        fixture.agents.session_live(&session.id),
         "pending permission must hold idle release"
     );
     fixture.callbacks.permission_release.add_permits(1);
@@ -816,14 +772,7 @@ async fn pending_permission_holds_idle_release_until_turn_finishes() {
     assert_eq!(outcome.stop_reason, "end_turn");
     tokio::time::advance(Duration::from_secs(310)).await;
     wait_for_paused(
-        || {
-            !fixture
-                .terminator
-                .pids
-                .lock()
-                .expect("pids mutex")
-                .is_empty()
-        },
+        || !fixture.agents.session_live(&session.id),
         "released after permission resolved",
     )
     .await;
@@ -985,14 +934,7 @@ async fn mutation_guard_rejects_active_work_and_closes_idle_sessions() {
         .expect("idle agent guard");
     assert_eq!(guard.agent_id(), "agent-a");
     wait_for(
-        || {
-            !fixture
-                .terminator
-                .pids
-                .lock()
-                .expect("pids mutex")
-                .is_empty()
-        },
+        || !fixture.agents.session_live(&session.id),
         "idle session closed",
     )
     .await;
@@ -1101,14 +1043,7 @@ async fn shutdown_cancels_active_turns_and_stops_processes() {
     let _ = handle.await.expect("join");
     assert!(!fixture.agents.session_turn_active(&session.id));
     wait_for(
-        || {
-            !fixture
-                .terminator
-                .pids
-                .lock()
-                .expect("pids mutex")
-                .is_empty()
-        },
+        || !fixture.agents.session_live(&session.id),
         "process stopped by shutdown",
     )
     .await;
@@ -1119,4 +1054,83 @@ async fn shutdown_cancels_active_turns_and_stops_processes() {
         .run_turn(&session.id, fixture.context("echo:after-shutdown"))
         .await;
     assert!(after.is_err());
+}
+
+#[tokio::test]
+async fn missing_and_deleted_agents_cannot_launch_and_proxy_reads_current_settings() {
+    let fixture = Fixture::new();
+    let missing = fixture
+        .agents
+        .create_session(CreateSessionInput {
+            project_id: "project-1".to_string(),
+            task_id: None,
+            step_ids: Vec::new(),
+            role: "chat".to_string(),
+            agent_id: "missing".to_string(),
+            model: String::new(),
+            title: None,
+            policy: "ask".to_string(),
+            metadata: Value::Null,
+        })
+        .expect_err("missing agent cannot create a session");
+    assert_eq!(missing.code(), "validation");
+
+    fixture.settings.insert_agent(&AgentRuntimeConfig {
+        id: "agent-proxy".to_string(),
+        name: "Proxy".to_string(),
+        acp_command: "node".to_string(),
+        acp_args: vec![script_path()],
+        env: BTreeMap::new(),
+        use_proxy: true,
+        command: "node".to_string(),
+        update_command: String::new(),
+        model: String::new(),
+        reasoning_effort: String::new(),
+        preset_acp_command: None,
+        preset_acp_args: Vec::new(),
+    });
+    fixture.settings.save_proxy_url("http://127.0.0.1:9");
+    let resolved = fixture
+        .agents
+        .resolved_agent_env("agent-proxy", &BTreeMap::new())
+        .await
+        .expect("resolved proxy environment");
+    let proxy = resolved
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case("HTTPS_PROXY"))
+        .map(|(_, value)| value.as_str())
+        .expect("proxy environment variable");
+    assert!(proxy.starts_with("http://plangent:"), "{proxy}");
+
+    fixture.settings.save_proxy_url("");
+    let unavailable = fixture
+        .agents
+        .resolved_agent_env("agent-proxy", &BTreeMap::new())
+        .await
+        .expect_err("cleared proxy blocks launches");
+    assert_eq!(unavailable.code(), "proxy");
+
+    fixture.settings.insert_agent(&AgentRuntimeConfig {
+        id: "agent-deleted".to_string(),
+        name: "Deleted".to_string(),
+        acp_command: "node".to_string(),
+        acp_args: vec![script_path()],
+        env: BTreeMap::new(),
+        use_proxy: false,
+        command: "node".to_string(),
+        update_command: String::new(),
+        model: String::new(),
+        reasoning_effort: String::new(),
+        preset_acp_command: None,
+        preset_acp_args: Vec::new(),
+    });
+    let session = fixture.create_session("agent-deleted", "chat", "ask", Value::Null);
+    fixture.settings.soft_delete_agent("agent-deleted");
+    fixture.settings.finish_agent_deletion("agent-deleted");
+    let deleted = fixture
+        .agents
+        .start_session(&session.id, fixture.context("echo:deleted"))
+        .await
+        .expect_err("deleted agent cannot launch");
+    assert_eq!(deleted.code(), "validation");
 }

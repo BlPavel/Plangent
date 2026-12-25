@@ -22,7 +22,7 @@ test('ACP titles persist and broadcast without splitting replies, including resu
   const events: Record<string, any>[] = [];
   const ws = Object.assign(new EventEmitter(), { readyState: 1, send: (data: string) => events.push(JSON.parse(data)) });
   addEventsClient(ws as unknown as WebSocket);
-  const agent = createAgent({ name: 'Mock titles', command: process.execPath, acp_command: process.execPath,
+  const agent = await createAgent({ name: 'Mock titles', command: process.execPath, acp_command: process.execPath,
     acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs'), '--session-titles'] });
   const project = createProject({ name: 'circle', repo_path: root });
   const sourcePath = path.join(root, 'mtsip');

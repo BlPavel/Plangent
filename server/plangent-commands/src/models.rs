@@ -365,16 +365,6 @@ pub struct SlotEntry {
     pub since_ms: u64,
 }
 
-/// Termination of a process tree; implemented in `plangent-node` over
-/// `plangent-terminals::SystemProcessTree` and in unit tests by a small stub.
-pub trait ProcessTreeTerminator: Send + Sync {
-    /// Stops `pid` and all of its descendants.
-    fn kill_process_tree(
-        &self,
-        pid: u32,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = CommandsResult<()>> + Send + '_>>;
-}
-
 /// Cancellation token for a command that is waiting in the queue or running.
 pub trait CommandCancellation: Send + Sync {
     /// Whether cancellation has already been requested.

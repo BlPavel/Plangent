@@ -11,9 +11,10 @@ description = "Settings domain module for Plangent"
 workspace = true
 
 [dependencies]
+plangent-builtins = { path = "../plangent-builtins" }
 plangent-platform = { path = "../plangent-platform" }
+plangent-projects = { path = "../plangent-projects" }
 plangent-utils = { path = "../plangent-utils" }
-async-trait = "0.1"
 base64 = "0.22"
 globset = "0.4"
 percent-encoding = "2"
@@ -27,5 +28,7 @@ uuid = { version = "1", features = ["v4"] }
 x509-parser = "0.18"
 
 [dev-dependencies]
+plangent-git = { path = "../plangent-git" }
+plangent-integrations = { path = "../plangent-integrations" }
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt"] }

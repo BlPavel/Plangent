@@ -1,0 +1,28 @@
+[package]
+name = "plangent-workflows"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Cross-domain workflows for Plangent"
+
+[lints]
+workspace = true
+
+[dependencies]
+plangent-agent-instructions = { path = "../plangent-agent-instructions" }
+plangent-agents = { path = "../plangent-agents" }
+plangent-integrations = { path = "../plangent-integrations" }
+plangent-platform = { path = "../plangent-platform" }
+plangent-projects = { path = "../plangent-projects" }
+plangent-settings = { path = "../plangent-settings" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[dev-dependencies]
+plangent-git = { path = "../plangent-git" }
+rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "net", "io-util", "time"] }

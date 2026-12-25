@@ -9,12 +9,12 @@ import { cancelSession, closeSession, createAgentSession, getSession, sessionAva
 import type { AgentSession } from '../../agents';
 import type { PlanRemark, PlanMessage } from '../../../models/plan-review';
 import { analysisToolContext } from '../../preparation';
-import { resolvePlanReviewInstruction } from '../../library';
-import { resolvePlanReviewSkill } from '../../library';
+import { resolvePlanReviewInstruction } from '../../settings';
+import { resolvePlanReviewSkill } from '../../settings';
 import { text } from './remarks';
 import { getLatestMaterial, parseMaterialIdentifiers, type MaterialType } from '../../preparation';
 import { getReadyMaterials } from '../../preparation';
-import { resolveMaterialReviewInstruction, resolveMaterialReviewSkill } from '../../library';
+import { resolveMaterialReviewInstruction, resolveMaterialReviewSkill } from '../../settings';
 import { isReviewTarget } from './index';
 import type { ReviewTarget } from '../../../models/plan-review';
 

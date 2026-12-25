@@ -14,10 +14,9 @@ test('text instructions are proposed with a fixed slug, defaults to global when 
   const { getDb } = await import('../../infrastructure/db/schema');
   const { createProject } = await import('../../core-services').then(() => import('../../core/projects'));
   const sessions = await import('../../core-services').then(() => import('../../core/agents/sessions/sessions'));
-  const library = await import('../../core-services').then(() => import('../../core/library/index'));
-  const files = await import('../../core-services').then(() => import('../../core/library/library-manager'));
-  const proposals = await import('../../core-services').then(() => import('../../core/library/proposals'));
-  const texts = await import('../../core-services').then(() => import('../../core/library/instruction-texts'));
+  const library = await import('../../core-services').then(() => import('../../core/settings'));
+  const texts = library;
+  const proposals = await import('../../core-services').then(() => import('../../core/work'));
   sessions.initSessions();
   try {
     const project = createProject({ name: 'Project', repo_path: path.join(root, 'project') });
@@ -38,7 +37,7 @@ test('text instructions are proposed with a fixed slug, defaults to global when 
     await assert.rejects(proposals.applyProposal(created.id, { scope: 'project', targets: [project.id] }), /global only/);
     const item = await proposals.applyProposal(created.id);
     assert.equal(item.scope, 'global');
-    assert.equal(files.readItemContent(library.getLibraryItem(item.id)!), 'Ask less');
+    assert.equal(library.getLibraryItem(item.id)?.content, 'Ask less');
 
     const inForce = texts.instructionTextFor('interview-instruction', project.id);
     assert.equal(inForce.level, 'global');

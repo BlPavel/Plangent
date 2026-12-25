@@ -3,7 +3,7 @@ import { getLatestPlan } from '../../../core/preparation/plans';
 import { submitPlan } from '../../../core/preparation/plan-file';
 import { getOrchestrator } from '../../../core/execution/orchestrator';
 import { planningToolContext } from '../../../core/preparation/prompts';
-import { resolvePlanTemplate } from '../../../core/library/plan-template';
+import { resolvePlanTemplate } from '../../../core/settings';
 import { getTask } from '../../../core/tasks';
 import { getProject } from '../../../core/projects';
 export function planTask(session: AgentSession) {

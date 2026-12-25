@@ -26,8 +26,8 @@ test('complete_step stores executor deviations atomically and the orchestrator r
   agents.configureSessionHost({ mcp: () => [] });
   let server: ReturnType<ReturnType<typeof express>['listen']> | undefined;
   try {
-    const agent = agents.createAgent({ name: 'Worker', acp_command: 'node' });
-    const replacement = agents.createAgent({
+    const agent = await agents.createAgent({ name: 'Worker', acp_command: 'node' });
+    const replacement = await agents.createAgent({
       name: 'Orchestrator replacement', command: process.execPath,
       acp_command: process.execPath, acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs')],
     });

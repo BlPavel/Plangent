@@ -5,8 +5,8 @@
 //! session. Synchronous calls decode JSON arguments and return the public
 //! contract in a [`NativeCallResult`]; `runCommand` returns a promise and keeps
 //! a cancellation token registered under its `operationId` until the command
-//! finishes. Process-tree termination is composed in `plangent-node` over
-//! `plangent-terminals`.
+//! finishes. Timeouts and cancellation stop the real process tree through
+//! `plangent-terminals`, called directly by `plangent-commands`.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -24,7 +24,6 @@ use plangent_commands::{
 use tokio::sync::Notify;
 
 use crate::bridge::NativeCallResult;
-use crate::runtime::ProcessTreeTerminatorBridge;
 
 struct CancellationState {
     cancelled: AtomicBool,
@@ -152,7 +151,7 @@ pub struct CommandsModule {
 impl Default for CommandsModule {
     fn default() -> Self {
         Self {
-            commands: Arc::new(Commands::new(Arc::new(ProcessTreeTerminatorBridge::new()))),
+            commands: Arc::new(Commands::new()),
             cancellations: Arc::new(CancellationRegistry::default()),
         }
     }

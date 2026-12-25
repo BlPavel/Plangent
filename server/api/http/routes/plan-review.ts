@@ -4,8 +4,7 @@ import { Router, type Request, type Response } from 'express';
 import { localOrigin } from '../local-origin';
 import { DomainError } from '../../../models/domain-error';
 import { planReviews, isReviewTarget, type ReviewTarget } from '../../../core/review/plan';
-import { planReviewSkills } from '../../../core/library/plan-review-skill';
-import { materialReviewSkills } from '../../../core/library/section-settings';
+import { planReviewSkills, materialReviewSkills } from '../../../core/settings';
 
 export const planReviewRouter = Router({ mergeParams: true });
 const planReviewRouterRoutes = typedRoutes(planReviewRouter, '/api/projects/:projectId/tasks/:taskId/plan-reviews');

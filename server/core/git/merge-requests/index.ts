@@ -6,7 +6,7 @@ import { getProject } from '../../projects';
 import { effectiveGitSettings, gitAgent } from '../../settings';
 import type { analysisToolContext } from '../../preparation';
 import { getTask } from '../../tasks';
-import { resolveMrRules } from '../../library';
+import { resolveMrRules } from '../../settings';
 import { resolveCodeHost } from '../hosts';
 import { repositoryInfo, changedFiles, branches, treeChanges, diffFile, serializeGit, commitMergeBase, remoteHeads, publishBranch, deleteBranch as deleteLocalBranch } from '../../../infrastructure/git/operations';
 import { assertRepositoryIdle } from '../repo/git-busy';

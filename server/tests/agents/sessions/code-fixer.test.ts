@@ -23,10 +23,8 @@ test('code fixer rounds, MCP isolation, developer decisions and instruction inhe
   const { mcpRouter, sessionMcpConfig, allowed } = await import('../../../core-services').then(() => import('../../../api/mcp/server'));
   const { agentSessionsRouter } = await import('../../../core-services').then(() => import('../../../api/http/routes/agent-sessions'));
   const { createCodeReviewsRouter } = await import('../../../core-services').then(() => import('../../../api/http/routes/code-reviews'));
-  const { resolveCodeFixerInstruction, DEFAULT_CODE_FIXER_INSTRUCTION } = await import('../../../core-services').then(() => import('../../../core/library/code-fixer-instruction'));
-  const library = await import('../../../core-services').then(() => import('../../../core/library'));
-  const { writeItemContent } = await import('../../../core-services').then(() => import('../../../core/library/library-manager'));
-  const { syncItem } = await import('../../../core-services').then(() => import('../../../core/library/syncer'));
+  const { resolveCodeFixerInstruction, DEFAULT_CODE_FIXER_INSTRUCTION } = await import('../../../core-services').then(() => import('../../../core/settings'));
+  const library = await import('../../../core-services').then(() => import('../../../core/settings'));
   const { addEventsClient } = await import('../../../core-services').then(() => import('../../../core/shared/events'));
   // Load the test tooling before changing cwd: its persistent worker otherwise locks this folder on Windows.
   process.chdir(root);
@@ -35,7 +33,7 @@ test('code fixer rounds, MCP isolation, developer decisions and instruction inhe
   const events: Record<string, unknown>[] = [];
   const ws = Object.assign(new EventEmitter(), { readyState: 1, send: (data: string) => events.push(JSON.parse(data)) });
   addEventsClient(ws as unknown as WebSocket);
-  const agent = createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath, acp_args: [mock] });
+  const agent = await createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath, acp_args: [mock] });
   const group = createProject({ name: 'Group', kind: 'group' });
   const project = createProject({ name: 'Project', repo_path: path.join(root, 'project'), group_id: group.id });
   const service = createReviewService(), store = createReviewStore();
@@ -69,19 +67,18 @@ test('code fixer rounds, MCP isolation, developer decisions and instruction inhe
     for (const [scope, targets, content] of [
       ['global', [], 'Global'], ['project', [group.id], 'Group'], ['project', [project.id], 'Project'],
     ] as const) {
-      const item = library.createLibraryItem({ type: 'code-fixer-instruction', slug: content.toLowerCase(),
-        title: content, scope, targets: [...targets] });
-      writeItemContent(item, content);
+      const item = await library.saveLibraryItem({ type: 'code-fixer-instruction', slug: content.toLowerCase(),
+        title: content, scope, targets: [...targets], content });
       assert.equal(resolveCodeFixerInstruction(project.id), content);
       const filesBefore = fs.readdirSync(project.repo_path).sort();
-      await syncItem(item);
+      await library.saveLibraryItem({ content }, { id: item.id });
       assert.deepEqual(fs.readdirSync(project.repo_path).sort(), filesBefore);
-      if (content === 'Project') library.updateLibraryItem(item.id, { enabled: false });
+      if (content === 'Project') await library.saveLibraryItem({ enabled: false }, { id: item.id });
     }
     assert.equal(resolveCodeFixerInstruction(project.id), 'Group');
     // Restore the built-in instruction for the live agent.
     for (const item of library.listLibraryItems({ type: 'code-fixer-instruction' }))
-      library.updateLibraryItem(item.id, { enabled: false });
+      await library.saveLibraryItem({ enabled: false }, { id: item.id });
     const created = await json('/sessions', { project_id: project.id, agent_id: agent.id, role: 'code-fixer', policy: 'allow-all' });
     assert.equal(created.status, 201);
     const session = await created.json() as { id: string };

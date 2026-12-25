@@ -68,8 +68,8 @@ test('multitask upstream env, copy_files, hooks, cleanup and security', async ()
     const projectA = projects.createProject({ name: 'Repo A', key: 'repo-a', repo_path: repoA, group_id: group.id });
     const projectB = projects.createProject({ name: 'Repo B', key: 'repo-b', repo_path: repoB, group_id: group.id });
     const projectC = projects.createProject({ name: 'Repo C', key: 'repo-c', repo_path: repoC, group_id: group.id });
-    projects.updateProject(projectA.id, { git_settings: { workspace_ports: ['PORT=3001', 'VITE_PORT=5173'] } });
-    projects.updateProject(projectB.id, { git_settings: { workspace_ports: ['PORT=4001'] } });
+    await projects.updateProject(projectA.id, { git_settings: { workspace_ports: ['PORT=3001', 'VITE_PORT=5173'] } });
+    await projects.updateProject(projectB.id, { git_settings: { workspace_ports: ['PORT=4001'] } });
 
     const parent = tasks.createTask({ project_id: group.id, key: 'M-1', title: 'Multitask' });
     const childA = tasks.createTask({ project_id: projectA.id, key: 'A-1', parent_task_id: parent.id });

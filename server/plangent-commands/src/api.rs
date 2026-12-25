@@ -1,15 +1,17 @@
 //! Public facade of the commands module.
 //!
 //! [`Commands`] owns the in-memory resources shared between sessions of one
-//! process: the heavy-slot queue and the temporary log registry. It also holds
-//! the process-tree terminator used for timeouts and cancellation.
+//! process: the heavy-slot queue and the temporary log registry. Timeouts and
+//! cancellation stop the operating-system process tree through
+//! [`plangent_terminals::SystemProcessTree`].
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use plangent_terminals::SystemProcessTree;
+
 use crate::models::{
     CommandLogQuery, CommandLogSlice, CommandRequest, CommandResult, CommandsResult,
-    EvaluateFsRequest, EvaluatePermissionRequest, EvaluationDecision, LaunchCommand,
-    ProcessTreeTerminator, SlotStatus,
+    EvaluateFsRequest, EvaluatePermissionRequest, EvaluationDecision, LaunchCommand, SlotStatus,
 };
 use crate::policy;
 use crate::runner::executor::execute;
@@ -20,25 +22,25 @@ use crate::runner::slots::{auto_slot_limit, SlotLease, SlotQueue, SlotWaitError}
 pub struct Commands {
     slots: Arc<SlotQueue>,
     logs: Mutex<LogStore>,
-    terminator: Arc<dyn ProcessTreeTerminator>,
+    process_tree: SystemProcessTree,
 }
 
 impl Commands {
     /// Creates the facade with an empty slot queue and log store.
-    pub fn new(terminator: Arc<dyn ProcessTreeTerminator>) -> Self {
+    pub fn new() -> Self {
         Self {
             slots: Arc::new(SlotQueue::new()),
             logs: Mutex::new(LogStore::new()),
-            terminator,
+            process_tree: SystemProcessTree::new(),
         }
     }
 
     #[cfg(test)]
-    fn with_log_dir(terminator: Arc<dyn ProcessTreeTerminator>, dir: std::path::PathBuf) -> Self {
+    fn with_log_dir(dir: std::path::PathBuf) -> Self {
         Self {
             slots: Arc::new(SlotQueue::new()),
             logs: Mutex::new(LogStore::with_dir(dir)),
-            terminator,
+            process_tree: SystemProcessTree::new(),
         }
     }
 
@@ -163,7 +165,7 @@ impl Commands {
             &request,
             &handle.id,
             &handle.path,
-            self.terminator.as_ref(),
+            &self.process_tree,
             Arc::clone(&cancel),
         )
         .await;
@@ -186,74 +188,25 @@ impl Commands {
     }
 }
 
+impl Default for Commands {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::HashMap;
-    use std::future::Future;
     use std::path::Path;
-    use std::pin::Pin;
-    use std::process::Stdio;
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
     use tokio::sync::watch;
 
-    use crate::models::{CommandCancellation, CommandsError, ProcessTreeTerminator};
-
-    struct TestTerminator {
-        killed: Mutex<Vec<u32>>,
-    }
-
-    impl TestTerminator {
-        fn new() -> Self {
-            Self {
-                killed: Mutex::new(Vec::new()),
-            }
-        }
-
-        fn killed_count(&self) -> usize {
-            self.killed.lock().unwrap().len()
-        }
-    }
-
-    #[cfg(windows)]
-    async fn os_kill_tree(pid: u32) {
-        let pid = pid.to_string();
-        let _ = tokio::process::Command::new("taskkill")
-            .args(["/PID", &pid, "/T", "/F"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .await;
-    }
-
-    #[cfg(unix)]
-    async fn os_kill_tree(pid: u32) {
-        let group = format!("-{pid}");
-        let _ = tokio::process::Command::new("kill")
-            .args(["-KILL", &group])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .await;
-    }
-
-    #[cfg(not(any(windows, unix)))]
-    async fn os_kill_tree(_pid: u32) {}
-
-    impl ProcessTreeTerminator for TestTerminator {
-        fn kill_process_tree(
-            &self,
-            pid: u32,
-        ) -> Pin<Box<dyn Future<Output = CommandsResult<()>> + Send + '_>> {
-            self.killed.lock().unwrap().push(pid);
-            Box::pin(async move {
-                os_kill_tree(pid).await;
-                Ok(())
-            })
-        }
-    }
+    use crate::models::{CommandCancellation, CommandsError};
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     struct TestCancellation {
         cancelled: AtomicBool,
@@ -333,8 +286,7 @@ mod tests {
     #[tokio::test]
     async fn reports_exit_code_and_output_and_frees_slot() {
         let log_dir = tempfile::tempdir().unwrap();
-        let terminator = Arc::new(TestTerminator::new());
-        let commands = Commands::with_log_dir(terminator, log_dir.path().to_path_buf());
+        let commands = Commands::with_log_dir(log_dir.path().to_path_buf());
         assert!(Commands::auto_slot_limit() >= 2);
         assert!(Commands::is_plain_read_command("cat README.md"));
         assert_eq!(
@@ -376,10 +328,7 @@ mod tests {
     #[tokio::test]
     async fn long_output_is_trimmed_and_log_stays_readable_by_its_owner() {
         let log_dir = tempfile::tempdir().unwrap();
-        let commands = Commands::with_log_dir(
-            Arc::new(TestTerminator::new()),
-            log_dir.path().to_path_buf(),
-        );
+        let commands = Commands::with_log_dir(log_dir.path().to_path_buf());
         let mut request = base_request(
             "s1",
             node_command(
@@ -420,10 +369,7 @@ mod tests {
     #[tokio::test]
     async fn heavy_command_waits_for_slot_while_light_command_starts_immediately() {
         let log_dir = tempfile::tempdir().unwrap();
-        let commands = Arc::new(Commands::with_log_dir(
-            Arc::new(TestTerminator::new()),
-            log_dir.path().to_path_buf(),
-        ));
+        let commands = Arc::new(Commands::with_log_dir(log_dir.path().to_path_buf()));
         let long = tokio::spawn({
             let commands = Arc::clone(&commands);
             async move {
@@ -465,11 +411,7 @@ mod tests {
     #[tokio::test]
     async fn queue_timeout_run_timeout_and_cancellation_are_distinct() {
         let log_dir = tempfile::tempdir().unwrap();
-        let terminator = Arc::new(TestTerminator::new());
-        let commands = Arc::new(Commands::with_log_dir(
-            Arc::clone(&terminator) as Arc<dyn ProcessTreeTerminator>,
-            log_dir.path().to_path_buf(),
-        ));
+        let commands = Arc::new(Commands::with_log_dir(log_dir.path().to_path_buf()));
 
         let holder = tokio::spawn({
             let commands = Arc::clone(&commands);
@@ -507,10 +449,8 @@ mod tests {
         assert!(slow.timed_out);
         assert!(!slow.cancelled);
         assert!(!slow.queue_timed_out);
-        assert!(terminator.killed_count() >= 1);
         assert!(commands.slot_status(1).running.is_empty());
 
-        let before_cancel = terminator.killed_count();
         let cancellation = Arc::new(TestCancellation::new());
         let running = tokio::spawn({
             let commands = Arc::clone(&commands);
@@ -529,7 +469,6 @@ mod tests {
         let stopped = running.await.unwrap().unwrap();
         assert!(stopped.cancelled);
         assert!(!stopped.timed_out);
-        assert!(terminator.killed_count() > before_cancel);
         assert!(commands.slot_status(1).running.is_empty());
 
         let after = commands
@@ -545,10 +484,7 @@ mod tests {
     #[tokio::test]
     async fn cancelling_a_queued_command_removes_it_and_frees_the_slot() {
         let log_dir = tempfile::tempdir().unwrap();
-        let commands = Arc::new(Commands::with_log_dir(
-            Arc::new(TestTerminator::new()),
-            log_dir.path().to_path_buf(),
-        ));
+        let commands = Arc::new(Commands::with_log_dir(log_dir.path().to_path_buf()));
         let holder = tokio::spawn({
             let commands = Arc::clone(&commands);
             async move {
@@ -590,10 +526,7 @@ mod tests {
     #[tokio::test]
     async fn spawn_error_reports_127_and_does_not_leak_the_slot() {
         let log_dir = tempfile::tempdir().unwrap();
-        let commands = Commands::with_log_dir(
-            Arc::new(TestTerminator::new()),
-            log_dir.path().to_path_buf(),
-        );
+        let commands = Commands::with_log_dir(log_dir.path().to_path_buf());
         let directory = tempfile::tempdir().unwrap();
         let mut request = base_request("s1", node_command("console.log(1)"), true);
         request.cwd = directory
@@ -624,10 +557,7 @@ mod tests {
     #[tokio::test]
     async fn command_uses_cwd_and_env() {
         let log_dir = tempfile::tempdir().unwrap();
-        let commands = Commands::with_log_dir(
-            Arc::new(TestTerminator::new()),
-            log_dir.path().to_path_buf(),
-        );
+        let commands = Commands::with_log_dir(log_dir.path().to_path_buf());
         let directory = tempfile::tempdir().unwrap();
         let mut request = base_request(
             "s1",

@@ -11,9 +11,15 @@
 //! on the calling Node.js thread without waiting for the event loop.
 
 use napi::Env;
+use plangent_builtins::{
+    default_instruction_text_by_type, ARCHITECTURE_PROTOCOL, ARCHITECTURE_REVIEW_SKILL_AUTHORING,
+    CODE_FIXER_PROTOCOL, PLAN_PROTOCOL_LOCKED, PLAN_REVIEW_SKILL_AUTHORING, QA_PROTOCOL,
+    QA_REVIEW_SKILL_AUTHORING, REVIEW_SKILL_AUTHORING,
+};
 use plangent_settings::models::{
-    AgentChoice, AgentChoiceInput, AgentInput, AgentPatch, AgentProxySettings, AgentPurpose,
-    ExplicitAgentOverride, PartialGitSettings, ProxyConnection, RestrictionRuleInput,
+    AgentChoice, AgentChoiceInput, AgentProxySettings, AgentPurpose, CodeReviewSkillSelection,
+    ExplicitAgentOverride, LibraryAvailability, LibraryItemFilter, LibraryItemType, LibraryScope,
+    MaterialReviewSkillType, PartialGitSettings, ProxyConnection, RestrictionRuleInput,
     RestrictionRuleOverrides, RestrictionScope, SavedAgentProxy, SettingsError,
 };
 use plangent_settings::Settings;
@@ -82,7 +88,7 @@ impl From<AgentChoice> for AgentChoiceDto {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct AgentProxySettingsDto {
+pub(crate) struct AgentProxySettingsDto {
     url: String,
     username: String,
     has_password: bool,
@@ -102,7 +108,7 @@ impl From<AgentProxySettings> for AgentProxySettingsDto {
 }
 
 #[derive(Serialize)]
-struct ProxyConnectionDto {
+pub(crate) struct ProxyConnectionDto {
     url: String,
     username: String,
     password: String,
@@ -122,7 +128,7 @@ impl From<ProxyConnection> for ProxyConnectionDto {
 }
 
 #[derive(Serialize)]
-struct SavedAgentProxyDto {
+pub(crate) struct SavedAgentProxyDto {
     settings: AgentProxySettingsDto,
     connection: Option<ProxyConnectionDto>,
 }
@@ -220,12 +226,45 @@ fn decode_explicit(json: Option<String>) -> Result<Option<ExplicitAgentOverride>
     Ok(Some(parsed.into()))
 }
 
-fn decode_agent_input(json: &str) -> Result<AgentInput, SettingsError> {
+fn decode_item_type(value: &str) -> Result<LibraryItemType, SettingsError> {
+    LibraryItemType::parse(value)
+        .ok_or_else(|| validation(format!("Invalid library item type: {value}")))
+}
+
+fn decode_optional_item_type(
+    value: Option<String>,
+) -> Result<Option<LibraryItemType>, SettingsError> {
+    match value.as_deref() {
+        None | Some("") => Ok(None),
+        Some(value) => decode_item_type(value).map(Some),
+    }
+}
+
+fn decode_scope(value: &str) -> Result<LibraryScope, SettingsError> {
+    LibraryScope::parse(value).ok_or_else(|| validation(format!("Invalid library scope: {value}")))
+}
+
+fn decode_library_filter(json: &str) -> Result<LibraryItemFilter, SettingsError> {
+    if json.trim().is_empty() {
+        return Ok(LibraryItemFilter::default());
+    }
     serde_json::from_str(json).map_err(|error| validation(error.to_string()))
 }
 
-fn decode_agent_patch(json: &str) -> Result<AgentPatch, SettingsError> {
+fn decode_library_availability(json: &str) -> Result<LibraryAvailability, SettingsError> {
     serde_json::from_str(json).map_err(|error| validation(error.to_string()))
+}
+
+fn decode_code_review_selection(json: &str) -> Result<CodeReviewSkillSelection, SettingsError> {
+    if json.trim().is_empty() {
+        return Ok(CodeReviewSkillSelection::Default);
+    }
+    serde_json::from_str(json).map_err(|error| validation(error.to_string()))
+}
+
+fn decode_material_review_type(value: &str) -> Result<MaterialReviewSkillType, SettingsError> {
+    serde_json::from_value(Value::String(value.to_string()))
+        .map_err(|error| validation(error.to_string()))
 }
 
 #[napi]
@@ -262,35 +301,148 @@ impl SettingsModule {
         call(move |settings| settings.get_agent(&id))
     }
 
+    // Instruction library ---------------------------------------------------
+
     #[napi]
-    pub fn create_agent(&self, input_json: String) -> NativeCallResult {
-        let input = match decode_agent_input(&input_json) {
+    pub fn default_instruction_text(&self, item_type: String) -> NativeCallResult {
+        match default_instruction_text_by_type(&item_type) {
+            Some(text) => NativeCallResult::settings_json(&text),
+            None => NativeCallResult::settings_error(validation(format!(
+                "Invalid instruction type: {item_type}"
+            ))),
+        }
+    }
+
+    #[napi]
+    pub fn builtin_protocol(&self, name: String) -> NativeCallResult {
+        match name.as_str() {
+            "plan-protocol-locked" => NativeCallResult::settings_json(&PLAN_PROTOCOL_LOCKED),
+            "code-fixer-protocol" => NativeCallResult::settings_json(&CODE_FIXER_PROTOCOL),
+            "review-skill-authoring" => NativeCallResult::settings_json(&REVIEW_SKILL_AUTHORING),
+            "plan-review-skill-authoring" => {
+                NativeCallResult::settings_json(&PLAN_REVIEW_SKILL_AUTHORING)
+            }
+            "architecture-protocol" => NativeCallResult::settings_json(&ARCHITECTURE_PROTOCOL),
+            "qa-protocol" => NativeCallResult::settings_json(&QA_PROTOCOL),
+            "architecture-review-skill-authoring" => {
+                NativeCallResult::settings_json(&ARCHITECTURE_REVIEW_SKILL_AUTHORING)
+            }
+            "qa-review-skill-authoring" => {
+                NativeCallResult::settings_json(&QA_REVIEW_SKILL_AUTHORING)
+            }
+            _ => NativeCallResult::failure(
+                "validation",
+                format!("Unknown built-in protocol: {name}"),
+                400,
+            ),
+        }
+    }
+
+    #[napi]
+    pub fn list_library_items(&self, filter_json: String) -> NativeCallResult {
+        let filter = match decode_library_filter(&filter_json) {
+            Ok(filter) => filter,
+            Err(error) => return NativeCallResult::settings_error(error),
+        };
+        call(move |settings| settings.list_library_items(filter))
+    }
+
+    #[napi]
+    pub fn get_library_item(&self, id: String) -> NativeCallResult {
+        call(move |settings| settings.get_library_item(&id))
+    }
+
+    #[napi]
+    pub fn library_items_for(
+        &self,
+        project_id: String,
+        item_type: Option<String>,
+    ) -> NativeCallResult {
+        let item_type = match decode_optional_item_type(item_type) {
+            Ok(item_type) => item_type,
+            Err(error) => return NativeCallResult::settings_error(error),
+        };
+        call(move |settings| settings.library_items_for(&project_id, item_type))
+    }
+
+    #[napi]
+    pub fn resolve_instruction_text(
+        &self,
+        item_type: String,
+        project_id: Option<String>,
+    ) -> NativeCallResult {
+        let item_type = match decode_item_type(&item_type) {
+            Ok(item_type) => item_type,
+            Err(error) => return NativeCallResult::settings_error(error),
+        };
+        call(move |settings| settings.resolve_instruction_text(item_type, project_id.as_deref()))
+    }
+
+    #[napi]
+    pub fn instruction_text_state(
+        &self,
+        item_type: String,
+        scope: String,
+        project_id: Option<String>,
+    ) -> NativeCallResult {
+        let item_type = match decode_item_type(&item_type) {
+            Ok(item_type) => item_type,
+            Err(error) => return NativeCallResult::settings_error(error),
+        };
+        let scope = match decode_scope(&scope) {
+            Ok(scope) => scope,
+            Err(error) => return NativeCallResult::settings_error(error),
+        };
+        call(move |settings| {
+            settings.instruction_text_state(item_type, scope, project_id.as_deref())
+        })
+    }
+
+    #[napi]
+    pub fn list_review_skills(&self, item_type: String, project_id: String) -> NativeCallResult {
+        let item_type = match decode_item_type(&item_type) {
+            Ok(item_type) => item_type,
+            Err(error) => return NativeCallResult::settings_error(error),
+        };
+        call(move |settings| settings.list_review_skills(item_type, &project_id))
+    }
+
+    #[napi]
+    pub fn resolve_code_review_skill(
+        &self,
+        project_id: String,
+        selection_json: String,
+    ) -> NativeCallResult {
+        let selection = match decode_code_review_selection(&selection_json) {
+            Ok(selection) => selection,
+            Err(error) => return NativeCallResult::settings_error(error),
+        };
+        call(move |settings| settings.resolve_code_review_skill(&project_id, selection))
+    }
+
+    #[napi]
+    pub fn resolve_material_review_skill(
+        &self,
+        item_type: String,
+        project_id: String,
+        skill_id: Option<String>,
+    ) -> NativeCallResult {
+        let item_type = match decode_material_review_type(&item_type) {
+            Ok(item_type) => item_type,
+            Err(error) => return NativeCallResult::settings_error(error),
+        };
+        call(move |settings| {
+            settings.resolve_material_review_skill(item_type, &project_id, skill_id.as_deref())
+        })
+    }
+
+    #[napi]
+    pub fn validate_library_availability(&self, input_json: String) -> NativeCallResult {
+        let input = match decode_library_availability(&input_json) {
             Ok(input) => input,
             Err(error) => return NativeCallResult::settings_error(error),
         };
-        call(move |settings| settings.create_agent(input))
-    }
-
-    #[napi]
-    pub async fn update_agent(&self, id: String, patch_json: String) -> NativeCallResult {
-        let patch = match decode_agent_patch(&patch_json) {
-            Ok(patch) => patch,
-            Err(error) => return NativeCallResult::settings_error(error),
-        };
-        let Some(runtime) = current_runtime() else {
-            return settings_failure();
-        };
-        let settings = runtime.settings();
-        NativeCallResult::settings(settings.update_agent(&id, patch).await)
-    }
-
-    #[napi]
-    pub async fn delete_agent(&self, id: String) -> NativeCallResult {
-        let Some(runtime) = current_runtime() else {
-            return settings_failure();
-        };
-        let settings = runtime.settings();
-        NativeCallResult::settings(settings.delete_agent(&id).await)
+        call(move |settings| settings.validate_library_availability(input))
     }
 
     // General app settings --------------------------------------------------
@@ -562,37 +714,6 @@ impl SettingsModule {
                     .map(ProxyConnectionDto::from),
             ),
         }
-    }
-
-    #[napi]
-    pub fn save_agent_proxy(
-        &self,
-        env: Env,
-        input_json: String,
-        sync_callbacks: Option<NativeExternalVaultCallbacks>,
-    ) -> NativeCallResult {
-        let input = match decode_value(&input_json) {
-            Ok(value) => value,
-            Err(error) => return NativeCallResult::settings_error(error),
-        };
-        let runtime = match current_runtime() {
-            Some(runtime) => runtime,
-            None => return settings_failure(),
-        };
-        let settings = runtime.settings();
-        let save = |vault: Option<&dyn plangent_platform::secrets::SecretVault>| match vault {
-            Some(vault) => settings.save_agent_proxy_with(&input, vault),
-            None => settings.save_agent_proxy(&input),
-        };
-        let result = match sync_callbacks {
-            Some(callbacks) => match SyncJsVault::new(callbacks, env) {
-                Ok(vault) => save(Some(&vault)),
-                Err(message) => return NativeCallResult::failure("validation", message, 400),
-            },
-            None if runtime.external_vault() => return vault_required(),
-            None => save(None),
-        };
-        NativeCallResult::settings(result.map(SavedAgentProxyDto::from))
     }
 }
 

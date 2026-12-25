@@ -156,6 +156,26 @@ impl LayoutProfile {
     }
 }
 
+/// Result of a low-level agent catalog update.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentUpdateOutcome {
+    /// Updated catalog record.
+    pub agent: AgentRecord,
+    /// Whether connection-related settings changed.
+    pub connection_changed: bool,
+    /// Whether CLI/install-related settings changed.
+    pub install_changed: bool,
+}
+
+/// Result of a low-level agent soft deletion.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeletedAgentRecord {
+    /// Soft-deleted catalog record (`[deleted:<id>]` name, inactive).
+    pub agent: AgentRecord,
+    /// Display name without the `[deleted:<id>]` suffix.
+    pub display_name: String,
+}
+
 /// Stored agent catalog record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentRecord {

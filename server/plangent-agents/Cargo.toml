@@ -12,6 +12,8 @@ workspace = true
 
 [dependencies]
 plangent-platform = { path = "../plangent-platform" }
+plangent-settings = { path = "../plangent-settings" }
+plangent-terminals = { path = "../plangent-terminals" }
 plangent-utils = { path = "../plangent-utils" }
 async-trait = "0.1"
 base64 = "0.22"
@@ -27,5 +29,8 @@ url = "2"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+plangent-git = { path = "../plangent-git" }
+plangent-integrations = { path = "../plangent-integrations" }
+plangent-projects = { path = "../plangent-projects" }
 tempfile = "3"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "test-util", "time"] }

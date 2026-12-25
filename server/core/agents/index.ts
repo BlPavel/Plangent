@@ -12,6 +12,8 @@ export type * from './sessions/types';
 export * from './work';
 export { configureApplicationTools, configureSessionToolAvailability } from './sessions/permissions';
 export { runSessionCommand, readSessionCommandOutput } from './sessions/shell-commands';
+export { interviewFocus } from './sessions/commands';
+export { buildCodeFixerBriefing, resolveCodeFixerInstruction } from './sessions/code-fixer';
 export { CHAT_IDLE_MS, COMPLETED_WORK_IDLE_MS } from './sessions/idle-policy';
 export { configureDependencies as configureAgentsDependencies } from './dependencies';
 export { configureWorkCompletion } from './work';

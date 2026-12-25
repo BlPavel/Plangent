@@ -27,11 +27,22 @@ exports.loader = function loader(mocks = {}, globals = {}, inlineTemplate = true
     const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
     vm.runInNewContext(code, { exports, require(name) {
       if (name in mocks) return mocks[name]
+      if (name.endsWith('.json')) return { default: require(path.resolve(path.dirname(file), name)) }
       if (name.endsWith('.css')) return {}
       if (name.endsWith('?raw')) return { default: fs.readFileSync(path.resolve(path.dirname(file), name.slice(0, -4)), 'utf8') }
       const target = resolve(name, file)
       if (target) for (const [key, mock] of Object.entries(mocks)) if (resolve(key, file) === target) return mock
-      return target ? load(target) : require(name)
+      if (target) return load(target)
+      const external = require(name)
+      // Default imports of CommonJS packages expect `.default` to be the module itself.
+      if (external && (typeof external === 'object' || typeof external === 'function') && !('default' in external) && !external.__esModule) {
+        return new Proxy(external, {
+          get(object, property, receiver) {
+            return property === 'default' ? object : Reflect.get(object, property, receiver)
+          },
+        })
+      }
+      return external
     }, AbortController, TextDecoder, URLSearchParams, setTimeout, clearTimeout, requestAnimationFrame: fn => setTimeout(fn, 0), cancelAnimationFrame: clearTimeout, document: global.document, window: global.window, ...globals }, { filename: file })
     return exports
   }

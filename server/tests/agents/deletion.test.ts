@@ -17,7 +17,7 @@ test('deletion refuses active work, closes idle sessions and preserves chats for
   t.after(async () => { await shutdownSessions(); closeDb(); });
   const folder = path.join(DATA_DIR, 'deletion-project');
   fs.mkdirSync(folder, { recursive: true });
-  const agent = createAgent({ name: 'Deletable mock', command: process.execPath,
+  const agent = await createAgent({ name: 'Deletable mock', command: process.execPath,
     acp_command: process.execPath, acp_args: [path.resolve('server/tests/support/mock-acp-agent.mjs')] });
   const project = createProject({ name: 'Deletion', repo_path: folder, default_agent_id: agent.id });
   const idle = createSession({ project_id: project.id, agent_id: agent.id, role: 'chat', policy: 'ask' });
@@ -71,7 +71,7 @@ test('deletion refuses active work, closes idle sessions and preserves chats for
   await assert.rejects(startSession(active.id), /Выберите другого агента/);
   assert.throws(() => createSession({ project_id: project.id, agent_id: agent.id, role: 'chat', policy: 'ask' }), /Выберите другого агента/);
 
-  const replacement = createAgent({ ...agent });
+  const replacement = await createAgent({ ...agent });
   await switchAgent(active.id, replacement.id);
   assert.equal(getSession(active.id).agent_id, replacement.id);
   assert.equal(getSession(active.id).metadata.deletedAgentName, undefined);

@@ -5,6 +5,10 @@ application; `core-services.ts` wires callbacks between domains.
 
 `common/library-registry.ts` provides pure executable library policy to both
 applications. It imports contract types only and contains no server dependencies.
+The declarative rules of library item types (`scopes`, `singlePerLevel`, `text`)
+live in `common/library-types.json`: the TypeScript registry reads it for the
+client and Node, while `plangent-settings` embeds the same file with
+`include_str!` for Rust validation and resolution.
 
 | Layer | Responsibility | Allowed dependencies |
 | --- | --- | --- |
@@ -32,19 +36,35 @@ Core modules:
 - `integrations/`: a thin facade over the Rust integrations domain; keeps the
   public functions for accounts, connections and authorization lifecycle.
 - `settings/`: application/git settings, agent choices, level resolution and
-  agent restriction rules.
+  agent restriction rules. `library.ts` is the instruction and skill facade: reads,
+  availability validation, resolution (`direct → group → global → built-in`),
+  built-in defaults/protocols and the editor text state delegate to `NativeSettings`
+  and `plangent-builtins`; mutations delegate to `NativeWorkflows` through
+  `infrastructure/workflows/adapter.ts`, log `exclude_warnings` and broadcast
+  `library_changed` after a committed change.
 - `projects/`: projects, groups, workspace roots, explicit references, remote URLs and documentation `sources/`.
-- `library/`: items, levels, synchronization, proposals and built-in texts.
 - `agents/`: `catalog/`, `sessions/`, selection, launch, turn waiting and one-shot work.
+  `sessions/code-fixer.ts` owns the code-fixer briefing; `sessions/host.ts` receives the
+  librarian section briefing through `configureAgentsDependencies` in `core-services.ts`.
 - `tasks/`: tasks, moves and task files.
 - `workspaces/`: task working folders and recovery.
 - `git/`: `repo/`, `commits/`, `hosts/`, `merge-requests/`, `conflicts/`, `finish/`.
   Git workflows keep their application checks and queues here; every Git command
   goes through `infrastructure/git/adapter.ts`.
 - `preparation/`: analysis, materials, plans and preparation prompts.
+  `interview-instruction.ts` owns interview rounds, pending checks, focus and guidance;
+  the interview text is resolved through `core/settings` with the built-in default as
+  fallback.
 - `execution/`: orchestrator, queue and step context.
 - `review/`: shared `kernel/` and `code/`, `plan/`, `branch/` workflows.
-- `work/`: errands, task chat, work launch and state.
+  `review-workspace.ts` prepares and restores review-worktree instruction overlays through
+  `infrastructure/agent-instructions/adapter.ts`, reading items from `core/settings`.
+- `work/`: errands, task chat, work launch and state. `library-proposals.ts` owns proposal
+  records, creation, rejection and atomic application; `applyProposal` delegates to
+  `InstructionWorkflows::apply_library_proposal`, publishes the committed `stale` proposal
+  before throwing `ProposalConflict` (409), and on `applied` logs warnings, broadcasts
+  `library_changed` and publishes the updated proposal. `librarian-context.ts` supplies the
+  librarian section briefing and tool context.
 - `commands/`: thin facade over the Rust commands module for project launch commands.
   `listProjectLaunchCommands` resolves the main folder or workspace through
   `rootForWorkspace` and delegates to `listLaunchCommands` in the native adapter;
@@ -52,14 +72,21 @@ Core modules:
 - `terminals/`: terminal domain lifecycle.
 
 Delivery lives in `api/http/` (including `routes/`, `typed-route.ts` and
-`local-origin.ts`), `api/ws/` and `api/mcp/`.
-Infrastructure owns `db/` (connection, transactions, ordered `migrations/` and
-per-domain `repositories/`), `git/`, `code-hosts/`, `http-client/` (re-exports
-of the native helpers), `integrations/`, `settings/` and `projects/` (the
-native domain adapters), `commands/` (the native adapter for the command runner,
-restriction engine and project launch-command discovery), `native/` (addon
-loading), `acp/`, `docs-sources/`, `secrets/`, `files/`, `agent-proxy/` and
-`terminal/`.
+`local-origin.ts`), `api/ws/` and `api/mcp/`. Infrastructure owns `db/`
+(connection, transactions, ordered `migrations/` and per-domain `repositories/`,
+including `repositories/work/library-proposals.ts`), `git/`, `agent-instructions/`,
+`agents/`, `code-hosts/`, `http-client/` (re-exports of the native helpers),
+`integrations/`, `settings/` and `projects/` (the native domain adapters),
+`workflows/adapter.ts` (the native workflows adapter), `commands/` (the native
+adapter for the command runner, restriction engine and project launch-command
+discovery), `native/` (addon loading), `acp/`, `docs-sources/`, `secrets/`,
+`files/`, `agent-proxy/` and `terminal/`.
+`infrastructure/agent-instructions/adapter.ts` is the single consumer of the native
+`NativeAgentInstructions` class. `infrastructure/settings/adapter.ts` delegates reads,
+validation and defaults to `NativeSettings` and cross-domain agent mutations to
+`NativeWorkflows`. `infrastructure/workflows/adapter.ts` exposes instruction mutations,
+proposal application and instruction synchronization from `NativeWorkflows`.
+
 Integration tests live in `server/tests/<domain>/`; `tests/support/` provides
 isolated databases, Git repositories and the mock ACP agent.
 Client tests live in `client/tests/`. `scripts/` owns build/runtime setup,
@@ -71,108 +98,192 @@ The server moves to Rust module by module. A module owns its domain entirely and
 exposes a typed public API; the Node.js server keeps routes, roles,
 confirmations, database migrations and UI contracts.
 
-Local Cargo dependencies follow four levels; `npm run check:rust`
-(`scripts/check-rust.cjs`) enforces that every local dependency of any kind,
-including dev, build and optional ones, targets a strictly lower level:
+### Five levels and horizontal DAG dependencies
 
-- Level 0 — `server/plangent-platform/`, the platform crate: no local
-  dependencies and no domain logic. `db` defines the shared `DbError` and
-  `db::sqlite::SqliteDatabase`, a `rusqlite` (bundled SQLite) connection with
-  `WAL`, `foreign_keys` and `busy_timeout`, serialized access,
-  savepoint-nested transactions and an explicit `close()` that releases the OS
-  file handle. `secrets` defines the `SecretVault` trait with the Rust
-  `DevFileVault` (`.dev-secret-key`) and `InMemoryVault`; ciphertexts are
-  binary-compatible with `infrastructure/secrets/` (`plangent-v1:<kind>`). A
-  later `db::postgres` joins next to `db::sqlite` without touching the domains.
-  Alongside it, `server/plangent-utils/` is a lightweight Level 0 crate with
-  shared OS detection (`os`), path containment/normalization utilities
-  (`paths`), `@key` slugification (`slugify`) and user regular-expression
-  validation (`regex`) for domains that need neither the database nor secret
-  storage.
-- Level 1 — the domain crates `server/plangent-agent-instructions/`,
-  `server/plangent-agents/`, `server/plangent-commands/`,
-  `server/plangent-files/`, `server/plangent-git/`,
-  `server/plangent-integrations/`, `server/plangent-projects/`,
-  `server/plangent-settings/` and `server/plangent-terminals/`. Each may depend
-  locally only on Level 0 crates (`plangent-platform`, `plangent-utils`);
-  domain ↔ domain links are forbidden. Cross-domain operations arrive as
-  arguments or through compact traits implemented at the composition level.
-- Level 2 — reserved for future Rust orchestrators (chats, task execution,
-  review and preparation) that may depend on Level 0 and Level 1 crates. Links
-  between Level 2 crates are forbidden by default and allowed only through an
-  explicit exception in `scripts/check-rust.cjs`. In the current task the
-  orchestrators stay in Node.js.
-- Level 3 — `server/plangent-node/`, the shared Node-API module
+Local Cargo dependencies follow five levels. `npm run check:rust`
+(`scripts/check-rust.cjs`) checks `checkLocalDependencies`: every local
+dependency of any kind, including dev, build and optional ones, must target a
+crate whose level is less than or equal to the dependant's level. A Level 0
+crate must have no local dependencies at all. Within one level the crate graph
+must stay an acyclic DAG; Cargo guarantees that during dependency resolution.
+Horizontal links inside Levels 1–3 are allowed and do not go through traits or
+Node composition.
+
+- **Level 0 — platform, utilities and static built-ins** (no local dependencies):
+  - `server/plangent-platform/` — the platform crate: no domain logic. `db`
+    defines the shared `DbError` and `db::sqlite::SqliteDatabase`, a `rusqlite`
+    (bundled SQLite) connection with `WAL`, `foreign_keys` and `busy_timeout`,
+    serialized access, savepoint-nested transactions and an explicit `close()`
+    that releases the OS file handle. `secrets` defines the `SecretVault` trait
+    with the Rust `DevFileVault` (`.dev-secret-key`) and `InMemoryVault`;
+    ciphertexts are binary-compatible with `infrastructure/secrets/`
+    (`plangent-v1:<kind>`). A later `db::postgres` joins next to `db::sqlite`
+    without touching the domains.
+  - `server/plangent-utils/` — lightweight helpers for shared OS detection (`os`),
+    path containment/normalization (`paths`), `@key` slugification (`slugify`) and
+    user regular-expression validation (`regex`).
+  - `server/plangent-builtins/` — static built-in instruction texts and protocol
+    constants compiled with `include_str!` from `.md` files: `BuiltinInstructionKind`,
+    `default_instruction_text`, `default_instruction_text_by_type` (exact mapping of the
+    13 text types; `None` for non-text types such as `skill`, `command`,
+    `review-skill` and unknown identifiers), plus `PLAN_PROTOCOL_LOCKED`,
+    `CODE_FIXER_PROTOCOL`, `REVIEW_SKILL_AUTHORING`, `PLAN_REVIEW_SKILL_AUTHORING`,
+    `ARCHITECTURE_PROTOCOL`, `QA_PROTOCOL` and the architecture/QA review-skill
+    authoring guides. It has no business logic, I/O or local dependencies.
+- **Level 1 — base domains, runtimes and configs** (horizontal DAG links allowed;
+  local dependencies only on Level 0 and other Level 1 crates):
+  - `server/plangent-commands/` — the commands module with three independent
+    submodules: `policy/` (pure permission and filesystem-operation evaluation over
+    effective restriction rules passed with every request, shell command parsing for
+    plain reads, read-only Git and plain writes, path-aware glob/substring/regex
+    matching), `runner/` (the heavy-slot FIFO queue, command execution with
+    timeout/cancellation and temporary full-output logs) and `launch/` (stateless
+    project launch-command discovery into `LaunchCommand`: bounded BFS over project
+    folders, twelve manifest providers, `mise` config and file tasks, JS-compatible
+    key ordering, ranking and deduplication). It depends directly on
+    `plangent-terminals` and uses `SystemProcessTree` without a DI trait.
+  - `server/plangent-files/` — the read-only working-tree filesystem module
+    (bounded reads, trees, search and watchers).
+  - `server/plangent-git/` — the Git module. It runs the Git CLI, parses output,
+    serializes checkout writes and network operations, redacts diagnostics and
+    keeps conflict, worktree and repository state. Its consumers call the typed
+    `Git` interfaces, never the CLI or Git metadata.
+  - `server/plangent-integrations/` — the integrations module: organizations,
+    accounts, connections, encrypted login sessions, presets, validation and the
+    authenticated HTTP client (`reqwest` with rustls and system roots, manual
+    same-origin redirects, cookie isolation, cancellation). See
+    [integrations](integrations.md). It does not depend on `plangent-projects`;
+    `unchecked::delete_connection_in_tx` is called by `ConnectionWorkflows`.
+  - `server/plangent-projects/` — the projects module: the lifecycle of projects,
+    groups and reference sources, managed group/source folders and group
+    `README.md`, folder access roots for agents and Git inspection/cloning when
+    creating a project. It directly depends on `plangent-git` and
+    `plangent-integrations` (`Arc<Integrations>`, `Git`). Cross-domain validation
+    and cross-domain mutations (validated `git_settings`, connection deletion) move
+    to `plangent-workflows`; `Projects` keeps `clear_default_agent` and
+    `is_connection_in_use_in_tx`, while project writes live in
+    `plangent_projects::unchecked`. Node-provided `ActiveTasksCounter` and
+    `DocsSourceHooks` remain Rust ↔ Node boundary ports.
+  - `server/plangent-settings/` — the settings module: application settings,
+    hierarchical Git settings, agent choices, the agent proxy and three-level
+    (`global → group → project`) agent restriction rules (command, file read and
+    file write rules with `ask`/`deny` actions, project-level exclusion and atomic
+    detach). It owns the agent catalog and presets and the instruction library:
+    metadata, stored text content, agent overrides, type validation from
+    `common/library-types.json`, resolution `direct → group → global →
+    plangent-builtins` and code/material review skill resolution. Instructions are
+    stored in SQLite only; the crate performs no file I/O. `Settings` takes
+    `Arc<Projects>` directly and `Arc<dyn SecretVault>`. Cross-domain catalog
+    mutations (`update_agent`, `soft_delete_agent`, `finish_agent_deletion`,
+    `save_agent_proxy`) and transactional instruction primitives live in
+    `plangent_settings::unchecked` and are called only by Level 3 workflows.
+  - `server/plangent-terminals/` — the terminals module: PTY sessions, event
+    delivery and process trees behind the typed `Terminals` interfaces and
+    `SystemProcessTree`.
+  - `server/plangent-agents/` — the agent runtime module: the authenticated
+    loopback proxy gateway, ACP client/adapter pool and probes, session storage
+    and lifecycle, CLI/pinned adapter management and subscription limits. It is a
+    pure runtime engine that knows nothing about Plangent tasks, roles or
+    briefings; it depends directly on `plangent-settings` (`Arc<Settings>`) and
+    `plangent-terminals` (`SystemProcessTree`). Only the Node boundary traits
+    `ReviewSessionCleaner` and `SessionHostCallbacks` remain.
+  - `server/plangent-agent-instructions/` — the agent instruction layout module
+    without database access: it synchronizes `skill`, `command` and `main`
+    instructions according to each agent's `LayoutProfile` (`SKILL.md` with YAML
+    frontmatter, marker sections with preserved line endings, cleanup of
+    `plangent-*` files and the `.git/info/exclude` block directly through
+    `plangent-git`) and prepares/restores temporary workspace overlays. It depends
+    locally on `plangent-utils` and `plangent-git`.
+- **Level 2 — reserved for future application domains** (horizontal DAG links
+  allowed): future Rust orchestrators for `chat`, `tasks`, `preparation`, `review`
+  and `workspaces` may depend on Levels 0–1 and on each other acyclically. No crate
+  occupies Level 2 yet; those orchestrators currently stay in Node.js, while
+  `plangent-agents` and `plangent-agent-instructions` remain Level 1.
+- **Level 3 — `server/plangent-workflows/`** — the cross-domain workflow layer over
+  Levels 0–2. It exports independent compact services instead of a single God
+  facade:
+  - `InstructionWorkflows` owns instruction mutations (`save_library_item`,
+    `apply_library_proposal`, `remove_library_item`, `set_library_override`) and
+    synchronization (`sync_all_instructions`, `sync_excludes`,
+    `sync_workspace_instructions`, `cleanup_agent_layout`, `resync_after_regroup`).
+    Every mutation opens one `SqliteDatabase::in_transaction` (`BEGIN IMMEDIATE`),
+    performs all reads/writes through `plangent_settings::unchecked::*_in_tx` on
+    that transaction, projects files synchronously through
+    `plangent-agent-instructions` before `COMMIT`, and restores files from its
+    backup journal plus rolls back SQLite on any validation, database, projection
+    or commit failure (restoration failures are attached to the original error).
+    After a successful commit it updates `.git/info/exclude` best-effort per
+    repository; partial failures become `exclude_warnings` in the committed
+    `LibraryMutationResult` and never cancel the change. A stale proposal snapshot
+    or `instruction_snapshot` is marked `stale` and committed separately, returning
+    `ApplyLibraryProposalOutcome::Stale { proposal_id, reason }`; an applied
+    proposal records `status = 'applied'` and `applied_item_id` in the same
+    transaction. Transactional ports `WorkspaceRootsLookup` (Node `workspaces`
+    table) and `LibraryProposalBridge` (Node-owned `library_proposals` table) stay
+    temporary Rust ↔ Node boundary traits.
+  - `ConnectionWorkflows::delete_connection` opens one `BEGIN IMMEDIATE`
+    transaction, checks `Projects::is_connection_in_use_in_tx`, then calls
+    `plangent_integrations::unchecked::delete_connection_in_tx`, returning
+    `409 Conflict` when a project still references the connection and preventing a
+    race with `projects.connection_id` writes.
+  - `ProjectWorkflows` validates `git_settings` through
+    `Settings::validate_git_settings` before calling
+    `plangent_projects::unchecked::{create_project, update_project,
+    create_project_from_folder}`, and resynchronizes group instruction files when
+    `group_id` changes.
+  - `AgentWorkflows` coordinates `create_agent`, `update_agent`, `delete_agent` and
+    `save_agent_proxy`. It holds `Agents::prepare_agent_mutation` across mutations
+    that change proxy routing, cleans the previous `before_layout` files before
+    re-syncing instructions, and marks deletion finished only after layout cleanup
+    and `.git/info/exclude` synchronization both succeed so a failed deletion can
+    be retried.
+- **Level 4 — `server/plangent-node/`** — the shared Node-API module
   (`server/native/plangent-node.node`, loaded by `infrastructure/native/addon.ts`).
-  It may depend on Levels 0–2. It converts the requests, results and errors of
-  every section across the boundary, carries progress and cancellation, and
-  hosts what only the composition level may know: the process-wide
-  `NativeRuntime` composing settings, projects and integrations over one SQLite
-  connection and secret vault, the JS secret-vault bridge (synchronous and
-  threadsafe callbacks), cross-domain checks such as `ProjectsUsageChecker` and
-  `ProcessTreeTerminatorBridge` over `plangent-terminals`. It also exports the
-  process-wide `NativeCommands`, `NativeSettings` and `NativeProjects` handles
-  over those facades.
+  It may depend on Levels 0–3. It converts requests, results and errors across the
+  boundary, carries progress and cancellation, and hosts `NativeRuntime` composing
+  the single `SqliteDatabase`, `SecretVault`, `Integrations`, `Projects`,
+  `Settings`, `Agents`, `AgentInstructions` and the Level 3 workflow services over
+  one shared connection. It exports `NativeSettings`, `NativeProjects`,
+  `NativeWorkflows`, `NativeAgents`, `NativeAgentInstructions`, `NativeCommands`,
+  `Git`, `Terminals`, `Integrations` and `Files`. The remaining temporary
+  Rust ↔ Node bridges live here: `SqliteActiveTasksCounter`,
+  `PrevalidatedDocsHooks`, `SqliteReviewSessionCleaner`, JS session host
+  callbacks, `SqliteWorkspaceRootsLookup` and `SqliteLibraryProposalBridge`.
+
+### Dependency injection rule
+
+Internal Rust ↔ Rust DI traits are removed: there are no bridge traits between
+Rust crates for single-domain composition. Cross-domain operations are either
+direct Level 1 → Level 1 calls inside the horizontal DAG, direct calls to
+Level 0 crates, or Level 3 workflow orchestration. Traits remain only for real
+polymorphism (`SecretVault`, repository/HTTP/host interfaces) and for the
+temporary Rust ↔ Node boundary ports listed above. Composition and process-wide
+handles live only in `plangent-node`; Node adapters in `infrastructure/*/adapter.ts`
+are the single entry points to those handles.
+
+### Protection of `unchecked` modules
+
+Narrow single-domain write primitives (`plangent_integrations::unchecked`,
+`plangent_projects::unchecked`, `plangent_settings::unchecked`) are public for
+Level 3 workflows and carry the contract that the caller must satisfy
+cross-domain invariants before calling. Since `plangent-node` (Level 4) could
+technically reference them, `scripts/check-rust.cjs` runs `checkUncheckedUsage`
+immediately after `checkLocalDependencies` (both part of `npm run check:rust`).
+It scans `.rs` files in every package whose level is not 3, rejects references or
+imports of `::unchecked` / `unchecked::` / `use … unchecked`, and only permits
+tests of the Level 1 crate that owns an `unchecked` module (`tests/` directories
+and `#[cfg(test)]` items). Level 3 is the sole production caller of `unchecked`.
 
 Database domains use one crate layout (`plangent-integrations`,
-`plangent-settings`, `plangent-projects`; the template for the next domains
-such as `tasks` and `library`): `lib.rs` (re-exports), `api.rs` (the facade
-assembling the services over caller-provided database, vault, usage checker and
-transport), `models/` (data types and errors only), `services/` (business
-rules), `repositories/` (a DBMS-neutral trait; `sqlite.rs` is the only file
-with SQL) and — only in domains that make external HTTP calls — `http/`
-(transport, cookies and response rules). `plangent-commands` is not a database
-domain: it has no `plangent-platform` dependency, keeps no rules or project state,
-and splits its three independent submodules — agent restriction policy, agent
-command runner and project launch-command discovery.
-
-- `server/plangent-git/` — the Git module. It runs the Git CLI, parses output,
-  serializes checkout writes and network operations, redacts diagnostics and
-  keeps conflict, worktree and repository state. Its consumers call the typed
-  `Git` interfaces, never the CLI or Git metadata.
-- `server/plangent-terminals/` — the terminals module: PTY sessions, event
-  delivery and process trees behind the typed `Terminals` interfaces.
-- `server/plangent-agents/` — the agent runtime module: the authenticated
-  loopback proxy gateway, ACP client/adapter pool and probes, session storage
-  and lifecycle, CLI/pinned adapter management and subscription limits. It is a
-  pure runtime engine that knows nothing about Plangent tasks, roles or
-  briefings; cross-domain configuration, process termination and review
-  cleanup arrive through traits implemented in `plangent-node`.
-- `server/plangent-agent-instructions/` — the agent instruction layout module
-  without database access: it synchronizes `skill`, `command` and `main`
-  instructions according to each agent's `LayoutProfile` (`SKILL.md` with YAML
-  frontmatter, marker sections with preserved line endings, cleanup of
-  `plangent-*` files and the `.git/info/exclude` block through
-  `GitExcludeUpdater`) and prepares/restores temporary workspace overlays. It
-  depends locally only on `plangent-utils`.
-- `server/plangent-integrations/` — the integrations module: organizations,
-  accounts, connections, encrypted login sessions, presets, validation and the
-  authenticated HTTP client (`reqwest` with rustls and system roots, manual
-  same-origin redirects, cookie isolation, cancellation). See
-  [integrations](integrations.md).
-- `server/plangent-settings/` — the settings module: application settings,
-  hierarchical Git settings, agent choices, the agent proxy and three-level
-  (`global → group → project`) agent restriction rules (command, file read and
-  file write rules with `ask`/`deny` actions, project-level exclusion and atomic
-  detach). Projects are reached only through the `ProjectSettingsLookup` trait,
-  implemented at the composition level.
-- `server/plangent-projects/` — the projects module: the lifecycle of projects,
-  groups and reference sources, managed group/source folders and group
-  `README.md`, folder access roots for agents and Git inspection/cloning when
-  creating a project. Cross-domain calls (settings validation, integration
-  connections, Git operations, Node docs hooks and active-task counting) go
-  through traits implemented in `plangent-node`.
-- `server/plangent-commands/` — the commands module with three independent
-  submodules: `policy/` (pure permission and filesystem-operation evaluation over
-  effective restriction rules passed with every request, shell command parsing for
-  plain reads, read-only Git and plain writes, path-aware glob/substring/regex
-  matching), `runner/` (the heavy-slot FIFO queue, command execution with
-  timeout/cancellation and temporary full-output logs) and `launch/` (stateless
-  project launch-command discovery into `LaunchCommand`: bounded BFS over project
-  folders, twelve manifest providers, `mise` config and file tasks, JS-compatible
-  key ordering, ranking and deduplication). It depends locally only on
-  `plangent-utils`; process-tree termination is reached through the
-  `ProcessTreeTerminator` trait.
+`plangent-settings`, `plangent-projects`): `lib.rs` (re-exports), `api.rs` (the
+facade assembling services over caller-provided database, vault and transports),
+`models/` (data types and errors only), `services/` (business rules),
+`repositories/` (a DBMS-neutral trait; `sqlite.rs` is the only file with SQL),
+`unchecked.rs` where cross-domain primitives are needed, and — only in domains
+that make external HTTP calls — `http/` (transport, cookies and response rules).
+`plangent-commands` is not a database domain: it has no `plangent-platform`
+dependency, keeps no rules or project state, and splits its three independent
+submodules.
 
 Each section crosses into Node.js through exactly one adapter. For Git it is
 `infrastructure/git/adapter.ts`: it loads the addon by the packaged path and
@@ -190,23 +301,41 @@ and the helpers left in `infrastructure/http-client/` keep the public names the
 routes, projects, documentation sources and code hosts already import.
 
 For settings it is `infrastructure/settings/adapter.ts`: it delegates app
-settings, Git settings, agent selection, the agent proxy and restriction rules
-to `NativeSettings` in the shared `NativeRuntime` and restores the public error
-classes. For projects it is `infrastructure/projects/adapter.ts`: it delegates
-the project lifecycle, access roots and Git folder setup to `NativeProjects`,
-passes the synchronous Node `docs-sources` hooks per call and restores
-`ProjectError`, `ExistingCloneError`, `GitOperationError` and
-`IntegrationError`. For commands it is `infrastructure/commands/adapter.ts`:
-the only caller of `NativeCommands`, it converts requests and results to the
-Rust JSON contract, binds an `AbortSignal` to `cancelCommand(operationId)` and
-restores native failures with their stable `code` and `status`. It also exposes
-`listLaunchCommands(root)`, which passes Node's default collation locale to
-`listLaunchCommands(root, locale)` for ordering mise file tasks and decodes
-the `LaunchCommand[]` JSON returned by the crate's `launch/` submodule.
-The process-wide commands facade shares the heavy-slot queue and temporary logs
-across sessions; process-tree termination is composed in `plangent-node` over
-`plangent-terminals`, while session policy, permission cards and approvals stay
-in Node's `core/agents/sessions/`.
+settings, Git settings, agent selection, the agent proxy, restriction rules,
+instruction reads/resolution and built-in defaults/protocols to `NativeSettings`
+(and cross-domain agent mutations to `NativeWorkflows`) in the shared
+`NativeRuntime` and restores the public error classes. For projects it is
+`infrastructure/projects/adapter.ts`: it delegates the project lifecycle, access
+roots and Git folder setup through `NativeWorkflows`/`NativeProjects`, passes the
+synchronous Node `docs-sources` hooks per call and restores `ProjectError`,
+`ExistingCloneError`, `GitOperationError` and `IntegrationError`. For
+instructions it is `infrastructure/workflows/adapter.ts`: it delegates
+`InstructionWorkflows` and `AgentWorkflows`/`ProjectWorkflows` mutations to
+`NativeWorkflows`, decodes `LibraryMutationResult` with `exclude_warnings` and
+distinguishes `applied` from committed `stale`. For instruction file layout it is
+`infrastructure/agent-instructions/adapter.ts`, consuming
+`NativeAgentInstructions`. For commands it is
+`infrastructure/commands/adapter.ts`: the only caller of `NativeCommands`, it
+converts requests and results to the Rust JSON contract, binds an `AbortSignal`
+to `cancelCommand(operationId)` and restores native failures with their stable
+`code` and `status`. It also exposes `listLaunchCommands(root)`, which passes
+Node's default collation locale to `listLaunchCommands(root, locale)` for ordering
+mise file tasks and decodes the `LaunchCommand[]` JSON returned by the crate's
+`launch/` submodule. The process-wide commands facade shares the heavy-slot queue
+and temporary logs across sessions; process-tree termination uses
+`SystemProcessTree` directly from `plangent-terminals`, while session policy,
+permission cards and approvals stay in Node's `core/agents/sessions/`.
+
+The former monolithic Node instruction-library module is dissolved. Its storage
+and resolution moved to `plangent-settings` (SQLite), its built-in texts to
+`plangent-builtins` (Level 0), its transactional mutations and file
+synchronization to `plangent-workflows` (`InstructionWorkflows`), and its Node
+parts to `core/settings/library.ts`, `core/work/library-proposals.ts`,
+`core/work/librarian-context.ts`, `core/review/review-workspace.ts`,
+`core/preparation/interview-instruction.ts` and
+`core/agents/sessions/code-fixer.ts`. The one-time SQLite content backfill and
+legacy plan-review conversion run from `server/infrastructure/db/migrations/025-library-content-sqlite.ts`
+(called by `001-schema.ts`). See [Library](library.md).
 
 Build the addon with `npm run build:native`; it is part of `dev`, `build`,
 `test` and the Electron build.

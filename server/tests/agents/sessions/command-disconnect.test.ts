@@ -23,7 +23,7 @@ test('MCP run_command waits for approval and cancels when the request closes', a
   repository.initSessions();
   host.configureSessionHost({ mcp: () => [] });
   writeSetting('command_slots', '1');
-  const agent = createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath,
+  const agent = await createAgent({ name: 'Mock', command: process.execPath, acp_command: process.execPath,
     acp_args: [path.resolve('server/tests/support/mock-shared-acp-agent.mjs')] });
   const project = createProject({ name: 'Test', repo_path: temp });
   const session = repository.createSession({ project_id: project.id, agent_id: agent.id, role: 'chat', policy: 'allow-all' });

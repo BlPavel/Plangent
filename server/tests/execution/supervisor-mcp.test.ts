@@ -16,6 +16,7 @@ test('queue supervisor MCP tools route decisions and stay restricted to the orch
   const { closeDb } = await import('../../infrastructure/db/schema');
   await import('../../core-services');
   const agents = await import('../../core/agents');
+  const host = await import('../../core/agents/sessions/host');
   const projects = await import('../../core/projects');
   const tasks = await import('../../core/tasks');
   const preparation = await import('../../core/preparation');
@@ -39,11 +40,11 @@ test('queue supervisor MCP tools route decisions and stay restricted to the orch
   git(repo, 'commit', '-m', 'Fixture');
 
   const mockAgentPath = path.resolve('server/tests/support/mock-acp-agent.mjs');
-  const makeAgent = (name: string, args: string[] = []) => agents.createAgent({
+  const makeAgent = async (name: string, args: string[] = []) => await agents.createAgent({
     name, command: process.execPath, acp_command: process.execPath, acp_args: [mockAgentPath, ...args],
   });
-  const plainAgent = makeAgent('Plain worker');
-  const holdAgent = makeAgent('Holding orchestrator', ['--hold-incident']);
+  const plainAgent = await makeAgent('Plain worker');
+  const holdAgent = await makeAgent('Holding orchestrator', ['--hold-incident']);
 
   const project = projects.createProject({
     name: 'Supervisor MCP', repo_path: repo, default_agent_id: plainAgent.id,
@@ -102,6 +103,7 @@ test('queue supervisor MCP tools route decisions and stay restricted to the orch
     await until(() => !!orch.queue.orchestratorSessionId);
     const orchestratorChatId = orch.queue.orchestratorSessionId!;
     await until(() => history(orchestratorChatId).some(event => event.type === 'user'));
+    await until(() => { try { host.captureTurn(orchestratorChatId); return true; } catch { return false; } });
     return { task, queue, sessions, orch, supervisor: orch.supervisor, session, orchestratorChatId };
   };
 
