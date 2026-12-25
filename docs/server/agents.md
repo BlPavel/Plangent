@@ -377,6 +377,14 @@ reuse but leaves siblings working until they release it. Process/transport
 failure fails all affected chats and releases pending permissions; the next
 message starts a new process and uses the existing session restoration rules.
 There is no new limit or queue for agent turns.
+
+Adapter, probe, one-shot, limit and CLI processes resolve their command against
+the supplied environment, trying executable extensions from `PATHEXT` before an
+extensionless path on Windows so npm shell shims are not executed directly. On
+Windows they are created with `CREATE_NO_WINDOW` (the former Node launcher's
+`windowsHide: true`), so the packaged desktop app has no console window whose
+closure would terminate an agent.
+
 ACP notifications are stored as session events and broadcast to clients. The
 adapters stream command output as `tool_call_update` chunks carrying
 `_meta.terminal_output_delta`; a chat renders a tool call from its `tool_call`

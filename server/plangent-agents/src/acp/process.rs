@@ -91,7 +91,11 @@ fn windows_candidates(base: &Path, extensions: &[String]) -> Vec<PathBuf> {
     {
         return vec![base.to_path_buf()];
     }
-    let mut candidates = vec![base.to_path_buf()];
+    // Real executable extensions first: npm also installs an extensionless shell
+    // shim for Git Bash next to the `.cmd`/`.ps1` wrappers, and Windows cannot
+    // execute that shim directly (os error 193). Keep the bare path as a
+    // last-resort fallback for extensionless executables.
+    let mut candidates = Vec::new();
     for extension in extensions {
         if extension.is_empty() {
             continue;
@@ -100,6 +104,7 @@ fn windows_candidates(base: &Path, extensions: &[String]) -> Vec<PathBuf> {
         joined.push(extension);
         candidates.push(PathBuf::from(joined));
     }
+    candidates.push(base.to_path_buf());
     candidates
 }
 
@@ -156,6 +161,14 @@ pub fn build_command(
     command.envs(env);
     if let Some(cwd) = cwd {
         command.current_dir(cwd);
+    }
+    // Match the former Node launcher's `windowsHide: true`. The packaged app
+    // has no console, so a console child without this flag gets its own terminal
+    // window, and closing that window terminates the agent process.
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
     }
     command
 }
@@ -325,4 +338,58 @@ pub fn spawn_with_null_stdin(
     command
         .spawn()
         .map_err(|error| AgentsError::internal(format!("CLI «{program}» не запустился: {error}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_candidates_try_pathext_before_extensionless_shim() {
+        let extensions: Vec<String> = [".COM", ".EXE", ".BAT", ".CMD"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        let candidates = windows_candidates(Path::new("C:\\tools\\opencode"), &extensions);
+        assert_eq!(
+            candidates,
+            vec![
+                PathBuf::from("C:\\tools\\opencode.COM"),
+                PathBuf::from("C:\\tools\\opencode.EXE"),
+                PathBuf::from("C:\\tools\\opencode.BAT"),
+                PathBuf::from("C:\\tools\\opencode.CMD"),
+                PathBuf::from("C:\\tools\\opencode"),
+            ]
+        );
+    }
+
+    #[test]
+    fn windows_candidates_keep_explicit_extension() {
+        let extensions: Vec<String> = [".COM", ".CMD"].into_iter().map(str::to_string).collect();
+        let candidates = windows_candidates(Path::new("C:\\tools\\opencode.cmd"), &extensions);
+        assert_eq!(candidates, vec![PathBuf::from("C:\\tools\\opencode.cmd")]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn find_executable_skips_extensionless_npm_shim() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let shim = dir.path().join("opencode");
+        let script = dir.path().join("opencode.cmd");
+        std::fs::write(&shim, "#!/bin/sh\n").expect("write shim");
+        std::fs::write(&script, "@echo off\r\n").expect("write cmd");
+        let mut env = BTreeMap::new();
+        env.insert(
+            "PATH".to_string(),
+            dir.path().to_string_lossy().into_owned(),
+        );
+        env.insert("PATHEXT".to_string(), ".COM;.EXE;.BAT;.CMD".to_string());
+        let found = find_executable("opencode", &env).expect("resolved");
+        assert_eq!(found.parent(), Some(dir.path()));
+        assert!(found
+            .file_name()
+            .expect("file name")
+            .to_string_lossy()
+            .eq_ignore_ascii_case("opencode.cmd"));
+    }
 }
