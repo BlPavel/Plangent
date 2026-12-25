@@ -94,7 +94,9 @@ impl LaunchEnv {
     ///
     /// When `use_proxy` is active the upstream proxy configuration is fetched
     /// through `plangent-settings` first so a missing/unreadable secret blocks
-    /// the launch instead of connecting directly.
+    /// the launch instead of connecting directly. The gateway receives that
+    /// saved configuration before the local URL is used, so a proxy persisted
+    /// before an application restart does not stay empty.
     pub async fn resolve(
         &self,
         config: &AgentRuntimeConfig,
@@ -102,7 +104,8 @@ impl LaunchEnv {
     ) -> AgentsResult<BTreeMap<String, String>> {
         let (acp_command, acp_args) = launch_command_for(config);
         let local_proxy_url = if config.use_proxy {
-            let _ = get_proxy_connection(self.settings.as_ref())?;
+            let connection = get_proxy_connection(self.settings.as_ref())?;
+            self.gateway.ensure_configured(connection);
             Some(self.gateway.local_proxy_url().await?)
         } else {
             None

@@ -34,7 +34,10 @@ direct fallback. SOCKS5 resolves provider hostnames remotely. Adapters receive
 only temporary local credentials; corporate credentials stay in the server. The
 gateway supports streaming and CONNECT tunnels, including TLS/WebSocket traffic.
 Saving proxy settings closes existing tunnels; clearing the address blocks
-selected agents.
+selected agents. A proxied launch also installs the saved upstream into the
+gateway when it has none yet, before handing the loopback URL to the agent, so a
+proxy stored before an application restart is active while existing routes and
+tunnels stay untouched.
 
 `resolvedAgentEnv` in `plangent-agents` applies this route after host, agent, project and workspace
 environment layers, replacing both cases of proxy variables and inherited

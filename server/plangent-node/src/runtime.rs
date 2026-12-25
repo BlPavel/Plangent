@@ -926,6 +926,75 @@ mod tests {
     }
 
     #[test]
+    fn saved_proxy_is_applied_to_the_gateway_after_runtime_restart() {
+        let app = TestApp::new();
+        let settings = app.runtime.settings();
+        let agent = settings
+            .create_agent(AgentInput {
+                name: "Proxied".into(),
+                acp_command: "node".into(),
+                command: "node".into(),
+                use_proxy: true,
+                ..AgentInput::default()
+            })
+            .expect("create proxied agent");
+        block_on(async {
+            let upstream = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("bind fake upstream");
+            let upstream_address = upstream.local_addr().expect("upstream address");
+            let upstream_task = tokio::spawn(async move {
+                if let Ok((mut stream, _)) = upstream.accept().await {
+                    let mut request = [0_u8; 4096];
+                    let _ = stream.read(&mut request).await;
+                    let _ = stream
+                        .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                        .await;
+                    let _ = stream.flush().await;
+                }
+            });
+            app.runtime
+                .agent_workflows()
+                .save_agent_proxy(
+                    &json!({ "url": format!("http://{upstream_address}") }),
+                    None,
+                )
+                .expect("save proxy");
+
+            // A fresh runtime over the same database models an application
+            // restart: its gateway starts without an upstream until a proxied
+            // launch resolves the saved configuration.
+            let restarted = Runtime::with_database(
+                app.runtime.database(),
+                Arc::new(InMemoryVault::new()),
+                false,
+                app.temp.path().join("data"),
+            )
+            .expect("restarted runtime");
+            let env = restarted
+                .agents()
+                .resolved_agent_env(&agent.id, &std::collections::BTreeMap::new())
+                .await
+                .expect("resolve proxied env");
+            assert!(env
+                .get("HTTPS_PROXY")
+                .is_some_and(|value| value.starts_with("http://plangent:")));
+            let local_url = restarted
+                .agents()
+                .local_proxy_url()
+                .await
+                .expect("local proxy url");
+            let response = connect_through_local_gateway(&local_url, "example.test:443").await;
+            assert!(
+                response.starts_with("HTTP/1.1 200"),
+                "gateway must use the saved upstream after restart: {response}"
+            );
+            upstream_task.abort();
+            restarted.agents().shutdown().await.expect("shutdown");
+        });
+    }
+
+    #[test]
     fn deleting_a_session_clears_review_round_references() {
         let app = TestApp::new();
         let settings = app.runtime.settings();

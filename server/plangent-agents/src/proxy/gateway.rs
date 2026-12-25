@@ -80,6 +80,26 @@ impl ProxyGateway {
             *upstream = connection;
             self.shared.generation.fetch_add(1, Ordering::SeqCst);
         }
+        self.abort_tasks();
+    }
+
+    /// Installs the saved upstream when the gateway has none yet (for example
+    /// before the first proxied launch after an application restart). An
+    /// existing route and its active tunnels stay untouched; settings changes
+    /// go through [`Self::configure`].
+    pub fn ensure_configured(&self, connection: UpstreamProxyConfig) {
+        {
+            let mut upstream = self.shared.upstream.lock().expect("upstream proxy mutex");
+            if upstream.is_some() {
+                return;
+            }
+            *upstream = Some(connection);
+            self.shared.generation.fetch_add(1, Ordering::SeqCst);
+        }
+        self.abort_tasks();
+    }
+
+    fn abort_tasks(&self) {
         let mut tasks = self.shared.tasks.lock().expect("gateway tasks mutex");
         for task in tasks.drain(..) {
             task.abort();

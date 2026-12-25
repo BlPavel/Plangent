@@ -1198,6 +1198,51 @@ async fn reconfigure_proxy_closes_active_tunnels_and_keeps_url_stable() {
     assert_eq!(gateway.url().await.expect("stable url"), local);
 }
 
+#[tokio::test]
+async fn ensure_configured_installs_only_a_missing_upstream() {
+    let (echo_listener, echo_port) = bind_local().await;
+    let _echo_task = spawn_echo_server(echo_listener).await;
+    let proxy_state = Arc::new(HttpProxyState::default());
+    let (proxy_port, _proxy_task) = spawn_http_connect_proxy(
+        Some(("employee".to_string(), "secret".to_string())),
+        Arc::clone(&proxy_state),
+    )
+    .await;
+    let gateway = ProxyGateway::new();
+    let same = config(
+        format!("http://127.0.0.1:{proxy_port}"),
+        "employee",
+        "secret",
+        None,
+    );
+    gateway.ensure_configured(same.clone());
+    let local = gateway.url().await.expect("local gateway url");
+    let (status, mut tunnel) = gateway_connect(&local, "echo.provider.invalid", echo_port).await;
+    assert_eq!(status, 200);
+    tunnel.write_all(b"ping").await.expect("write ping");
+    assert_eq!(
+        read_exact_vec(&mut tunnel, 4).await.expect("read ping"),
+        b"ping"
+    );
+
+    gateway.ensure_configured(same);
+    gateway.ensure_configured(config(
+        format!("http://127.0.0.1:{proxy_port}"),
+        "employee",
+        "other-secret",
+        None,
+    ));
+    tunnel.write_all(b"pong").await.expect("write pong");
+    assert_eq!(
+        read_exact_vec(&mut tunnel, 4).await.expect("read pong"),
+        b"pong"
+    );
+    let mut buffer = [0_u8; 1];
+    let unexpected =
+        tokio::time::timeout(Duration::from_millis(100), tunnel.read(&mut buffer)).await;
+    assert!(unexpected.is_err(), "existing tunnel must stay open");
+}
+
 struct ActiveGuard {
     state: Arc<DiagnosticProxyState>,
 }
