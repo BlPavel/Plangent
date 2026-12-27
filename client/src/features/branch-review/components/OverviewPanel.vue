@@ -10,18 +10,23 @@
     <!-- Before the review: what the agent should know. After the start none of it can change, only «Новое ревью». -->
     <section v-if="stage === 'setup' || addingReviewer" class="op-section">
       <div class="op-label">Ревью агентом</div>
-      <div class="op-field">Скилл ревью
-        <AppSelect v-model="currentSkill" :options="skillOptions" small block :popup-max-width="480" label="Скилл ревью" />
-        <AppButton variant="link" size="xs" type="button"  title="Скиллы ревью пишутся в настройках проекта → «Ревью» → «Merge request», в том числе вместе с агентом" @click="emit('open-instructions')">Скиллы ревью…</AppButton>
-      </div>
       <div class="op-field">Задача
         <AppSelect :model-value="detail.review.task_id ?? ''" :options="taskOptions" small block :popup-max-width="480" label="Задача" empty-label="Задач нет" @update:model-value="save({ task_id: $event || null })" />
       </div>
-      <label class="op-field">Что знать агенту и на что обратить внимание
-        <AppTextarea v-model="context" block rows="5" placeholder="Например: это первый шаг миграции на новый API, обратная совместимость не нужна. Особенно посмотри архитектуру" spellcheck="false" @blur="saveContext" />
-      </label>
-      <div class="op-field">
-        <ReviewAgentBar read-only :project-id="scope" :fallback-agent-id="projectsStore.agentFor(projectsStore.byId(scope))" :disabled="sending || busy" @change="agentPick = $event" />
+      <div class="reviewer-card">
+        <div class="reviewer-card-head">
+          <span class="reviewer-card-title">Ревьюер 1</span>
+        </div>
+        <div class="op-field">
+          <ReviewAgentBar read-only :project-id="scope" :fallback-agent-id="projectsStore.agentFor(projectsStore.byId(scope))" :disabled="sending || busy" @change="agentPick = $event" />
+        </div>
+        <div class="op-field">Скилл ревью
+          <AppSelect v-model="currentSkill" :options="skillOptions" small block :popup-max-width="480" label="Скилл ревью" />
+          <AppButton variant="link" size="xs" type="button"  title="Скиллы ревью пишутся в настройках проекта → «Ревью» → «Merge request», в том числе вместе с агентом" @click="emit('open-instructions')">Скиллы ревью…</AppButton>
+        </div>
+        <label class="op-field">Что знать агенту и на что обратить внимание
+          <AppTextarea v-model="context" block rows="5" placeholder="Например: это первый шаг миграции на новый API, обратная совместимость не нужна. Особенно посмотри архитектуру" spellcheck="false" @blur="saveContext" />
+        </label>
       </div>
       <AdditionalReviewers :key="detail.review.id" :project-id="scope" :fallback-agent-id="projectsStore.agentFor(projectsStore.byId(scope))" :default-skill="defaultSkill" :skill-options="skillOptions" :disabled="sending || busy" @change="additional = $event" />
       <div class="op-row">
@@ -207,6 +212,9 @@ async function restart() {
 .op-section:last-child { border-bottom: none; }
 .op-label { font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); }
 .op-field { display: flex; flex-direction: column; gap: 4px; color: var(--text-muted); }
+.reviewer-card { display: flex; flex-direction: column; gap: 6px; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg2); }
+.reviewer-card-head { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.reviewer-card-title { flex: 1; min-width: 0; color: var(--text-muted); font-size: var(--fs-xs); font-weight: var(--fw-semibold); }
 .op-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .op-muted { color: var(--text-muted); line-height: 1.45; }
 .op-warn { color: var(--warning-text); line-height: 1.45; }

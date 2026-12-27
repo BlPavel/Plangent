@@ -1095,11 +1095,11 @@ test('review agent launch leaves the hidden sandbox mode to the server permissio
   const { ref } = require('vue')
   const file = 'client/src/features/agent-chat/components/ReviewAgentBar.vue'
   const script = fs.readFileSync(file, 'utf8').match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1]
-  for (const readOnly of [false, true]) {
+  const launch = (policy, readOnly) => {
     const changes = []
     moduleAt(file, {
       '@features/agents': { useAgentsStore: () => ({ agents: [{ id: 'codex', name: 'Codex' }] }), ensureAgentCli: async () => ({ installed: true, state: 'done' }), getAgentInstallMode: async () => 'ask' },
-      '@features/projects': { useReviewAgentChoice: () => ({ choice: ref({ agentId: 'codex', policy: 'allow-edits' }), loaded: ref(true) }) },
+      '@features/projects': { useReviewAgentChoice: () => ({ choice: ref({ agentId: 'codex', policy }), loaded: ref(true) }) },
       '@shared/ui/AppButton.vue': {}, '@shared/ui/AppSelect.vue': {}, './UsageMeter.vue': {},
       '../composables/useAgentLaunchOptions': { useAgentLaunchOptions: () => ({
         resolvedSelects: ref([]), state: ref(''),
@@ -1107,11 +1107,17 @@ test('review agent launch leaves the hidden sandbox mode to the server permissio
       }) },
     }, { defineProps: () => ({ projectId: 'project', readOnly }), defineEmits: () => (_event, pick) => changes.push(pick) }, script)
     assert.equal(changes.length, 1)
-    assert.equal(changes[0].mode, '')
-    assert.equal(changes[0].policy, readOnly ? 'read-only' : 'allow-edits')
-    assert.equal(changes[0].model, 'model')
-    assert.deepEqual(plain(changes[0].config), { effort: 'low' })
+    return changes[0]
   }
+  for (const readOnly of [false, true]) {
+    const change = launch('allow-edits', readOnly)
+    assert.equal(change.mode, '')
+    assert.equal(change.policy, readOnly ? 'read-only' : 'allow-edits')
+    assert.equal(change.model, 'model')
+    assert.deepEqual(plain(change.config), { effort: 'low' })
+  }
+  // The built-in fixer permissions are «Без вопросов», like queue steps: the fixer must not ask for every command.
+  assert.equal(launch('', false).policy, 'allow-all')
 })
 test('streamed search matches arrive in batches and all of them are kept', async () => {
   const h = harness()

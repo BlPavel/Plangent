@@ -5,7 +5,8 @@ import { WorkspaceRemovalError } from '../../../core/workspaces';
 import { Router } from 'express';
 import { typedRoutes, type JsonHandler } from '../typed-route';
 import type { EndpointKey, Endpoints } from '@contracts';
-import { createErrand, retryErrandPreparation } from '../../../core/work/errands';
+import { createErrand } from '../../../core/work/errands';
+import { retryTaskPreparation } from '../../../core/work/preparation';
 import { createPlanTask } from '../../../core/work/plan-tasks';
 import { taskChat } from '../../../core/work/task-chat';
 import { launchIndependentReview } from '../../../core/review/code/task-review';
@@ -30,7 +31,7 @@ work.json('POST /api/projects/:projectId/plan-tasks', async (req, res) => {
 
 work.json('POST /api/projects/:projectId/tasks/:taskId/retry-preparation', async (req, res) => {
   if (getTask(req.params.taskId)?.project_id !== req.params.projectId) return res.status(404).json({ error: 'Task not found' });
-  try { res.json(await retryErrandPreparation(req.params.taskId)); }
+  try { res.json(await retryTaskPreparation(req.params.taskId)); }
   catch (error) { res.status(error instanceof DomainError ? error.status : 400).json({ error: error instanceof Error ? error.message : String(error) }); }
 });
 

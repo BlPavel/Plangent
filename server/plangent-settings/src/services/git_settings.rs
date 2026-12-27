@@ -465,6 +465,7 @@ mod tests {
         assert_eq!(defaults.finish_scenario, "nothing");
         assert_eq!(defaults.branch_prefixes, vec!["feature", "fix", "hotfix"]);
         assert_eq!(defaults.base_branch, "");
+        assert_eq!(defaults.fixer_agent_policy, "allow-all");
         assert!(!defaults.mr_remove_branch);
         assert!(!defaults.mr_squash);
         assert!(!defaults.orchestrator_enabled);

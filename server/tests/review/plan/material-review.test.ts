@@ -74,6 +74,7 @@ test('QA review: round, cards on Q4, delivery to the QA author, its reply, outda
     assert.equal(brief.target, 'qa');
     assert.deepEqual(brief.document.identifiers, ['Q1', 'Q4']);
     assert.equal(brief.document.content, qa);
+    assert.match(brief.protocol.join('\n'), /Write review cards, the overview and answers for the developer in their language, Russian by default\./);
     assert.match(brief.instruction, /QA review/);
     assert.equal(brief.skill, null);
     assert.equal(brief.plan, undefined);

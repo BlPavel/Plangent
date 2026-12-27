@@ -33,6 +33,7 @@ test('execution roots, errands, task chats and independent review rounds', async
   const { getOrchestrator } = await import('../../core-services').then(() => import('../../core/execution/orchestrator'));
   const { orchestratorRouter } = await import('../../core-services').then(() => import('../../api/http/routes/orchestrator'));
   const { workRouter } = await import('../../core-services').then(() => import('../../api/http/routes/work'));
+  const { runsRouter } = await import('../../core-services').then(() => import('../../api/http/routes/runs'));
   const { sessionMcpConfig, allowed, mcpRouter } = await import('../../core-services').then(() => import('../../api/mcp/server'));
   sessions.initSessions(); queues.initQueues();
   host.configureSessionHost({ mcp: sessionMcpConfig });
@@ -48,6 +49,7 @@ test('execution roots, errands, task chats and independent review rounds', async
   const project = projects.createProject({ name: 'Execution', repo_path: repo, default_agent_id: agent.id, git_settings: { base_branch: 'main' } });
   const app = express(); app.use(express.json()); app.use('/mcp', mcpRouter);
   app.use('/projects/:projectId', workRouter);
+  app.use('/projects/:projectId/tasks/:taskId/runs', runsRouter);
   app.use('/projects/:projectId/tasks/:taskId', orchestratorRouter);
   const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
   const base = 'http://127.0.0.1:' + (server.address() as { port: number }).port;
@@ -85,6 +87,57 @@ test('execution roots, errands, task chats and independent review rounds', async
         assert.equal(sessions.getSession(session.id).policy, 'ask');
         await until(() => sessions.history(session.id).some(e => e.type === 'user'));
         await assert.rejects(retryErrandPreparation(taskId), /already prepared/);
+      } finally { git(repo, 'remote', 'set-url', 'origin', remote); }
+    });
+    await t.test('a plan task survives a failed fetch and retries preparation before analysis', async () => {
+      const missing = path.join(temporary, 'missing-origin.git');
+      git(repo, 'remote', 'set-url', 'origin', missing);
+      try {
+        const createdResponse = await post('/projects/' + project.id + '/plan-tasks', {
+          title: 'Planned retry', place: 'new', base_branch: 'main', branch_name: 'feature/planned-retry',
+        });
+        assert.equal(createdResponse.status, 202);
+        const task = (await createdResponse.json() as { task: import('../../models').Task }).task;
+        await until(() => workspaces.activeWorkspace(task.id)?.status === 'failed');
+        const failed = workspaces.activeWorkspace(task.id)!;
+        assert.match(failed.error, /missing-origin/);
+        assert.equal(tasks.getTask(task.id)?.base_commit, null);
+        // Starting a chat while Git is still unreachable fails without creating an error-only session.
+        const offline = await post('/projects/' + project.id + '/tasks/' + task.id + '/runs', { purpose: 'analysis', agent_id: agent.id });
+        assert.equal(offline.status, 409);
+        assert.match((await offline.json() as { error: string }).error, /missing-origin/);
+        assert.equal(sessions.listSessions(project.id).some(s => s.task_id === task.id && s.role === 'analyst'), false);
+        // A failed retry keeps the task and its failed workspace.
+        const rejected = await post('/projects/' + project.id + '/tasks/' + task.id + '/retry-preparation');
+        assert.equal(rejected.status, 409);
+        assert.equal(workspaces.activeWorkspace(task.id)?.status, 'failed');
+        git(repo, 'remote', 'set-url', 'origin', remote);
+        const retried = await post('/projects/' + project.id + '/tasks/' + task.id + '/retry-preparation');
+        assert.equal(retried.status, 200);
+        const updated = await retried.json() as { id: string; branch_name: string; base_branch: string; base_commit: string };
+        assert.equal(updated.id, task.id);
+        assert.equal(updated.branch_name, 'feature/planned-retry');
+        assert.equal(updated.base_branch, 'main');
+        assert.ok(updated.base_commit);
+        assert.equal(workspaces.activeWorkspace(task.id)?.status, 'ready');
+        assert.equal(workspaces.activeWorkspace(task.id)?.branch, 'feature/planned-retry');
+        // The next failed workspace is retried automatically by the analysis launch.
+        git(repo, 'remote', 'set-url', 'origin', missing);
+        const secondResponse = await post('/projects/' + project.id + '/plan-tasks', {
+          title: 'Planned auto retry', place: 'new', base_branch: 'main', branch_name: 'feature/planned-auto',
+        });
+        assert.equal(secondResponse.status, 202);
+        const second = (await secondResponse.json() as { task: import('../../models').Task }).task;
+        await until(() => workspaces.activeWorkspace(second.id)?.status === 'failed');
+        git(repo, 'remote', 'set-url', 'origin', remote);
+        const run = await post('/projects/' + project.id + '/tasks/' + second.id + '/runs', { purpose: 'analysis', agent_id: agent.id, mode: 'discuss' });
+        assert.equal(run.status, 201);
+        const { session_id } = await run.json() as { session_id: string };
+        assert.equal(workspaces.activeWorkspace(second.id)?.status, 'ready');
+        assert.ok(tasks.getTask(second.id)?.base_commit);
+        assert.equal(sessions.getSession(session_id).role, 'analyst');
+        await until(() => !['starting', 'thinking'].includes(sessions.getSession(session_id).status));
+        await host.closeSession(session_id);
       } finally { git(repo, 'remote', 'set-url', 'origin', remote); }
     });
     await t.test('legacy stranded errands can be prepared without creating another task', async () => {

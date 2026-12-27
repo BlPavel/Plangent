@@ -39,7 +39,7 @@
         <div v-for="(row, index) in reviewers" :key="row.id" class="nw-reviewer">
           <div class="nw-reviewer-head">
             <ReviewAgentBar class="nw-reviewer-agent" label="Агент проверки" read-only :project-id="project.id" :fallback-agent-id="defaultAgentId" :disabled="busy" @change="setReviewerAgent(row, $event)" />
-            <AppButton v-if="reviewers.length > 1" type="button" variant="danger-subtle" size="xs" icon :disabled="busy" title="Убрать ревьюера" :aria-label="'Убрать ревьюера ' + (index + 1)" @click="removeReviewer(row.id)"><IconTrash /></AppButton>
+            <AppButton v-if="reviewers.length > 1" type="button" variant="danger-ghost" size="xs" icon :disabled="busy" title="Убрать ревьюера" :aria-label="'Убрать ревьюера ' + (index + 1)" @click="removeReviewer(row.id)"><IconTrash /></AppButton>
           </div>
           <div class="nw-reviewer-fields">
             <AppSelect class="nw-reviewer-skill" :model-value="row.choice.skill_id ?? ''" :options="skillOptions" label="Скилл ревью" heading="Скилл ревью" :popup-max-width="220" block size="sm" :disabled="busy" @update:model-value="setReviewerSkill(row, $event)" />

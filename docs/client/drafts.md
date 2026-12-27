@@ -16,6 +16,9 @@ or erased input. Selection state belongs to its own store.
 New-chat agent, permission policy and explicit agent-option picks live in
 `features/agent-chat/stores/new-chat` keyed by the caller's `draftKey`, so leaving
 the tab and returning keeps them. Changing the agent clears its option picks.
+The new-chat one-turn Git toggle stays local to the panel: sending the first
+message or switching to another new chat turns it off, so it never carries into
+the next chat.
 
 Clear the current draft after a successful send/save or explicit cancel. Failed
 requests retain it. Delete an owner's drafts with `clear`/`clearPrefix` only after

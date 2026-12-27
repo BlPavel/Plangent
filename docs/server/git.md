@@ -50,10 +50,13 @@ gets a `port_slot`; `workspaceEnv` shifts `workspace_ports` by slot × 10 for it
 terminals, setup command and agents.
 
 Workspace creation records preparation before fetching, including Git's diagnostic output on failure.
-Errands keep their agent choices and requested place in the session until preparation succeeds;
-`POST .../tasks/:taskId/retry-preparation` retries the same errand after network/VPN access is restored.
-It also recovers older stranded errands without a session using the project's defaults.
-The chat shows the preparation error and retry action instead of waiting indefinitely.
+Plan tasks keep the task and its failed workspace so the task page shows the error with a retry action;
+starting analysis, planning or a material chat retries the failed workspace first and fails without
+creating an agent session when Git is still unreachable. Errands keep their agent choices and requested
+place in the session until preparation succeeds. `POST .../tasks/:taskId/retry-preparation` retries
+failed preparation for either kind after network/VPN access is restored. It also recovers older stranded
+errands without a session using the project's defaults. The chat shows the preparation error and retry
+action instead of waiting indefinitely.
 
 Workspace removal keeps the local branch with every commit, including unpushed ones.
 This applies to closing or deleting a task, cancelling an errand with discard, and

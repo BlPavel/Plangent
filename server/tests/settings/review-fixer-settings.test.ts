@@ -6,9 +6,10 @@ import path from 'node:path';
 import { defaultGitSettings, resolveGitSettings, validateGitSettings } from '../../core/settings/git-settings';
 
 test('review and fixer settings are separate and keep legacy fixer permissions', () => {
-  for (const field of ['fixer_agent_id', 'fixer_agent_model', 'fixer_agent_effort', 'fixer_agent_policy'] as const) {
+  for (const field of ['fixer_agent_id', 'fixer_agent_model', 'fixer_agent_effort'] as const) {
     assert.equal(defaultGitSettings[field], '');
   }
+  assert.equal(defaultGitSettings.fixer_agent_policy, 'allow-all');
   const resolved = resolveGitSettings(
     { review_agent_id: 'group-review', review_agent_model: 'review-model' },
     { fixer_agent_id: 'project-fixer', fixer_agent_model: 'fixer-model', fixer_agent_policy: 'ask' },

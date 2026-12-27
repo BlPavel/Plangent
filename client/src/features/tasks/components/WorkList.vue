@@ -21,7 +21,7 @@
         </h3>
         <template v-if="g.id !== 'done' || doneOpen">
           <AppItemCard
-            v-for="e in g.items" :key="e.task.id" class="work-row" compact interactive
+            v-for="e in g.items" :key="e.task.id" class="work-row" compact :interactive="!blocked(e)"
             :accent="workTone(e.state) === 'danger' ? 'danger' : e.state.group === 'attention' ? 'warning' : undefined"
             @click="open(e)"
           >
@@ -38,7 +38,7 @@
             <template #subtitle>
               <div class="work-meta">
                 <span v-if="isRemoving(e.task.id)" class="work-state" role="status"><i class="work-spin" />Удаляется…</span>
-                <span v-else-if="isClosing(e.task.id) && !e.task.closed_at" class="work-state" role="status"><i class="work-spin" />Закрывается…</span>
+                <span v-else-if="closingEntry(e)" class="work-state" role="status"><i class="work-spin" />Закрывается…</span>
                 <span v-else class="work-state" :class="{ live: e.state.agentWorking, 'is-attention': e.state.group === 'attention', 'is-failed': workTone(e.state) === 'danger' }">{{ workStatusText(e, draftStages(e)) }}</span>
                 <span v-if="branchOf(e)" class="work-branch" :title="'Ветка: ' + branchOf(e)">⎇ {{ branchOf(e) }}</span>
                 <span v-if="inMainFolder(e)" class="work-main-folder" title="Работа идёт в основной папке проекта">основная папка</span>
@@ -53,13 +53,13 @@
               </div>
               <div class="work-actions">
                 <template v-if="e.state.group !== 'done'">
-                  <AppButton :variant="e.state.group === 'attention' ? 'primary' : 'subtle'" size="sm" @click.stop="open(e)">{{ actionLabel(e) }}</AppButton>
+                  <AppButton :variant="e.state.group === 'attention' ? 'primary' : 'subtle'" size="sm" :disabled="blocked(e)" @click.stop="open(e)">{{ actionLabel(e) }}</AppButton>
                 </template>
                 <template v-else>
-                  <AppButton v-if="e.state.action === 'errand' && !isGroup" variant="subtle" size="sm" @click.stop="startFollowUp(e.task)">Поручение по этой</AppButton>
-                  <AppButton v-else variant="subtle" size="sm" @click.stop="reopen(e.task)">Открыть снова</AppButton>
+                  <AppButton v-if="e.state.action === 'errand' && !isGroup" variant="subtle" size="sm" :disabled="blocked(e)" @click.stop="startFollowUp(e.task)">Поручение по этой</AppButton>
+                  <AppButton v-else variant="subtle" size="sm" :disabled="blocked(e)" @click.stop="reopen(e.task)">Открыть снова</AppButton>
                 </template>
-                <span class="work-menu" @click.stop><AppMenu :items="rowMenu(e.task)" size="sm" title="Действия с работой" /></span>
+                <span class="work-menu" @click.stop><AppMenu :items="rowMenu(e)" size="sm" title="Действия с работой" /></span>
               </div>
             </template>
           </AppItemCard>
@@ -148,7 +148,9 @@ function bars(e: WorkEntry) {
     return (summary ? summary.status === 'ready' : i < current && e.state.stage !== 'plan') ? 'passed' : ''
   })
 }
-function open(e: WorkEntry) { if (isRemoving(e.task.id) || isClosing(e.task.id) && !e.task.closed_at) return; emit('open', e.task, e.task.kind === 'task' && e.state.stage === 'plan' ? currentStage(e)!.tab : workTab(e.state, e.task.kind)) }
+const closingEntry = (e: WorkEntry) => isClosing(e.task.id) && !e.task.closed_at
+const blocked = (e: WorkEntry) => isRemoving(e.task.id) || closingEntry(e)
+function open(e: WorkEntry) { if (blocked(e)) return; emit('open', e.task, e.task.kind === 'task' && e.state.stage === 'plan' ? currentStage(e)!.tab : workTab(e.state, e.task.kind)) }
 function onCreated(task: Task, tab: string) {
   void work.load(); emit('changed')
   emit('open', task, tab)
@@ -156,11 +158,12 @@ function onCreated(task: Task, tab: string) {
 
 async function reopen(task: Task) { if (await actions.reopen(task)) { await work.load(); emit('changed') } }
 async function remove(task: Task) { if (await actions.remove(task)) { await work.load(); emit('changed') } }
-function rowMenu(task: Task): MenuItem[] {
+function rowMenu(e: WorkEntry): MenuItem[] {
+  const task = e.task
   return [
-    { label: 'Редактировать', hint: 'Номер задачи и описание', action: () => void edit(task) },
+    { label: 'Редактировать', hint: 'Номер задачи и описание', disabled: blocked(e), action: () => void edit(task) },
     { separator: true },
-    { label: 'Удалить', hint: 'Без возможности восстановления', danger: true, disabled: isRemoving(task.id), action: () => void remove(task) },
+    { label: 'Удалить', hint: 'Без возможности восстановления', danger: true, disabled: blocked(e), action: () => void remove(task) },
   ]
 }
 const editing = ref<Task | null>(null), saving = ref(false), editError = ref('')

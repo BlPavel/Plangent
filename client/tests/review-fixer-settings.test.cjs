@@ -151,6 +151,7 @@ test('settings have separate review and fixer agent fields with fixer permission
     assert.match(fixer.root.textContent, /Сейчас: Как агент для ревью/)
     const policy = fixer.root.querySelector('select[data-prefix="Разрешения"]')
     assert.ok(policy)
+    assert.equal(policy.querySelector('option[value=""]').textContent, 'По умолчанию: без вопросов')
     policy.querySelector('option[value="ask"]').selected = true
     policy.dispatchEvent(new window.Event('change'))
     await flush()

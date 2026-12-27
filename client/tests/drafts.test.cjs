@@ -186,6 +186,40 @@ test('material and analysis editors restore edits and detect updates made while 
 })
 
 
+test('new chat Git toggle applies to one first message and resets for the next chat', async () => {
+  const { NewChatPanel } = await compiled
+  const sent = []
+  const props = reactive({ projectId: 'p', draftKey: 'new-chat:p', title: 'New chat', text: 'Start', git: true, onStart: (request, git) => sent.push(git) })
+  let view = await mount(NewChatPanel, props)
+  try {
+    const gitButton = () => view.el.querySelector('button[title="Разрешить Git-действия на один ход"]')
+    const pressed = () => gitButton()?.getAttribute('aria-pressed') === 'true'
+    // linkedom cannot dispatch events into the composer slot subtree, so call the Vue handler directly.
+    const toggleGit = async () => {
+      const button = gitButton()
+      const vei = Object.getOwnPropertySymbols(button).find(s => String(s).includes('vei'))
+      button[vei].onClick(new window.Event('click'))
+      await nextTick()
+    }
+    assert.equal(pressed(), false)
+    await toggleGit()
+    assert.equal(pressed(), true, 'clicking turns the toggle on')
+    await type(view.el.querySelector('textarea'), 'First message')
+    view.el.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }))
+    await new Promise(resolve => setImmediate(resolve)); await nextTick()
+    assert.deepEqual(sent, [true])
+    assert.equal(pressed(), false, 'sending clears the one-turn toggle')
+    await toggleGit()
+    assert.equal(pressed(), true)
+    const pinia = view.pinia; view.close()
+    view = await mount(NewChatPanel, props, pinia)
+    assert.equal(pressed(), false, 'a new chat starts without the previous Git permission')
+    await toggleGit()
+    props.draftKey = 'new-chat:q'; await nextTick()
+    assert.equal(pressed(), false, 'switching the draft key clears the one-turn toggle')
+  } finally { view.close() }
+})
+
 test('new preparation chats offer interview before a session exists and send the original command', async () => {
   const { NewChatPanel } = await compiled
   for (const interview of [true, false]) {

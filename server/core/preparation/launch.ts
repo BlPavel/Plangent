@@ -5,6 +5,7 @@ import { createPlannerSession } from './planner-session';
 import { getPlanFilePath } from '../tasks';
 import { getTask } from '../tasks';
 import { getProject } from '../projects';
+import { activeWorkspace } from '../workspaces';
 import { getLatestPlan } from './plans';
 import { selectAgent } from '../agents';
 import { resolvePlanTemplate } from '../settings';
@@ -21,6 +22,11 @@ export async function launchTaskAgent(projectId: string, taskId: string, input: 
   const task = getTask(taskId);
   if (!task || task.project_id !== projectId) throw new DomainError('Task not found', 404);
   if (task.status === 'done') throw new DomainError('Завершённая задача доступна только для чтения', 409);
+  if (project.kind === 'project') {
+    const workspace = activeWorkspace(task.id);
+    if (workspace && workspace.status !== 'ready')
+      throw new DomainError(workspace.error || (workspace.status === 'preparing' ? 'Рабочее место ещё готовится' : 'Рабочее место не готово'), 409);
+  }
 
   const baseAgent = selectAgent(projectId, { explicit: input.agent_id });
   if (!baseAgent) throw new DomainError('Agent not found: ' + (input.agent_id ?? project.default_agent_id ?? ''), 400);

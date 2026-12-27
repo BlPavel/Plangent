@@ -47,9 +47,9 @@ const base = computed(() => props.preferred?.agent_id
   ? { agentId: props.preferred.agent_id, model: props.preferred.model ?? '', effort: props.preferred.effort ?? '', policy: configured.value?.policy ?? '' }
   : configured.value)
 const agentId = ref(''), editing = ref(false), touched = ref(false)
-/** Permissions: the settings' choice, else «Разрешать правки» — a review agent should not ask for every edit. */
+/** Permissions: the settings' choice, else «Без вопросов» — a review fixer runs without questions, like queue steps. */
 const policyPick = ref<string | null>(null)
-const policy = computed(() => policyPick.value ?? (configured.value?.policy || 'allow-edits'))
+const policy = computed(() => policyPick.value ?? (configured.value?.policy || 'allow-all'))
 const policyOptions = POLICIES.filter(o => o.value !== 'read-only')
 const defaultAgent = () => base.value?.agentId || props.fallbackAgentId || agents.agents[0]?.id || ''
 const { resolvedSelects, state: optionsState, launch, pick, retry } = useAgentLaunchOptions(agentId, () => ({ agentId: base.value?.agentId, model: base.value?.model, effort: base.value?.effort }))

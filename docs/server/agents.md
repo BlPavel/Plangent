@@ -424,7 +424,7 @@ discuss preference for these sessions: older clients inherited it from the optio
 Explicit read-only policies and other session roles keep their mode preferences.
 Review and fixer agents are configured separately: `review_agent_*` selects the read-only
 reviewer, while `fixer_agent_*` selects the code fixer and `fixer_agent_policy` sets its
-permissions. An unset fixer agent falls back to the review agent. Stored legacy
+permissions (default `allow-all` / «Без вопросов», like queue steps). An unset fixer agent falls back to the review agent. Stored legacy
 `review_agent_policy` values are read as `fixer_agent_policy`.
 
 Queue execution uses its own inherited role settings, `queue_agent_*` (agent, model and

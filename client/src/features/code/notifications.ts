@@ -22,17 +22,33 @@ export function startCodeNotifications() {
   const app = useAppStore()
   const chats = useChatStore()
   const completed = new Map<string, number>()
-  const actionFor = (target: string) =>
-    !app.isAtTarget?.(target) ? { label: 'Открыть код', run: () => { void app.openTarget?.(target) } } : undefined
+  const reviewed = new Set<string>()
+  const actionFor = (target: string, label = 'Открыть код') =>
+    !app.isAtTarget?.(target) ? { label, run: () => { void app.openTarget?.(target) } } : undefined
   const stopReview = onServerEvent<{ type: string; projectId?: string; event?: { type: string; session_id: string; seq: number; payload: { stopReason?: string } } }>(event => {
     const turn = event.event
     if (event.type === 'agent_event' && turn?.type === 'turn_end' && turn.payload.stopReason !== 'cancelled') {
       const session = chats.sessions.find(session => session.id === turn.session_id)
-      if (!session || session.role !== 'code-fixer' || turn.seq <= (completed.get(session.id) ?? 0)) return
-      completed.set(session.id, turn.seq)
-      const target = codeTarget(session.project_id)
-      const text = compactNotificationText(`${session.title}: агент завершил обработку замечаний`, 110)
-      if (document.hasFocus()) app.toast(text, 'success', actionFor(target))
+      if (!session) return
+      if (session.role === 'code-fixer') {
+        if (turn.seq <= (completed.get(session.id) ?? 0)) return
+        completed.set(session.id, turn.seq)
+        const target = codeTarget(session.project_id)
+        const text = compactNotificationText(`${session.title}: агент завершил обработку замечаний`, 110)
+        if (document.hasFocus()) app.toast(text, 'success', actionFor(target))
+        platform.notify?.('Ревью: агент закончил работу', text, target)
+        return
+      }
+      if (session.role !== 'task-reviewer' || session.metadata?.task_review_independent !== true
+        || session.metadata?.queue_step === true || session.status === 'error'
+        || session.metadata?.code_review === true && session.metadata?.code_review_submitted !== true
+        || reviewed.has(session.id)) return
+      reviewed.add(session.id)
+      const taskId = typeof session.task_id === 'string' && session.task_id ? session.task_id : ''
+      const target = taskId ? `/task/${taskId}?project=${session.project_id}&tab=check` : codeTarget(session.project_id)
+      const remarks = Array.isArray(session.metadata.task_review_items) ? session.metadata.task_review_items.length : 0
+      const text = compactNotificationText(`${session.title || 'Ревью'}: агент завершил ревью${remarks ? ` · замечаний: ${remarks}` : ''}`, 110)
+      if (document.hasFocus()) app.toast(text, 'success', actionFor(target, taskId ? 'Открыть проверку' : 'Открыть код'))
       platform.notify?.('Ревью: агент закончил работу', text, target)
       return
     }

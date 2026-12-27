@@ -4,10 +4,18 @@
       <AppSelect v-model="mode" :options="modes" label="Область ревью" block size="sm" :disabled="starting" />
       <BranchSelect v-if="mode === 'branch'" v-model="refName" :options="branchOptions" label="Ветка для сравнения" placeholder="Выберите ветку" small :disabled="starting" />
       <p class="ar-note">{{ mode === 'task' ? 'Всё, что изменилось с начала работы, вместе с закоммиченным.' : mode === 'worktree' ? 'Staged, unstaged и новые файлы относительно HEAD.' : 'От общей базы с выбранной веткой, включая незакоммиченные изменения.' }}</p>
-      <ReviewAgentBar label="Агент проверки" :project-id="projectId" :preferred="work?.preferred" :fallback-agent-id="defaultAgentId" read-only :disabled="starting" @change="pick = $event" />
-      <AppSelect v-model="skillId" :options="skillOptions" label="Скилл ревью" block size="sm" :disabled="starting" />
+      <div class="ar-reviewer">
+        <div class="ar-reviewer-head">
+          <span class="ar-reviewer-title">Ревьюер 1</span>
+        </div>
+        <ReviewAgentBar label="Агент проверки" :project-id="projectId" :preferred="work?.preferred" :fallback-agent-id="defaultAgentId" read-only :disabled="starting" @change="pick = $event" />
+        <AppSelect v-model="skillId" :options="skillOptions" label="Скилл ревью" block size="sm" :disabled="starting" />
+        <label class="ar-reviewer-context">
+          <span>Контекст ревьюера</span>
+          <AppTextarea v-model="context" block rows="3" size="sm" spellcheck="false" :disabled="starting" placeholder="Что знать агенту и на что обратить внимание. Например: это первый шаг миграции, особенно посмотри обработку ошибок" />
+        </label>
+      </div>
       <AdditionalReviewers :key="setupKey" :project-id="projectId" :preferred="work?.preferred" :fallback-agent-id="defaultAgentId" :default-skill="defaultSkill" :skill-options="skillOptions" :disabled="starting" :context-enabled="!!work" :initial="initialAdditional" @change="additional = $event" />
-      <AppTextarea v-model="context" aria-label="Что знать агенту" block rows="3" size="sm" spellcheck="false" :disabled="starting" placeholder="Что знать агенту и на что обратить внимание. Например: это первый шаг миграции, особенно посмотри обработку ошибок" />
       <p v-if="preview" class="ar-note">{{ mode === 'branch' ? 'Относительно ' + refLabel : 'Относительно HEAD' }} · {{ preview.files.length }} {{ fileWord(preview.files.length) }} · база {{ preview.base.slice(0, 8) }}</p>
       <p v-else-if="previewing" class="ar-note">Собираю область проверки…</p>
       <div class="ar-row">
@@ -17,10 +25,9 @@
     </div>
     <!-- After the start the settings are gone: who reviews, what they do now, their full log on demand (as in the merge request review). -->
     <template v-else>
-      <ReviewAgentControls v-if="selected" :session="selected" :agent-name="agentName" :range-label="rangeLabel"
-        :skill="reportSkill(selected)" :status="working(selected) ? 'Агент проверяет код…' : statusLabel(selected.status)"
-        :running="running" :stopping="stopping" :journal="journal" @stop="stop" @update:journal="emit('update:journal', $event)" />
-      <div v-if="reports.length > 1 || (!running && canStart)" class="ar-row">
+      <ReviewAgentControls v-if="shown" :session="shown" :agent-name="shownAgentName" :range-label="shownRangeLabel"
+        :skill="shownSkill" :status="shownStatus" :running="running" :stopping="stopping" :journal="journal" :pending="!!pending" @stop="stop" @update:journal="emit('update:journal', $event)" />
+      <div v-if="!pending && (reports.length > 1 || (!running && canStart))" class="ar-row">
         <AppSelect v-if="reports.length > 1" :model-value="selected?.id ?? ''" @update:model-value="selectedId = $event" :options="reports.map(s => ({ value: s.id, label: reportAgent(s), description: reportSkill(s) + ' · ' + statusLabel(s.status) }))" label="Ревьюеры" title="Выбрать журнал ревьюера" variant="subtle" size="sm" />
         <span class="ar-spacer" />
         <AppButton v-if="!running && canStart" size="sm" :disabled="starting || code.agentWorking" @click="openSetup">🤖 {{ selected ? 'Ревью ещё раз' : 'Ревью агентом' }}</AppButton>
@@ -32,7 +39,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { CodeReviewLaunch, CodeReviewPreview, CodeReviewerChoice } from '@contracts'
 import { AdditionalReviewers, ReviewAgentBar, ReviewAgentControls, statusLabel, useChatStore, type ChatSession, type ReviewAgentPick } from '@features/agent-chat'
 import { useAgentsStore } from '@features/agents'
@@ -50,10 +57,12 @@ const props = defineProps<{ projectId: string; defaultAgentId?: string | null; /
 const emit = defineEmits<{ 'update:journal': [sessionId: string] }>()
 const code = useCodeContext(), git = useGitContext(), chats = useChatStore(), agents = useAgentsStore()
 const setup = ref(false), starting = ref(false), stopping = ref(false), error = ref('')
+/** The launch is being prepared: its card is already closed and the agent works until the real session arrives. */
+const pending = ref<{ session: ChatSession; skill: string; rangeLabel: string } | null>(null)
+let launchToken = 0
 const canStart = computed(() => !!code.repository && !code.readOnly && !code.openedReviewId)
 const reportAgent = (session?: ChatSession) => agents.agents.find(a => a.id === session?.agent_id)?.name || 'Агент'
 const reportSkill = (session: ChatSession) => (session.metadata.task_review_skill as { title: string } | null | undefined)?.title ?? 'Без скилла'
-const agentName = computed(() => reportAgent(selected.value))
 const mode = ref<'task' | 'worktree' | 'branch'>(props.work ? 'task' : 'worktree'), refName = ref(''), skillId = ref(''), context = ref('')
 const pick = ref<ReviewAgentPick | null>(null), preview = ref<CodeReviewPreview | null>(null), previewing = ref(false)
 const skills = ref<{ id: string; title: string; origin?: string; is_default?: boolean }[]>([]), selectedId = ref('')
@@ -83,17 +92,26 @@ const reports = computed(() => [...new Set(code.rounds.map(round => round.sessio
 }))
 const working = (session: ChatSession) => ['starting', 'thinking', 'waiting'].includes(session.status)
 const selected = computed(() => reports.value.find(s => s.id === selectedId.value) ?? reports.value.find(working) ?? reports.value[0])
-const queueError = computed(() => selected.value?.metadata.review_queue_error as string | undefined)
-const running = computed(() => reports.value.some(working))
+const shown = computed<ChatSession | null>(() => pending.value?.session ?? selected.value ?? null)
+const shownAgentName = computed(() => reportAgent(shown.value ?? undefined))
+const shownSkill = computed(() => pending.value ? pending.value.skill : shown.value ? reportSkill(shown.value) : '')
 const rangeLabel = computed(() => {
   const range = selected.value?.metadata.code_review_range as { mode?: string; ref?: string } | undefined
   return range ? (range.mode === 'task' ? 'Всё по работе' : range.mode === 'branch' ? 'Относительно ' + range.ref?.replace(/^refs\/(heads|remotes)\//, '') : 'Текущие изменения') : 'Проверка задачи'
 })
+const shownRangeLabel = computed(() => pending.value ? pending.value.rangeLabel : rangeLabel.value)
+const shownStatus = computed(() => {
+  const session = shown.value
+  return !session ? '' : working(session) ? 'Агент проверяет код…' : statusLabel(session.status)
+})
+const queueError = computed(() => shown.value?.metadata.review_queue_error as string | undefined)
+const running = computed(() => !!pending.value || reports.value.some(working))
 function range(): CodeReviewLaunch { return { mode: mode.value === 'task' ? 'worktree' : mode.value, ...(mode.value === 'branch' ? { ref: refName.value } : {}) } }
 watch(() => props.projectId, async (id, _old, cleanup) => {
   let stale = false
   cleanup(() => { stale = true })
-  setup.value = false; preview.value = null; selectedId.value = ''; error.value = ''; emit('update:journal', '')
+  ++launchToken; pending.value = null; stopping.value = false
+  setup.value = false; starting.value = false; preview.value = null; selectedId.value = ''; error.value = ''; emit('update:journal', '')
   refName.value = ''; mode.value = props.work ? 'task' : 'worktree'; skillId.value = ''; skills.value = []; context.value = ''
   try {
     const value = await branchReviewEndpoints.getProjectsByProjectIdBranchReviewSkills({ params: { projectId: id } })
@@ -116,26 +134,55 @@ watch([setup, mode, refName, () => code.workspaceId, () => code.repository, () =
 async function start() {
   if (!pick.value || starting.value || additional.value.some(r => !r.agent_id)) return
   const following = additional.value.length ? { additional_reviewers: additional.value } : {}
-  starting.value = true; error.value = ''
+  const picked = pick.value
   const projectId = props.projectId, workspace = code.workspaceId
-  if (props.work) {
-    const ok = await props.work.run({ ...following, mode: mode.value, ...(mode.value === 'branch' ? { ref: refName.value } : {}),
-      agent_id: pick.value.agent_id, model: pick.value.model, effort: pick.value.effort, config: pick.value.config, skill_id: skillId.value, ...(context.value.trim() ? { context: context.value.trim() } : {}) })
-    starting.value = false
-    if (ok) { setup.value = false; selectedId.value = ''; context.value = ''; await code.refresh() }
-    return
+  const modeValue = mode.value, refValue = refName.value, skillValue = skillId.value, contextValue = context.value
+  const token = ++launchToken
+  const live = () => token === launchToken && projectId === props.projectId && workspace === code.workspaceId
+  starting.value = true; error.value = ''
+  selectedId.value = ''
+  // The form folds at once: the agent card says it works while the launch is still being prepared.
+  pending.value = {
+    session: {
+      id: 'pending-review', project_id: projectId, task_id: null, agent_id: picked.agent_id, model: picked.model ?? '',
+      title: '', status: 'starting', reason: '', policy: 'read-only', role: 'task-reviewer', metadata: { usage: null },
+    },
+    skill: skills.value.find(s => s.id === skillValue)?.title ?? 'Без скилла',
+    rangeLabel: modeValue === 'task' ? 'Всё по работе' : modeValue === 'branch'
+      ? 'Относительно ' + (branchOptions.value.find(b => b.value === refValue)?.label ?? refValue) : 'Текущие изменения',
   }
+  setup.value = false
   try {
+    if (props.work) {
+      const ok = await props.work.run({ ...following, mode: modeValue, ...(modeValue === 'branch' ? { ref: refValue } : {}),
+        agent_id: picked.agent_id, model: picked.model, effort: picked.effort, config: picked.config, skill_id: skillValue,
+        ...(contextValue.trim() ? { context: contextValue.trim() } : {}) })
+      if (!live()) return
+      if (!ok) { pending.value = null; setup.value = true; return }
+      context.value = ''
+      await code.refresh()
+      if (!live()) return
+      pending.value = null
+      return
+    }
     const session = await codeEndpoints.startAgentReview({ params: { projectId }, query: { workspace }, body: {
-      ...range(), ...following, agent_id: pick.value.agent_id, model: pick.value.model, effort: pick.value.effort,
-      config: pick.value.config, skill_id: skillId.value, context: context.value,
+      ...range(), ...following, agent_id: picked.agent_id, model: picked.model, effort: picked.effort,
+      config: picked.config, skill_id: skillValue, context: contextValue,
     } })
+    if (!live()) return
     chats.put(session)
-    if (projectId !== props.projectId || workspace !== code.workspaceId) return
-    selectedId.value = ''; setup.value = false; context.value = ''
+    context.value = ''
     await code.refresh()
-  } catch (cause) { if (projectId === props.projectId && workspace === code.workspaceId) error.value = String(cause) }
-  finally { starting.value = false }
+    if (!live()) return
+    pending.value = null
+  } catch (cause) {
+    if (!live()) return
+    pending.value = null
+    setup.value = true
+    error.value = String(cause)
+  } finally {
+    if (token === launchToken) starting.value = false
+  }
 }
 async function stop() {
   if (!code.review || stopping.value) return
@@ -144,12 +191,17 @@ async function stop() {
   catch (cause) { error.value = String(cause) }
   finally { stopping.value = false }
 }
+onBeforeUnmount(() => { ++launchToken; pending.value = null })
 </script>
 
 <style scoped>
 .ar { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--border); font-size: var(--fs-sm); flex-shrink: 0; }
 .ar-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); }
 .ar-form { display: flex; flex-direction: column; gap: var(--sp-2); }
+.ar-reviewer { display: flex; flex-direction: column; gap: 6px; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg2); }
+.ar-reviewer-head { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.ar-reviewer-title { flex: 1; min-width: 0; color: var(--text-muted); font-size: var(--fs-xs); font-weight: var(--fw-semibold); }
+.ar-reviewer-context { display: flex; flex-direction: column; gap: var(--sp-1); color: var(--text-muted); font-size: var(--fs-xs); }
 .ar-note { color: var(--text-muted); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .ar-spacer { flex: 1; }
 </style>

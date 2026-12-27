@@ -237,6 +237,95 @@ test('queue waiting events raise a system notification while the app is unfocuse
   }
 })
 
+test('completed independent task reviews notify for every run and open Проверка', () => {
+  let handler, focused = true, atTarget = false
+  const toasts = [], notifications = [], opened = []
+  const chats = { sessions: [] }
+  const prevDocument = global.document
+  global.document = { hasFocus: () => focused }
+  try {
+    const { startCodeNotifications } = loader({
+      '@features/agents': { agentsApi: {} },
+      '@core/api/events': { onServerEvent: fn => { handler = fn; return () => {} } },
+      '@core/platform': { platform: { notify: (...args) => notifications.push(args) } },
+      '@core/stores/app': {
+        compactNotificationText: (text, max = 120) => {
+          const s = text.replace(/\s+/g, ' ').trim()
+          return s.length <= max ? s : s.slice(0, max - 1).trimEnd() + '…'
+        },
+        useAppStore: () => ({
+          toast: (...args) => toasts.push(args),
+          isAtTarget: () => atTarget,
+          openTarget: target => opened.push(target),
+        }),
+      },
+      '@features/agent-chat': { useChatStore: () => chats },
+      './api': { codeApi: {} },
+    })('client/src/features/code/notifications.ts')
+    const stop = startCodeNotifications()
+    const add = overrides => chats.sessions.push({
+      id: 'review-1', project_id: 'p1', task_id: 't1', role: 'task-reviewer', title: 'Задача-1 · Ревью', status: 'complete',
+      metadata: { task_review_independent: true, task_review_items: ['i1'] }, ...overrides,
+    })
+    const end = (session_id, seq = 1, stopReason = 'end_turn') => handler({
+      type: 'agent_event', event: { type: 'turn_end', session_id, seq, payload: { stopReason } },
+    })
+
+    add({})
+    end('review-1', 1)
+    assert.equal(toasts.length, 1)
+    assert.match(toasts[0][0], /Задача-1 · Ревью: агент завершил ревью · замечаний: 1/)
+    assert.equal(toasts[0][1], 'success')
+    assert.equal(toasts[0][2].label, 'Открыть проверку')
+    toasts[0][2].run()
+    assert.deepEqual(opened, ['/task/t1?project=p1&tab=check'])
+    assert.equal(notifications.length, 1)
+    assert.equal(notifications[0][0], 'Ревью: агент закончил работу')
+    assert.equal(notifications[0][2], '/task/t1?project=p1&tab=check')
+
+    // A repeated review is a new reviewer session: it notifies even when the project badge is already 1.
+    add({ id: 'review-2', metadata: { task_review_independent: true, task_review_items: ['i2', 'i3', 'i4'] } })
+    end('review-2', 1)
+    assert.equal(toasts.length, 2)
+    assert.match(toasts[1][0], /замечаний: 3/)
+    assert.equal(notifications.length, 2)
+
+    // Later discussion turns of the same reviewer session do not repeat its completion notification.
+    end('review-2', 2)
+    assert.equal(toasts.length, 2)
+    assert.equal(notifications.length, 2)
+
+    // Queue reviews belong to the queue's own notifications.
+    add({ id: 'review-q', metadata: { task_review_independent: false, queue_step: true, task_review_items: ['q1'] } })
+    end('review-q', 1)
+    assert.equal(notifications.length, 2)
+
+    // A project-level code review opens Code and reports an empty review without a findings count.
+    add({ id: 'review-code', task_id: null, title: 'Код · Ревью',
+      metadata: { task_review_independent: true, code_review: true, code_review_submitted: true, task_review_items: [] } })
+    end('review-code', 1)
+    assert.equal(notifications.length, 3)
+    assert.equal(notifications[2][2], '/?project=p1&tab=code')
+    assert.doesNotMatch(notifications[2][1], /замечаний:/)
+
+    // Failed and cancelled reviews already use their own channels (or were stopped on purpose).
+    add({ id: 'review-error', status: 'error', metadata: { task_review_independent: true, task_review_items: ['e1'] } })
+    end('review-error', 1)
+    add({ id: 'review-cancel', metadata: { task_review_independent: true, task_review_items: ['c1'] } })
+    end('review-cancel', 1, 'cancelled')
+    assert.equal(notifications.length, 3)
+
+    focused = false
+    add({ id: 'review-3', metadata: { task_review_independent: true, task_review_items: [] } })
+    end('review-3', 1)
+    assert.equal(notifications.length, 4)
+    assert.equal(toasts.length, 3, 'an unfocused app uses the system notification channel only')
+    stop()
+  } finally {
+    global.document = prevDocument
+  }
+})
+
 test('queue notifications attach navigation action to in-app toasts', () => {
   const toasts = []
   const opened = []

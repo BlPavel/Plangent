@@ -78,7 +78,7 @@ const enabledSourceText = computed(() => enabledOrigin.value === 'group' ? 'из
 const enabledResetTitle = computed(() => 'Вернуть ' + (enabledOrigin.value === 'group' ? 'значение группы' : enabledOrigin.value === 'global' ? 'глобальное значение' : 'значение по умолчанию'))
 /** What the fixer may do in the Код tab without asking; the empty value is the built-in choice. */
 const policy = computed(() => (Object.hasOwn(props.modelValue, 'fixer_agent_policy') ? props.modelValue.fixer_agent_policy : props.inherited.fixer_agent_policy) ?? '')
-const policyOptions = [{ value: '', label: 'По умолчанию: разрешать правки' }, ...POLICIES.filter(o => o.value !== 'read-only')]
+const policyOptions = [{ value: '', label: 'По умолчанию: без вопросов' }, ...POLICIES.filter(o => o.value !== 'read-only')]
 const agentOptions = computed(() => [{ value: '', label: props.fallback }, ...agents.agents.map(a => ({ value: a.id, label: a.name }))])
 watch(agentId, id => { if (id && !chat.agentOptions[id]) void chat.fetchAgentOptions(id) }, { immediate: true })
 const reported = computed(() => modelAndEffort(chat.agentOptions[agentId.value]))

@@ -112,7 +112,7 @@ pub struct GitSettings {
     pub fixer_agent_model: String,
     /// Reasoning effort of the fixer agent.
     pub fixer_agent_effort: String,
-    /// Fixer agent policy (`ask`, `allow-edits`, `allow-all`).
+    /// Fixer agent policy (`ask`, `allow-edits`, `allow-all`); the default is `allow-all`.
     pub fixer_agent_policy: String,
     /// Agent that resolves merge/rebase conflicts.
     pub conflict_agent_id: String,
@@ -178,7 +178,7 @@ impl Default for GitSettings {
             fixer_agent_id: String::new(),
             fixer_agent_model: String::new(),
             fixer_agent_effort: String::new(),
-            fixer_agent_policy: String::new(),
+            fixer_agent_policy: "allow-all".to_string(),
             conflict_agent_id: String::new(),
             conflict_agent_model: String::new(),
             conflict_agent_effort: String::new(),

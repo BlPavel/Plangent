@@ -332,7 +332,7 @@ watch(() => [props.scope, props.targetId], () => {
 
 <style scoped>
 .restrictions { display: flex; flex-direction: column; gap: var(--sp-3); container-type: inline-size; }
-.restrictions-header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-3); }
+.restrictions-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--sp-3); }
 .header-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-2); }
 .acp-note { margin: 0; flex: 1; font-size: var(--fs-sm); color: var(--text-muted); line-height: 1.45; }
 .item-list { display: flex; flex-direction: column; gap: var(--sp-2); }

@@ -62,6 +62,7 @@ test('NewWork configures several errand reviewers, each with their own skill and
     assert.equal(rows.length, 2)
     for (const row of rows) assert.equal(row.querySelectorAll('textarea[aria-label="Что знать агенту"]').length, 1, 'each reviewer owns a context textarea')
     assert.equal(root.querySelectorAll('.nw-reviewer button[title="Убрать ревьюера"]').length, 2)
+    assert.ok(root.querySelector('.nw-reviewer button[title="Убрать ревьюера"] svg'), 'remove reviewer uses a trash icon')
     const firstSkill = rows[0].querySelector('select[aria-label="Скилл ревью"]')
     firstSkill.querySelector('[value="skill"]').selected = true
     firstSkill.dispatchEvent(new window.Event('change', { bubbles: true })); await flush()

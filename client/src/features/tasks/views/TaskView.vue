@@ -3,6 +3,7 @@
     <div v-if="deleting" class="deleting-note" role="status"><i class="deleting-spin" />Удаляется…</div>
     <WorkHeader v-if="task" :task="task" :branch="workspace?.branch ?? task.branch_name" :main-folder="inMainFolder" :menu="menuItems" :project="appStore.currentProject" :repos="involvedRepos" @back="goBack" />
     <WorkStages v-if="task" :task="task" :state="entry?.state ?? null" :has-plan="hasPlan" :active="activeTab ?? ''" :tabs="tabs" :stages="task.kind === 'errand' ? [] : stages" :stages-with-content="stagesWithContent" :draft-stages="draftStages" :locked="!!analysisLockedReason || markingStage" :editor-open="stageEditorOpen" @select="activeTab = $event as Tab" @complete="completeStage" @skip="skipStage" />
+    <WorkspaceFailedNotice v-if="task && task.kind !== 'errand' && !workClosed && workspace?.status === 'failed'" :workspace="workspace" :retrying="retryingWorkspace" @retry="retryWorkspace" />
 
     <AppModal :model-value="editingTitle" :title="task?.kind === 'errand' ? 'Редактировать поручение' : 'Редактировать задачу'" :confirm-label="savingTitle ? 'Сохранение…' : 'Сохранить'" @update:model-value="cancelTitleEdit" @confirm="saveTitle">
       <div ref="titleForm" class="task-edit-fields" @keydown.enter.prevent="saveTitle" @keydown.esc.prevent="cancelTitleEdit">
@@ -177,6 +178,7 @@ import WorkChat from '../components/WorkChat.vue'
 import WorkCheck from '../components/WorkCheck.vue'
 import WorkHeader from '../components/WorkHeader.vue'
 import WorkStages from '../components/WorkStages.vue'
+import WorkspaceFailedNotice from '../components/WorkspaceFailedNotice.vue'
 import { useWorkStore } from '../stores/work'
 import { workStageIndex, workStagesOf } from '../utils/work-state'
 import { isClosing, isRemoving, useWorkActions } from '../composables/useWorkActions'
@@ -311,6 +313,24 @@ const queueReviewAgentId = computed(() => reviewAgentChoice.choice.value?.agentI
 const tid = computed(() => task.value?.id)
 const groupMembers = computed<Project[]>(() => isMultitask.value && appStore.currentProject ? projectsStore.members(appStore.currentProject.id) : [])
 const workProjectIds = computed(() => isMultitask.value && pid.value ? [pid.value, ...groupMembers.value.map(member => member.id)] : pid.value ? [pid.value] : [])
+const retryingWorkspace = ref(false)
+async function retryWorkspace() {
+  const current = task.value
+  if (!current || retryingWorkspace.value) return
+  retryingWorkspace.value = true
+  try {
+    const updated = await workApi.retryPreparation({ params: { projectId: current.project_id, taskId: current.id } })
+    if (task.value?.id === updated.id) {
+      task.value = { ...task.value, ...updated }
+      appStore.currentTask = task.value
+    }
+  } catch (cause) {
+    appStore.toast((cause instanceof Error ? cause.message : String(cause)).replace(/^Error:\s*/, ''), 'error')
+  } finally {
+    retryingWorkspace.value = false
+    await work.load(workProjectIds.value).catch(() => {})
+  }
+}
 
 // ——— Execution queue ———
 const planningLaunch = useAgentChatLaunch(pid, tid, 'plan')

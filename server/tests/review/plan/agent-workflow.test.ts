@@ -61,7 +61,7 @@ test('reviewer MCP and planner delivery preserve scoped cards, decisions, histor
     sessions.updateSession(reviewer, { status: 'thinking' });
     assert.equal((await call(reviewer, 'submit_plan', { content: 'Forbidden' })).failed, true);
     const brief = JSON.parse((await call(reviewer, 'get_plan_review_brief')).data!);
-    assert.ok(brief.protocol.length); assert.equal(brief.wish, 'Check order'); assert.deepEqual(brief.wish_attachments, [{ name: 'notes.md', content: 'Mind dates' }]); assert.ok(brief.analysis.groups);
+    assert.ok(brief.protocol.length); assert.match(brief.protocol.join('\n'), /Write review cards, the overview and answers for the developer in their language, Russian by default\./); assert.equal(brief.wish, 'Check order'); assert.deepEqual(brief.wish_attachments, [{ name: 'notes.md', content: 'Mind dates' }]); assert.ok(brief.analysis.groups);
     assert.equal((await call(reviewer, 'add_plan_remark', { steps: ['p99'], kind: 'order', text: 'Bad' })).failed, true);
     const a = JSON.parse((await call(reviewer, 'add_plan_remark', { steps: ['p1'], kind: 'order', text: 'Fix order' })).data!);
     const b = JSON.parse((await call(reviewer, 'add_plan_remark', { steps: [], kind: 'unclear', text: 'Explain' })).data!);

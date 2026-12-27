@@ -11,9 +11,9 @@ badges, buttons on the right and meta lines below are AppItemCard (`nested` for 
 a card); sidebar-style rows are AppTreeRow. Do not restyle such cards locally.
 Settings-like screens (global settings, a project's or group's settings) are
 AppSettingsLayout: AppNavTree on the left, AppPageHeader and the page body in the
-middle, and an optional panel on the right (the chat with an agent) that takes
-the navigation's place on a narrow screen. See
-`client/src/shared/ui/index.ts` for the public exports.
+middle, and an optional panel on the right (the chat with an agent) with a
+draggable, remembered width that takes the navigation's place on a narrow screen.
+See `client/src/shared/ui/index.ts` for the public exports.
 
 Chats with an agent about an entity (analysis, plan, library section) show the
 same `ChatTabs` strip from `@features/agent-chat`: tabs named after the entity and the

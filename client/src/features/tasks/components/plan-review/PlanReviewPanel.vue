@@ -28,7 +28,9 @@
       <span>{{ state.error.value }}</span>
       <AppButton size="xs" variant="ghost" @click="state.refresh">Повторить загрузку</AppButton>
     </div>
-    <template v-if="detail">
+    <ReviewAgentControls v-if="pendingReview" :session="pendingReview" :agent-name="pendingAgentName" :skill="pendingSkill"
+      status="Ревью выполняется…" :running="true" :stopping="false" :journal="''" pending />
+    <template v-if="detail && !pendingReview">
       <label v-if="state.reviews.value.length > 1">Раунд
         <AppSelect v-model="state.selected.value" :options="state.reviews.value.map((r, i) => ({ value: r.id, label: 'Раунд ' + r.round + (i === 0 ? ' · последний' : '') }))" label="Раунд ревью" :popup-max-width="220" size="sm" />
       </label>
@@ -86,7 +88,7 @@
         </AppClosedItemNotice>
       </template>
     </template>
-    <p v-if="detail && !journal && !detail.remarks.length" class="muted">{{ phase === 'running' ? 'Замечаний пока нет: ревьюер ещё работает.' : phase === 'done' ? 'Ревьюер не нашёл замечаний.' : 'Замечаний пока нет.' }}</p>
+    <p v-if="detail && !pendingReview && !journal && !detail.remarks.length" class="muted">{{ phase === 'running' ? 'Замечаний пока нет: ревьюер ещё работает.' : phase === 'done' ? 'Ревьюер не нашёл замечаний.' : 'Замечаний пока нет.' }}</p>
     <AppModal v-model="sendOpen" size="small" :title="'Отправить ' + L.recipient" confirm-label="Отправить" @confirm="send">
       <p class="muted">Принятых карточек: {{ acceptedCount }}. {{ L.recipientNom }} исправит {{ L.subject }}.</p>
       <AppSelect v-model="recipient" :options="recipientOptions" label="Кому отправить принятые карточки" block :popup-max-width="360" />
@@ -100,7 +102,7 @@ import { useRemarkVisibility } from '@core/composables/useRemarkVisibility'
 import AppClosedItemsToggle from '@shared/ui/AppClosedItemsToggle.vue'
 import AppClosedItemNotice from '@shared/ui/AppClosedItemNotice.vue'
 import { useAgentsStore } from '@features/agents'
-import { agentChatEndpoints, useChatStore, ChatComposer, ChatView, ReviewAgentControls } from '@features/agent-chat'
+import { agentChatEndpoints, useChatStore, ChatComposer, ChatView, ReviewAgentControls, type ChatSession } from '@features/agent-chat'
 import { errorText } from '@shared/utils/errorText'
 import AppButton from '@shared/ui/AppButton.vue'
 import AppSelect from '@shared/ui/AppSelect.vue'
@@ -124,6 +126,11 @@ const activeRemarks = computed(() => (detail.value?.remarks ?? []).filter(r => v
 const openRemarks = computed(() => (detail.value?.remarks ?? []).filter(r => !isClosed(r)))
 watch(state.counts, counts => emit('counts', counts), { immediate: true })
 const wishField = ref<InstanceType<typeof ChatComposer>>(), skill = ref(''), skills = ref<Skill[]>([])
+/** The launch is being prepared: its card is already closed and the reviewer works until the real session arrives. */
+const pendingReview = ref<ChatSession | null>(null)
+let launchToken = 0
+const pendingAgentName = computed(() => agents.agents.find(a => a.id === pendingReview.value?.agent_id)?.name || 'Агент')
+const pendingSkill = computed(() => skills.value.find(s => s.id === skill.value)?.title ?? '')
 const origins = { direct: 'проект', group: 'группа', global: 'везде' }
 const choice = ref<Launch>({ agent_id: '' })
 const countOf = (status: string) => openRemarks.value.filter(r => r.status === status).length
@@ -186,7 +193,7 @@ const phase = computed(() => {
 })
 // Cards under discussion wait for the reviewer's chat to answer.
 const reviewerWorking = computed(() => isWorking(reviewerChat.value?.status))
-const launchBlocked = computed(() => phase.value === 'running' || !!stoppingSession.value || state.reviews.value.some(review =>
+const launchBlocked = computed(() => !!pendingReview.value || phase.value === 'running' || !!stoppingSession.value || state.reviews.value.some(review =>
   chats.sessions.some(session => session.id === review.session_id && isWorking(session.status))))
 // Completing the report precedes the end of its agent turn. Only sent discussion messages mean an answer is pending.
 const reviewerAnswering = computed(() => reviewerWorking.value && !!detail.value?.remarks.some(r =>
@@ -277,12 +284,34 @@ async function loadSkills(p: string, t: string) {
 }
 watch(() => [props.projectId, props.taskId, props.target, state.reviews.value[0]?.id], loadSetup, { immediate: true })
 async function launch() {
-  if (props.locked || props.readonly || launchBlocked.value || !choice.value.agent_id) return
+  if (props.locked || props.readonly || launchBlocked.value || state.busy.value || !choice.value.agent_id) return
   // The wish is the text (its @path mentions are read by the reviewer in the project) and the attached text files.
   const blocks = wishField.value?.content() ?? []
+  const composer = wishField.value
   const wish = blocks.flatMap(b => b.type === 'text' ? [b.text] : []).join('\n')
   const attachments = blocks.flatMap(b => b.type === 'resource' && 'text' in b.resource ? [{ name: decodeURIComponent(b.resource.uri.replace(/^file:\/+/, '')), content: b.resource.text }] : [])
-  if (await state.run(() => api.launch(props.projectId, props.taskId, { ...choice.value, ...(skill.value ? { skill_id: skill.value } : {}), wish, ...(attachments.length ? { attachments } : {}) }, props.target))) { wishField.value?.clear(); setupOpen.value = false }
+  const picked = { ...choice.value }, skillValue = skill.value
+  const projectId = props.projectId, taskId = props.taskId, targetValue = props.target
+  const token = ++launchToken
+  const live = () => token === launchToken && projectId === props.projectId && taskId === props.taskId && targetValue === props.target
+  pendingReview.value = {
+    id: 'pending-plan-review', project_id: projectId, task_id: taskId, agent_id: picked.agent_id, model: picked.model ?? '',
+    title: '', status: 'starting', reason: '', policy: 'read-only', role: 'plan-reviewer',
+    metadata: { reasoningEffort: picked.reasoning_effort },
+  }
+  setupOpen.value = false
+  let ok = false
+  try {
+    ok = await state.run(() => api.launch(projectId, taskId, {
+      ...picked, ...(skillValue ? { skill_id: skillValue } : {}), wish, ...(attachments.length ? { attachments } : {}),
+    }, targetValue))
+  } finally {
+    if (token === launchToken) {
+      pendingReview.value = null
+      if (!ok && live()) setupOpen.value = true
+    }
+  }
+  if (ok && live()) composer?.clear()
 }
 // No dialog: the planner that wrote the plan continues if it is free, otherwise a new one starts with the default agent.
 // Sending asks who gets the cards: a free chat of the author (the one that wrote the document is preselected) or a new agent.
@@ -318,7 +347,7 @@ async function send() {
   sending.value = `Отправляю карточки ${L.value.recipient}…`
   try { await state.run(() => api.send(props.projectId, props.taskId, detail.value!.review.id, input)) } finally { sending.value = '' }
 }
-watch(() => [props.projectId, props.taskId, props.target], () => { sendOpen.value = false; focused.value = ''; emit('highlight', []) })
+watch(() => [props.projectId, props.taskId, props.target], () => { ++launchToken; pendingReview.value = null; sendOpen.value = false; focused.value = ''; emit('highlight', []) })
 watch(state.selected, () => { focused.value = ''; emit('highlight', []) })
 </script>
 <style scoped>

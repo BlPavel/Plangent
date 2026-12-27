@@ -48,7 +48,10 @@ pick, else the review agent chosen when the work was created (`tasks.review_agen
 session's metadata; for an errand with several saved reviewers, the first one), else the project's review agent from the settings
 (`review_agent_*`). Reviewers are always read-only. The agent that executes remarks is configured separately
 (`fixer_agent_*` and its `fixer_agent_policy` permissions); when no fixer agent is set it falls back to the review
-agent, then the project/group default. Legacy `review_agent_policy` is read as `fixer_agent_policy`. The task brief always carries
+agent, then the project/group default. Legacy `review_agent_policy` is read as `fixer_agent_policy`.
+The fixer permissions default to `allow-all` («Без вопросов»), like queue steps, so fixing review
+remarks (including GitLab MR remarks) does not ask for command approvals unless the developer
+chooses stricter permissions. The task brief always carries
 `developer_requests`: the developer's own messages to the errand/task/executor chats, the statement the reviewer
 checks against. The brief also carries the task's recorded plan deviations with their statuses, so the reviewer
 checks the code against a known departure instead of reporting it as unplanned. Deviations are informational;
@@ -103,7 +106,9 @@ to the agent in one batch; the agent may rewrite a discussed remark with
 `revise_review_remark`, and the first text stays in `original`.
 
 Compose review protocols, library instructions and task-specific briefs per
-workflow. MCP access is scoped to the review and delivered batch. Failed
+workflow. Plan, architecture and QA review protocols tell the reviewer to write
+cards, the overview and answers for the developer in their language, Russian by
+default. MCP access is scoped to the review and delivered batch. Failed
 dispatch retains unsent work. Domain services check queue conflicts,
 cancellation and target/recipient matching.
 

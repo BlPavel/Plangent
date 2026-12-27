@@ -1,7 +1,7 @@
 <template>
   <div class="lib">
     <div class="lib-header" :class="{ tabbed: showTabs }">
-      <AppTabs v-if="showTabs" bare :model-value="filterType" :items="typeOptions" label="Типы элементов" @update:model-value="filterType = $event as typeof filterType; reload()" />
+      <AppTabs v-if="showTabs" bare wrap :model-value="filterType" :items="typeOptions" label="Типы элементов" @update:model-value="filterType = $event as typeof filterType; reload()" />
       <div class="lib-actions">
         <slot name="actions">
           <AppButton v-if="agent" variant="blue" size="sm" @click="agent.open(agentRequest, scope === 'project' && reviewSkillsPage ? 'review-skills' : undefined)">▸ Написать с агентом</AppButton>
@@ -332,12 +332,12 @@ async function save() {
 <style scoped>
 .lib { display: flex; flex-direction: column; gap: 12px; height: 100%; }
 
-.lib-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.lib-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 /* The tabs are bare: the line under the whole bar is drawn here, so the active tab sits on it. */
 .lib-header.tabbed { align-items: stretch; border-bottom: 1px solid var(--border); }
 .lib-header.tabbed .lib-actions { align-items: center; padding-bottom: var(--sp-1); }
 .lib-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
-.lib-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.lib-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
 
 .tab-btn {
   background: none;

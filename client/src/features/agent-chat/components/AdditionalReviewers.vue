@@ -1,6 +1,10 @@
 <template>
   <div class="additional-reviewers">
-    <div v-for="row in rows" :key="row.id" class="reviewer-row">
+    <div v-for="(row, index) in rows" :key="row.id" class="reviewer-card">
+      <div class="reviewer-card-head">
+        <span class="reviewer-card-title">Ревьюер {{ index + 2 }}</span>
+        <AppButton type="button" size="xs" variant="danger-ghost" icon :disabled="disabled" title="Убрать ревьюера" :aria-label="'Убрать ревьюера ' + (index + 2)" @click="remove(row.id)"><IconTrash /></AppButton>
+      </div>
       <ReviewAgentBar label="Агент проверки" :project-id="projectId" :preferred="row.preferred" :fallback-agent-id="fallbackAgentId" read-only :disabled="disabled"
         @change="setAgent(row, $event)" />
       <AppSelect :model-value="row.choice.skill_id ?? ''" :options="skillOptions" label="Скилл ревью" block size="sm" :disabled="disabled"
@@ -10,9 +14,8 @@
         <AppTextarea v-model="row.choice.context" block rows="3" size="sm" :disabled="disabled" maxlength="20000"
           placeholder="Что знать агенту и на что обратить внимание" @update:model-value="publish" />
       </label>
-      <AppButton size="xs" variant="ghost" :disabled="disabled" @click="remove(row.id)">Убрать ревьюера</AppButton>
     </div>
-    <AppButton class="add-reviewer" size="xs" variant="ghost" :disabled="disabled" @click="add">Добавить ревьюера</AppButton>
+    <AppButton class="add-reviewer" type="button" size="xs" variant="ghost" :disabled="disabled" @click="add">Добавить ревьюера</AppButton>
   </div>
 </template>
 
@@ -22,6 +25,7 @@ import type { CodeReviewerChoice } from '@contracts'
 import AppButton from '@shared/ui/AppButton.vue'
 import AppSelect from '@shared/ui/AppSelect.vue'
 import AppTextarea from '@shared/ui/AppTextarea.vue'
+import IconTrash from '@shared/ui/IconTrash.vue'
 import ReviewAgentBar, { type ReviewAgentPick } from './ReviewAgentBar.vue'
 
 type Preferred = { agent_id: string; model?: string; effort?: string }
@@ -66,8 +70,10 @@ function setSkill(row: Row, skill_id: string) {
 </script>
 
 <style scoped>
-.additional-reviewers, .reviewer-row { display: flex; flex-direction: column; gap: var(--sp-2); }
-.reviewer-row { border-top: 1px solid var(--border); padding-top: var(--sp-2); }
+.additional-reviewers { display: flex; flex-direction: column; gap: var(--sp-2); }
+.reviewer-card { display: flex; flex-direction: column; gap: 6px; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg2); }
+.reviewer-card-head { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.reviewer-card-title { flex: 1; min-width: 0; color: var(--text-muted); font-size: var(--fs-xs); font-weight: var(--fw-semibold); }
 .reviewer-context { display: flex; flex-direction: column; gap: var(--sp-1); color: var(--text-muted); font-size: var(--fs-xs); }
-.add-reviewer, .reviewer-row > button { align-self: flex-start; }
+.add-reviewer { align-self: flex-start; }
 </style>

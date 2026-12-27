@@ -108,10 +108,7 @@ function setAgent(id: string) {
   selectionStore.selectAgent(selectionKey.value, id)
   agentId.value = id
 }
-const gitForTurn = computed({
-  get: () => selectionStore.get(selectionKey.value)?.gitForTurn ?? false,
-  set: (value: boolean) => { selectionStore.setGitForTurn(selectionKey.value, value) },
-})
+const gitForTurn = ref(false)
 const policy = computed({
   get: () => selectionStore.get(selectionKey.value)?.policy ?? (props.defaultPolicy || 'ask'),
   set: (value: string) => { selectionStore.setPolicy(selectionKey.value, value) },
@@ -136,7 +133,7 @@ async function installAgent() {
 const availableCommands = computed(() => mergeCommands(commands?.value ?? [], props.interview
   ? [{ name: 'interview', description: 'Уточнить решения небольшими раундами вопросов', source: 'plangent' }] : []))
 
-watch(selectionKey, () => { agentId.value = resolveAgent() })
+watch(selectionKey, () => { agentId.value = resolveAgent(); gitForTurn.value = false })
 watch(() => agents.agents.length, () => { if (!agentId.value || !agentKnown(agentId.value)) agentId.value = resolveAgent() })
 // The default may arrive late (settings are fetched); it replaces only a pick that is still the old default, never a stored one.
 watch(() => props.defaultAgentId, (_, old) => {
@@ -153,7 +150,9 @@ async function start(content: ContentBlock[]) {
   try { await ensureAgentCli(agentId.value) }
   catch (e) { localError.value = e instanceof Error ? e.message : String(e); return }
   finally { starting.value = false }
-  emit('start', { agent_id: agentId.value, policy: permissionPolicy(props.fixedPolicy ?? policy.value), ...launch(), content }, !!props.git && gitForTurn.value)
+  const allowGit = !!props.git && gitForTurn.value
+  gitForTurn.value = false
+  emit('start', { agent_id: agentId.value, policy: permissionPolicy(props.fixedPolicy ?? policy.value), ...launch(), content }, allowGit)
 }
 </script>
 

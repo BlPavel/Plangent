@@ -5,7 +5,6 @@ import { ref } from 'vue'
 export interface NewChatSelection {
   agentId?: string
   policy?: string
-  gitForTurn?: boolean
   /** Explicit agent option picks belong to the agent they were made for. */
   choicesAgentId?: string
   choices?: Record<string, string>
@@ -40,10 +39,9 @@ export const useNewChatSelectionStore = defineStore('agent-chat-new-chat', () =>
     selection.choices = { ...choices }
   }
   function setPolicy(key: string, policy: string) { ensure(key).policy = policy }
-  function setGitForTurn(key: string, gitForTurn: boolean) { ensure(key).gitForTurn = gitForTurn }
   function clear(key: string) { delete selections.value[key] }
   function clearPrefix(prefix: string) {
     for (const key of Object.keys(selections.value)) if (key.startsWith(prefix)) clear(key)
   }
-  return { selections, get, selectAgent, clearAgent, choicesFor, saveChoices, setPolicy, setGitForTurn, clear, clearPrefix }
+  return { selections, get, selectAgent, clearAgent, choicesFor, saveChoices, setPolicy, clear, clearPrefix }
 })

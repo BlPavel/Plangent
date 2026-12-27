@@ -34,6 +34,7 @@ const compiled = (async () => {
       export { useSidePanelStore } from './client/src/features/code/stores/side-panel'
       export { default as WorkStages } from './client/src/features/tasks/components/WorkStages.vue'
       export { default as WorkPreparing } from './client/src/features/tasks/components/WorkPreparing.vue'
+      export { default as WorkspaceFailedNotice } from './client/src/features/tasks/components/WorkspaceFailedNotice.vue'
       export { default as ExecutionBranch } from './client/src/features/tasks/components/ExecutionBranch.vue'
       export { default as ChangeWorkBranch } from './client/src/features/tasks/components/ChangeWorkBranch.vue'
       export { default as WhereToWork } from './client/src/features/tasks/components/WhereToWork.vue'
@@ -123,6 +124,24 @@ test('failed work preparation shows the cause and a retry action', async () => {
   const view = mount(WorkPreparing, props)
   try {
     assert.match(document.body.textContent, /Could not resolve host: corporate-git/)
+    assert.match(document.body.textContent, /VPN/)
+    const retry = [...document.querySelectorAll('button')].find(button => button.textContent.includes('Повторить подготовку'))
+    assert.ok(retry)
+    retry.click(); await flush()
+    assert.equal(retries, 1)
+    props.retrying = true; await flush()
+    assert.equal(retry.disabled, true)
+  } finally { view.unmount() }
+})
+test('failed plan task workspace shows the cause and retries preparation', async () => {
+  const { WorkspaceFailedNotice } = await compiled
+  let retries = 0
+  const props = reactive({ workspace: { status: 'failed', error: 'fatal: unable to access GitHub: Could not resolve host: github.com' },
+    retrying: false, onRetry: () => { retries++ } })
+  const view = mount(WorkspaceFailedNotice, props)
+  try {
+    assert.match(document.body.textContent, /Не удалось подготовить рабочее место/)
+    assert.match(document.body.textContent, /Could not resolve host: github\.com/)
     assert.match(document.body.textContent, /VPN/)
     const retry = [...document.querySelectorAll('button')].find(button => button.textContent.includes('Повторить подготовку'))
     assert.ok(retry)

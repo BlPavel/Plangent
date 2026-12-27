@@ -134,12 +134,13 @@ async function save() {
 .rc-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 2px 6px; padding: 5px 8px; cursor: pointer; outline: none; }
 .rc-head:hover { background: var(--bg3); }
 .rc-head:focus-visible { outline: var(--focus-outline); outline-offset: -2px; }
-.rc-dot { width: 7px; height: 7px; flex-shrink: 0; margin-top: 6px; border-radius: var(--radius-round); background: var(--text-faint); }
-.rc-loc { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: var(--lh-normal); color: var(--text-muted); }
-.rc-flag { flex-shrink: 0; margin-right: 2px; padding: 1px 8px; line-height: var(--lh-normal); font-size: var(--fs-xs); font-weight: var(--fw-medium); border: 1px solid var(--blue); border-radius: var(--radius-pill); background: transparent; color: var(--blue-hover); }
+.rc-dot { width: 7px; height: 7px; flex-shrink: 0; margin-top: 8px; border-radius: var(--radius-round); background: var(--text-faint); }
+.rc-loc { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: var(--size-xs); color: var(--text-muted); }
+.rc-flag { display: inline-flex; align-items: center; flex-shrink: 0; min-height: var(--size-xs); margin-right: 2px; padding: 0 8px; line-height: var(--lh-normal); font-size: var(--fs-xs); font-weight: var(--fw-medium); border: 1px solid var(--blue); border-radius: var(--radius-pill); background: transparent; color: var(--blue-hover); }
 .rc-summary { flex: 1 1 0; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-height: var(--lh-normal); color: var(--text); overflow-wrap: anywhere; }
+.rc-summary:not(.below) { padding-block: 2px; }
 .rc-summary.below { flex-basis: 100%; order: 2; }
-.rc-status { flex-shrink: 0; margin-left: auto; line-height: var(--lh-normal); font-size: var(--fs-xs); color: var(--text-muted); white-space: nowrap; }
+.rc-status { flex-shrink: 0; margin-left: auto; line-height: var(--size-xs); font-size: var(--fs-xs); color: var(--text-muted); white-space: nowrap; }
 .rc-status.queued, .rc-status.answered { color: var(--warning-text); font-weight: var(--fw-semibold); }
 .rc-body { display: flex; flex-direction: column; gap: 6px; padding: 2px 10px 8px; white-space: normal; }
 .rc-msg { padding: 5px 8px; border-radius: var(--radius-sm); background: var(--bg); border-left: 2px solid var(--text-faint); line-height: 1.5; }
