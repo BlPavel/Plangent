@@ -1,4 +1,5 @@
-import type { ErrandPlace, ErrandReviewAgent, ErrandReviewer, Project } from '../../models';
+import type { CodeFixerPick, CodeReviewAutoFixConfig, ErrandPlace, ErrandReviewAgent, ErrandReviewer, Project } from '../../models';
+import { getAgent } from '../agents';
 import { getTask, updateTask } from '../tasks';
 import { effectiveGitSettings } from '../settings';
 import { createWorkspace, assertTaskWorkspaceReady } from '../workspaces';
@@ -48,6 +49,55 @@ export function readReviewReviewers(value: unknown): ErrandReviewer[] | undefine
 
 export function reviewAgentOf(reviewer: ErrandReviewer): ErrandReviewAgent {
   return { agent_id: reviewer.agent_id, model: reviewer.model ?? '', effort: reviewer.effort ?? '' };
+}
+
+const FIXER_POLICIES = ['ask', 'allow-edits', 'allow-all'] as const;
+
+function readCodeFixerPick(value: unknown, name: string): CodeFixerPick {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new DomainError('Invalid ' + name);
+  const raw = value as Record<string, unknown>;
+  if (raw.target !== 'work' && raw.target !== 'new') throw new DomainError('Invalid ' + name + ' target');
+  const pick: CodeFixerPick = { target: raw.target };
+  const agentId = optional(raw.agent_id, name + ' agent');
+  if (agentId) {
+    if (!getAgent(agentId)) throw new DomainError('Агент-исправитель не найден', 400);
+    pick.agent_id = agentId;
+  }
+  const model = optional(raw.model, name + ' model');
+  if (model) pick.model = model;
+  const effort = optional(raw.effort, name + ' effort');
+  if (effort) pick.effort = effort;
+  if (raw.policy !== undefined && raw.policy !== null) {
+    if (typeof raw.policy !== 'string' || !FIXER_POLICIES.includes(raw.policy as typeof FIXER_POLICIES[number])) throw new DomainError('Invalid ' + name + ' policy');
+    pick.policy = raw.policy as CodeFixerPick['policy'];
+  }
+  const config = raw.config;
+  if (config !== undefined && config !== null) {
+    if (!config || typeof config !== 'object' || Array.isArray(config)
+      || Object.values(config).some(item => typeof item !== 'string')) throw new DomainError('Invalid ' + name + ' config');
+    if (Object.keys(config).length) pick.config = Object.fromEntries(Object.entries(config).map(([key, item]) => [key, item as string]));
+  }
+  return pick;
+}
+
+/** Auto-fix settings of an errand's review: undefined when absent or null, invalid values rejected with 400. */
+export function readReviewAutoFix(value: unknown): CodeReviewAutoFixConfig | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new DomainError('Invalid review_auto_fix');
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.enabled !== 'boolean') throw new DomainError('Invalid review_auto_fix enabled');
+  const iterations = raw.iterations;
+  if (typeof iterations !== 'number' || !Number.isInteger(iterations) || iterations < 1 || iterations > 10) throw new DomainError('Invalid review_auto_fix iterations');
+  const config: CodeReviewAutoFixConfig = { ...readCodeFixerPick(raw, 'review_auto_fix'), enabled: raw.enabled, iterations };
+  if (raw.session_mode !== undefined && raw.session_mode !== null) {
+    if (raw.session_mode !== 'reuse' && raw.session_mode !== 'fresh') throw new DomainError('Invalid review_auto_fix session_mode');
+    config.session_mode = raw.session_mode;
+  }
+  if (raw.per_iteration !== undefined && raw.per_iteration !== null) {
+    if (!Array.isArray(raw.per_iteration) || raw.per_iteration.length > iterations) throw new DomainError('Invalid review_auto_fix per_iteration');
+    config.per_iteration = raw.per_iteration.map(item => readCodeFixerPick(item, 'review_auto_fix per_iteration'));
+  }
+  return config;
 }
 
 export interface WorkPlaceInput { place?: ErrandPlace; base_branch?: string; branch_name?: string; branch?: string }

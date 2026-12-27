@@ -47,6 +47,8 @@ export const useReviewAgentStore = (instanceOrPinia: string | Pinia = 'main') =>
   const planned = ref<{ kind: 'work' } | { kind: 'new'; request: NewChatRequest; effort?: string } | null>(null)
   watch([() => work.value?.taskId, () => work.value?.workspaceId], () => { planned.value = null })
   watch(() => code.review?.id, (_id, previous) => { if (previous) planned.value = null })
+  /** Auto-fix cycle state of the current review (also fed by `code_review_updated`). */
+  const autoFix = computed(() => code.autoFix ?? code.current?.auto_fix ?? null)
   /** The work's own chat (errand or task chat), the default taker of a work's remarks. */
   const workChat = computed(() => work.value ? chats.sessions.find(s => s.task_id === work.value!.taskId && ['errand', 'task-chat'].includes(s.role)) ?? null : null) // the list is newest first
 
@@ -202,7 +204,7 @@ export const useReviewAgentStore = (instanceOrPinia: string | Pinia = 'main') =>
     finally { stopping.value = false }
   }
 
-  return { work, ownFixer, planned, workChat, setup, sending, awaiting, stopping, error, sessionId, session, busy, permissions, focusItem, send, start, answerPermission, stop }
+  return { work, ownFixer, planned, autoFix, workChat, setup, sending, awaiting, stopping, error, sessionId, session, busy, permissions, focusItem, send, start, answerPermission, stop }
   })
   return pinia ? useStore(pinia) : useStore()
 }

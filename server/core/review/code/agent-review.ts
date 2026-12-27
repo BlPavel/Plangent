@@ -1,5 +1,5 @@
 import type { CodeReviewLaunch } from '@contracts';
-import { createAgentSession, getAgent, getSession, listSessions, markAgentWorkFinished, updateSession } from '../../agents';
+import { cancelSession, createAgentSession, getAgent, getSession, listSessions, markAgentWorkFinished, updateSession } from '../../agents';
 import type { AgentSession } from '../../agents';
 import { getProject } from '../../projects';
 import { reviewAgent } from '../../settings';
@@ -9,8 +9,10 @@ import { resolveMrReviewInstruction, resolveReviewSkill } from '../../settings';
 import { DomainError } from '../../../models/domain-error';
 import { diffFile, mapConcurrent, oldFile, repositoryInfo, reviewBase, snapshot, taskWorktreeChanges, treeChanges } from '../../../infrastructure/git/operations';
 import { sendReviewBatch } from '../kernel';
-import { additionalReviewers, queueReviewers } from '../kernel/reviewer-queue';
+import { additionalReviewers, cancelReviewerQueue, queueReviewers } from '../kernel/reviewer-queue';
 import { reviews } from './reviews';
+import { registerAutoFixRun, validateCodeReviewAutoFix, type AutoFixRun } from './auto-fix';
+import type { RepositoryInfo } from '../../../infrastructure/git/operations';
 
 const protocol = [
   'You are a code reviewer. Read files and run read-only commands only. Never edit files or change Git state.',
@@ -46,6 +48,7 @@ async function context(projectId: string, input: CodeReviewLaunch, workspaceId?:
 }
 
 export async function previewCodeReview(projectId: string, input: CodeReviewLaunch, workspaceId?: string) {
+  validateCodeReviewAutoFix(input?.auto_fix);
   const { root, info, base } = await context(projectId, input, workspaceId);
   const changes = await taskWorktreeChanges(root, base);
   return { base, branch: info.branch, files: changes.map(change => change.file) };
@@ -53,11 +56,13 @@ export async function previewCodeReview(projectId: string, input: CodeReviewLaun
 
 // Covers context collection and delivery, so two starts cannot pass through the ready-session gap.
 const launching = new Set<string>();
-export async function launchCodeReview(projectId: string, input: CodeReviewLaunch, workspaceId?: string, expectedReviewId?: string) {
+
+async function launchCodeReviewBatch(projectId: string, input: CodeReviewLaunch, workspaceId: string | undefined,
+  expectedReviewId: string | undefined, allowEmpty: boolean,
+  onBatchDone?: (sessionIds: string[], ok: boolean) => void): Promise<{
+    session: AgentSession; reviewId: string; root: string; repository: RepositoryInfo | null;
+  } | null> {
   const following = additionalReviewers(input?.additional_reviewers);
-  const key = projectId;
-  if (launching.has(key)) throw new DomainError('Ревью уже запускается', 409);
-  launching.add(key);
   let session: AgentSession | undefined;
   try {
     const { root, info, base } = await context(projectId, input, workspaceId);
@@ -67,7 +72,10 @@ export async function launchCodeReview(projectId: string, input: CodeReviewLaunc
     const tree = await snapshot(root);
     if (!tree) throw new DomainError('Не удалось сохранить состояние для ревью');
     const { changes } = await treeChanges(root, base, tree);
-    if (!changes.length) throw new DomainError('В выбранной области нет изменений');
+    if (!changes.length) {
+      if (allowEmpty) return null;
+      throw new DomainError('В выбранной области нет изменений');
+    }
     const captured = await mapConcurrent(changes, 8, async change => ({ file: change.path,
       diff: await diffFile(root, change.path, { base, end: tree, originalPath: change.originalPath }) }));
     session = createAgentSession({ project_id: projectId, agent_id: agent.id,
@@ -84,15 +92,54 @@ export async function launchCodeReview(projectId: string, input: CodeReviewLaunc
     updateSession(session.id, { metadata: { ...getSession(session.id).metadata, task_review_round: round.id, code_review_id: round.review_id } });
     await sendReviewBatch(session.id, 'Call get_task_review_brief to review the selected Code changes, save findings with add_task_remark, and finish with submit_task_review. Write for the developer in their language, Russian by default.');
     queueReviewers(session.id, following, async choice => (await launchCodeReview(projectId,
-      { ...input, ...choice, additional_reviewers: undefined }, workspaceId, round.review_id)).id,
-    id => getSession(id).metadata.code_review_submitted === true);
-    return getSession(session.id);
+      { ...input, ...choice, additional_reviewers: undefined, auto_fix: undefined }, workspaceId, round.review_id)).id,
+    id => getSession(id).metadata.code_review_submitted === true, onBatchDone);
+    return { session: getSession(session.id), reviewId: round.review_id, root, repository: info };
   } catch (error) {
     if (session) {
       updateSession(session.id, { status: 'error', reason: String(error), metadata: { ...getSession(session.id).metadata, task_review_active: false } });
       markAgentWorkFinished(session.id);
     }
     throw error;
+  }
+}
+
+export async function launchCodeReview(projectId: string, input: CodeReviewLaunch, workspaceId?: string, expectedReviewId?: string) {
+  const autoFix = validateCodeReviewAutoFix(input?.auto_fix);
+  additionalReviewers(input?.additional_reviewers);
+  const key = projectId;
+  if (launching.has(key)) throw new DomainError('Ревью уже запускается', 409);
+  launching.add(key);
+  try {
+    let run: AutoFixRun | undefined;
+    let early: { sessionIds: string[]; ok: boolean } | undefined;
+    const started = await launchCodeReviewBatch(projectId, input, workspaceId, expectedReviewId, false,
+      autoFix?.enabled ? (sessionIds, ok) => { if (run) run.reportBatch(1, sessionIds, ok); else early = { sessionIds, ok }; } : undefined);
+    if (!started) throw new DomainError('В выбранной области нет изменений');
+    if (autoFix?.enabled) {
+      try {
+        run = registerAutoFixRun({
+          reviewId: started.reviewId, projectId, workspaceId: workspaceId ?? null,
+          config: autoFix, mode: input.mode,
+          ref: input.mode === 'branch' ? input.ref : undefined,
+          root: started.root, captured: started.repository,
+          launchReviewers: async (iteration, activeRun) => {
+            const result = await launchCodeReviewBatch(projectId, { ...input, auto_fix: undefined }, workspaceId, started.reviewId, true,
+              (sessionIds, ok) => activeRun.reportBatch(iteration, sessionIds, ok));
+            return !!result;
+          },
+        });
+      } catch (error) {
+        cancelReviewerQueue(started.session.id);
+        void cancelSession(started.session.id).catch(() => undefined);
+        updateSession(started.session.id, { status: 'error', reason: error instanceof Error ? error.message : String(error),
+          metadata: { ...getSession(started.session.id).metadata, task_review_active: false } });
+        markAgentWorkFinished(started.session.id);
+        throw error;
+      }
+      if (early) run.reportBatch(1, early.sessionIds, early.ok);
+    }
+    return started.session;
   } finally { launching.delete(key); }
 }
 

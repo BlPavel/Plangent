@@ -307,6 +307,7 @@ function setupQueue() {
     '../api': { tasksEndpoints, workApi: {}, workspacesApi: { list: async () => [] } },
     '@core/stores/app': { useAppStore: () => app },
     '@features/agent-chat': { useChatStore: () => chatStore, modelAndEffort: () => ({ models: [], efforts: [] }) },
+    '@features/code': { AutoFixConfigForm: { render: () => null } },
     '@features/projects': { projectsEndpoints: { gitSettings: async () => ({ values: {} }) } },
     '@features/branch-review': { branchReviewEndpoints: { getProjectsByProjectIdBranchReviewSkills: async () => [] } },
     'vue-router': { useRouter: () => ({ push() {} }) },

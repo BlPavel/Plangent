@@ -32,7 +32,7 @@ import type { Orchestrator } from './orchestrator';
 
 export const MAX_INTERVENTIONS_PER_STEP = 3;
 
-export type IncidentTrigger = 'request_help' | 'turn_end_no_report' | 'agent_error' | 'manual_retry' | 'deviation_request' | 'developer_reply';
+export type IncidentTrigger = 'request_help' | 'turn_end_no_report' | 'agent_error' | 'manual_retry' | 'deviation_request' | 'developer_reply' | 'review_needs_decision';
 
 export function orchestratorEnabledForQueue(queue: { projectId: string; orchestrator?: TaskQueue['orchestrator'] }): boolean {
   const configured = queue.orchestrator?.enabled;
@@ -116,7 +116,7 @@ export interface StepIncidentLogEvent {
 export interface StepIncidentLog {
   step: {
     id: string;
-    kind: 'steps' | 'review';
+    kind: 'steps' | 'review' | 'review_fix';
     points: string[];
     status: OrchestratorSessionStatus;
     reason?: string;
@@ -297,7 +297,8 @@ export class QueueSupervisor {
 
   async handleIncident(session: OrchestratorQueueSession, trigger: IncidentTrigger, reason: string, proposal?: DeviationInput): Promise<void> {
     if (this.disposed) return;
-    if ((session.kind ?? 'steps') !== 'steps' || session.queueMode === 'review_first') {
+    const kind = session.kind ?? 'steps';
+    if ((kind !== 'steps' && kind !== 'review_fix') || session.queueMode === 'review_first') {
       this.orchestrator.waitForDeveloper(session, reason);
       return;
     }
@@ -458,7 +459,7 @@ export class QueueSupervisor {
     return {
       step: {
         id: session.id,
-        kind: session.kind === 'review' ? 'review' : 'steps',
+        kind: session.kind === 'review' ? 'review' : session.kind === 'review_fix' ? 'review_fix' : 'steps',
         points: session.points ?? [],
         status: session.status,
         ...(session.reason !== undefined ? { reason: session.reason } : {}),

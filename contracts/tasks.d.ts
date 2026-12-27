@@ -1,4 +1,6 @@
 import type { FinishScenario } from './index';
+import type { CodeReviewAutoFixConfig } from './code-reviews';
+import type { PreparationAutoReviewConfig } from './plan-review';
 export interface Task {
     kind: 'task' | 'errand';
     auto_review: boolean;
@@ -8,6 +10,8 @@ export interface Task {
     review_reviewers?: import('./work').ErrandReviewer[] | null;
     /** The shared review context chosen when the errand was created. */
     review_context?: string | null;
+    /** Auto-fix configuration chosen when the errand was created. */
+    review_auto_fix?: CodeReviewAutoFixConfig | null;
     closed_at: string | null;
     close_reason: 'done' | 'cancelled' | null;
     origin_task_id: string | null;
@@ -260,6 +264,7 @@ export type RunsPOSTBody = {
     purpose?: 'analysis' | 'plan' | 'execute' | 'preflight' | 'architecture' | 'qa';
     mode?: string;
     config?: Record<string, string>;
+    auto_review?: PreparationAutoReviewConfig;
 };
 export interface TasksEndpoints {
     "POST /api/projects/:projectId/tasks/:taskId/base-commit": Endpoint<"POST /api/projects/:projectId/tasks/:taskId/base-commit", never, C.Task, Record<string, never>, "json", never>;

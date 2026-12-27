@@ -1,4 +1,4 @@
-import type { Agent, ErrandReviewAgent } from './index';
+import type { Agent, CodeReviewAutoFixConfig, ErrandReviewAgent } from './index';
 import type { MultitaskBranchChoice } from './multitasks';
 export type OrchestratorSessionStatus = 'queued' | 'reviewing' | 'ready_for_execution' | 'running' | 'orchestrating' | 'waiting_for_developer' | 'complete' | 'failed' | 'stopped';
 export type QueueSessionMode = 'execute' | 'review_first';
@@ -58,12 +58,14 @@ export interface OrchestratorQueueSession {
     id: string;
     /** ID репозитория группы для сессии мультизадачи. */
     projectId?: string;
-    kind?: 'steps' | 'review';
+    kind?: 'steps' | 'review' | 'review_fix';
     points?: string[]; // point ids (pN), absent for review
     skillId?: string;
     reviewContext?: string;
     reviewId?: string;
     remarks?: number;
+    reviewIteration?: number;
+    reviewItemIds?: string[];
     agentId: string;
     queueMode: QueueSessionMode;
     permissionPolicy: ExecutionPolicy;
@@ -83,6 +85,7 @@ export interface QueueStage {
     sessions: OrchestratorQueueSession[];
     // Pause the queue once this stage is done, so the developer can review before the next one.
     pauseAfter: boolean;
+    reviewAutoFix?: CodeReviewAutoFixConfig;
 }
 export interface QueueRun {
     id: string;
@@ -129,14 +132,17 @@ export type OrchestratorPUTQueueBody = {
     "stages": ({
         "id"?: string;
         "pauseAfter"?: false | true;
+        "reviewAutoFix"?: CodeReviewAutoFixConfig;
         "sessions": ({
             "id"?: string;
             "projectId"?: string;
-            "kind"?: "review" | "steps";
+            "kind"?: "review" | "review_fix" | "steps";
             "points"?: (string)[];
             "skillId"?: string;
             "reviewId"?: string;
             "remarks"?: number;
+            "reviewIteration"?: number;
+            "reviewItemIds"?: (string)[];
             "agentId": string;
             "queueMode"?: "execute" | "review_first";
             "permissionPolicy"?: "ask" | "allow-edits" | "allow-all";

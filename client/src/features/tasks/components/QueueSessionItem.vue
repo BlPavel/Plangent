@@ -1,6 +1,7 @@
 <template>
   <div
     class="session"
+    :data-session-kind="session.kind ?? 'steps'"
     :class="[`tone-${state.tone}`, { selected, attention: state.attention, live: state.live, done: session.status === 'complete', draggable: canDrag, 'parallel-repo': parallelRepo }]"
     :draggable="canDrag"
     @dragstart="onDragStart"
@@ -25,7 +26,7 @@
       </div>
       <AppBadge dot  :tone="state.tone">{{ state.label }}</AppBadge>
       <AppButton
-        v-if="editable && session.status !== 'complete'"
+        v-if="editable && session.status !== 'complete' && session.kind !== 'review_fix'"
         variant="subtle"
         size="sm"
         icon
@@ -36,7 +37,8 @@
         <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /><circle cx="10" cy="4.5" r="1.5" stroke="currentColor" stroke-width="1.4" /><circle cx="6" cy="11.5" r="1.5" stroke="currentColor" stroke-width="1.4" /></svg>
       </AppButton>
       <AppMenu v-if="menuItems.length" :items="menuItems" />
-      <AppButton class="session-open" variant="subtle" size="sm" icon :aria-label="'Открыть агента ' + agentName + ': ' + pointsText" title="Открыть агента" @click.stop="$emit('select')">
+      <AppButton v-if="isReviewFix" class="review-fix-chat" variant="subtle" size="sm" :disabled="!session.sessionId" title="Открыть чат исправителя" @click.stop="$emit('select')">Чат исправителя</AppButton>
+      <AppButton v-else class="session-open" variant="subtle" size="sm" icon :aria-label="'Открыть агента ' + agentName + ': ' + pointsText" title="Открыть агента" @click.stop="$emit('select')">
         <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
       </AppButton>
     </div>
@@ -114,7 +116,8 @@ watch([showSettings, () => props.session.agentId], ([open, id]) => {
   if (open && id && !chatStore.agentOptions[id]) void chatStore.fetchAgentOptions(id)
 })
 
-const pointsText = computed(() => props.session.kind === 'review' ? 'Ревью' : pointsLabel(props.session.points ?? []))
+const isReviewFix = computed(() => props.session.kind === 'review_fix')
+const pointsText = computed(() => props.session.kind === 'review' ? 'Ревью' : isReviewFix.value ? 'Исправление ревью' : pointsLabel(props.session.points ?? []))
 const sessionSteps = computed(() => (props.session.points ?? []).map(p => props.steps.find(s => s.id === p)).filter((s): s is PlanStep => !!s))
 // What a review item will look at: the same point the developer sees in «Ветка», and a warning where the result would be misleading.
 const reviewText = computed(() => {
@@ -123,16 +126,21 @@ const reviewText = computed(() => {
   const parallel = props.stage.sessions.some(x => x.id !== s.id && x.kind !== 'review' && x.status !== 'complete')
   return `Проверит изменения задачи · только чтение${parallel ? ' · в одном этапе с шагами увидит их незаконченную работу' : ''}`
 })
+const reviewFixText = computed(() => {
+  const iteration = props.session.reviewIteration ?? 1
+  return iteration > 1 ? `Исправляет замечания ревью · итерация ${iteration}` : 'Исправляет замечания ревью'
+})
 const firstStepText = computed(() => {
   if (props.session.kind === 'review') return reviewText.value
+  if (isReviewFix.value) return reviewFixText.value
   const [first, ...rest] = sessionSteps.value
   if (!first) return 'Шаг удалён из плана'
   return rest.length ? `${first.text} и ещё ${rest.length}` : first.text
 })
-const stepsTitle = computed(() => props.session.kind === 'review' ? reviewText.value : sessionSteps.value.map(s => `${s.id}. ${s.text}`).join('\n'))
+const stepsTitle = computed(() => props.session.kind === 'review' ? reviewText.value : isReviewFix.value ? reviewFixText.value : sessionSteps.value.map(s => `${s.id}. ${s.text}`).join('\n'))
 const policyShort = computed(() => props.session.permissionPolicy === 'ask' ? 'спрашивает всё' : 'только правки')
 
-const canDrag = computed(() => props.editable && props.session.status !== 'complete' && props.session.kind !== 'review')
+const canDrag = computed(() => props.editable && props.session.status !== 'complete' && props.session.kind !== 'review' && props.session.kind !== 'review_fix')
 
 const openDeviations = computed(() => {
   const points = new Set(props.session.points ?? [])
@@ -157,7 +165,7 @@ function onDragStart(e: DragEvent) {
 }
 
 function stageHint(st: QueueStage) {
-  return st.sessions.map(x => `${props.agents.find(a => a.id === x.agentId)?.name ?? x.agentId} · ${x.kind === 'review' ? 'Ревью' : pointsLabel(x.points ?? [])}`).join(', ')
+  return st.sessions.map(x => `${props.agents.find(a => a.id === x.agentId)?.name ?? x.agentId} · ${x.kind === 'review' ? 'Ревью' : x.kind === 'review_fix' ? 'Исправление ревью' : pointsLabel(x.points ?? [])}`).join(', ')
 }
 
 function patch(p: Partial<OrchestratorQueueSession>) { void queue.updateSession(props.session.id, p) }
@@ -168,7 +176,7 @@ const menuItems = computed<MenuItem[]>(() => {
   if (s.kind === 'review' && s.status === 'complete') return []
   // The closing review stays last and alone: it can only be removed.
   if (props.editable && s.kind === 'review') return [{ label: 'Убрать ревью из очереди', danger: true, action: () => queue.removeSession(s.id) }]
-  if (props.editable) {
+  if (props.editable && s.kind !== 'review_fix') {
     const others = queue.stages.value
       .map((st, i) => ({ st, i }))
       .filter(({ st }) => st.id !== props.stage.id && !isReviewStage(st) && st.sessions.some(x => x.status !== 'complete'))
@@ -206,6 +214,7 @@ const menuItems = computed<MenuItem[]>(() => {
 .session.done .agent, .session.done .session-step { color: var(--text-muted); }
 .session.draggable { cursor: pointer; }
 .session-open { flex-shrink: 0; }
+.review-fix-chat { flex-shrink: 0; }
 .session:focus-within { border-color: var(--blue-hover); }
 
 .session-main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }

@@ -11,6 +11,7 @@ import { addCodeReviewExternal } from './025-code-review-external';
 import { addLibraryContentColumns, backfillLibraryContentToSqlite } from './025-library-content-sqlite';
 import { addConflictWorkflow } from './026-conflict-workflow';
 import { addDeviationWorkflow } from './027-deviation-workflow';
+import { addTaskReviewAutoFix } from './028-task-review-auto-fix';
 import { addBranchQuestionRemark } from './012-branch-question-remark';
 import { addWorkspacePortSlot } from './013-workspace-port-slot';
 import { addTaskReviewAgent } from './014-task-review-agent';
@@ -294,6 +295,7 @@ export function migrate(db: Database.Database): void {
   addMultitasks(db);
   addAgentSessionsSchema(db);
   addDeviationWorkflow(db);
+  addTaskReviewAutoFix(db);
   addCodeReviewExternal(db);
   addConflictWorkflow(db);
   addLibraryContentColumns(db);

@@ -278,6 +278,42 @@ pub fn validate_git_settings(value: &Value) -> SettingsResult<PartialGitSettings
             "queue_agent_effort" => {
                 settings.queue_agent_effort = Some(string_field(key, item)?);
             }
+            "code_review_auto_fix" => {
+                settings.code_review_auto_fix = Some(bool_field(key, item)?);
+            }
+            "code_review_auto_fix_iterations" => {
+                let iterations = item.as_u64().filter(|value| (1..=10).contains(value));
+                settings.code_review_auto_fix_iterations = Some(
+                    iterations
+                        .ok_or_else(|| validation("Invalid code review auto fix iterations"))?
+                        as u8,
+                );
+            }
+            "code_review_auto_fix_target" => {
+                let target = string_field(key, item)?;
+                if !["work", "fixer"].contains(&target.as_str()) {
+                    return Err(validation("Invalid code review auto fix target"));
+                }
+                settings.code_review_auto_fix_target = Some(target);
+            }
+            "plan_auto_review" => {
+                settings.plan_auto_review = Some(bool_field(key, item)?);
+            }
+            "plan_review_auto_fix" => {
+                settings.plan_review_auto_fix = Some(bool_field(key, item)?);
+            }
+            "architecture_auto_review" => {
+                settings.architecture_auto_review = Some(bool_field(key, item)?);
+            }
+            "architecture_review_auto_fix" => {
+                settings.architecture_review_auto_fix = Some(bool_field(key, item)?);
+            }
+            "qa_auto_review" => {
+                settings.qa_auto_review = Some(bool_field(key, item)?);
+            }
+            "qa_review_auto_fix" => {
+                settings.qa_review_auto_fix = Some(bool_field(key, item)?);
+            }
             _ => return Err(validation(format!("Unknown git setting: {key}"))),
         }
     }
@@ -468,6 +504,15 @@ mod tests {
         assert!(!defaults.mr_remove_branch);
         assert!(!defaults.mr_squash);
         assert!(!defaults.orchestrator_enabled);
+        assert!(!defaults.code_review_auto_fix);
+        assert_eq!(defaults.code_review_auto_fix_iterations, 1);
+        assert_eq!(defaults.code_review_auto_fix_target, "work");
+        assert!(!defaults.plan_auto_review);
+        assert!(!defaults.plan_review_auto_fix);
+        assert!(!defaults.architecture_auto_review);
+        assert!(!defaults.architecture_review_auto_fix);
+        assert!(!defaults.qa_auto_review);
+        assert!(!defaults.qa_review_auto_fix);
         for field in crate::models::GIT_SETTING_FIELDS {
             if !matches!(
                 *field,
@@ -482,7 +527,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(crate::models::GIT_SETTING_FIELDS.len(), 39);
+        assert_eq!(crate::models::GIT_SETTING_FIELDS.len(), 48);
     }
 
     #[test]
@@ -525,7 +570,7 @@ mod tests {
 
     #[test]
     fn validates_every_supported_field() {
-        let value = json!({
+        let mut value = json!({
             "workspace_copy_files": ["src/**"],
             "workspace_link_dirs": ["node_modules"],
             "workspace_setup_command": "npm ci",
@@ -566,6 +611,21 @@ mod tests {
             "queue_agent_model": "model",
             "queue_agent_effort": "medium",
         });
+        let auto_review = json!({
+            "code_review_auto_fix": true,
+            "code_review_auto_fix_iterations": 5,
+            "code_review_auto_fix_target": "fixer",
+            "plan_auto_review": true,
+            "plan_review_auto_fix": true,
+            "architecture_auto_review": true,
+            "architecture_review_auto_fix": true,
+            "qa_auto_review": true,
+            "qa_review_auto_fix": true,
+        });
+        value
+            .as_object_mut()
+            .expect("settings object")
+            .extend(auto_review.as_object().expect("auto review object").clone());
         let parsed = settings(value.clone());
         for field in crate::models::GIT_SETTING_FIELDS {
             assert!(parsed.is_set(field), "{field} must be kept");
@@ -575,6 +635,105 @@ mod tests {
             value,
             "validated settings keep every value"
         );
+    }
+
+    #[test]
+    fn validates_auto_review_settings_bounds_and_target() {
+        for value in [
+            json!({ "code_review_auto_fix_iterations": 0 }),
+            json!({ "code_review_auto_fix_iterations": 11 }),
+            json!({ "code_review_auto_fix_iterations": -1 }),
+            json!({ "code_review_auto_fix_iterations": 1.5 }),
+            json!({ "code_review_auto_fix_iterations": "2" }),
+            json!({ "code_review_auto_fix_target": "author" }),
+            json!({ "code_review_auto_fix_target": "" }),
+            json!({ "code_review_auto_fix": "true" }),
+            json!({ "plan_auto_review": 1 }),
+            json!({ "plan_review_auto_fix": "yes" }),
+            json!({ "architecture_auto_review": [] }),
+            json!({ "architecture_review_auto_fix": {} }),
+            json!({ "qa_auto_review": null }),
+            json!({ "qa_review_auto_fix": 0 }),
+        ] {
+            assert!(
+                validate_git_settings(&value).is_err(),
+                "{value} must be rejected"
+            );
+        }
+        for iterations in 1..=10 {
+            let parsed = settings(json!({ "code_review_auto_fix_iterations": iterations }));
+            assert_eq!(
+                parsed.code_review_auto_fix_iterations,
+                Some(iterations as u8)
+            );
+        }
+        for target in ["work", "fixer"] {
+            let parsed = settings(json!({ "code_review_auto_fix_target": target }));
+            assert_eq!(parsed.code_review_auto_fix_target.as_deref(), Some(target));
+        }
+    }
+
+    #[test]
+    fn auto_review_settings_inherit_through_global_group_and_project() {
+        let global = settings(json!({
+            "code_review_auto_fix": true,
+            "code_review_auto_fix_iterations": 4,
+            "code_review_auto_fix_target": "fixer",
+            "plan_auto_review": true,
+            "plan_review_auto_fix": true,
+            "architecture_auto_review": true,
+            "architecture_review_auto_fix": true,
+            "qa_auto_review": true,
+            "qa_review_auto_fix": true,
+        }));
+        let group = settings(json!({
+            "code_review_auto_fix_iterations": 7,
+            "plan_review_auto_fix": false,
+            "architecture_auto_review": false,
+            "qa_review_auto_fix": false,
+        }));
+        let project = settings(json!({
+            "code_review_auto_fix_target": "work",
+            "qa_auto_review": false,
+        }));
+        let resolved = resolve_git_settings(&group, &project, &global);
+
+        assert!(resolved.values.code_review_auto_fix);
+        assert_eq!(
+            resolved.sources["code_review_auto_fix"],
+            SettingSource::Global
+        );
+        assert_eq!(resolved.values.code_review_auto_fix_iterations, 7);
+        assert_eq!(
+            resolved.sources["code_review_auto_fix_iterations"],
+            SettingSource::Group
+        );
+        assert_eq!(resolved.values.code_review_auto_fix_target, "work");
+        assert_eq!(
+            resolved.sources["code_review_auto_fix_target"],
+            SettingSource::Project
+        );
+        assert!(resolved.values.plan_auto_review);
+        assert_eq!(resolved.sources["plan_auto_review"], SettingSource::Global);
+        assert!(!resolved.values.plan_review_auto_fix);
+        assert_eq!(
+            resolved.sources["plan_review_auto_fix"],
+            SettingSource::Group
+        );
+        assert!(!resolved.values.architecture_auto_review);
+        assert_eq!(
+            resolved.sources["architecture_auto_review"],
+            SettingSource::Group
+        );
+        assert!(resolved.values.architecture_review_auto_fix);
+        assert_eq!(
+            resolved.sources["architecture_review_auto_fix"],
+            SettingSource::Global
+        );
+        assert!(!resolved.values.qa_auto_review);
+        assert_eq!(resolved.sources["qa_auto_review"], SettingSource::Project);
+        assert!(!resolved.values.qa_review_auto_fix);
+        assert_eq!(resolved.sources["qa_review_auto_fix"], SettingSource::Group);
     }
 
     #[test]
@@ -751,7 +910,7 @@ mod tests {
         assert_eq!(resolved.sources["base_branch"], SettingSource::Global);
         assert_eq!(resolved.values.finish_scenario, "nothing");
         assert_eq!(resolved.sources["finish_scenario"], SettingSource::Default);
-        assert_eq!(resolved.sources.len(), 39);
+        assert_eq!(resolved.sources.len(), 48);
     }
 
     #[test]

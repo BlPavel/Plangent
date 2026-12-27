@@ -31,10 +31,18 @@ export function candidates(projectId: string, taskId: string, target: ReviewTarg
   const author = written?.author === 'agent' ? chats.find(s => s.id === written.session_id) : undefined;
   return { sessions: chats, default_session_id: author?.available ? author.id : null };
 }
-export async function deliver(projectId: string, taskId: string, reviewId: string, input: Record<string, unknown>) {
+export interface DeliverOptions {
+  /** Called after the recipient chat is chosen and before its prompt is sent. */
+  onRecipient?: (session: AgentSession) => void;
+  /** Return true to stop a delivery before the recipient receives its cards. */
+  shouldAbort?: () => boolean;
+}
+export async function deliver(projectId: string, taskId: string, reviewId: string, input: Record<string, unknown>, options: DeliverOptions = {}) {
   const { task, project } = reviewTask(projectId, taskId);
   assertUnfrozen(taskId);
   if (active.has(taskId)) throw new DomainError('Planner delivery in progress', 409);
+  const abort = () => { if (options.shouldAbort?.()) throw new DomainError('Автоисправление остановлено', 409); };
+  abort();
   const service = planReviews();
   const detail = service.detail(projectId, taskId, reviewId);
   // The planner gets the accepted open cards, and only once every open card has a decision.
@@ -67,12 +75,16 @@ export async function deliver(projectId: string, taskId: string, reviewId: strin
   const previousMetadata = session.metadata;
   active.add(taskId);
   try {
+    abort();
     if (target === 'plan') {
       const latest = getLatestPlan(taskId)!;
       await materializePlanFile(task, latest, project.repo_path);
       watchPlanFile(task, latest.id, project.repo_path);
     }
+    abort();
     updateSession(session.id, { metadata: { ...previousMetadata, plan_review_batch: { review_id: reviewId, ids: cards.map(r => r.id) } } });
+    options.onRecipient?.(getSession(session.id));
+    abort();
     // Only MCP carries cards, thread history and decisions; chat text cannot replace structured replies.
     await sendReviewBatch(session.id, target === 'plan'
       ? `Plan review: ${cards.length} remarks were accepted. Call get_plan_review_items and update the plan according to its rules.`

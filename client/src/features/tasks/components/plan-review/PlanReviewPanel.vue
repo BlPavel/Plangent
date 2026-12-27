@@ -18,6 +18,11 @@
         <div class="wish">
           <ChatComposer ref="wishField" field :project-id="projectId" :workspace-id="workspaceId" :draft-key="`task:${taskId}:review:${target}:wish`" placeholder="Необязательно: на что обратить внимание, что не проверять.  @ — файл проекта" @error="state.error.value = $event" />
         </div>
+        <span class="setup-label">Автоисправление</span>
+        <div class="setup-controls setup-auto-fix">
+          <AppSwitch v-model="autoFixEnabled">Автоисправление замечаний</AppSwitch>
+          <AppSegmented :model-value="autoFixTarget" :options="autoFixTargetOptions" label="Получатель автоисправления" @update:model-value="autoFixTarget = $event === 'new' ? 'new' : 'author'" />
+        </div>
       </div>
       <p v-if="unfinishedText" class="warn">{{ unfinishedText }}</p>
       <div class="setup-actions">
@@ -34,7 +39,11 @@
       </label>
       <ReviewAgentControls v-if="reviewerChat" v-model:journal="journal" :session="reviewerChat" :agent-name="reviewerName"
         :skill="reviewerSkill" :status="reviewerAnswering ? 'Ревьюер отвечает в карточках…' : phaseText"
-        :running="reviewerWorking" :stopping="stopping" @stop="stopReviewer" />
+        :running="stopAvailable" :stopping="stopping" @stop="stopReviewer" />
+      <div v-else-if="autoFixRecipientActive" class="setup-controls">
+        <p class="phase phase-running" role="status"><span class="phase-dot" />Идёт автоисправление замечаний…</p>
+        <AppButton size="xs" variant="ghost" :disabled="stopping" @click="stopReviewer">{{ stopping ? 'Останавливаю…' : 'Остановить' }}</AppButton>
+      </div>
       <p v-else class="phase" :class="'phase-' + phase" role="status"><span class="phase-dot" />{{ phaseText }}</p>
       <ChatView v-if="journal && journal === reviewerChat?.id" :key="journal" :session-id="journal" class="review-journal" />
       <template v-else>
@@ -101,9 +110,12 @@ import AppClosedItemsToggle from '@shared/ui/AppClosedItemsToggle.vue'
 import AppClosedItemNotice from '@shared/ui/AppClosedItemNotice.vue'
 import { useAgentsStore } from '@features/agents'
 import { agentChatEndpoints, useChatStore, ChatComposer, ChatView, ReviewAgentControls } from '@features/agent-chat'
+import { projectsEndpoints } from '@features/projects'
 import { errorText } from '@shared/utils/errorText'
 import AppButton from '@shared/ui/AppButton.vue'
+import AppSegmented from '@shared/ui/AppSegmented.vue'
 import AppSelect from '@shared/ui/AppSelect.vue'
+import AppSwitch from '@shared/ui/AppSwitch.vue'
 import AppModal from '@shared/ui/AppModal.vue'
 import { MessageMarkdown } from '@shared/markdown'
 import { planReviewApi as api } from '../../plan-review/api'
@@ -157,12 +169,13 @@ const sendHint = computed(() => undecided.value ? `Сначала решите �
 const isLatest = computed(() => !detail.value || detail.value.review.id === state.reviews.value[0]?.id)
 // The reviewer is live while its chat works. An «open» review whose chat has stopped will never be completed by itself.
 const reviewerChat = computed(() => chats.sessions.find(s => s.id === detail.value?.review.session_id))
+const reviewerSessionId = computed(() => reviewerChat.value?.id ?? detail.value?.review.session_id ?? '')
 const journal = ref(''), stoppingSession = ref('')
-const stopping = computed(() => !!stoppingSession.value && stoppingSession.value === reviewerChat.value?.id)
+const stopping = computed(() => !!stoppingSession.value && stoppingSession.value === reviewerSessionId.value)
 const isWorking = (status?: string) => ['starting', 'thinking', 'waiting'].includes(status ?? '')
 watch(() => reviewerChat.value?.id, () => { journal.value = '' })
 async function stopReviewer() {
-  const id = reviewerChat.value?.id
+  const id = reviewerSessionId.value
   if (!id || stoppingSession.value) return
   stoppingSession.value = id
   state.error.value = ''
@@ -170,7 +183,7 @@ async function stopReviewer() {
     const result = await agentChatEndpoints.postAgentSessionsByIdByAction({ params: { id, action: 'cancel' }, body: {} })
     if ('session' in result) chats.put(result.session)
   } catch (cause) {
-    if (reviewerChat.value?.id === id) state.error.value = errorText(cause)
+    if (reviewerSessionId.value === id) state.error.value = errorText(cause)
   } finally { stoppingSession.value = '' }
 }
 const reviewerDown = computed(() => detail.value?.review.status === 'open' && !isWorking(reviewerChat.value?.status))
@@ -186,7 +199,17 @@ const phase = computed(() => {
 })
 // Cards under discussion wait for the reviewer's chat to answer.
 const reviewerWorking = computed(() => isWorking(reviewerChat.value?.status))
-const launchBlocked = computed(() => phase.value === 'running' || !!stoppingSession.value || state.reviews.value.some(review =>
+const autoFixRecipientId = computed(() => {
+  const meta = reviewerChat.value?.metadata as Record<string, unknown> | undefined
+  const direct = meta?.plan_review_auto_fix_recipient_session_id
+  if (typeof direct === 'string' && direct) return direct
+  const reviewerId = reviewerSessionId.value
+  if (!reviewerId) return ''
+  return chats.sessions.find(session => (session.metadata as Record<string, unknown> | undefined)?.plan_review_auto_fix_recipient_session_id === reviewerId)?.id ?? ''
+})
+const autoFixRecipientActive = computed(() => Boolean(autoFixRecipientId.value))
+const stopAvailable = computed(() => reviewerWorking.value || autoFixRecipientActive.value)
+const launchBlocked = computed(() => phase.value === 'running' || !!stoppingSession.value || autoFixRecipientActive.value || plannerWorking.value || state.reviews.value.some(review =>
   chats.sessions.some(session => session.id === review.session_id && isWorking(session.status))))
 // Completing the report precedes the end of its agent turn. Only sent discussion messages mean an answer is pending.
 const reviewerAnswering = computed(() => reviewerWorking.value && !!detail.value?.remarks.some(r =>
@@ -256,14 +279,45 @@ async function focusCard(id: string) {
   if (remark) emit('highlight', remark.steps.filter(s => !s.deleted).map(s => s.id))
 }
 // The settings sit in the panel, open until the first review exists and then behind «Новый раунд».
-// They start from the previous round's agent. What to check comes from the review instruction (Settings, project «Инструкции»).
+// They start from the previous round's agent, else from the project's review agent settings.
+// What to check comes from the review instruction (Settings, project «Инструкции»).
 const setupReady = ref(false), setupKey = ref(0), setupOpen = ref(true)
+const autoFixEnabled = ref(false), autoFixTarget = ref<'author' | 'new'>('author')
+const autoFixTargetOptions = [
+  { value: 'author', label: 'Чат автора' },
+  { value: 'new', label: 'Новый агент' },
+]
+let setupLoadToken = 0
 const canLaunch = computed(() => !props.readonly && !props.locked && setupReady.value)
 watch(() => state.reviews.value.length, (n, old) => { if (!old && n) setupOpen.value = false }, { immediate: true })
+async function loadReviewDefaults(token: number, hadSession: boolean) {
+  const projectId = props.projectId, target = props.target
+  try {
+    const response = await projectsEndpoints.gitSettings({ params: { id: projectId } })
+    if (token !== setupLoadToken) return
+    const raw = response && typeof response === 'object' ? response as Record<string, unknown> : {}
+    const values = ((raw.values && typeof raw.values === 'object' ? raw.values : raw) ?? {}) as Record<string, unknown>
+    const fixKey = { plan: 'plan_review_auto_fix', architecture: 'architecture_review_auto_fix', qa: 'qa_review_auto_fix' }[target]
+    autoFixEnabled.value = Boolean(values[fixKey])
+    if (!hadSession) {
+      const configured = typeof values.review_agent_id === 'string' ? values.review_agent_id.trim() : ''
+      const agentId = configured || props.defaultAgentId || ''
+      const model = typeof values.review_agent_model === 'string' ? values.review_agent_model.trim() : ''
+      const effort = typeof values.review_agent_effort === 'string' ? values.review_agent_effort.trim() : ''
+      choice.value = { agent_id: agentId, ...(model ? { model } : {}), ...(effort ? { reasoning_effort: effort } : {}) }
+      setupKey.value++
+    }
+  } catch { /* keep the default agent */ }
+}
 function loadSetup() {
+  const token = ++setupLoadToken
   const session = chats.sessions.find(s => s.id === state.reviews.value[0]?.session_id)
+  const hadSession = !!session
   choice.value = session ? { agent_id: session.agent_id, model: session.model, reasoning_effort: String(session.metadata.reasoningEffort || '') } : { agent_id: props.defaultAgentId || '' }
+  autoFixEnabled.value = false
+  autoFixTarget.value = 'author'
   setupKey.value++; setupReady.value = true
+  void loadReviewDefaults(token, hadSession)
   void loadSkills(props.projectId, props.taskId)
 }
 // Project, group and global skills; the previous round's one stays chosen, else the first (as the server does).
@@ -282,7 +336,7 @@ async function launch() {
   const blocks = wishField.value?.content() ?? []
   const wish = blocks.flatMap(b => b.type === 'text' ? [b.text] : []).join('\n')
   const attachments = blocks.flatMap(b => b.type === 'resource' && 'text' in b.resource ? [{ name: decodeURIComponent(b.resource.uri.replace(/^file:\/+/, '')), content: b.resource.text }] : [])
-  if (await state.run(() => api.launch(props.projectId, props.taskId, { ...choice.value, ...(skill.value ? { skill_id: skill.value } : {}), wish, ...(attachments.length ? { attachments } : {}) }, props.target))) { wishField.value?.clear(); setupOpen.value = false }
+  if (await state.run(() => api.launch(props.projectId, props.taskId, { ...choice.value, ...(skill.value ? { skill_id: skill.value } : {}), wish, ...(attachments.length ? { attachments } : {}), auto_fix: { enabled: autoFixEnabled.value, target: autoFixTarget.value } }, props.target))) { wishField.value?.clear(); setupOpen.value = false }
 }
 // No dialog: the planner that wrote the plan continues if it is free, otherwise a new one starts with the default agent.
 // Sending asks who gets the cards: a free chat of the author (the one that wrote the document is preselected) or a new agent.
@@ -350,6 +404,7 @@ h3, p { margin: 0; } h3 { font-size: var(--fs-md); }
 .setup-label:last-of-type { align-self: start; padding-top: 8px; }
 .setup-label { font-size: var(--fs-xs); color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.4px; }
 .setup-controls { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.setup-auto-fix { flex-wrap: wrap; gap: 8px; }
 .setup-actions { display: flex; justify-content: flex-end; }
 .table-wrap { overflow-x: auto; flex-shrink: 0; }
 table { border-collapse: collapse; width: 100%; font-size: var(--fs-sm); }

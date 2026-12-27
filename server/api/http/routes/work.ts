@@ -53,7 +53,7 @@ work.json('POST /api/projects/:projectId/tasks/:taskId/chat', async (req, res) =
 work.json('POST /api/projects/:projectId/tasks/:taskId/review', async (req, res) => {
   if (getTask(req.params.taskId)?.project_id !== req.params.projectId) return res.status(404).json({ error: 'Task not found' });
   try { res.status(201).json(await launchIndependentReview(req.params.taskId, req.body ?? {})); }
-  catch (error) { res.status(400).json({ error: String(error instanceof Error ? error.message : error) }); }
+  catch (error) { res.status(error instanceof DomainError ? error.status : 400).json({ error: String(error instanceof Error ? error.message : error) }); }
 });
 
 work.json('GET /api/projects/:projectId/tasks/:taskId/check', async (req, res) => {

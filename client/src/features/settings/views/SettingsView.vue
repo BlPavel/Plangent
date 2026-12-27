@@ -119,13 +119,20 @@
 
     <!-- Plan review instruction (global) -->
     <div v-show="tab === 'plan-review'" class="tab-body">
+      <GlobalGitAgent section="plan-review" />
       <CodeFixerInstructionEditor scope="global" :type="LIBRARY_SECTIONS.global['plan-review'].types[0]" />
     </div>
 
     <div v-if="tab === 'architecture-template'" class="tab-body"><PlanTemplateEditor scope="global" :type="LIBRARY_SECTIONS.global['architecture-template'].types[0]" /></div>
-    <div v-if="tab === 'architecture-review'" class="tab-body"><CodeFixerInstructionEditor scope="global" :type="LIBRARY_SECTIONS.global['architecture-review'].types[0]" /></div>
+    <div v-if="tab === 'architecture-review'" class="tab-body">
+      <GlobalGitAgent section="architecture-review" />
+      <CodeFixerInstructionEditor scope="global" :type="LIBRARY_SECTIONS.global['architecture-review'].types[0]" />
+    </div>
     <div v-if="tab === 'qa-template'" class="tab-body"><PlanTemplateEditor scope="global" :type="LIBRARY_SECTIONS.global['qa-template'].types[0]" /></div>
-    <div v-if="tab === 'qa-review'" class="tab-body"><CodeFixerInstructionEditor scope="global" :type="LIBRARY_SECTIONS.global['qa-review'].types[0]" /></div>
+    <div v-if="tab === 'qa-review'" class="tab-body">
+      <GlobalGitAgent section="qa-review" />
+      <CodeFixerInstructionEditor scope="global" :type="LIBRARY_SECTIONS.global['qa-review'].types[0]" />
+    </div>
     <div v-if="tab === 'interview'" class="tab-body"><CodeFixerInstructionEditor scope="global" :type="LIBRARY_SECTIONS.global['interview'].types[0]" /></div>
     <!-- Commit message rules (global) -->
     <div v-show="tab === 'commit-rules'" class="tab-body">

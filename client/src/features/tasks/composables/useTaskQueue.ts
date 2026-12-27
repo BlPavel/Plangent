@@ -125,7 +125,7 @@ export function useTaskQueue(projectId: Ref<string | undefined>, taskId: Ref<str
     const s = list.flatMap(st => st.sessions).find(x => x.id === id)
     if (s) Object.assign(s, patch)
   })
-  const updateStage = (id: string, patch: Partial<Pick<QueueStage, 'pauseAfter'>>) => edit(list => {
+  const updateStage = (id: string, patch: Partial<Pick<QueueStage, 'pauseAfter' | 'reviewAutoFix'>>) => edit(list => {
     const st = list.find(x => x.id === id)
     if (st) Object.assign(st, patch)
   })

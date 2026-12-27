@@ -127,6 +127,18 @@ export function createPlanReviewService(records = createPlanReviewRepository()) 
     notify(taskId, id);
     return detail(projectId, taskId, id);
   }
+  /** Auto-fix accepts every still-open card of the round in one transaction before delivery. */
+  function acceptAllOpen(projectId: string, taskId: string, id: string) {
+    scoped(projectId, taskId, id);
+    const open = store.remarks(id).filter(remark => !remark.closed && remark.status === 'open');
+    if (open.length) {
+      records.transaction(() => {
+        for (const remark of open) store.saveRemark(decide(remark, 'accepted', '', false));
+      });
+      notify(taskId, id);
+    }
+    return detail(projectId, taskId, id);
+  }
   function sent(projectId: string, taskId: string, id: string, keys: string[], sessionId: string) {
     scoped(projectId, taskId, id);
     if (!Array.isArray(keys) || !keys.length || new Set(keys).size !== keys.length || !sessionId) throw new DomainError('Invalid delivery');
@@ -179,7 +191,7 @@ export function createPlanReviewService(records = createPlanReviewRepository()) 
     });
     if (store.listReviews(event.taskId, event.type).length) notify(event.taskId);
   }
-  return { list, create, readyCriteria, detail, addRemark, setOverview, setStatus, decision, addMessage, revise, sent, delivered, requeueUnanswered, onSaved, onMaterialChanged };
+  return { list, create, readyCriteria, detail, addRemark, setOverview, setStatus, decision, addMessage, revise, acceptAllOpen, sent, delivered, requeueUnanswered, onSaved, onMaterialChanged };
 }
 let service: ReturnType<typeof createPlanReviewService> | undefined;
 export const planReviews = () => service ??= createPlanReviewService();

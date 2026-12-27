@@ -26,6 +26,14 @@
       <GitSettingsFields
         :model-value="gitSettings" section="review" :inherited="inherited" :sources="inheritedSources" :group="project.kind === 'group'" @update:model-value="change"
       />
+      <CodeReviewAutoFixFields
+        :model-value="gitSettings" :inherited="inherited" :sources="inheritedSources" @update:model-value="change"
+      />
+    </template>
+    <template v-else-if="prepTarget">
+      <PreparationReviewBehaviorFields
+        :target="prepTarget" :model-value="gitSettings" :inherited="inherited" :sources="inheritedSources" @update:model-value="change"
+      />
     </template>
     <template v-else-if="section === 'queue'">
       <h3 class="settings-section">Выполнение шагов</h3>
@@ -50,7 +58,8 @@
       <span class="review-default-hint">Подставляется при открытии формы ревью.</span>
     </div>
     <GitSettingsFields
-      v-else :model-value="gitSettings" :section="section" :branches="branchNames" :members="members" :members-note="membersNote"
+      v-else-if="section === 'branches' || section === 'mr' || section === 'workspace-files' || section === 'workspace-setup'"
+      :model-value="gitSettings" :section="section" :branches="branchNames" :members="members" :members-note="membersNote"
       :inherited="inherited" :sources="inheritedSources" :group="project.kind === 'group'" @update:model-value="change"
     />
     <p v-if="error" role="alert" class="git-error">{{ error }}</p>
@@ -74,9 +83,18 @@ import { useProjectsStore } from '../stores/projects'
 import GitSettingsFields from './GitSettingsFields.vue'
 import GitAgentFields from './GitAgentFields.vue'
 import ConflictBehaviorFields from './ConflictBehaviorFields.vue'
+import CodeReviewAutoFixFields from './CodeReviewAutoFixFields.vue'
+import PreparationReviewBehaviorFields from './PreparationReviewBehaviorFields.vue'
 
+type Section = 'review-skills' | 'branches' | 'mr' | 'agent' | 'review-agent' | 'queue' | 'workspace-files' | 'workspace-setup' | 'plan-review' | 'architecture-review' | 'qa-review'
+const PREP_TARGETS: Partial<Record<Section, 'plan' | 'architecture' | 'qa'>> = {
+  'plan-review': 'plan',
+  'architecture-review': 'architecture',
+  'qa-review': 'qa',
+}
 /** One page of the project or group settings kept in the git settings: git agents, the review and fixer agents, workspace, branches, merge requests or the queue. Saves as you edit. */
-const props = defineProps<{ projectId: string; section: 'review-skills' | 'branches' | 'mr' | 'agent' | 'review-agent' | 'queue' | 'workspace-files' | 'workspace-setup' }>()
+const props = defineProps<{ projectId: string; section: Section }>()
+const prepTarget = computed(() => PREP_TARGETS[props.section])
 const app = useAppStore(), projects = useProjectsStore()
 const project = computed(() => projects.byId(props.projectId))
 

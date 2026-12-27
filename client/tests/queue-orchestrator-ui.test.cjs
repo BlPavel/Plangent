@@ -118,6 +118,7 @@ function setup(initial = {}) {
         },
       },
     },
+    '@features/code': { AutoFixConfigForm: { render: () => null } },
     '@features/branch-review': { branchReviewEndpoints: { getProjectsByProjectIdBranchReviewSkills: async () => [] } },
     '@shared/markdown': { DocumentLinksKey: Symbol('document-links') },
     'vue-router': { useRouter: () => ({ push() {} }) },
