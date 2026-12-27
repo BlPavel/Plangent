@@ -1,5 +1,5 @@
 import type { Task } from './index';
-import type { MultitaskCloseCheckResponse } from './multitasks';
+import type { MultitaskBranchChoice, MultitaskCloseCheckResponse } from './multitasks';
 export interface Workspace {
     id: string;
     project_id: string;
@@ -93,6 +93,8 @@ export interface PlanTaskInput {
     base_branch?: string;
     branch_name?: string;
     branch?: string;
+    /** Group task: branches chosen at creation for the repositories of the group. */
+    repo_branches?: MultitaskBranchChoice[];
 }
 // HTTP endpoint map: full mounted paths, including the /api prefix.
 import type * as C from "./index";

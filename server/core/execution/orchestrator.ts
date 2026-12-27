@@ -37,6 +37,7 @@ import {
   getPlanFilePath,
   getTask,
   listMultitaskRepoRecords,
+  parseMultitaskBranchChoices,
   updateTask,
   type MultitaskRepoRecord,
 } from '../tasks';
@@ -271,21 +272,8 @@ export class Orchestrator {
     return [...result.values()];
   }
 
-  private readRepoBranches(input: MultitaskBranchChoice[]): Map<string, MultitaskBranchChoice> {
-    const result = new Map<string, MultitaskBranchChoice>();
-    if (!Array.isArray(input)) throw new DomainError('repo_branches must be an array', 400);
-    for (const raw of input) {
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new DomainError('Invalid repo_branches item', 400);
-      const item = raw as MultitaskBranchChoice & Record<string, unknown>;
-      if (typeof item.project_id !== 'string' || !item.project_id.trim()) throw new DomainError('repo_branches project_id is required', 400);
-      if (result.has(item.project_id)) throw new DomainError('Duplicate repo_branches project_id: ' + item.project_id, 400);
-      if (item.place !== 'new' && item.place !== 'existing') throw new DomainError('repo_branches place must be new or existing', 400);
-      for (const field of ['base_branch', 'branch_name', 'branch'] as const) {
-        if (item[field] !== undefined && typeof item[field] !== 'string') throw new DomainError(`Invalid repo_branches ${field}`, 400);
-      }
-      result.set(item.project_id, item);
-    }
-    return result;
+  private readRepoBranches(input: unknown): Map<string, MultitaskBranchChoice> {
+    return new Map(parseMultitaskBranchChoices(input).map(item => [item.project_id, item]));
   }
 
   private validBranch(branch: string, field: string): string {
@@ -297,11 +285,14 @@ export class Orchestrator {
   private async startMultitaskPhase1(parentTask: Task, group: Project, repoBranches: MultitaskBranchChoice[]): Promise<void> {
     if (listMultitaskRepoRecords(parentTask.id).length) return;
     const choices = this.readRepoBranches(repoBranches);
+    const saved = this.readRepoBranches(parentTask.repo_branches ?? []);
     const compositions = this.collectCompositions();
     const compositionIds = new Set(compositions.map(item => item.projectId));
     for (const projectId of choices.keys()) {
       if (!compositionIds.has(projectId)) throw new DomainError('repo_branches references a repository outside the queue: ' + projectId, 400);
     }
+    const effective = new Map(saved);
+    for (const [projectId, choice] of choices) effective.set(projectId, choice);
     const usedSlots = new Set<number>();
     for (const member of groupMembers(group.id)) {
       if (member.kind !== 'project') continue;
@@ -318,7 +309,7 @@ export class Orchestrator {
         throw new DomainError('Multitask queue project must be a Git repository: ' + project.name, 400);
       }
       if (!project.key) throw new DomainError('Multitask queue project requires a key: ' + project.name, 400);
-      const choice = choices.get(project.id);
+      const choice = effective.get(project.id);
       const settings = effectiveGitSettings(project.id).values;
       const place = choice?.place ?? 'new';
       let branch: string, base: string;

@@ -2,7 +2,7 @@
   <div class="work-list">
     <NewWork :key="project.id" :project="project" :members="members" :agents="agents" :default-agent-id="defaultAgentId" @created="onCreated" />
     <div class="work-toolbar">
-      <AppSegmented v-if="!isGroup" :model-value="kind" :options="kinds.map(k => ({ value: k.id, label: `${k.label} (${k.count})` }))" label="Фильтр по виду" @update:model-value="kind = $event as typeof kind" />
+      <AppSegmented :model-value="kind" :options="kinds.map(k => ({ value: k.id, label: `${k.label} (${k.count})` }))" label="Фильтр по виду" @update:model-value="kind = $event as typeof kind" />
       <FormField v-if="isGroup" v-model="owner" type="select" size="sm" class="work-owner">
         <option value="">Все проекты</option>
         <option value="group">Только группа</option>
@@ -13,7 +13,7 @@
 
     <div class="work-groups">
       <p v-if="work.error" role="alert" class="work-error">{{ work.error }}</p>
-      <div v-else-if="!entries.length && !work.loading" class="work-empty"><AppEmptyState title="Пока ничего нет" :description="isGroup ? 'Создайте задачу с планом — её можно вести по нескольким репозиториям группы.' : 'Поручите что-нибудь агенту или создайте задачу.'" /></div>
+      <div v-else-if="!work.entries.length && !work.loading" class="work-empty"><AppEmptyState title="Пока ничего нет" :description="isGroup ? 'Создайте задачу с планом для группы или задачу/поручение для проекта группы.' : 'Поручите что-нибудь агенту или создайте задачу.'" /></div>
       <AppEmptyState v-else-if="!shown.length" small>Под фильтр ничего не подходит.</AppEmptyState>
       <section v-for="g in groups" :key="g.id" class="work-group">
         <h3 :class="{ clickable: g.id === 'done', attention: g.id === 'attention' }" @click="g.id === 'done' && (doneOpen = !doneOpen)">
@@ -56,7 +56,7 @@
                   <AppButton :variant="e.state.group === 'attention' ? 'primary' : 'subtle'" size="sm" :disabled="blocked(e)" @click.stop="open(e)">{{ actionLabel(e) }}</AppButton>
                 </template>
                 <template v-else>
-                  <AppButton v-if="e.state.action === 'errand' && !isGroup" variant="subtle" size="sm" :disabled="blocked(e)" @click.stop="startFollowUp(e.task)">Поручение по этой</AppButton>
+                  <AppButton v-if="e.state.action === 'errand'" variant="subtle" size="sm" :disabled="blocked(e)" @click.stop="startFollowUp(e.task)">Поручение по этой</AppButton>
                   <AppButton v-else variant="subtle" size="sm" :disabled="blocked(e)" @click.stop="reopen(e.task)">Открыть снова</AppButton>
                 </template>
                 <span class="work-menu" @click.stop><AppMenu :items="rowMenu(e)" size="sm" title="Действия с работой" /></span>
@@ -111,11 +111,9 @@ const kind = ref<'all' | 'task' | 'errand'>('all'), owner = ref(''), search = re
 const ids = computed(() => [props.project.id, ...(isGroup.value ? props.members.map(m => m.id) : [])])
 watch(ids, value => void work.load(value), { immediate: true })
 
-/** A group has only tasks with a plan: errands of its projects are not shown here. */
-const entries = computed(() => isGroup.value ? work.entries.filter(e => e.task.kind !== 'errand') : work.entries)
 const matching = computed(() => {
   const q = search.value.trim().toLowerCase()
-  return entries.value.filter(e =>
+  return work.entries.filter(e =>
     (!owner.value || (owner.value === 'group' ? e.task.project_id === props.project.id : e.task.project_id === owner.value)) &&
     (!q || (e.task.title ?? '').toLowerCase().includes(q) || (e.task.external_key ?? '').toLowerCase().includes(q)))
 })
@@ -124,7 +122,7 @@ const kinds = computed(() => [
   { id: 'task' as const, label: 'Задачи', count: matching.value.filter(e => e.task.kind === 'task').length },
   { id: 'errand' as const, label: '⚡ Поручения', count: matching.value.filter(e => e.task.kind === 'errand').length },
 ])
-const shown = computed(() => isGroup.value ? matching.value : matching.value.filter(e => kind.value === 'all' || e.task.kind === kind.value))
+const shown = computed(() => matching.value.filter(e => kind.value === 'all' || e.task.kind === kind.value))
 const groups = computed(() => workGroups
   .map(g => ({ ...g, items: shown.value.filter(e => e.state.group === g.id) }))
   .filter(g => g.items.length))

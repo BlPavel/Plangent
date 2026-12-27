@@ -19,6 +19,7 @@ function count(db: Database.Database, table: string): number {
 
 function assertMultitaskSchema(db: Database.Database): void {
   assert.ok(columns(db, 'tasks').includes('parent_task_id'));
+  assert.ok(columns(db, 'tasks').includes('repo_branches_json'));
   const indexList = db.prepare('PRAGMA index_list(tasks)').all() as { name: string }[];
   const indexedColumns = indexList.map(index =>
     (db.prepare(`PRAGMA index_info(${JSON.stringify(index.name)})`).all() as { name: string }[]).map(column => column.name));

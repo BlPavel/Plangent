@@ -1,18 +1,22 @@
 <template>
   <form class="nw" @submit.prevent="submit">
     <div class="nw-head">
-      <AppSegmented v-if="!isGroup" :model-value="kind" :options="[{ value: 'errand', label: '⚡ Поручение' }, { value: 'task', label: '📋 Задача с планом' }]" label="Что создать" @update:model-value="kind = $event as 'errand' | 'task'" />
-      <span class="nw-hint">{{ isGroup ? '📋 Задача с планом — анализ, план и очередь шагов.' : effectiveKind === 'errand' ? 'Сразу к делу, без анализа и плана. Подробности напишете агенту в чате.' : 'Анализ, план и очередь шагов.' }}</span>
+      <AppSegmented :model-value="effectiveKind" :options="kindOptions" label="Что создать" @update:model-value="kind = $event as 'errand' | 'task'" />
+      <span class="nw-hint">{{ isGroupTask ? '📋 Задача с планом для группы. Поручения — для проектов группы.' : effectiveKind === 'errand' ? 'Сразу к делу, без анализа и плана. Подробности напишете агенту в чате.' : 'Анализ, план и очередь шагов.' }}</span>
     </div>
     <div class="nw-box">
       <div class="nw-fields">
         <AppInput v-model="number" class="nw-number" mono placeholder="Номер задачи" aria-label="Номер задачи" maxlength="100" :disabled="busy" />
         <AppInput
           v-model="title" class="nw-title" block aria-label="Описание" maxlength="300" :disabled="busy"
-          :placeholder="kind === 'errand' ? 'Что нужно сделать? Например: поправить вёрстку в профиле' : 'Описание задачи'"
+          :placeholder="effectiveKind === 'errand' ? 'Что нужно сделать? Например: поправить вёрстку в профиле' : 'Описание задачи'"
         />
       </div>
       <div class="nw-bar">
+        <FormField v-if="isGroup && members.length" v-model="owner" type="select" size="sm" class="nw-owner" aria-label="Где">
+          <option v-if="effectiveKind !== 'errand'" value="">🗂️ Вся группа</option>
+          <option v-for="m in members" :key="m.id" :value="m.id">📁 {{ m.name }}</option>
+        </FormField>
         <template v-if="effectiveKind === 'errand'">
           <AppSelect v-model="agentId" :options="agentList" size="sm" variant="subtle" heading="Агент, который выполнит поручение" placeholder="Агент" />
           <AgentSettingsBar class="nw-settings" placement="bottom" :policy="policy" :selects="resolvedSelects" @policy="policy = $event" @change="pick">
@@ -20,13 +24,10 @@
             <span v-else-if="optionsState" class="nw-note" :title="optionsState">Нет настроек агента · <AppButton variant="link" size="xs" @click="retry">повторить</AppButton></span>
           </AgentSettingsBar>
         </template>
-        <FormField v-else-if="isGroup && members.length" v-model="owner" type="select" size="sm" class="nw-owner" aria-label="Где">
-          <option value="">🗂️ Вся группа</option>
-          <option v-for="m in members" :key="m.id" :value="m.id">📁 {{ m.name }}</option>
-        </FormField>
         <!-- The branch is chosen the same way for an errand and a task with a plan; a task chooses its review when the execution starts. -->
         <div class="nw-send">
-          <WhereToWork ref="where" v-model="place" :project-id="project.id" :ordinary="!isGroup" :taken="taken" />
+          <AppButton v-if="isGroupTask" variant="subtle" size="sm" data-group-branches @click="openGroupBranches(false)">{{ groupBranchesLabel }}</AppButton>
+          <WhereToWork v-else ref="where" v-model="place" :project-id="targetProject.id" ordinary :taken="takenFor(targetProject.id)" />
           <AppSwitch v-if="effectiveKind === 'errand'" v-model="review" :title="review ? 'После выполнения агент-ревьюер проверит изменения' : 'Без автоматического ревью агентом'">Ревью</AppSwitch>
           <AppButton type="submit" variant="blue" size="sm" :disabled="!canSubmit">{{ busy ? 'Создаю…' : effectiveKind === 'errand' ? '⚡ Поручить' : 'Создать задачу' }}</AppButton>
         </div>
@@ -38,7 +39,7 @@
         </div>
         <div v-for="(row, index) in reviewers" :key="row.id" class="nw-reviewer">
           <div class="nw-reviewer-head">
-            <ReviewAgentBar class="nw-reviewer-agent" label="Агент проверки" read-only :project-id="project.id" :fallback-agent-id="defaultAgentId" :disabled="busy" @change="setReviewerAgent(row, $event)" />
+            <ReviewAgentBar class="nw-reviewer-agent" label="Агент проверки" read-only :project-id="targetProject.id" :fallback-agent-id="targetDefaultAgentId" :disabled="busy" @change="setReviewerAgent(row, $event)" />
             <AppButton v-if="reviewers.length > 1" type="button" variant="danger-ghost" size="xs" icon :disabled="busy" title="Убрать ревьюера" :aria-label="'Убрать ревьюера ' + (index + 1)" @click="removeReviewer(row.id)"><IconTrash /></AppButton>
           </div>
           <div class="nw-reviewer-fields">
@@ -51,6 +52,13 @@
       </div>
     </div>
     <p v-if="error" class="nw-error" role="alert">{{ error }}</p>
+    <GroupBranchesModal
+      v-model="groupBranchesOpen"
+      :repos="groupRepos"
+      :initial="groupRepoBranches"
+      :confirm-label="submitAfterBranches ? 'Создать задачу' : 'Применить'"
+      @confirm="applyGroupBranches"
+    />
   </form>
 </template>
 <script setup lang="ts">
@@ -61,7 +69,7 @@ import { IconTrash } from '@shared/ui/icons'
 
 import { useDraft } from '@core/composables/useDraft'
 import { computed, ref, watch } from 'vue'
-import type { Agent, CodeReviewerChoice, ErrandReviewer, Project, Task } from '@contracts'
+import type { Agent, CodeReviewerChoice, ErrandReviewer, MultitaskBranchChoice, Project, Task } from '@contracts'
 import { AgentSettingsBar, ReviewAgentBar, useAgentLaunchOptions, type ReviewAgentPick } from '@features/agent-chat'
 import { branchReviewEndpoints } from '@features/branch-review'
 import { gitApi } from '@features/code'
@@ -71,6 +79,7 @@ import FormField from '@shared/ui/FormField.vue'
 import { workApi } from '../api'
 import { useWorkStore } from '../stores/work'
 import WhereToWork, { type WorkPlace } from './WhereToWork.vue'
+import GroupBranchesModal from './GroupBranchesModal.vue'
 
 const props = defineProps<{ project: Project; members: Project[]; agents: Agent[]; defaultAgentId?: string | null }>()
 const emit = defineEmits<{ created: [task: Task, tab: string] }>()
@@ -78,9 +87,24 @@ const work = useWorkStore()
 const isGroup = computed(() => props.project.kind === 'group')
 const kind = ref<'errand' | 'task'>(localStorage.getItem('work.newKind') === 'task' ? 'task' : 'errand')
 watch(kind, value => localStorage.setItem('work.newKind', value))
-/** A group has no errands: only a task with a plan that can run across repositories. */
-const effectiveKind = computed<'errand' | 'task'>(() => isGroup.value ? 'task' : kind.value)
 const number = useDraft(() => `project:${props.project.id}:new-work:number`, () => ''), title = useDraft(() => `project:${props.project.id}:new-work:title`, () => ''), owner = useDraft(() => `project:${props.project.id}:new-work:owner`, () => ''), busy = ref(false), error = ref('')
+const groupRepos = computed(() => props.members.filter(member => member.kind === 'project'))
+const ownerProject = computed(() => isGroup.value && owner.value ? props.members.find(member => member.id === owner.value) ?? null : null)
+const targetProject = computed<Project>(() => ownerProject.value ?? props.project)
+const isGroupTask = computed(() => targetProject.value.kind === 'group')
+/** The group itself has only task plans; errands are created for a project of the group. */
+const errandAvailable = computed(() => !isGroup.value || groupRepos.value.length > 0)
+const effectiveKind = computed<'errand' | 'task'>(() => kind.value === 'errand' && errandAvailable.value ? 'errand' : 'task')
+const kindOptions = computed(() => [
+  { value: 'errand', label: '⚡ Поручение', ...(!errandAvailable.value ? { disabled: true, title: 'В группе нет проектов' } : {}) },
+  { value: 'task', label: '📋 Задача с планом' },
+])
+watch([kind, () => props.project.id, () => props.members.map(member => member.id).join(',')], () => {
+  if (!isGroup.value || kind.value !== 'errand' || ownerProject.value) return
+  const first = groupRepos.value[0]
+  if (first) owner.value = first.id
+}, { immediate: true })
+const targetDefaultAgentId = computed(() => targetProject.value.kind === 'project' ? targetProject.value.default_agent_id ?? props.defaultAgentId : props.defaultAgentId)
 
 // Errand: who does it and how — chosen every time, starting from the project's agent and its own settings.
 const agentId = ref(''), policy = ref('allow-all'), review = ref(false)
@@ -92,7 +116,7 @@ const originLabels: Record<string, string> = { direct: 'проект', group: '�
 const defaultSkill = computed(() => reviewSkills.value.find(s => s.is_default)?.id ?? '')
 const skillOptions = computed(() => [{ value: '', label: 'Без скилла' },
   ...reviewSkills.value.map(s => ({ value: s.id, label: s.origin ? `${s.title} · ${originLabels[s.origin] ?? s.origin}` : s.title }))])
-const reviewConfigured = computed(() => effectiveKind.value === 'errand' && review.value && !isGroup.value)
+const reviewConfigured = computed(() => effectiveKind.value === 'errand' && review.value && !isGroupTask.value)
 function addReviewer() {
   reviewers.value.push({ id: nextReviewerId++, choice: { skill_id: defaultSkill.value }, skillTouched: false })
 }
@@ -108,30 +132,58 @@ function setReviewerContext(row: ReviewerRow, context: string) {
   row.choice = { ...row.choice, context }
 }
 const agentList = computed(() => props.agents.filter(a => a.active).map(a => ({ value: a.id, label: a.name })))
-const fallbackAgent = () => (props.defaultAgentId && agentList.value.some(a => a.value === props.defaultAgentId) ? props.defaultAgentId : agentList.value[0]?.value ?? '')
-watch(() => [props.project.id, agentList.value.length], () => { if (!agentList.value.some(a => a.value === agentId.value)) agentId.value = fallbackAgent() }, { immediate: true })
+const fallbackAgent = () => {
+  const preferred = targetDefaultAgentId.value
+  return preferred && agentList.value.some(a => a.value === preferred) ? preferred : agentList.value[0]?.value ?? ''
+}
+watch(() => [props.project.id, owner.value], () => { agentId.value = fallbackAgent() }, { immediate: true })
+watch(() => agentList.value.length, () => { if (!agentList.value.some(a => a.value === agentId.value)) agentId.value = fallbackAgent() })
 const { resolvedSelects, state: optionsState, launch, pick, retry } = useAgentLaunchOptions(agentId)
 const place = ref<WorkPlace>({ place: 'new', branch_name: '', base_branch: '', branch: '' })
 const where = ref<InstanceType<typeof WhereToWork>>()
-/** Branches other works of the project already have: one branch cannot be open in two folders. */
-const taken = computed(() => Object.fromEntries(work.entries.filter(e => e.workspace && e.workspace.status !== 'removed' && !e.task.closed_at)
-  .map(e => [e.workspace!.branch, e.task.title || e.task.external_key || e.task.key])))
-// «Ревью» starts as the project's setting; a group has no such setting.
-watch(() => props.project.id, async id => {
+const groupBranchesOpen = ref(false)
+const groupRepoBranches = ref<MultitaskBranchChoice[]>([])
+const groupBranchesConfirmed = ref(false)
+const submitAfterBranches = ref(false)
+const groupBranchesLabel = computed(() => 'Ветки репозиториев' + (groupBranchesConfirmed.value && groupRepoBranches.value.length ? ` · ${groupRepoBranches.value.length}` : ''))
+function openGroupBranches(afterSubmit = false) {
+  submitAfterBranches.value = afterSubmit
+  groupBranchesOpen.value = true
+}
+function applyGroupBranches(choices: MultitaskBranchChoice[]) {
+  groupRepoBranches.value = choices
+  groupBranchesConfirmed.value = true
+  if (submitAfterBranches.value) {
+    submitAfterBranches.value = false
+    void submit()
+  }
+}
+function takenFor(projectId: string): Record<string, string> {
+  return Object.fromEntries(work.entries.filter(e => e.task.project_id === projectId && e.workspace && e.workspace.status !== 'removed' && !e.task.closed_at)
+    .map(e => [e.workspace!.branch.replace(/^origin\//, ''), e.task.title || e.task.external_key || e.task.key]))
+}
+watch(() => props.project.id, () => {
+  groupBranchesOpen.value = false
+  groupRepoBranches.value = []
+  groupBranchesConfirmed.value = false
+  submitAfterBranches.value = false
+}, { immediate: true })
+// «Ревью» and its skills come from the project the work is created in (a member project or the ordinary project).
+watch(() => targetProject.value.id, async (id, _old, cleanup) => {
+  let stale = false
+  cleanup(() => { stale = true })
   place.value = { place: 'new', branch_name: '', base_branch: '', branch: '' }
   review.value = false
   reviewers.value = []
-  if (isGroup.value) return
-  try { const settings = await gitApi.settings(id); if (id === props.project.id) review.value = !!settings.auto_review } catch { /* keep off */ }
-}, { immediate: true })
-watch(() => props.project.id, async (id, _old, cleanup) => {
-  let stale = false
-  cleanup(() => { stale = true })
   reviewSkills.value = []
-  if (isGroup.value) return
+  if (isGroupTask.value) return
+  try {
+    const settings = await gitApi.settings(id)
+    if (!stale && id === targetProject.value.id) review.value = !!settings.auto_review
+  } catch { /* keep off */ }
   try {
     const value = await branchReviewEndpoints.getProjectsByProjectIdBranchReviewSkills({ params: { projectId: id } })
-    if (!stale) reviewSkills.value = value
+    if (!stale && id === targetProject.value.id && !isGroupTask.value) reviewSkills.value = value
   } catch { /* the review can run without a skill */ }
 }, { immediate: true })
 watch(defaultSkill, skill => {
@@ -144,7 +196,7 @@ watch(reviewConfigured, visible => {
   if (visible) addReviewer()
 }, { immediate: true })
 
-const placeReady = computed(() => isGroup.value || !where.value?.invalid)
+const placeReady = computed(() => isGroupTask.value || !where.value?.invalid)
 const reviewReady = computed(() => !reviewConfigured.value || (reviewers.value.length > 0 && reviewers.value.every(row => !!row.choice.agent_id)))
 const canSubmit = computed(() => !busy.value && !!(number.value.trim() || title.value.trim()) && placeReady.value && reviewReady.value
   && (effectiveKind.value === 'task' || !!agentId.value))
@@ -158,9 +210,18 @@ function errandReviewers(): ErrandReviewer[] {
 }
 
 async function submit() {
+  if (busy.value) return
+  if (!number.value.trim() && !title.value.trim()) {
+    if (!placeReady.value) where.value?.openPicker()
+    error.value = 'Укажите номер задачи или описание'
+    return
+  }
+  if (isGroupTask.value && !groupBranchesConfirmed.value) {
+    openGroupBranches(true)
+    return
+  }
   if (!canSubmit.value) {
     if (!placeReady.value) where.value?.openPicker()
-    else if (!number.value.trim() && !title.value.trim()) error.value = 'Укажите номер задачи или описание'
     return
   }
   busy.value = true; error.value = ''
@@ -168,21 +229,26 @@ async function submit() {
     const p = place.value
     const common = {
       title: title.value.trim(), external_key: number.value.trim(),
-      ...(isGroup.value ? {} : p.place === 'new' ? { place: 'new' as const, branch_name: p.branch_name, base_branch: p.base_branch } : { place: 'existing' as const, branch: p.branch, base_branch: p.base_branch }),
+      ...(isGroupTask.value
+        ? { repo_branches: groupRepoBranches.value.map(choice => ({ ...choice })) }
+        : p.place === 'new'
+          ? { place: 'new' as const, branch_name: p.branch_name, base_branch: p.base_branch }
+          : { place: 'existing' as const, branch: p.branch, base_branch: p.base_branch }),
     }
     if (effectiveKind.value === 'errand') {
       const chosen = reviewConfigured.value ? errandReviewers() : []
       const first = chosen[0]
-      const { task } = await workApi.errand(props.project.id, { ...common, auto_review: review.value,
+      const { task } = await workApi.errand(targetProject.value.id, { ...common, auto_review: review.value,
         ...(first ? { review_agent: { agent_id: first.agent_id, model: first.model ?? '', effort: first.effort ?? '' }, review_reviewers: chosen } : {}),
         agent_id: agentId.value, policy: policy.value, ...launch() })
       emit('created', task, 'chat')
     } else {
-      const { task } = await workApi.planTask(owner.value || props.project.id, common)
+      const { task } = await workApi.planTask(targetProject.value.id, common)
       emit('created', task, 'analysis')
     }
     number.value = ''; title.value = ''
-    if (!isGroup.value) place.value = { ...place.value, branch_name: '', branch: '' }
+    if (!isGroupTask.value) place.value = { ...place.value, branch_name: '', branch: '' }
+    if (isGroupTask.value) { groupRepoBranches.value = []; groupBranchesConfirmed.value = false }
   } catch (cause) { error.value = (cause instanceof Error ? cause.message : String(cause)).replace(/^Error:\s*/, '') }
   finally { busy.value = false }
 }

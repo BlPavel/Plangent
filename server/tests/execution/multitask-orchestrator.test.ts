@@ -170,6 +170,42 @@ test('multitask orchestrator: two-phase start, lazy links, parallel stage, step 
         await tasks.deleteTask(task.id, { discard: true });
       });
 
+      await t.test('branches saved at group task creation are used at first start', async () => {
+        const planTasks = await import('../../core/work/plan-tasks');
+        const saved = await planTasks.createPlanTask(group.id, {
+          title: 'Saved branches task',
+          external_key: 'SAVED-BRANCHES',
+          repo_branches: [
+            { project_id: projectA.id, place: 'new', branch_name: 'feature/saved-a', base_branch: 'main' },
+            { project_id: projectB.id, place: 'existing', branch: 'feature/saved-b' },
+            { project_id: projectC.id, place: 'new', branch_name: 'feature/saved-unused', base_branch: 'main' },
+          ],
+        });
+        assert.deepEqual(tasks.getTask(saved.id)?.repo_branches, [
+          { project_id: projectA.id, place: 'new', branch_name: 'feature/saved-a', base_branch: 'main' },
+          { project_id: projectB.id, place: 'existing', branch: 'feature/saved-b' },
+          { project_id: projectC.id, place: 'new', branch_name: 'feature/saved-unused', base_branch: 'main' },
+        ]);
+        git(repoB, 'branch', 'feature/saved-b');
+        preparation.createPlan({ task_id: saved.id, content: planAB });
+        queueWith(saved.id, [
+          { sessions: [{ agentId: plainAgent.id, points: ['p1'], projectId: projectA.id }] },
+          { sessions: [{ agentId: plainAgent.id, points: ['p2'], projectId: projectB.id }] },
+        ]);
+        const savedOrch = new execution.Orchestrator(execution.getQueue(saved.id, group.id));
+        orchestrators.push(savedOrch);
+        await savedOrch.start();
+        const savedRecords = tasks.listMultitaskRepoRecords(saved.id);
+        assert.deepEqual(savedRecords.map(record => record.project_id).sort(), [projectA.id, projectB.id].sort());
+        const childA = tasks.getTask(savedRecords.find(record => record.project_id === projectA.id)!.child_task_id)!;
+        const childB = tasks.getTask(savedRecords.find(record => record.project_id === projectB.id)!.child_task_id)!;
+        assert.equal(workspaces.activeWorkspace(childA.id)?.branch, 'feature/saved-a');
+        assert.equal(workspaces.activeWorkspace(childA.id)?.base_branch, 'main');
+        assert.equal(workspaces.activeWorkspace(childB.id)?.branch, 'feature/saved-b');
+        assert.equal(git(repoC, 'branch', '--list', 'feature/saved-unused'), '');
+        await savedOrch.stop();
+      });
+
       await t.test('queue validation rejects sessions without a projectId and points from another repository', async () => {
         const task = tasks.createTask({ project_id: group.id, title: 'Queue validation' });
         preparation.createPlan({ task_id: task.id, content: planAB });

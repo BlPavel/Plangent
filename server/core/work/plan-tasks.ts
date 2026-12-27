@@ -1,6 +1,6 @@
 import type { PlanTaskInput, Task } from '../../models';
-import { createTask, getTask } from '../tasks';
-import { getProject } from '../projects';
+import { createTask, getTask, parseMultitaskBranchChoices } from '../tasks';
+import { getProject, groupMembers } from '../projects';
 import { listSessions } from '../agents';
 import { broadcast, onBroadcast } from '../shared';
 import { DomainError } from '../../models/domain-error';
@@ -16,8 +16,18 @@ export async function createPlanTask(projectId: string, input: PlanTaskInput, cr
   const reviewAgent = readReviewAgent(input.review_agent);
   // Without a place the branch is chosen when the execution starts (a group's work, older clients).
   const place = input.place === undefined ? null : await readWorkPlace(project, input);
+  let repoBranches: ReturnType<typeof parseMultitaskBranchChoices> | undefined;
+  if (input.repo_branches !== undefined) {
+    if (project.kind !== 'group') throw new DomainError('repo_branches is only supported for a group task', 400);
+    repoBranches = parseMultitaskBranchChoices(input.repo_branches);
+    const memberIds = new Set(groupMembers(project.id).filter(member => member.kind === 'project').map(member => member.id));
+    for (const choice of repoBranches) {
+      if (!memberIds.has(choice.project_id)) throw new DomainError('repo_branches references a repository outside the group: ' + choice.project_id, 400);
+    }
+  }
   const task = createTask({ project_id: projectId, kind: 'task', title: title || undefined, external_key: externalKey || null,
-    auto_review: input.auto_review ?? false, review_agent: reviewAgent ?? null });
+    auto_review: input.auto_review ?? false, review_agent: reviewAgent ?? null,
+    ...(repoBranches !== undefined ? { repo_branches: repoBranches } : {}) });
   created?.(task);
   if (place) await prepareWorkPlace(task.id, project, place);
   broadcast({ type: 'task_updated', taskId: task.id, projectId });

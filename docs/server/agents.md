@@ -338,7 +338,11 @@ developer approval on `ask`, and blocks on `deny` or any failed check.
   agent.
 - OpenCode receives a session-local `OPENCODE_CONFIG_CONTENT` permission
   ruleset that asks for every tool action, routing its native tools through
-  ACP permission requests.
+  ACP permission requests. Plangent's own MCP tools (`plangent_*`) are allowed
+  after the catch-all ask rule: OpenCode Code Mode reports permission requests
+  for nested tools under the outer `execute` tool call, where the ACP
+  permission path cannot recognize them, while the MCP server itself enforces
+  the session role and policy.
 
 Other adapters and tools rely on permission requests or filesystem callbacks
 before accessing local files; an adapter operation that bypasses both ACP and

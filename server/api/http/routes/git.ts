@@ -30,7 +30,8 @@ export async function gitRouteOperation(req: Request, res: import('../typed-rout
 }
 
 gitRouterRoutes.json('GET /api/projects/:projectId/git/repository', async (req, res) => { try { 
-  res.json(await repositoryState(req.params.projectId, gitRoot(req)));
+  const root = req.query.workspace === '' ? resolveGitRoot(req.params.projectId, null) : gitRoot(req);
+  res.json(await repositoryState(req.params.projectId, root));
  } catch (routeError) { return handleRouteError(routeError, res); } });
 // `agent` — who actually does the git work here, so the screens can name it without repeating the fallback rules.
 gitRouterRoutes.json('GET /api/projects/:projectId/git/settings', async (req, res) => { try { 

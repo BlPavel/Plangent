@@ -25,6 +25,7 @@ test('work roots: task numbering, HTTP, subscriptions, review, baseline and para
   const { captureTaskBaseCommit } = await import('../../core-services').then(() => import('../../core/git/repo/base-commit'));
   const { insertWorkspace, updateWorkspace } = await import('../../core-services').then(() => import('../../core/workspaces/store'));
   const { rootForTask, rootForWorkspace, rootForSession } = await import('../../core-services').then(() => import('../../core/workspaces/roots'));
+  const { setViewing } = await import('../../core/workspaces/viewing');
   const { initSessions, getSession, updateSession, history, listSessions } = await import('../../core-services').then(() => import('../../core/agents/sessions/sessions'));
   const { createFinishService } = await import('../../core-services').then(() => import('../../core/git/finish'));
   const { activeFinish, insertFinish, getFinish } = await import('../../core-services').then(() => import('../../core/git/finish/store'));
@@ -108,6 +109,13 @@ test('work roots: task numbering, HTTP, subscriptions, review, baseline and para
       assert.equal((await captureTaskBaseCommit(first.id)).base_commit, head);
       assert.notEqual(head, git(repo, 'rev-parse', 'HEAD'));
       assert.equal(rootForTask(first.id), workspaces[0].path);
+      setViewing(project.id, workspaces[0].id);
+      try {
+        assert.equal((await (await request('/git/repository')).json() as { branch: string }).branch, workspaces[0].branch);
+        assert.equal((await (await request('/git/repository?workspace=')).json() as { branch: string }).branch, 'main');
+      } finally {
+        setViewing(project.id, null);
+      }
     });
     await t.test('subscriptions are independent for both workspaces', async () => {
       const socket = new WebSocket(base.replace('http:', 'ws:'));

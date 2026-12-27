@@ -483,22 +483,21 @@ test('execution roots, errands, task chats and independent review rounds', async
         assert.equal(sessions.getSession(id).metadata.work_done, undefined, 'a later discussion cannot complete the interrupted work');
       });
     }
-    await t.test('group errands and tasks use group folder without workspaces', async () => {
+    await t.test('group errands are rejected, member errands work, and group tasks use the group folder without workspaces', async () => {
       const group = projects.createProject({ name: 'Group', kind: 'group', default_agent_id: agent.id });
-      const errand = await createErrand(group.id, { text: 'Group work', agent_id: agent.id });
-      assert.equal(workspaces.activeWorkspace(errand.task.id), null);
+      await assert.rejects(
+        () => createErrand(group.id, { text: 'Group work', agent_id: agent.id }),
+        /Поручение нельзя создать для группы/,
+      );
+      assert.equal(tasks.listTasks(group.id).filter(task => task.kind === 'errand').length, 0);
+      const member = projects.createProject({ name: 'Member', repo_path: repo, group_id: group.id, default_agent_id: agent.id, git_settings: { base_branch: 'main' } });
+      const errand = await createErrand(member.id, { text: 'Member work', agent_id: agent.id });
+      const workspace = workspaces.activeWorkspace(errand.task.id);
+      assert.ok(workspace);
+      assert.equal(errand.task.project_id, member.id);
+      assert.equal(errand.task.kind, 'errand');
       await until(() => sessions.history(errand.session.id).some(e => e.type === 'turn_end'));
-      assert.equal(await workspaces.rootForSession(errand.session), group.repo_path);
-      const reviewer = await taskReview.launchIndependentReview(errand.task.id);
-      const finding = await taskReview.addTaskRemark(reviewer, { scope: 'general', kind: 'fix', text: 'Review group work' });
-      await taskReview.submitTaskReview(sessions.getSession(reviewer.id), 'Group review');
-      await host.closeSession(reviewer.id);
-      const check = await fetch(base + '/projects/' + group.id + '/tasks/' + errand.task.id + '/check');
-      assert.equal(check.status, 200);
-      const sent = await post('/projects/' + group.id + '/tasks/' + errand.task.id + '/check/send', { item_ids: [finding.item.id] });
-      assert.equal(sent.status, 200);
-      await until(() => sessions.getSession(errand.session.id).status === 'ready');
-      assert.equal((await reviews(undefined, errand.task.id).getAgentReview(sessions.getSession(errand.session.id))).assigned[0].id, finding.item.id);
+      assert.equal(await workspaces.rootForSession(errand.session), workspace.path);
       const task = tasks.createTask({ project_id: group.id });
       await prepareWork(task.id);
       assert.equal(workspaces.activeWorkspace(task.id), null);

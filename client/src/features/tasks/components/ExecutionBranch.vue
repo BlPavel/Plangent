@@ -10,7 +10,7 @@
       <div v-else class="branch-table" role="table" aria-label="Ветки репозиториев очереди">
         <div class="branch-row branch-row-head" role="row">
           <span role="columnheader">Репозиторий</span>
-          <span role="columnheader">Ветка выполнения</span>
+          <span role="columnheader" class="branch-col-branch">Ветка выполнения</span>
         </div>
         <div v-for="repo in queuedRepos" :key="repo.id" class="branch-row" role="row" :data-repo-branch="repo.id">
           <div class="branch-repo" role="cell">
@@ -107,8 +107,22 @@ const places = ref<Record<string, WorkPlace>>({})
 function defaultPlace(repo: Project): WorkPlace {
   return { place: 'new', branch_name: commonBranchName.value, base_branch: repo.git_settings?.base_branch ?? '', branch: '' }
 }
+function savedPlace(repo: Project): WorkPlace | null {
+  const choice = (props.task.repo_branches ?? []).find(item => item.project_id === repo.id)
+  if (!choice) return null
+  const fallback = defaultPlace(repo)
+  if (choice.place === 'existing') {
+    return { place: 'existing', branch: (choice.branch ?? choice.branch_name ?? '').replace(/^origin\//, ''), branch_name: '', base_branch: choice.base_branch ?? '' }
+  }
+  return {
+    place: 'new',
+    branch_name: choice.branch_name ?? choice.branch ?? fallback.branch_name,
+    base_branch: choice.base_branch ?? fallback.base_branch,
+    branch: '',
+  }
+}
 function placeOf(repo: Project): WorkPlace {
-  return places.value[repo.id] ?? defaultPlace(repo)
+  return places.value[repo.id] ?? savedPlace(repo) ?? defaultPlace(repo)
 }
 function serializeChoices(): MultitaskBranchChoice[] {
   return queuedRepos.value.map(repo => {
@@ -131,13 +145,13 @@ function updatePlace(projectId: string, value: WorkPlace) {
   places.value = { ...places.value, [projectId]: value }
   emitChoices()
 }
-watch(queuedRepos, repos => {
+watch([queuedRepos, () => props.task.repo_branches], ([repos]) => {
   const next: Record<string, WorkPlace> = {}
   for (const repo of repos) {
     const current = places.value[repo.id]
     next[repo.id] = current
       ? { ...current, base_branch: current.base_branch || repo.git_settings?.base_branch || '' }
-      : defaultPlace(repo)
+      : savedPlace(repo) ?? defaultPlace(repo)
   }
   places.value = next
   emitChoices()
@@ -226,6 +240,8 @@ defineExpose({ choices: serializeChoices, validate: validateChoices })
 .branch-row { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(0, 2fr); align-items: center; gap: 10px; padding: 4px 0; }
 .branch-row + .branch-row { border-top: 1px solid var(--border); padding-top: 6px; }
 .branch-row-head { font-size: var(--fs-xs); color: var(--text-faint); text-transform: uppercase; letter-spacing: 0.4px; }
+/* The branch trigger is a .btn-sm: 12px padding + 1px border, so its content starts 13px inside the column. */
+.branch-col-branch { padding-inline-start: 13px; }
 .branch-repo { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .branch-repo-key { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--blue-hover); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .branch-repo-name { font-size: var(--fs-sm); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -13,6 +13,8 @@ export interface Task {
     origin_task_id: string | null;
     /** Родительская групповая задача для дочерней задачи мультизадачи. */
     parent_task_id?: string | null;
+    /** Ветки, выбранные при создании групповой задачи, по репозиториям группы. */
+    repo_branches?: import('./multitasks').MultitaskBranchChoice[];
     base_commit?: string | null;
     external_key?: string | null;
     base_branch?: string | null;

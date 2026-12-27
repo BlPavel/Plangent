@@ -577,6 +577,11 @@ pub fn configure_antigravity_hook(
 
 /// OpenCode has an ordered V2 permission ruleset instead of command hooks:
 /// asking for every action routes native tools through ACP permission requests.
+/// Plangent's own MCP tools are allowed after the catch-all ask rule: the MCP
+/// server already checks the session role and policy, while Code Mode reports
+/// their nested permission asks under the outer `execute` tool call, where the
+/// ACP permission path cannot recognize them and would deny them in read-only
+/// sessions.
 pub fn configure_opencode_permissions(env: &mut BTreeMap<String, String>) -> AgentsResult<()> {
     let mut existing = match env.get("OPENCODE_CONFIG_CONTENT") {
         Some(text) if !text.trim().is_empty() => match serde_json::from_str::<Value>(text) {
@@ -590,11 +595,13 @@ pub fn configure_opencode_permissions(env: &mut BTreeMap<String, String>) -> Age
         _ => Map::new(),
     };
     let ask_all = json!({"action": "*", "resource": "*", "effect": "ask"});
+    let allow_plangent = json!({"action": "plangent_*", "resource": "*", "effect": "allow"});
     let mut permissions = existing
         .remove("permissions")
         .and_then(|value| value.as_array().cloned())
         .unwrap_or_default();
     permissions.push(ask_all.clone());
+    permissions.push(allow_plangent.clone());
     let mut agents = existing
         .remove("agents")
         .and_then(|value| value.as_object().cloned())
@@ -618,6 +625,7 @@ pub fn configure_opencode_permissions(env: &mut BTreeMap<String, String>) -> Age
             .and_then(|value| value.as_array().cloned())
             .unwrap_or_default();
         agent_permissions.push(ask_all.clone());
+        agent_permissions.push(allow_plangent.clone());
         agent.insert("permissions".to_string(), Value::Array(agent_permissions));
         agents.insert(id.to_string(), Value::Object(agent));
     }
@@ -908,23 +916,19 @@ mod tests {
             parsed["permissions"][0],
             json!({"action": "read", "resource": "*.env", "effect": "deny"})
         );
-        let last = parsed["permissions"]
-            .as_array()
-            .expect("array")
-            .last()
-            .expect("last");
-        assert_eq!(
-            last,
-            &json!({"action": "*", "resource": "*", "effect": "ask"})
-        );
+        let ask_all = json!({"action": "*", "resource": "*", "effect": "ask"});
+        let allow_plangent = json!({"action": "plangent_*", "resource": "*", "effect": "allow"});
+        let expected_agent_permissions = json!([ask_all.clone(), allow_plangent.clone()]);
+        assert_eq!(parsed["permissions"][1], ask_all);
+        assert_eq!(parsed["permissions"][2], allow_plangent);
         assert_eq!(parsed["agents"]["explore"]["description"], json!("custom"));
         assert_eq!(
-            parsed["agents"]["explore"]["permissions"][0],
-            json!({"action": "*", "resource": "*", "effect": "ask"})
+            parsed["agents"]["explore"]["permissions"],
+            expected_agent_permissions
         );
         assert_eq!(
-            parsed["agents"]["build"]["permissions"][0],
-            json!({"action": "*", "resource": "*", "effect": "ask"})
+            parsed["agents"]["build"]["permissions"],
+            expected_agent_permissions
         );
     }
 

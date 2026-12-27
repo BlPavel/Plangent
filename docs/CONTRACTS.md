@@ -5,6 +5,9 @@ events, API errors and the Electron bridge. Keep one file per domain and re-expo
 types from `index.d.ts`. Runtime code, database details and UI state stay with
 their owners. Import using `import type { Task, Endpoints } from '@contracts'`.
 
+For `GET /api/projects/:projectId/git/repository`, an empty `workspace` query
+selects the project's main folder explicitly. Omitting it uses the viewed folder.
+
 Shared executable library policy lives in `common/library-registry.ts`, outside
 this declaration-only directory. `library.d.ts` declares instruction editor state
 and `GET /api/library/instruction-text`; effective/inherited selection belongs to

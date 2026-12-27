@@ -24,8 +24,9 @@ const BRIEFING = 'You are the agent for a standalone errand; there is no step pl
   + '- Respond in the developer’s language, Russian by default.';
 export async function createErrand(projectId: string, input: ErrandInput, created?: (task: import('../../models').Task) => void) {
   const project = getProject(projectId), text = optional(input.text, 'text');
-  const agent = selectAgent(projectId, { explicit: input.agent_id });
   if (!project || project.kind === 'source') throw new DomainError('Project not found', 404);
+  if (project.kind === 'group') throw new DomainError('Поручение нельзя создать для группы — выберите проект группы', 400);
+  const agent = selectAgent(projectId, { explicit: input.agent_id });
   const title = optional(input.title, 'title') || text.slice(0, 100), externalKey = optional(input.external_key, 'external_key');
   if (!agent) throw new DomainError('Выберите агента');
   if ((!title && !externalKey) || text.length > 100000 || title.length > 300 || externalKey.length > 100) throw new DomainError('Укажите номер задачи или описание');
