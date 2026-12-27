@@ -1,11 +1,11 @@
 import * as records from '../../infrastructure/db/repositories/work/actions';
 import { getTask, updateTask, listMultitaskRepoRecords, type MultitaskRepoRecord } from '../tasks';
 import {
-  activeWorkspace, createWorkspace, ensureWorkspaceSetup, removeWorkspace, removalBlockers, getWorkspace,
+  activeWorkspace, createWorkspace, ensureWorkspaceSetup, removeWorkspace, removalBlockers, getWorkspace, rootForTask,
   sharedDirForMultitask, removeSharedDir, WorkspaceRemovalError,
 } from '../workspaces';
 import { withWorkStart } from './start';
-import { getQueue, isFrozen } from '../execution';
+import { getQueue, isFrozen, getIterativeEngine, getIterativeRunByTaskId, CheckpointManager } from '../execution';
 import { listSessions, updateSession } from '../agents';
 import { closeSession } from '../agents';
 import { getOrchestrator } from '../execution';
@@ -38,6 +38,7 @@ function isBusyStatus(status: string): boolean {
 }
 function assertIdle(id: string) {
   const task = taskContext(id), workspace = activeWorkspace(id);
+  if (getIterativeEngine().isRunActive(id)) throw new DomainError('Сначала остановите итеративный прогон', 409);
   if (isFrozen(getQueue(id, task.project_id)) || listSessions(task.project_id).some(s => s.task_id === id && isBusyStatus(s.status))
     || workspace && activeFinish(task.project_id, workspace.id)) throw new DomainError('Сначала остановите работу агента или Завершение', 409);
   if (!isGroupTask(task)) return;
@@ -126,7 +127,14 @@ export async function closeWork(id: string, input: { discard?: boolean } = {}) {
     if (isGroupTask(task)) return closeGroupWork(task, input);
     assertIdle(id);
     const workspace = activeWorkspace(id);
-    if (workspace) await removeWorkspace(workspace.id, { discard: input.discard });
+    const iterativeRun = task.kind === 'iterative' ? getIterativeRunByTaskId(id) : null;
+    // Closing an iterative code task drops its hidden alternative refs; a report
+    // task is removed as a lightweight readonly checkout without any Git writes.
+    if (iterativeRun?.outputMode === 'code') {
+      await CheckpointManager.cleanupRefs(workspace?.path ?? rootForTask(id), id);
+    }
+    const discard = iterativeRun?.outputMode === 'report' ? true : input.discard;
+    if (workspace) await removeWorkspace(workspace.id, { discard });
     updateTask(id, { status: 'done', closed_at: task.closed_at ?? new Date().toISOString(), close_reason: 'done' });
     const updated = changed(id);
     if (task.parent_task_id) {

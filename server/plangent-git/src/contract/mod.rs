@@ -1181,6 +1181,41 @@ pub enum BranchOutcome {
     Renamed { from: String, to: String },
 }
 
+/// A write to an internal reference under `refs/plangent/`.
+///
+/// Internal references hold workflow snapshots such as iterative checkpoints
+/// and alternatives. Names outside `refs/plangent/` are refused, so internal
+/// references never appear as branches, tags or remote refs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum InternalRefAction {
+    /// Point `name` at `target`.
+    Update { name: String, target: CommitId },
+    /// Delete `name`. A missing reference is accepted.
+    Delete { name: String },
+    /// Delete every reference under `prefix`.
+    DeletePrefix { prefix: String },
+}
+
+impl InternalRefAction {
+    pub fn update(name: impl Into<String>, target: CommitId) -> Self {
+        Self::Update {
+            name: name.into(),
+            target,
+        }
+    }
+
+    pub fn delete(name: impl Into<String>) -> Self {
+        Self::Delete { name: name.into() }
+    }
+
+    pub fn delete_prefix(prefix: impl Into<String>) -> Self {
+        Self::DeletePrefix {
+            prefix: prefix.into(),
+        }
+    }
+}
+
 /// Kind of a stash action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

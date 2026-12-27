@@ -16,7 +16,7 @@ import {
   gitAdapter, isNotRepository,
   type ChangeKind, type CommitPlan, type CommitPlanOutcome, type ConflictSide, type ConflictState,
   type CreateWorktree, type DiffFile, type GitOperationOptions as AdapterOptions,
-  type RefInfo, type WorktreeInfo,
+  type InternalRefAction, type RefInfo, type WorktreeInfo,
 } from './adapter';
 import { GitOperationError } from './errors';
 import { codePath } from '../files/code-path';
@@ -613,6 +613,14 @@ export async function manageTag(root: string, action: 'create' | 'delete' | 'pus
   return outcome.output;
 }
 
+/**
+ * Updates, deletes or deletes a prefix of internal `refs/plangent/` refs.
+ * Only workflow snapshots use this namespace; names outside it are refused.
+ */
+export async function updateInternalRef(root: string, action: InternalRefAction, options: GitOperationOptions = {}): Promise<void> {
+  await adapter().changes.updateInternalRef(root, action, callOptions(options));
+}
+
 /** Marks the current working file as resolved (stages it) or takes a recorded side wholesale. */
 export async function resolveConflictWorktree(root: string, file: string, options: GitOperationOptions = {}): Promise<void> {
   const relative = relativePath(root, file);
@@ -666,6 +674,82 @@ export async function resetTo(root: string, reference: string, mode: 'soft' | 'm
   if (!['soft', 'mixed', 'hard'].includes(mode)) throw new DomainError('Invalid reset mode');
   const outcome = await adapter().changes.reset(root, { reference: reference.trim(), mode }, callOptions(options));
   return outcome.output;
+}
+
+const INTERNAL_COMMIT_SETTINGS = {
+  forbiddenPatterns: [] as string[],
+  commitPattern: '',
+  includeDescription: true,
+};
+
+function internalCommitMessage(message: { title: string; body?: string }) {
+  const title = typeof message?.title === 'string' ? message.title.replace(/[\r\n\0]+/g, ' ').trim() : '';
+  if (!title) throw new DomainError('Commit message title is required');
+  return {
+    input: {
+      title,
+      body: typeof message.body === 'string' ? message.body.replace(/\0/g, '') : '',
+      includeDescription: true,
+      includeCoauthors: false,
+      coauthors: [] as { name: string; email: string }[],
+    },
+    settings: INTERNAL_COMMIT_SETTINGS,
+  };
+}
+
+/**
+ * Stages every changed and untracked path and records one internal commit.
+ * Used by iterative checkpoints and alternatives; hooks are skipped and project
+ * message rules do not apply to internal bookkeeping commits.
+ */
+export async function commitAllChanges(
+  root: string,
+  message: { title: string; body?: string },
+  options: GitOperationOptions = {},
+): Promise<string> {
+  await check(root, options, true);
+  await assertNoGitOperation(root);
+  const payload = internalCommitMessage(message);
+  const changes = await changedFiles(root);
+  const info = await repositoryInfo(root);
+  if (!changes.length) {
+    if (!info?.head) throw new DomainError('No changes to commit', 409);
+    return info.head;
+  }
+  const paths = [...new Set(changes.flatMap(change => change.originalPath ? [change.originalPath, change.path] : [change.path]))];
+  const outcome = await adapter().changes.commit(root, {
+    ...payload,
+    paths,
+    skipHooks: true,
+    allowForbidden: true,
+  }, callOptions(options));
+  return outcome.commit;
+}
+
+/**
+ * Rewrites the history between `base` and HEAD into one commit with the given
+ * message. Working files and the index stay untouched.
+ */
+export async function squashCommitsSince(
+  root: string,
+  base: string,
+  message: { title: string; body?: string },
+  options: GitOperationOptions = {},
+): Promise<string> {
+  await check(root, options, true);
+  await assertNoGitOperation(root);
+  if (typeof base !== 'string' || !/^[a-f0-9]{40,64}$/i.test(base)) throw new DomainError('Invalid base commit');
+  const info = await repositoryInfo(root);
+  if (!info?.head) throw new DomainError('Git repository has no commits');
+  const payload = internalCommitMessage(message);
+  const count = await adapter().repository.historyCount(root, { base, head: info.head }, callOptions(options));
+  if (count <= 0) return info.head;
+  if (count === 1) {
+    const outcome = await adapter().changes.amend(root, { ...payload, paths: [], allowForbidden: true }, callOptions(options));
+    return outcome.commit;
+  }
+  const outcome = await adapter().changes.squash(root, { ...payload, count, allowForbidden: true }, callOptions(options));
+  return outcome.commit;
 }
 
 /** Continues the stopped merge, rebase, cherry-pick or revert after its conflicts are resolved. */
@@ -738,4 +822,4 @@ export async function pruneWorktrees(root: string, options: GitOperationOptions 
 }
 
 export type { DiffOptions, GitBranch, GitChange, GitOperationState, LineStat, RepositoryInfo } from '@contracts';
-export type { AmendRequest, CommitPlan, CommitPlanOutcome, CommitPlanStop, PlannedCommit, ResetMode, RollbackCommits, RefInfo, SquashRequest, WorktreeInfo } from './adapter';
+export type { AmendRequest, CommitPlan, CommitPlanOutcome, CommitPlanStop, InternalRefAction, PlannedCommit, ResetMode, RollbackCommits, RefInfo, SquashRequest, WorktreeInfo } from './adapter';

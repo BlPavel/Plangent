@@ -8,9 +8,9 @@ use std::time::Duration;
 use plangent_git::contract::{
     AmendRequest, BranchAction, BranchOutcome, CherryPickRequest, CommitId, CommitMessageInput,
     CommitMessageRequest, CommitMessageSettings, CommitOutcome, CommitPlan, CommitPlanStopKind,
-    CommitRequest, DiscardRequest, FetchRequest, GitContext, GitError, MergeRequest, PlannedCommit,
-    RebaseRequest, RepoPath, ResetMode, ResetRequest, RevertRequest, RollbackCommits,
-    SquashRequest, StashAction, StashKind, TagAction, TreeSnapshot,
+    CommitRequest, DiscardRequest, FetchRequest, GitContext, GitError, InternalRefAction,
+    MergeRequest, PlannedCommit, RebaseRequest, RepoPath, ResetMode, ResetRequest, RevertRequest,
+    RollbackCommits, SquashRequest, StashAction, StashKind, TagAction, TreeSnapshot,
 };
 use plangent_git::{Changes, Git, Remotes, Repository as RepositoryApi};
 
@@ -1800,5 +1800,182 @@ async fn branch_rename_moves_refs_and_refuses_busy_or_existing_targets() {
     assert_eq!(
         repository.git(&["symbolic-ref", "--short", "HEAD"]),
         "trunk"
+    );
+}
+
+#[tokio::test]
+async fn internal_refs_update_delete_and_delete_prefix_under_refs_plangent() {
+    let repository = Repository::init();
+    let first = repository.head();
+    repository.write("second.txt", "second\n");
+    repository.git(&["add", "-A"]);
+    repository.git(&["commit", "-q", "-m", "second"]);
+    let second = repository.head();
+
+    let git = Git::default();
+    let changes = git.changes(context());
+    let repo = repository.repo();
+
+    let alt_one = "refs/plangent/iterative/task-1/alt-1";
+    let alt_two = "refs/plangent/iterative/task-1/alt-2";
+    let nested = "refs/plangent/iterative/task-1/nested/alt-3";
+    let other_task = "refs/plangent/iterative/task-10/alt-1";
+
+    changes
+        .update_internal_ref(
+            &repo,
+            InternalRefAction::update(alt_one, CommitId::new(&first).expect("commit id")),
+        )
+        .await
+        .expect("create internal reference");
+    assert_eq!(repository.git(&["rev-parse", alt_one]), first);
+
+    changes
+        .update_internal_ref(
+            &repo,
+            InternalRefAction::update(alt_one, CommitId::new(&second).expect("commit id")),
+        )
+        .await
+        .expect("move internal reference");
+    assert_eq!(repository.git(&["rev-parse", alt_one]), second);
+    assert_eq!(
+        repository.git(&[
+            "for-each-ref",
+            "--format=%(refname)",
+            "refs/heads",
+            "refs/tags"
+        ]),
+        "refs/heads/main",
+        "internal refs never appear as branches or tags"
+    );
+
+    for (name, target) in [
+        (alt_two, first.as_str()),
+        (nested, second.as_str()),
+        (other_task, first.as_str()),
+    ] {
+        changes
+            .update_internal_ref(
+                &repo,
+                InternalRefAction::update(name, CommitId::new(target).expect("commit id")),
+            )
+            .await
+            .expect("create another internal reference");
+    }
+
+    changes
+        .update_internal_ref(&repo, InternalRefAction::delete(alt_one))
+        .await
+        .expect("delete one internal reference");
+    assert!(repository.git_fails(&["rev-parse", "--verify", alt_one]));
+    changes
+        .update_internal_ref(&repo, InternalRefAction::delete(alt_one))
+        .await
+        .expect("deleting a missing internal reference is accepted");
+
+    changes
+        .update_internal_ref(
+            &repo,
+            InternalRefAction::delete_prefix("refs/plangent/iterative/task-1/"),
+        )
+        .await
+        .expect("delete the task namespace");
+    assert!(repository.git_fails(&["rev-parse", "--verify", alt_two]));
+    assert!(repository.git_fails(&["rev-parse", "--verify", nested]));
+    assert_eq!(repository.git(&["rev-parse", other_task]), first);
+    assert_eq!(repository.git(&["rev-parse", "refs/heads/main"]), second);
+
+    let alt_four = "refs/plangent/iterative/task-1/alt-4";
+    changes
+        .update_internal_ref(
+            &repo,
+            InternalRefAction::update(alt_four, CommitId::new(&first).expect("commit id")),
+        )
+        .await
+        .expect("recreate a reference under the task");
+    changes
+        .update_internal_ref(
+            &repo,
+            InternalRefAction::delete_prefix("refs/plangent/iterative/task-1"),
+        )
+        .await
+        .expect("prefix without a trailing slash names the same namespace");
+    assert!(repository.git_fails(&["rev-parse", "--verify", alt_four]));
+    assert_eq!(repository.git(&["rev-parse", other_task]), first);
+}
+
+#[tokio::test]
+async fn internal_refs_refuse_names_outside_refs_plangent() {
+    let repository = Repository::init();
+    let head = repository.head();
+    let git = Git::default();
+    let changes = git.changes(context());
+    let repo = repository.repo();
+    let target = CommitId::new(&head).expect("commit id");
+
+    let invalid_names = [
+        "",
+        "refs/heads/main",
+        "refs/tags/v1",
+        "refs/remotes/origin/main",
+        "refs/plangent",
+        "refs/plangent/",
+        "refs/plangent/./alt",
+        "refs/plangent/../heads/main",
+        "refs/plangent/iterative/../../heads/main",
+        "refs/plangent//alt",
+        "refs/plangent/iterative//alt",
+        "refs/plangent/iterative/task/alt/",
+        "refs/plangent/iterative/task/alt\n",
+        "refs/plangent/iterative/task/alt\0",
+        "refs/plangent/iterative/task/alt*",
+        "refs/plangent/iterative/task/alt.lock",
+    ];
+    for name in invalid_names {
+        for action in [
+            InternalRefAction::update(name.to_owned(), target.clone()),
+            InternalRefAction::delete(name.to_owned()),
+        ] {
+            let error = changes
+                .update_internal_ref(&repo, action)
+                .await
+                .expect_err("refuse an invalid internal reference");
+            assert!(
+                matches!(error, GitError::InvalidInput { .. }),
+                "{name:?}: {error:?}"
+            );
+        }
+    }
+
+    let invalid_prefixes = [
+        "",
+        "refs/heads/",
+        "refs/heads/main/",
+        "refs/tags/v1/",
+        "refs/plangent",
+        "refs/plangent/",
+        "refs/plangent//",
+        "refs/plangent/iterative//",
+        "refs/plangent/../heads/",
+        "refs/plangent/iterative/../heads/",
+        "refs/plangent/iterative/task\n/",
+        "refs/plangent/iterative/task*",
+    ];
+    for prefix in invalid_prefixes {
+        let error = changes
+            .update_internal_ref(&repo, InternalRefAction::delete_prefix(prefix))
+            .await
+            .expect_err("refuse an invalid internal reference prefix");
+        assert!(
+            matches!(error, GitError::InvalidInput { .. }),
+            "{prefix:?}: {error:?}"
+        );
+    }
+
+    assert_eq!(repository.git(&["rev-parse", "refs/heads/main"]), head);
+    assert!(repository.git_fails(&["rev-parse", "--verify", "refs/tags/v1"]));
+    assert_eq!(
+        repository.git(&["for-each-ref", "--format=%(refname)", "refs/plangent"]),
+        ""
     );
 }

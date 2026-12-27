@@ -55,6 +55,9 @@ export function migrateFinish(db: Database.Database): void {
   // Files a git hook changed after a commit: the user decides whether they belong to the commits.
   if (!(db.prepare('PRAGMA table_info(finish_runs)').all() as { name: string }[]).some(column => column.name === 'hook_changes'))
     db.exec("ALTER TABLE finish_runs ADD COLUMN hook_changes TEXT NOT NULL DEFAULT '[]'");
+  // The branch HEAD at finish start; differs from base_head for iterative tasks squashed from the task base.
+  if (!(db.prepare('PRAGMA table_info(finish_runs)').all() as { name: string }[]).some(column => column.name === 'start_head'))
+    db.exec("ALTER TABLE finish_runs ADD COLUMN start_head TEXT NOT NULL DEFAULT ''");
   db.exec(`
     UPDATE finish_runs SET status='error', error='Приложение перезапущено. Проверьте коммиты и продолжите завершение.' WHERE status='running';
   `);

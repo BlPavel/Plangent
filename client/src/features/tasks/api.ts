@@ -2,7 +2,7 @@ import type { Endpoints } from '@contracts'
 import { endpoint } from '@core/api/endpoint'
 import { api } from '@core/api'
 export const analysisText = (url: string) => api.text(url.replace(/^\/api/, ''))
-import type { MaterialType, PreparationStage} from '@contracts'
+import type { IterativeTaskInput, MaterialType, PreparationStage } from '@contracts'
 const root = (p: string) => '/projects/' + encodeURIComponent(p)
 const task = (p: string, t: string) => root(p) + '/tasks/' + encodeURIComponent(t)
 /** A new errand: номер and/or описание, who does it and where (see the server's ErrandInput); `text` is sent to the agent at once. */
@@ -22,6 +22,7 @@ export const workApi = {
   remove: (p: string, t: string, discard = false) => api.delete<Endpoints['DELETE /api/projects/:projectId/tasks/:taskId']['response']>(task(p, t) + (discard ? '?discard=1' : '')),
   errand: (p: string, body: ErrandInput) => tasksEndpoints.postProjectsByProjectIdErrands({ params: { projectId: p }, body }),
   planTask: (p: string, body: PlanTaskInput) => tasksEndpoints.postProjectsByProjectIdPlanTasks({ params: { projectId: p }, body }),
+  iterativeTask: (p: string, body: IterativeTaskInput) => iterativeEndpoints.createTask({ params: { projectId: p }, body }),
   errandFrom: (p: string, t: string, input: ErrandInput) => api.post<Endpoints['POST /api/projects/:projectId/tasks/:taskId/errand']['response']>(task(p, t) + '/errand', input),
   chat: (p: string, t: string, agent_id?: string, workspace?: string) => tasksEndpoints.postProjectsByProjectIdTasksByTaskIdChat({ params: { projectId: p, taskId: t }, body: { agent_id }, query: { workspace } }),
   review: (p: string, t: string, body: Endpoints['POST /api/projects/:projectId/tasks/:taskId/review']['body'] = {}, workspace?: string) => tasksEndpoints.reviewTask({ params: { projectId: p, taskId: t }, body, query: { workspace } }),
@@ -42,6 +43,21 @@ export const preparationApi = {
   mark: (p: string, t: string, stage: PreparationStage, status: 'ready' | 'skipped') => api.post<Endpoints['POST /api/projects/:projectId/tasks/:taskId/preparation/:stage']['response']>(task(p, t) + '/preparation/' + stage, { status }),
   material: (p: string, t: string, type: MaterialType) => api.get<Endpoints['GET /api/projects/:projectId/tasks/:taskId/materials/:type']['response']>(task(p, t) + '/materials/' + type),
   save: (p: string, t: string, type: MaterialType, content: string, expected_version: number) => api.put<Endpoints['PUT /api/projects/:projectId/tasks/:taskId/materials/:type']['response']>(task(p, t) + '/materials/' + type, { content, expected_version }),
+}
+
+/** Iterative cycle endpoints: creation, lifecycle controls, alternatives and report actions. */
+export const iterativeEndpoints = {
+  createTask: endpoint('POST /api/projects/:projectId/iterative-tasks'),
+  getRun: endpoint('GET /api/projects/:projectId/tasks/:taskId/iterative'),
+  start: endpoint('POST /api/projects/:projectId/tasks/:taskId/iterative/start'),
+  pause: endpoint('POST /api/projects/:projectId/tasks/:taskId/iterative/pause'),
+  resume: endpoint('POST /api/projects/:projectId/tasks/:taskId/iterative/resume'),
+  stop: endpoint('POST /api/projects/:projectId/tasks/:taskId/iterative/stop'),
+  orchestratorChat: endpoint('POST /api/projects/:projectId/tasks/:taskId/iterative/orchestrator-chat'),
+  alternativeDiff: endpoint('GET /api/projects/:projectId/tasks/:taskId/iterative/alternatives/:iterationId/diff'),
+  switchAlternative: endpoint('POST /api/projects/:projectId/tasks/:taskId/iterative/alternatives/:iterationId/switch'),
+  createTaskFromFindings: endpoint('POST /api/projects/:projectId/tasks/:taskId/iterative/report/create-task'),
+  exportReport: endpoint('POST /api/projects/:projectId/tasks/:taskId/iterative/report/export'),
 }
 
 export const multitaskEndpoints = {

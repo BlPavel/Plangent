@@ -28,12 +28,12 @@ export function taskFinishState(taskId: string) {
   return { id: run.id, project_id: run.project_id, stage: run.stage, status: run.status, error: run.error };
 }
 export function insertFinish(run: FinishRun): FinishRun {
-  getDb().prepare('INSERT INTO finish_runs(id,project_id,task_id,scenario,options,base_head,branch,snapshot_tree,stage,status,commits,session_id,note,error,output,pushed,mr_url,mr_draft,workspace_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-    .run(run.id, run.project_id, run.task_id, run.scenario, JSON.stringify(run.options), run.base_head, run.branch, run.snapshot_tree, run.stage, run.status, JSON.stringify(run.commits), run.session_id, run.note, run.error, run.output, +run.pushed, run.mr_url, run.mr_draft ? JSON.stringify(run.mr_draft) : null, run.workspace_id ?? null);
+  getDb().prepare('INSERT INTO finish_runs(id,project_id,task_id,scenario,options,base_head,start_head,branch,snapshot_tree,stage,status,commits,session_id,note,error,output,pushed,mr_url,mr_draft,workspace_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+    .run(run.id, run.project_id, run.task_id, run.scenario, JSON.stringify(run.options), run.base_head, run.start_head ?? run.base_head, run.branch, run.snapshot_tree, run.stage, run.status, JSON.stringify(run.commits), run.session_id, run.note, run.error, run.output, +run.pushed, run.mr_url, run.mr_draft ? JSON.stringify(run.mr_draft) : null, run.workspace_id ?? null);
   return getFinish(run.id);
 }
 export function updateFinish(id: string, patch: Partial<FinishRun>): FinishRun {
-  const columns = ['stage','status','commits','session_id','note','error','output','pushed','mr_url','mr_draft','branch','base_head','snapshot_tree','hook_changes'];
+  const columns = ['stage','status','commits','session_id','note','error','output','pushed','mr_url','mr_draft','branch','base_head','start_head','snapshot_tree','hook_changes'];
   const entries = Object.entries(patch).filter(([key]) => columns.includes(key));
   if (entries.length) getDb().prepare('UPDATE finish_runs SET ' + entries.map(([key]) => key + '=?').join(',') + ",updated_at=datetime('now') WHERE id=?")
     .run(...entries.map(([key,value]) => ['commits', 'mr_draft', 'hook_changes'].includes(key) ? JSON.stringify(value) : key === 'pushed' ? +!!value : value), id);

@@ -1,9 +1,11 @@
-import type { Task, Workspace, TaskQueue, WorkState } from '../../models';
+import type { IterativeRun, Task, Workspace, TaskQueue, WorkState } from '../../models';
 import type { AgentSession } from '../agents';
 import type { FinishStatus } from '../../models/finish';
 
 export interface WorkInput {
   task: Task; workspace?: Workspace | null; queue?: TaskQueue;
+  /** The run aggregate of an iterative task, when one exists. */
+  iterativeRun?: IterativeRun | null;
   sessions?: Pick<AgentSession, 'role' | 'status'>[];
   plan?: string; remarks?: number;
   mrState?: string;
@@ -29,16 +31,20 @@ export function computeWorkState(input: WorkInput): WorkState {
   const active = sessions.filter(s => s.status === 'thinking' || s.status === 'starting');
   const waiting = sessions.filter(s => s.status === 'waiting').length;
   const steps = (input.plan ?? '').split('\n').filter(line => /^\s*- \[[ x]\]/i.test(line));
+  const iterative = task.kind === 'iterative' ? input.iterativeRun ?? null : null;
+  const iterativeRunning = iterative?.status === 'running';
+  const iterativeWaiting = iterative?.status === 'waiting_developer';
+  const iterativeDone = !!iterative && ['finished', 'stopped'].includes(iterative.status);
   // Follow-up chat turns do not restart completed execution; open plan steps and a new queue still do.
   const followUpStage = input.workDone && queue?.status !== 'running'
     && (task.kind === 'errand' || (steps.length > 0 && steps.every(line => /\[x\]/i.test(line)))) ? 'check' : 'execution';
   const base = {
-    hasBranch: input.hasBranch ?? workspace?.status === 'ready',
-    agentWorking: active.length + preparationActive.length > 0 || queue?.status === 'running',
+    hasBranch: input.hasBranch ?? (workspace?.status === 'ready' && workspace.mode !== 'readonly'),
+    agentWorking: iterative ? iterativeRunning : active.length + preparationActive.length > 0 || queue?.status === 'running',
     // Проверка opens with a filled plan (or finished work) and closes only while a queue runs.
-    canCheck: (steps.length > 0 || !!input.workDone) && queue?.status !== 'running',
+    canCheck: iterative ? iterativeDone : (steps.length > 0 || !!input.workDone) && queue?.status !== 'running',
     counts: { steps: steps.length, completed: steps.filter(line => /\[x\]/i.test(line)).length,
-      remarks: input.remarks ?? 0, waiting: waiting + preparationWaiting, agents: active.length + preparationActive.length },
+      remarks: input.remarks ?? 0, waiting: waiting + preparationWaiting + (iterativeWaiting ? 1 : 0), agents: active.length + preparationActive.length + (iterativeRunning ? 1 : 0) },
   };
   const result = (stage: WorkState['stage'], status: WorkState['status'], group: WorkState['group'],
     icon: WorkState['icon'], text: string, action: WorkState['action'], actionLabel: string): WorkState =>
@@ -52,6 +58,26 @@ export function computeWorkState(input: WorkInput): WorkState {
   if (workspace?.status === 'preparing') return result(placeStage, 'preparing', 'preparation', '◌', 'Подготовка рабочего места', 'chat', 'Открыть');
   if (task.kind === 'errand' && !sessions.length) return result('execution', 'preparing', 'preparation', '◌', 'Запуск поручения', 'chat', 'Открыть');
   if (input.awaitingBrief) return result('execution', 'waiting', 'attention', '❗', 'Напишите агенту, что сделать', 'chat', 'Написать агенту');
+  if (task.kind === 'iterative' && iterative && !iterativeDone) {
+    if (iterative.status === 'running') {
+      if (iterative.phase === 'reviewing') return result('check', 'reviewing', 'working', '🤖', 'Идёт финальное ревью', 'check', 'Проверка');
+      const phaseLabels: Record<string, string> = {
+        reconnaissance: 'Разведка', planning: 'Планирование', executing: 'Исполнитель',
+        checking: 'Автопроверка', repairing: 'Ремонт', deciding: 'Решение Оркестратора',
+        consolidating: 'Консолидация',
+      };
+      const phase = phaseLabels[iterative.phase] ?? iterative.phase;
+      const progress = iterative.maxIterations > 0
+        ? `Итерация ${Math.min(Math.max(iterative.currentIteration, 0), iterative.maxIterations)} из ${iterative.maxIterations} · ${phase}`
+        : phase;
+      return result('execution', 'running', 'working', '◌', progress, 'chat', 'Выполнение');
+    }
+    if (iterative.status === 'waiting_developer') return result('execution', 'waiting', 'attention', '❗', 'Оркестратор ждёт вашего решения', 'chat', 'Ответить оркестратору');
+    if (iterative.status === 'paused') return result('execution', 'waiting', 'attention', '❗',
+      iterative.phase === 'paused_recon' ? 'Пауза после разведки — подтвердите карту направлений' : 'Итеративный прогон на паузе', 'chat', 'Продолжить');
+    if (iterative.status === 'idle') return result('execution', 'waiting', 'attention', '❗', 'Итеративная задача готова к запуску', 'chat', 'Открыть');
+    if (iterative.status === 'failed') return result('execution', 'failed', 'attention', '❗', iterative.stopReason || 'Итеративный прогон прерван', 'chat', 'Открыть');
+  }
   const queueWaiting = queue?.stages.flatMap(s => s.sessions).some(s => ['waiting_for_developer', 'ready_for_execution'].includes(s.status));
   if (waiting || queueWaiting || queue?.status === 'paused') return result(followUpStage, 'waiting', 'attention', '❗', 'Нужно ваше действие', waiting ? 'chat' : 'queue', waiting ? 'Ответить агенту' : 'Продолжить');
   if (finish && !['complete', 'cancelled'].includes(finish.status)) return result('check',
@@ -59,6 +85,12 @@ export function computeWorkState(input: WorkInput): WorkState {
     finish.status === 'running' ? 'working' : 'attention', '⇪', finish.error || 'Завершение работы', 'check', 'Проверка');
   if (active.some(s => s.role === 'task-reviewer') || queue?.stages.flatMap(s => s.sessions).some(s => s.kind === 'review' && ['running', 'reviewing'].includes(s.status)))
     return result('check', 'reviewing', 'working', '🤖', 'Идёт ревью', 'check', 'Проверка');
+  if (task.kind === 'iterative' && iterative && iterativeDone) {
+    if (finish?.status === 'complete') return result('check', 'ready', 'attention', '⇪', 'Можно закрыть работу', 'check', 'Закрыть работу');
+    return result('check', 'ready', 'attention', '✓',
+      iterative.outputMode === 'report' ? 'Отчёт готов к просмотру' : 'Готово к проверке',
+      'check', iterative.outputMode === 'report' ? 'Отчёт' : 'Проверить');
+  }
   if (active.length || queue?.status === 'running') return result(followUpStage, 'running', 'working', '◌',
     active.some(s => s.role === 'task-chat') ? 'Агент исправляет замечания' : followUpStage === 'check' ? 'Агент отвечает' : 'Агент работает', 'chat', followUpStage === 'check' ? 'Открыть чат' : 'Выполнение');
   if (queue?.status === 'failed' || sessions.some(s => s.status === 'error')) return result(followUpStage, 'failed', 'attention', '❗', queue?.reason || 'Работа прервана', 'chat', 'Открыть');

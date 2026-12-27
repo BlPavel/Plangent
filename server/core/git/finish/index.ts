@@ -107,7 +107,8 @@ export function createFinishService(dependencies: {
   /** The branch and HEAD are still the ones this finish created, and nothing is published: the commits are ours to take back. */
   async function ownedHead(run: FinishRun, root: string, checkPublished = false) {
     const info = await repositoryInfo(root);
-    const expected = [...run.commits].reverse().find(c => c.sha)?.sha ?? run.base_head;
+    const lastSha = [...run.commits].reverse().find(c => c.sha)?.sha;
+    const expected = lastSha ?? (run.start_head || run.base_head);
     if (info?.head !== expected || info.branch !== run.branch) throw new DomainError('HEAD или ветка изменились. Пересборка недоступна', 409);
     if (run.pushed) throw new DomainError('Коммиты уже опубликованы. Пересборка недоступна', 409);
     if (checkPublished && expected !== run.base_head && await originUrl(root)) {
@@ -230,23 +231,43 @@ export function createFinishService(dependencies: {
       assertRepositoryIdle(projectId, undefined, root);
       await assertNoGitOperation(root);
       if (activeFinish(projectId, workspace?.id)) throw new DomainError('В проекте уже идёт завершение', 409);
+      let iterativeBase: string | null = null;
+      let iterativeStartHead: string | null = null;
+      const task = input.task_id ? getTask(input.task_id) : null;
+      if (task?.kind === 'iterative' && input.task_id) {
+        const prepared = await moduleDependencies.iterativeFinish?.prepareFinish?.(input.task_id, root, task.title || task.key || input.task_id);
+        if (prepared) {
+          iterativeBase = prepared.baseCommit;
+          iterativeStartHead = prepared.headSha;
+          // Checkpoints collapse into one clean commit of the iterative cycle.
+          params.commitMode = 'single';
+        }
+      }
       const info = await repositoryInfo(root);
       if (!info?.head || !info.branch) throw new DomainError('Нужна локальная ветка с исходным коммитом');
       if ((await changedFiles(root)).some(c => c.status === 'U')) throw new DomainError('Разрешите конфликты во внешнем клиенте');
       const tree = await snapshot(root);
-      if (!tree || !(await treeChanges(root, info.head, tree)).changes.length) throw new DomainError('Нет изменений для завершения');
+      const diffBase = iterativeBase ?? info.head;
+      const startHead = iterativeStartHead ?? info.head;
+      if (!tree || !(await treeChanges(root, diffBase, tree)).changes.length) throw new DomainError('Нет изменений для завершения');
       const target = params.targetBranch?.replace(/^origin\//, '');
       if (!workspace && info.branch === target && !params.branchName) throw new DomainError('Создайте рабочую ветку: укажите branchName');
       const now = new Date().toISOString();
       let run = insertFinish({ id: randomUUID(), project_id: projectId, task_id: input.task_id ?? null, workspace_id: workspace?.id ?? null, scenario, options: params,
-        base_head: info.head, branch: info.branch, snapshot_tree: tree, stage: 'branch', status: 'running', commits: [],
+        base_head: diffBase, start_head: startHead, branch: info.branch, snapshot_tree: tree, stage: 'branch', status: 'running', commits: [],
         session_id: null, note: '', error: '', output: '', pushed: false, mr_url: null, mr_draft: null, hook_changes: [], created_at: now, updated_at: now });
       try {
         if (params.branchName) {
           await createBranch(root, params.branchName, params.baseBranch || info.branch, optionsFor(run));
           // The new branch may start elsewhere than the current one: the commits are counted from its own head.
           const created = await repositoryInfo(root);
-          run = updateFinish(run.id, { branch: params.branchName, ...(created?.head ? { base_head: created.head } : {}) });
+          run = updateFinish(run.id, {
+            branch: params.branchName,
+            ...(created?.head ? {
+              start_head: created.head,
+              ...(iterativeBase ? {} : { base_head: created.head }),
+            } : {}),
+          });
         }
         run = updateFinish(run.id, transition(run, 'branch_ready'));
         await beginAgent(run); return getFinish(run.id);

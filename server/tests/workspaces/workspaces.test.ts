@@ -98,6 +98,68 @@ test('workspace lifecycle, preparation, roots, permissions and library', async t
       const reused = await workspaces.createWorkspace(task.id, { branch: 'feature/new', base: 'main' });
       assert.equal(reused.status, 'ready');
     });
+    await t.test('readonly workspaces are detached, skip preparation and remove cleanly', async () => {
+      const { repo, project, task } = fixture();
+      fs.writeFileSync(path.join(repo, '.env'), 'SECRET=readonly');
+      fs.mkdirSync(path.join(repo, 'node_modules'), { recursive: true });
+      await projects.updateProject(project.id, { git_settings: {
+        workspace_copy_files: ['.env'],
+        workspace_link_dirs: ['node_modules'],
+        workspace_setup_command: 'node -e "require(\'fs\').writeFileSync(\'setup.txt\',\'must not run\')"',
+      } });
+      const base = git(repo, 'rev-parse', 'HEAD');
+      const branchesBefore = git(repo, 'for-each-ref', '--format=%(refname)', 'refs/heads');
+      const created = await workspaces.createReadonlyWorkspace(task.id, { baseRef: 'main' });
+      assert.equal(created.mode, 'readonly');
+      assert.equal(created.branch, '');
+      assert.equal(created.base_branch, 'main');
+      assert.equal(created.port_slot, 0);
+      assert.equal(created.setup_done, 1);
+      assert.equal(created.status, 'ready');
+      assert.equal(created.path, path.join(temporary, 'data', 'workspaces', project.id, task.key));
+      assert.equal(git(created.path, 'rev-parse', 'HEAD'), base);
+      assert.equal(git(created.path, 'rev-parse', '--abbrev-ref', 'HEAD'), 'HEAD');
+      assert.equal(git(repo, 'for-each-ref', '--format=%(refname)', 'refs/heads'), branchesBefore);
+      assert.equal(workspaces.activeWorkspace(task.id)?.id, created.id);
+      assert.equal(workspaces.rootForTask(task.id), created.path);
+
+      // Neither setup call may copy files, link dependencies or run the setup command.
+      await workspaces.ensureWorkspaceSetup(task.id);
+      const prepared = await prepareWorkspace(created.id);
+      assert.equal(prepared.status, 'ready');
+      assert.equal(prepared.setup_done, 1);
+      assert.equal(prepared.port_slot, 0);
+      assert.ok(!fs.existsSync(path.join(created.path, '.env')));
+      assert.ok(!fs.existsSync(path.join(created.path, 'node_modules')));
+      assert.ok(!fs.existsSync(path.join(created.path, 'setup.txt')));
+      assert.deepEqual((await workspaces.removalBlockers(created.id)).files, []);
+
+      // Several readonly workspaces of one project coexist because none owns a branch.
+      const secondTask = tasks.createTask({ project_id: project.id, key: 'Readonly-' + n });
+      const second = await workspaces.createReadonlyWorkspace(secondTask.id, { baseRef: base });
+      assert.equal(second.mode, 'readonly');
+      assert.equal(second.port_slot, 0);
+      assert.equal(second.setup_done, 1);
+
+      // Recreation keeps the detached readonly shape and the same base ref.
+      const recreated = await workspaces.recreateWorkspace(created.id, { discard: true });
+      assert.equal(recreated.mode, 'readonly');
+      assert.equal(recreated.status, 'ready');
+      assert.equal(recreated.setup_done, 1);
+      assert.equal(recreated.port_slot, 0);
+      assert.equal(git(recreated.path, 'rev-parse', 'HEAD'), base);
+      assert.equal(git(repo, 'for-each-ref', '--format=%(refname)', 'refs/heads'), branchesBefore);
+
+      // Uncommitted files in a readonly worktree go away with discard and leave no branch.
+      fs.writeFileSync(path.join(recreated.path, 'left.txt'), 'discard me');
+      await workspaces.removeWorkspace(recreated.id, { discard: true });
+      assert.ok(!fs.existsSync(recreated.path));
+      assert.equal(workspaces.activeWorkspace(task.id), null);
+      assert.equal(git(repo, 'for-each-ref', '--format=%(refname)', 'refs/heads'), branchesBefore);
+      await workspaces.removeWorkspace(second.id, { discard: true });
+      assert.ok(!fs.existsSync(second.path));
+      assert.equal(git(repo, 'for-each-ref', '--format=%(refname)', 'refs/heads'), branchesBefore);
+    });
     await t.test('other Windows drives use the Plangent folder', { skip: process.platform !== 'win32' }, () => {
       const otherDrive = path.parse(temporary).root.toLowerCase() === 'z:\\' ? 'Y:\\' : 'Z:\\';
       const project = { id: 'project', repo_path: path.join(otherDrive, 'repos', 'project') };

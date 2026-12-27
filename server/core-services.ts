@@ -39,6 +39,10 @@ git.configureGitDependencies({
     refreshMultitaskRepoStale: work.refreshMultitaskRepoStale,
     onWorkspaceChanged: work.onWorkspaceRootChanged,
   },
+  iterativeFinish: {
+    prepareFinish: execution.prepareIterativeFinish,
+    isIterativeCodeTask: execution.isIterativeCodeTask,
+  },
 });
 
 files.onRootChanged(work.onWorkspaceRootChanged);

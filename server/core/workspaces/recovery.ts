@@ -19,7 +19,11 @@ export async function recoverWorkspaces() {
       }
       const canonical = (p: string) => process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p);
       const record = projects.get(workspace.project_id)!.find(entry => canonical(entry.path) === canonical(workspace.path));
-      if (!record || record.branch !== workspace.branch
+      // A readonly workspace is a detached checkout: it has no branch to match.
+      const matchingCheckout = !!record && (workspace.mode === 'readonly'
+        ? record.detached && !workspace.branch
+        : record.branch === workspace.branch);
+      if (!matchingCheckout
         || !(await fs.stat(workspace.path).then(stat => stat.isDirectory(), () => false)))
         throw new Error('Папка рабочего места или его ветка не найдена. Пересоздайте рабочее место.');
     } catch (error) {

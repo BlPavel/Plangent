@@ -8,12 +8,12 @@ use crate::contract::{
     CommitInfo, CommitMessageRequest, CommitMessageSettings, CommitOutcome, CommitPlan,
     CommitPlanOutcome, CommitRequest, CommitViolation, ConflictState, CreateWorktree, Diff,
     DiffQuery, DiscardRequest, ExcludeUpdate, FetchOutcome, FetchRequest, FileQuery, GitContext,
-    GitRef, GitResult, HistoryQuery, IndexStages, IntegrationOutcome, MergeRequest,
-    PreparedCommitMessage, PullRequest, PushOutcome, PushRequest, RebaseRequest, RefInfo, RefPair,
-    RefQuery, RemoteRefsQuery, RemoteUrl, RemoveWorktree, RepoPath, RepositoryInfo,
-    RepositoryStatus, RepositorySummary, ResetOutcome, ResetRequest, Resolution, RevertRequest,
-    RevisionFile, RollbackCommits, SearchQuery, SearchStream, SquashRequest, StashAction,
-    StashOutcome, StatusEntry, TagAction, TagOutcome, TreeSnapshot, WorktreeInfo,
+    GitRef, GitResult, HistoryQuery, IndexStages, IntegrationOutcome, InternalRefAction,
+    MergeRequest, PreparedCommitMessage, PullRequest, PushOutcome, PushRequest, RebaseRequest,
+    RefInfo, RefPair, RefQuery, RemoteRefsQuery, RemoteUrl, RemoveWorktree, RepoPath,
+    RepositoryInfo, RepositoryStatus, RepositorySummary, ResetOutcome, ResetRequest, Resolution,
+    RevertRequest, RevisionFile, RollbackCommits, SearchQuery, SearchStream, SquashRequest,
+    StashAction, StashOutcome, StatusEntry, TagAction, TagOutcome, TreeSnapshot, WorktreeInfo,
     WorktreeRemovalCheck, WorktreeRemovalQuery,
 };
 use crate::operations::locks::LockManager;
@@ -202,6 +202,15 @@ pub trait Changes {
 
     /// Creates or deletes a tag. Publication belongs to [`Remotes::push`].
     async fn tag(&self, repo: &RepoPath, action: TagAction) -> GitResult<TagOutcome>;
+
+    /// Updates, deletes or deletes a prefix of internal `refs/plangent/`
+    /// references. The operation takes the common-directory lock and only
+    /// accepts names under `refs/plangent/`.
+    async fn update_internal_ref(
+        &self,
+        repo: &RepoPath,
+        action: InternalRefAction,
+    ) -> GitResult<()>;
 
     /// Merges a branch; a conflict is returned as a stopped operation.
     async fn merge(&self, repo: &RepoPath, request: MergeRequest) -> GitResult<IntegrationOutcome>;
@@ -647,6 +656,20 @@ impl Changes for ChangesHandle {
 
     async fn tag(&self, repo: &RepoPath, action: TagAction) -> GitResult<TagOutcome> {
         crate::operations::changes::tag(repo.as_path(), action, &self.context, self.locks()).await
+    }
+
+    async fn update_internal_ref(
+        &self,
+        repo: &RepoPath,
+        action: InternalRefAction,
+    ) -> GitResult<()> {
+        crate::operations::changes::update_internal_ref(
+            repo.as_path(),
+            action,
+            &self.context,
+            self.locks(),
+        )
+        .await
     }
 
     async fn merge(&self, repo: &RepoPath, request: MergeRequest) -> GitResult<IntegrationOutcome> {

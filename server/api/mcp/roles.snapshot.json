@@ -21,6 +21,23 @@
     "resolve_deviation",
     "send_deviation_fix"
   ],
+  "iterative-orchestrator": [
+    "iterative_get_state",
+    "iterative_save_recon",
+    "iterative_dispatch_iteration",
+    "iterative_record_decision",
+    "iterative_finish_run",
+    "iterative_reply_executor",
+    "iterative_escalate_developer"
+  ],
+  "iterative-executor": [
+    "iterative_report_iteration",
+    "iterative_request_help"
+  ],
+  "iterative-consolidator": [
+    "iterative_report_iteration",
+    "iterative_publish_report"
+  ],
   "branch-review": [
     "get_review_brief",
     "get_branch_questions",

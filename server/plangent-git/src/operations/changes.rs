@@ -17,10 +17,10 @@ use crate::contract::{
     CommitId, CommitMessageInput, CommitMessageRequest, CommitMessageSettings, CommitOutcome,
     CommitPlan, CommitPlanOutcome, CommitPlanStop, CommitPlanStopKind, CommitRequest,
     CommitViolation, CreatedCommit, DiffQuery, DiffRange, DiscardRequest, GitContext, GitError,
-    GitResult, IntegrationOutcome, MergeRequest, PreparedCommitMessage, RebaseRequest, RefPair,
-    RefQuery, RepositoryStatus, ResetMode, ResetOutcome, ResetRequest, RevertRequest, Revision,
-    RollbackCommits, SquashRequest, StashAction, StashKind, StashOutcome, TagAction, TagOutcome,
-    TreeSnapshot, ViolationKind,
+    GitResult, IntegrationOutcome, InternalRefAction, MergeRequest, PreparedCommitMessage,
+    RebaseRequest, RefPair, RefQuery, RepositoryStatus, ResetMode, ResetOutcome, ResetRequest,
+    RevertRequest, Revision, RollbackCommits, SquashRequest, StashAction, StashKind, StashOutcome,
+    TagAction, TagOutcome, TreeSnapshot, ViolationKind,
 };
 use crate::operations::locks::LockManager;
 use crate::operations::process::{run_git, run_git_read, run_git_with_env};
@@ -1187,6 +1187,102 @@ pub(crate) async fn tag(
             Ok(TagOutcome { name, commit })
         }
     }
+}
+
+const INTERNAL_REF_PREFIX: &str = "refs/plangent/";
+
+/// Validates one internal reference name or namespace prefix.
+///
+/// Only `refs/plangent/...` is accepted so internal snapshots never become
+/// branches, tags or remote refs. `allow_trailing_slash` permits the namespace
+/// form for prefix deletion, while every other segment must be non-empty and
+/// safe for Git.
+fn validate_internal_ref_path(value: &str, allow_trailing_slash: bool) -> GitResult<()> {
+    let invalid = || GitError::invalid_input(format!("Invalid internal reference: {value}"));
+    if !value.starts_with(INTERNAL_REF_PREFIX) || value.contains("..") {
+        return Err(invalid());
+    }
+    if value.chars().any(|character| {
+        character.is_control()
+            || character.is_whitespace()
+            || matches!(character, '~' | '^' | ':' | '?' | '*' | '[' | '\\')
+    }) {
+        return Err(invalid());
+    }
+    let body = if allow_trailing_slash {
+        value.strip_suffix('/').unwrap_or(value)
+    } else {
+        value
+    };
+    if !body.starts_with(INTERNAL_REF_PREFIX)
+        || body.len() <= INTERNAL_REF_PREFIX.len()
+        || body.contains("@{")
+        || body.ends_with('.')
+        || body.split('/').any(|segment| {
+            segment.is_empty() || segment.starts_with('.') || segment.ends_with(".lock")
+        })
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+pub(crate) async fn update_internal_ref(
+    root: &Path,
+    action: InternalRefAction,
+    context: &GitContext,
+    locks: &Arc<LockManager>,
+) -> GitResult<()> {
+    match &action {
+        InternalRefAction::Update { name, .. } => validate_internal_ref_path(name, false)?,
+        InternalRefAction::Delete { name } => validate_internal_ref_path(name, false)?,
+        InternalRefAction::DeletePrefix { prefix } => {
+            validate_internal_ref_path(prefix, true)?;
+        }
+    }
+    // Internal refs are shared by every linked worktree of the repository.
+    let _guard = locks.acquire_network(root, context).await?;
+    match action {
+        InternalRefAction::Update { name, target } => {
+            run_git(
+                root,
+                &["update-ref", name.as_str(), target.as_str()],
+                None,
+                context,
+            )
+            .await
+            .map_err(repository_error)?;
+        }
+        InternalRefAction::Delete { name } => {
+            run_git(root, &["update-ref", "-d", name.as_str()], None, context)
+                .await
+                .map_err(repository_error)?;
+        }
+        InternalRefAction::DeletePrefix { prefix } => {
+            let mut namespace = prefix;
+            if !namespace.ends_with('/') {
+                namespace.push('/');
+            }
+            let output = run_git_read(
+                root,
+                &["for-each-ref", "--format=%(refname)", namespace.as_str()],
+                None,
+                context,
+            )
+            .await
+            .map_err(repository_error)?;
+            let text = String::from_utf8_lossy(&output.stdout);
+            for reference in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+                if !reference.starts_with(&namespace) {
+                    continue;
+                }
+                run_git(root, &["update-ref", "-d", reference], None, context)
+                    .await
+                    .map_err(repository_error)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 async fn integrate(

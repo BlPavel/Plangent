@@ -135,12 +135,16 @@ export interface ChatSnapshot {
 }
 export type PermissionPolicy = 'ask' | 'allow-edits' | 'allow-all' | 'read-only';
 export type SessionStatus = 'starting' | 'thinking' | 'waiting' | 'ready' | 'complete' | 'error';
+export type IterativeSessionRole =
+    | 'iterative-orchestrator'
+    | 'iterative-executor'
+    | 'iterative-consolidator';
 export interface AgentSession {
     id: string;
     project_id: string;
     task_id: string | null;
     step_ids: string[];
-    role: 'errand' | 'task-chat' | 'task-reviewer' | 'plan-reviewer' | 'chat' | 'analyst' | 'material-author' | 'planner' | 'executor' | 'librarian' | 'code-fixer' | 'committer' | 'conflict-resolver' | 'queue-orchestrator';
+    role: 'errand' | 'task-chat' | 'task-reviewer' | 'plan-reviewer' | 'chat' | 'analyst' | 'material-author' | 'planner' | 'executor' | 'librarian' | 'code-fixer' | 'committer' | 'conflict-resolver' | 'queue-orchestrator' | IterativeSessionRole;
     agent_id: string;
     model: string;
     acp_session_id: string | null;

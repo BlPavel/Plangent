@@ -1,4 +1,4 @@
-import type { PreparationStage, StageSummary, Task, WorkEntry, WorkGroup, WorkState } from '@contracts'
+import type { IterativeOutputMode, PreparationStage, StageSummary, Task, TaskKind, WorkEntry, WorkGroup, WorkState } from '@contracts'
 
 export const workGroups: { id: WorkGroup; title: string }[] = [
   { id: 'attention', title: 'Нужно ваше действие' },
@@ -8,15 +8,16 @@ export const workGroups: { id: WorkGroup; title: string }[] = [
 ]
 
 /** Stages of a work as tabs of its page: an errand skips the preparation (Анализ, Архитектура, QA, План). */
-export function workStagesOf(task: Pick<Task, 'kind'>): { tab: string; label: string }[] {
-  const tail = [{ tab: 'check', label: 'Проверка' }]
+export function workStagesOf(task: Pick<Task, 'kind'>, outputMode?: IterativeOutputMode): { tab: string; label: string }[] {
+  const tail = [{ tab: 'check', label: task.kind === 'iterative' && outputMode === 'report' ? 'Отчёт' : 'Проверка' }]
+  if (task.kind === 'iterative') return [{ tab: 'exec', label: 'Выполнение' }, ...tail]
   return task.kind === 'errand'
     ? [{ tab: 'chat', label: 'Выполнение' }, ...tail]
     : [{ tab: 'analysis', label: 'Анализ' }, { tab: 'architecture', label: 'Архитектура' }, { tab: 'qa', label: 'QA' }, { tab: 'plan', label: 'План' }, { tab: 'exec', label: 'Выполнение' }, ...tail]
 }
 /** A draft can move the displayed stage ahead of the last completion mark. */
 export function workStageIndex(task: Pick<Task, 'kind'>, state: WorkState | null, stages: StageSummary[] = [], drafts: PreparationStage[] = []): number {
-  const stage = state?.stage ?? 'plan', offset = task.kind === 'errand' ? 0 : 4
+  const stage = state?.stage ?? 'plan', offset = task.kind === 'task' ? 4 : 0
   if (stage === 'done') return workStagesOf(task).length
   if (stage === 'execution') return offset
   if (stage === 'check') return offset + 1
@@ -57,11 +58,14 @@ export function workTone(state: WorkState): 'danger' | 'warn' | 'progress' | 'do
 }
 
 /** Where the main button of a row leads inside the work page. */
-export function workTab(state: WorkState, kind: 'task' | 'errand'): 'chat' | 'plan' | 'exec' | 'check' {
+export function workTab(state: WorkState, kind: TaskKind): 'chat' | 'plan' | 'exec' | 'check' {
   switch (state.action) {
     case 'check': return 'check'
-    case 'plan': return 'plan'
+    case 'plan': return kind === 'iterative' ? 'exec' : 'plan'
     case 'queue': return 'exec'
-    default: return kind === 'errand' ? 'chat' : state.stage === 'check' ? 'check' : 'exec'
+    default:
+      if (kind === 'errand') return 'chat'
+      if (kind === 'iterative') return state.stage === 'check' || state.stage === 'done' ? 'check' : 'exec'
+      return state.stage === 'check' ? 'check' : 'exec'
   }
 }

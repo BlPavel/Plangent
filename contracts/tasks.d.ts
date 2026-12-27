@@ -1,6 +1,7 @@
 import type { FinishScenario } from './index';
+export type TaskKind = 'task' | 'errand' | 'iterative';
 export interface Task {
-    kind: 'task' | 'errand';
+    kind: TaskKind;
     auto_review: boolean;
     /** The review agent chosen when the work was created; null — the project's review agent. For an errand with several reviewers, the first one. */
     review_agent?: import('./work').ErrandReviewAgent | null;
