@@ -9,6 +9,7 @@ import { DomainError } from '../../../models/domain-error';
 import { repositoryInfo, localBranches, localBranchHead, reviewCommitCount, oldFile, diffFile, treeChanges, snapshot, remoteMergeBase } from '../../../infrastructure/git/operations';
 import type { RepositoryInfo } from '../../../infrastructure/git/operations';
 import type { CodeReview, CodeReviewItem, CodeReviewMessageKind, CreateCodeReviewItem, UpdateCodeReviewItem } from '../../../models/code-review';
+import { moduleDependencies } from '../dependencies';
 
 import { cancelReviewerQueue } from '../kernel/reviewer-queue';
 import { cancelAutoFix, getAutoFixState } from './auto-fix';
@@ -35,6 +36,44 @@ const canReplyInGitLab = (item: CodeReviewItem) => !item.closed || item.status =
 const sameExternalNotes = (a: ExternalNote[], b: ExternalNote[]) => a.length === b.length
   && a.every((note, index) => note.id === b[index].id && note.author === b[index].author
     && note.body === b[index].body && note.mine === b[index].mine);
+function captureHook(action: () => void): void {
+  try {
+    action();
+  } catch (error) {
+    console.error('[feedback] capture hook failed:', error);
+  }
+}
+function reviewTaskId(origin: string | undefined | null, originId: string | null | undefined): string | null {
+  return origin === 'task' && typeof originId === 'string' && originId ? originId : null;
+}
+function codeReviewContext(item: Pick<CodeReviewItem, 'scope' | 'file' | 'line_start' | 'line_end' | 'code_snippet'>): string {
+  return JSON.stringify({
+    scope: item.scope,
+    file: item.file,
+    line_start: item.line_start,
+    line_end: item.line_end,
+    code_snippet: item.code_snippet,
+  });
+}
+function gitlabThreadContext(item: Pick<CodeReviewItem,
+  'external_discussion_id' | 'external_mr_iid' | 'external_mr_url' | 'external_path' | 'external_line' | 'external_notes'>): string {
+  return JSON.stringify({
+    discussion_id: item.external_discussion_id,
+    mr_iid: item.external_mr_iid,
+    mr_url: item.external_mr_url,
+    path: item.external_path,
+    line: item.external_line,
+    notes: (item.external_notes ?? []).map(note => ({ author: note.author, body: note.body })),
+  });
+}
+function gitlabThreadText(item: Pick<CodeReviewItem, 'external_notes' | 'text'>): string {
+  const colleagueText = (item.external_notes ?? [])
+    .filter(note => !note.mine)
+    .map(note => note.body.trim())
+    .filter(Boolean)
+    .join('\n\n');
+  return colleagueText || item.text;
+}
 function appendSentNote(notes: ExternalNote[], sent: HostNote | undefined, body: string): ExternalNote[] {
   if (sent && notes.some(note => note.id === sent.id)) return notes;
   if (!sent && notes.some(note => note.mine && note.body === body)) return notes;
@@ -229,7 +268,7 @@ export function createReviewService(records = createCodeReviewRepository(), depe
       const comparison_base = data.comparison_ref && data.side === 'old' ? await remoteMergeBase(root, data.comparison_ref, info?.head ?? 'HEAD') : data.comparison_base ?? taskBase ?? null;
       const code_snippet = await snippet(root, info, comparison_base ? { ...data, comparison_base } : data);
       await ensureSame(root, info);
-      return records.transaction(() => {
+      const created = records.transaction(() => {
         const review = agentRound ? reviewFor(projectId, agentRound.reviewId) : openCurrent(projectId, info) ?? createCurrent(projectId, info, origin, originId);
         const item = store.createItem({ ...data, review_id: review.id, round_id: agentRound?.roundId ?? null, author, origin, origin_id: originId,
           task_key: origin === 'task' ? (queries.itemSelectTasks(originId) as { key: string }).key : null,
@@ -237,12 +276,40 @@ export function createReviewService(records = createCodeReviewRepository(), depe
         notify(review.id, item);
         return { review, item };
       });
+      if (created.item.kind === 'fix') {
+        let agentId = '', model = '';
+        if (author === 'agent' && agentRound?.sessionId) {
+          try {
+            const session = sessionFor(agentRound.sessionId);
+            agentId = session.agent_id;
+            model = session.model;
+          } catch { /* session may be unavailable after cleanup */ }
+        }
+        captureHook(() => moduleDependencies.feedback?.onCodeReviewItem({
+          projectId,
+          taskId: reviewTaskId(created.item.origin, created.item.origin_id),
+          stage: 'review',
+          source: author === 'agent' ? 'agent_reviewer' : 'developer',
+          originRef: `code_review_item:${created.item.id}`,
+          agentId,
+          model,
+          text: created.item.text,
+          context: codeReviewContext(created.item),
+        }));
+      }
+      return created;
     });
   }
   function itemFor(reviewId: string, itemId: string) {
     const item = store.getItem(itemId);
     if (!item || item.review_id !== reviewId) throw new DomainError('Item not found', 404);
     return item;
+  }
+  function notifyItemRejected(item: Pick<CodeReviewItem, 'id' | 'external_source'>): void {
+    captureHook(() => moduleDependencies.feedback?.onCodeReviewItemRejected(`code_review_item:${item.id}`));
+    if (item.external_source === 'gitlab') {
+      captureHook(() => moduleDependencies.feedback?.onCodeReviewItemRejected(`gitlab_thread:${item.id}`));
+    }
   }
   async function updateDraft(projectId: string, reviewId: string, itemId: string, patch: UpdateCodeReviewItem) {
     return exclusive(projectId, async () => {
@@ -257,15 +324,46 @@ export function createReviewService(records = createCodeReviewRepository(), depe
       const locationChanged = ['scope', 'file', 'line_start', 'line_end', 'side'].some(key => key in patch);
       const code_snippet = locationChanged ? await snippet(root, info, data) : item.code_snippet;
       await ensureSame(root, info);
-      return store.updateItem(itemId, { ...patch, file: data.file, code_snippet, outdated: locationChanged ? false : item.outdated });
+      const updated = store.updateItem(itemId, { ...patch, file: data.file, code_snippet, outdated: locationChanged ? false : item.outdated });
+      if (updated) {
+        if (updated.kind === 'fix') {
+          let agentId = '', model = '';
+          if (updated.author === 'agent' && updated.round_id) {
+            const sessionId = store.getRound(updated.round_id)?.session_id;
+            if (sessionId) {
+              try {
+                const session = sessionFor(sessionId);
+                agentId = session.agent_id;
+                model = session.model;
+              } catch { /* session may be unavailable after cleanup */ }
+            }
+          }
+          captureHook(() => moduleDependencies.feedback?.onCodeReviewItem({
+            projectId,
+            taskId: reviewTaskId(updated.origin, updated.origin_id),
+            stage: 'review',
+            source: updated.author === 'agent' ? 'agent_reviewer' : 'developer',
+            originRef: `code_review_item:${updated.id}`,
+            agentId,
+            model,
+            text: updated.text,
+            context: codeReviewContext(updated),
+          }));
+        } else {
+          captureHook(() => moduleDependencies.feedback?.onCodeReviewItemRejected(`code_review_item:${updated.id}`));
+        }
+      }
+      return updated;
     });
   }
   async function removeItem(projectId: string, reviewId: string, itemId: string) {
     return exclusive(projectId, async () => {
       const { info } = await context(projectId);
       editable(reviewFor(projectId, reviewId), info);
-      itemFor(reviewId, itemId);
-      return store.deleteItem(itemId);
+      const item = itemFor(reviewId, itemId);
+      const removed = store.deleteItem(itemId);
+      if (removed) notifyItemRejected(item);
+      return removed;
     });
   }
   async function makeGeneral(projectId: string, reviewId: string, itemId: string) {
@@ -549,6 +647,17 @@ export function createReviewService(records = createCodeReviewRepository(), depe
         if (item.closed) store.updateItem(item.id, { closed: false, ...(item.status === 'rejected' ? { status: 'needs_decision' as const } : {}) });
         return { ...created, item: store.getItem(item.id)! };
       });
+      if (kind === 'implement' && message.item.external_source === 'gitlab') {
+        captureHook(() => moduleDependencies.feedback?.onGitLabConfirmed({
+          projectId,
+          taskId: reviewTaskId(message.item.origin, message.item.origin_id),
+          stage: 'review',
+          source: 'gitlab',
+          originRef: `gitlab_thread:${message.item.id}`,
+          text: gitlabThreadText(message.item),
+          context: gitlabThreadContext(message.item),
+        }));
+      }
       notify(reviewId);
       return message;
     });
@@ -577,6 +686,7 @@ export function createReviewService(records = createCodeReviewRepository(), depe
       if (!['accept', 'answered', 'reject', 'reopen'].includes(resolution)) throw new DomainError('Invalid resolution');
       const updated = store.updateItem(itemId, resolution === 'reopen' ? { closed: false }
         : { closed: true, ...(resolution === 'reject' || item.status === 'draft' ? { status: 'rejected' as const } : {}) })!;
+      if (resolution === 'reject') notifyItemRejected(updated);
       notify(reviewId, updated);
       return updated;
     });
@@ -938,10 +1048,12 @@ export function createReviewService(records = createCodeReviewRepository(), depe
           stats: { added: 0, updated: 0, closed: 0 }, added: 0, updated: 0, closed: 0 };
       await ensureSame(root, info);
       const stats = { added: 0, updated: 0, closed: 0 };
+      const addedCaptures: { item: CodeReviewItem; thread: ExternalThread; text: string }[] = [];
+      const noteCaptures: { item: CodeReviewItem; note: ExternalNote }[] = [];
       const review = records.transaction(() => {
         const currentReview = existingReview ?? createCurrent(projectId, info, 'project', projectId);
         for (const { thread, binding, text } of additions) {
-          store.createItem({
+          const created = store.createItem({
             review_id: currentReview.id, author: 'developer', scope: binding.scope, file: binding.file,
             line_start: binding.line_start, line_end: binding.line_end, side: binding.side,
             kind: 'question', text, refs: [], code_snippet: binding.code_snippet,
@@ -952,6 +1064,7 @@ export function createReviewService(records = createCodeReviewRepository(), depe
             external_path: thread.path, external_line: thread.line,
             external_notes: thread.notes, external_resolved: thread.resolved, external_reply_draft: null,
           });
+          addedCaptures.push({ item: created, thread, text });
           stats.added++;
         }
         for (const thread of threads) {
@@ -972,6 +1085,7 @@ export function createReviewService(records = createCodeReviewRepository(), depe
           let newlyClosed = false;
           if (closes && !item.closed && !waiting(item)) { patch.closed = true; newlyClosed = true; changed = true; }
           const colleagueNotes = newExternalNotes(previousNotes, thread).filter(note => !note.mine);
+          for (const note of colleagueNotes) noteCaptures.push({ item, note });
           if (!closes && colleagueNotes.length > 0 && last?.mine !== true) {
             store.createMessage({ item_id: item.id, author: 'developer', kind: 'text', text: externalColleagueText(colleagueNotes) });
             if (item.closed) {
@@ -988,6 +1102,34 @@ export function createReviewService(records = createCodeReviewRepository(), depe
         }
         return currentReview;
       });
+      const taskId = reviewTaskId(review.origin, review.origin_id);
+      for (const { item, text } of addedCaptures) {
+        captureHook(() => moduleDependencies.feedback?.onGitLabNote({
+          projectId,
+          taskId,
+          stage: 'review',
+          source: 'gitlab',
+          originRef: `gitlab_thread:${item.id}`,
+          text,
+          context: gitlabThreadContext(item),
+        }));
+      }
+      for (const { item, note } of noteCaptures) {
+        captureHook(() => moduleDependencies.feedback?.onGitLabNote({
+          projectId,
+          taskId,
+          stage: 'review',
+          source: 'gitlab',
+          originRef: `gitlab_note:${item.id}:${note.id}`,
+          text: note.body,
+          context: JSON.stringify({
+            discussion_id: item.external_discussion_id,
+            path: item.external_path,
+            line: item.external_line,
+            note: { id: note.id, author: note.author, body: note.body },
+          }),
+        }));
+      }
       if (stats.added || stats.updated) notify(review.id);
       return { mr: { iid: mr.iid, title: mr.title, url: mr.web_url, state: mr.state }, review, stats,
         added: stats.added, updated: stats.updated, closed: stats.closed };

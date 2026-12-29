@@ -13,6 +13,7 @@ import * as execution from './core/execution';
 import * as review from './core/review';
 import * as work from './core/work';
 import { ensureTaskChat } from './core/work/task-chat';
+import * as feedback from './core/feedback';
 import * as terminals from './core/terminals';
 
 settings.configureSettingsDependencies({
@@ -22,7 +23,16 @@ settings.configureSettingsDependencies({
   addEvent: agents.addEvent,
 });
 
-agents.configureAgentsDependencies({ preparation, tasks, workspaces, librarianSectionBriefing: work.librarianSectionBriefing });
+agents.configureAgentsDependencies({
+  preparation,
+  tasks,
+  workspaces,
+  librarianSectionBriefing: work.librarianSectionBriefing,
+  feedback: {
+    onSessionTurnStarted: feedback.recordTaskActivity,
+    onDeveloperMessage: feedback.captureDeveloperMessage,
+  },
+});
 agents.configureWorkCompletion({
   completeAgentWork: work.completeAgentWork,
   publishWorkCompletion: work.publishWorkCompletion,
@@ -62,7 +72,17 @@ review.configureReviewDependencies({
     recomputeStaleForUpstream: work.recomputeStaleForUpstream,
     ensureTaskChat,
   },
+  feedback: {
+    onPlanRemark: feedback.captureReviewRemark,
+    onPlanRemarkRejected: feedback.removeUnprocessedRawByOrigin,
+    onCodeReviewItem: feedback.captureReviewRemark,
+    onGitLabNote: feedback.captureReviewRemark,
+    onGitLabConfirmed: feedback.confirmGitLabRemark,
+    onCodeReviewItemRejected: feedback.removeUnprocessedRawByOrigin,
+  },
 });
+
+work.configureProposalApplied(feedback.recordAppliedProposalToPassport);
 
 tasks.configureTasksDependencies({ workspaces, preparation, execution });
 

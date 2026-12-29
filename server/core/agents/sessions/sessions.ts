@@ -17,9 +17,18 @@ export type CreateSessionInput = {
   metadata?: Record<string, unknown>;
 };
 
+const READ_ONLY_ROLES: ReadonlySet<string> = new Set([
+  'librarian',
+  'committer',
+  'plan-reviewer',
+  'task-reviewer',
+  'feedback-extractor',
+  'feedback-analyzer',
+]);
+
 export function createSession(data: CreateSessionInput): AgentSession {
   if (!getAgent(data.agent_id)) throw new Error('Агент удалён или не найден. Выберите другого агента.');
-  if (['librarian', 'committer', 'plan-reviewer', 'task-reviewer'].includes(data.role)) data = { ...data, policy: 'read-only' };
+  if (READ_ONLY_ROLES.has(data.role)) data = { ...data, policy: 'read-only' };
   const session = repository.createSession(data as unknown as Record<string, unknown>);
   broadcast({ type: 'agent_session', session });
   return session;
@@ -28,7 +37,7 @@ export function createSession(data: CreateSessionInput): AgentSession {
 export function updateSession(id: string, data: Partial<AgentSession>, notify = true): AgentSession {
   const current = repository.getSession(id);
   if (data.policy && data.policy !== 'read-only'
-    && (['librarian', 'committer', 'plan-reviewer', 'task-reviewer'].includes(current.role) || current.metadata.mr_private)) {
+    && (READ_ONLY_ROLES.has(current.role) || current.metadata.mr_private)) {
     throw new Error('Librarian sessions are read-only');
   }
   const patch: Record<string, unknown> = {};

@@ -92,9 +92,11 @@ interface HostSessionState {
   recoveryPending: RecoveryPending | null;
   followUpActive: boolean;
   previousStatus?: string;
+  feedbackTurnRecorded?: boolean;
 }
 
 const states = new Map<string, HostSessionState>();
+const pendingQueuedDeveloperCaptures = new Set<string>();
 const nativeToolToken = randomBytes(32).toString('hex');
 let callbacksInstalled = false;
 let mcpConfig: (session: Awaited<ReturnType<typeof getSession>>, http: boolean) => ACP.McpServer[] = () => [];
@@ -142,10 +144,12 @@ function beginHostTurn(id: string, gitForTurn: boolean): HostSessionState {
   state.recoveryAttempts = 0;
   state.recoveryPending = null;
   state.followUpActive = false;
+  state.feedbackTurnRecorded = false;
   return state;
 }
 
 function finishHostTurn(id: string): void {
+  pendingQueuedDeveloperCaptures.delete(id);
   const state = states.get(id);
   if (!state) return;
   if (state.cancelled) state.turnCancelled = true;
@@ -162,6 +166,7 @@ function finishHostTurn(id: string): void {
   state.recoveryAttempts = 0;
   state.recoveryPending = null;
   state.followUpActive = false;
+  state.feedbackTurnRecorded = false;
   const hadPermissions = state.permissions.size > 0;
   for (const [permissionId, pending] of state.permissions) {
     pending.resolve({ outcome: { outcome: 'cancelled' } });
@@ -307,10 +312,14 @@ function onQueueChanged(payload: { sessionId: string }): void {
 }
 
 async function prepareQueuedPrompt(payload: { sessionId: string; content: string }): Promise<Record<string, unknown>> {
-  const parsed = JSON.parse(payload.content) as ACP.ContentBlock[] | { content: ACP.ContentBlock[]; gitForTurn?: boolean };
+  const parsed = JSON.parse(payload.content) as ACP.ContentBlock[] | { content: ACP.ContentBlock[]; gitForTurn?: boolean; fromDeveloper?: boolean };
   const blocks = Array.isArray(parsed) ? parsed : parsed.content;
   const gitForTurn = !Array.isArray(parsed) && parsed.gitForTurn === true;
-  return buildPromptContext(payload.sessionId, blocks, gitForTurn);
+  const fromDeveloper = !Array.isArray(parsed) && parsed.fromDeveloper === true;
+  pendingQueuedDeveloperCaptures.delete(payload.sessionId);
+  const context = await buildPromptContext(payload.sessionId, blocks, gitForTurn);
+  if (fromDeveloper && !isInterviewMessage(blocks)) pendingQueuedDeveloperCaptures.add(payload.sessionId);
+  return context;
 }
 
 function onSessionEvent(payload: { sessionId: string; event: { session_id: string; seq: number; type: string; payload: Record<string, unknown>; created_at: string } }): void {
@@ -335,6 +344,25 @@ function onSessionEvent(payload: { sessionId: string; event: { session_id: strin
   }
 }
 
+function notifyFeedbackTurnStarted(session: Awaited<ReturnType<typeof getSession>>): void {
+  const state = states.get(session.id);
+  if (state?.feedbackTurnRecorded) return;
+  if (state) state.feedbackTurnRecorded = true;
+  try {
+    moduleDependencies.feedback?.onSessionTurnStarted({
+      sessionId: session.id,
+      projectId: session.project_id,
+      taskId: session.task_id,
+      role: session.role,
+      metadata: session.metadata,
+      agentId: session.agent_id,
+      model: session.model,
+    });
+  } catch (error) {
+    console.error('[feedback] onSessionTurnStarted failed:', error);
+  }
+}
+
 function onSessionUpdated(payload: { session: Awaited<ReturnType<typeof getSession>> }): void {
   const session = payload.session;
   if (!session) return;
@@ -343,6 +371,7 @@ function onSessionUpdated(payload: { session: Awaited<ReturnType<typeof getSessi
   state.previousStatus = session.status;
   if (session.status === 'thinking' && previous !== 'thinking') {
     sessionSignals.emit('thinking', session.id);
+    notifyFeedbackTurnStarted(session);
   }
   broadcast({ type: 'agent_session', session });
 }
@@ -352,8 +381,21 @@ function onTurnSignal(payload: { sessionId: string; signal: unknown }): void {
   if (!sessionId) return;
   if (signal && typeof signal === 'object' && 'turn_start' in signal) {
     const { text, git_for_turn } = signal.turn_start as { text: string; git_for_turn: boolean };
+    const captureQueuedDeveloper = pendingQueuedDeveloperCaptures.delete(sessionId);
     beginHostTurn(sessionId, git_for_turn === true);
     sessionSignals.emit('turn_start', sessionId, text);
+    if (captureQueuedDeveloper) {
+      try {
+        const events = agents.history(sessionId);
+        const userEvent = [...events].reverse().find(event => event.type === 'user');
+        if (userEvent) {
+          captureDeveloperMessage(sessionId, userEvent, lastAssistantText(events),
+            [{ type: 'text', text: typeof text === 'string' ? text : '' }]);
+        }
+      } catch (error) {
+        console.error('[feedback] queued onDeveloperMessage failed:', error);
+      }
+    }
     return;
   }
   const state = stateOf(sessionId);
@@ -506,7 +548,9 @@ function launchBaseContext(session: Awaited<ReturnType<typeof getSession>>, agen
     .filter(rule => rule.action === 'deny' && (rule.kind === 'read_file' || rule.kind === 'write_file'))
     .map(rule => rule.pattern))];
   const preferredMode = session.metadata.preferredMode as string | undefined;
-  const discuss = (session.policy === 'read-only' && !['planner', 'librarian', 'committer'].includes(session.role)) || preferredMode === 'discuss';
+  const discuss = (session.policy === 'read-only'
+    && !['planner', 'librarian', 'committer', 'feedback-extractor', 'feedback-analyzer'].includes(session.role))
+    || preferredMode === 'discuss';
   const ignoreReadonlyPreferredMode = session.role === 'code-fixer' && (session.policy === 'allow-edits' || session.policy === 'allow-all');
   const executorTurnEnd = session.role === 'executor';
   return {
@@ -651,17 +695,81 @@ export async function enableExecution(id: string, policy: import('./types').Perm
   });
 }
 
-export async function sendPrompt(id: string, content: ACP.ContentBlock[], gitForTurn = false): Promise<void> {
+export type SendPromptOptions = { fromDeveloper?: boolean } | boolean;
+
+function wantsDeveloperCapture(options: SendPromptOptions | undefined): boolean {
+  return typeof options === 'boolean' ? options : options?.fromDeveloper === true;
+}
+
+function isInterviewMessage(content: ACP.ContentBlock[]): boolean {
+  return content.some(block => {
+    const meta = (block as { _meta?: unknown })._meta;
+    return !!meta && typeof meta === 'object' && 'plangent_interview' in (meta as Record<string, unknown>);
+  });
+}
+
+function lastAssistantText(events: ReturnType<typeof history>): string {
+  for (let index = events.length - 1; index >= 0; index--) {
+    const event = events[index];
+    if (event.type !== 'assistant') continue;
+    const text = event.payload?.text;
+    if (typeof text === 'string' && text.trim()) return text;
+  }
+  return '';
+}
+
+function captureDeveloperMessage(
+  id: string,
+  userEvent: ReturnType<typeof history>[number],
+  previousAgentText: string,
+  fallbackContent: ACP.ContentBlock[],
+): void {
+  try {
+    const session = getSession(id);
+    const fallbackText = fallbackContent
+      .filter(block => block.type === 'text')
+      .map(block => String((block as ACP.TextContent).text ?? ''))
+      .join('\n');
+    const developerText = userEvent && typeof userEvent.payload.text === 'string' && userEvent.payload.text.length > 0
+      ? userEvent.payload.text
+      : fallbackText;
+    moduleDependencies.feedback?.onDeveloperMessage({
+      sessionId: id,
+      projectId: session.project_id,
+      taskId: session.task_id,
+      role: session.role,
+      metadata: session.metadata,
+      agentId: session.agent_id,
+      model: session.model,
+      seq: userEvent.seq,
+      developerText,
+      previousAgentText,
+    });
+  } catch (error) {
+    console.error('[feedback] onDeveloperMessage failed:', error);
+  }
+}
+
+export async function sendPrompt(id: string, content: ACP.ContentBlock[], gitForTurn = false, options: SendPromptOptions = {}): Promise<void> {
   ensureCallbacks();
   await startSession(id);
+  const preserveDeveloper = wantsDeveloperCapture(options) && !isInterviewMessage(content);
   if (agents.sessionTurnActive(id)) {
-    const serialized = JSON.stringify(gitForTurn ? { content, gitForTurn: true } : content);
+    const queued = gitForTurn || preserveDeveloper
+      ? { content, ...(gitForTurn ? { gitForTurn: true } : {}), ...(preserveDeveloper ? { fromDeveloper: true } : {}) }
+      : content;
+    const serialized = JSON.stringify(queued);
     agents.enqueuePrompt(id, serialized);
     broadcast({ type: 'agent_queue', sessionId: id });
     return;
   }
   const context = await buildPromptContext(id, content, gitForTurn);
-  const userEventsBefore = agents.history(id).filter(event => event.type === 'user').length;
+  const historyBefore = agents.history(id);
+  const userEventsBefore = historyBefore.filter(event => event.type === 'user').length;
+  const maxUserSeqBefore = historyBefore
+    .filter(event => event.type === 'user')
+    .reduce((max, event) => Math.max(max, event.seq), 0);
+  const captureForDeveloper = wantsDeveloperCapture(options) && !isInterviewMessage(content);
   let settled = false;
   const turn = agents.runTurn(id, context).then(() => {
     settled = true;
@@ -679,6 +787,16 @@ export async function sendPrompt(id: string, content: ACP.ContentBlock[], gitFor
     if (sessionTurnActive(id) && getSession(id).status === 'thinking'
       && agents.history(id).filter(event => event.type === 'user').length > userEventsBefore) break;
     await new Promise(resolve => setTimeout(resolve, 2));
+  }
+  notifyFeedbackTurnStarted(getSession(id));
+  if (captureForDeveloper) {
+    try {
+      const events = agents.history(id);
+      const userEvent = [...events].reverse().find(event => event.type === 'user' && event.seq > maxUserSeqBefore);
+      if (userEvent) captureDeveloperMessage(id, userEvent, lastAssistantText(historyBefore), content);
+    } catch (error) {
+      console.error('[feedback] onDeveloperMessage failed:', error);
+    }
   }
   void turn;
 }

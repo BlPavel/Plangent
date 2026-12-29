@@ -2,7 +2,7 @@ import type { ContentBlock } from '../../models/acp';
 import type { AgentSession, Agent } from '../../models';
 import { getAgent } from '../../infrastructure/settings/adapter';
 import { createSession, getSession, updateSession } from './sessions/sessions';
-import { sendPrompt, startSession, sessionSignals } from './sessions/host';
+import { sendPrompt, startSession, sessionSignals, type SendPromptOptions } from './sessions/host';
 import { resolveAgentChoice } from '../settings';
 export { resolveAgentChoice } from '../settings';
 import { DomainError } from '../../models/domain-error';
@@ -18,9 +18,9 @@ export function createAgentSession(data: Parameters<typeof createSession>[0] & {
 
 /** Delivery errors follow one policy; callers may additionally update their own domain state. */
 export function runAgentWork(id: string): Promise<void>;
-export function runAgentWork(id: string, content: ContentBlock[], gitForTurn?: boolean): Promise<void>;
-export async function runAgentWork(id: string, content?: ContentBlock[], gitForTurn = false): Promise<void> {
-  try { if (content) await sendPrompt(id, content, gitForTurn); else await startSession(id); }
+export function runAgentWork(id: string, content: ContentBlock[], gitForTurn?: boolean, options?: SendPromptOptions): Promise<void>;
+export async function runAgentWork(id: string, content?: ContentBlock[], gitForTurn = false, options: SendPromptOptions = {}): Promise<void> {
+  try { if (content) await sendPrompt(id, content, gitForTurn, options); else await startSession(id); }
   catch (error) { updateSession(id, { status: 'error', reason: String(error) }); throw error; }
 }
 

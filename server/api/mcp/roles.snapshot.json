@@ -134,6 +134,19 @@
     "get_instruction_text",
     "propose_library_change"
   ],
+  "feedback-extractor": [
+    "get_feedback_raw_batch",
+    "submit_feedback_extraction"
+  ],
+  "feedback-analyzer": [
+    "get_feedback_digest",
+    "get_feedback_cards",
+    "record_cycle_recommendation",
+    "get_library",
+    "get_library_item",
+    "get_instruction_text",
+    "propose_library_change"
+  ],
   "restriction-librarian": [
     "propose_restriction_rule"
   ],

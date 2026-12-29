@@ -154,6 +154,8 @@
       <CodeFixerInstructionEditor scope="global" :type="LIBRARY_SECTIONS.global['queue-orchestrator'].types[0]" />
     </div>
 
+    <div v-if="tab === 'feedback'" class="tab-body"><FeedbackSettingsSection scope="global" /></div>
+
     <div v-if="tab === 'restrictions'" class="tab-body"><RestrictionsManager ref="restrictions" scope="global" /></div>
 
     <div v-if="tab === 'commands'" class="tab-body"><CommandSlots /></div>
@@ -272,6 +274,7 @@ import { AppCheckbox, AppItemCard, AppNavTree, AppPageHeader, AppSettingsLayout,
 import IconTrash from '@shared/ui/IconTrash.vue'
 import { CodeFixerInstructionEditor, InstructionGuideEditor, LibrarianPanel, PlanTemplateEditor, SkillsManager, libraryAgentKey, pageTitledKey } from '@features/library'
 import { useProjectsStore } from '@features/projects'
+import { FeedbackSettingsSection } from '@features/feedback'
 import ConnectionsSettings from '../components/ConnectionsSettings.vue'
 import { SETTINGS_NAV, type SettingsTab } from '../utils/nav'
 import ImprovementNotes from '../components/ImprovementNotes.vue'
@@ -321,6 +324,7 @@ const description = computed(() => ({
   'git-agents': 'Действуют во всех проектах и группах, где агенты не выбраны в их настройках → «Git» → «Агенты».',
   'review-agent': 'Действуют во всех проектах и группах, где агент для ревью или правок не выбран в их настройках → «Ревью» → «Агенты».',
   'queue': 'Агент для выполнения шагов очереди и оркестратор очереди с инструкцией. Действуют во всех проектах и группах, где не заданы в их настройках → «Очередь».',
+  feedback: 'Настройки сбора замечаний, моделей разбора и анализа и порогов сравнения циклов. Действуют во всех проектах и группах, где не заданы в их настройках → «Замечания».',
   'mr-rules': 'Действуют во всех проектах, если проект или группа не переопределили их в своих настройках → «Git» → «Merge request».',
   skills: 'Глобальные скиллы применяются ко всем агентам во всех проектах. Скиллы проекта или группы задаются в их настройках → «Инструкции».',
   'instruction-guide': 'Действует во всех проектах, если проект или группа не переопределили его в своих настройках → «Инструкции».',

@@ -27,6 +27,7 @@ import { plansRouter } from './routes/plans';
 import { analysisRouter } from './routes/analysis';
 import { materialsRouter, preparationRouter } from './routes/materials';
 import { libraryRouter } from './routes/library';
+import { feedbackRouter } from './routes/feedback';
 import { agentsRouter } from './routes/agents';
 import { browseRouter } from './routes/browse';
 import { uploadRouter } from './routes/upload';
@@ -98,6 +99,7 @@ export function createApp() {
   app.use('/api/queues', queuesRouter);
   app.use('/api/terminals', terminalsRouter);
   app.use('/api/library', libraryRouter);
+  app.use('/api/feedback', feedbackRouter);
   app.use('/api/browse', browseRouter);
   app.use('/api/clipboard', clipboardRouter);
   app.use('/api/settings', settingsRouter);

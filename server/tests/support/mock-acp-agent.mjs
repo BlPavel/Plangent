@@ -416,6 +416,7 @@ connectMockAgent({
             options: [{ optionId: 'yes', kind: 'allow_once', name: 'Allow' }, { optionId: 'no', kind: 'reject_once', name: 'Reject' }],
           });
         }
+        if (process.argv.includes('--slow-prompt')) await wait(400);
         for (const chunk of ['hello ', 'world']) {
           await client.notify('session/update', {
             sessionId: 'mock-session',

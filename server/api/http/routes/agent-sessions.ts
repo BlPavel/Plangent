@@ -61,7 +61,7 @@ agentSessionsRouterRoutes.json('POST /api/agent-sessions/:id/:action', async (re
           const briefing = orchestratorBriefing(session.task_id, session.project_id);
           if (briefing !== session.metadata.briefing) updateSession(id, { metadata: { ...session.metadata, briefing, briefed: false } });
         }
-        await runAgentWork(id, content, req.body.gitForTurn === true); break;
+        await runAgentWork(id, content, req.body.gitForTurn === true, { fromDeveloper: true }); break;
       }
       case 'cancel':
         if (session.role === 'plan-reviewer' && typeof session.metadata.plan_review_id === 'string') {
