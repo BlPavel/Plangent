@@ -61,6 +61,8 @@ export interface LibraryProposal {
     targets: string[];
     own_only: string[];
     explanation: string;
+    /** Feedback categories the proposal addresses; used to fill the cycle passport. */
+    feedback_categories?: string[];
     item_id: string | null;
     snapshot: (LibraryItem & {
         content: string;

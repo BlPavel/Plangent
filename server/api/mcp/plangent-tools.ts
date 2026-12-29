@@ -46,6 +46,8 @@ export function isPlangentToolCall(tool: Pick<ToolCallUpdate, 'title' | 'kind' |
   if ('commandId' in input && Object.keys(input).every(key => key in plangentTools.command_output.fields)) return true;
   // complete_step may omit the optional deviations field.
   if ('summary' in input && Object.keys(input).every(key => key in plangentTools.complete_step.fields)) return true;
+  // propose_library_change may omit the optional project_id field.
+  if ('proposal' in input && Object.keys(input).every(key => key in plangentTools.propose_library_change.fields)) return true;
   // A remark on the whole MR leaves out path, line and side.
   if ('text' in input &&
     Object.keys(input).every(key => key in plangentTools.add_review_remark.fields)) return true;

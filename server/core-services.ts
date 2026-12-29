@@ -12,6 +12,7 @@ import * as preparation from './core/preparation';
 import * as execution from './core/execution';
 import * as review from './core/review';
 import * as work from './core/work';
+import * as feedback from './core/feedback';
 import * as terminals from './core/terminals';
 
 settings.configureSettingsDependencies({
@@ -21,7 +22,16 @@ settings.configureSettingsDependencies({
   addEvent: agents.addEvent,
 });
 
-agents.configureAgentsDependencies({ preparation, tasks, workspaces, librarianSectionBriefing: work.librarianSectionBriefing });
+agents.configureAgentsDependencies({
+  preparation,
+  tasks,
+  workspaces,
+  librarianSectionBriefing: work.librarianSectionBriefing,
+  feedback: {
+    onSessionTurnStarted: feedback.recordTaskActivity,
+    onDeveloperMessage: feedback.captureDeveloperMessage,
+  },
+});
 agents.configureWorkCompletion({
   completeAgentWork: work.completeAgentWork,
   publishWorkCompletion: work.publishWorkCompletion,
@@ -45,7 +55,19 @@ files.onRootChanged(work.onWorkspaceRootChanged);
 
 preparation.configurePreparationDependencies({ execution });
 
-review.configureReviewDependencies({ work });
+review.configureReviewDependencies({
+  work,
+  feedback: {
+    onPlanRemark: feedback.captureReviewRemark,
+    onPlanRemarkRejected: feedback.removeUnprocessedRawByOrigin,
+    onCodeReviewItem: feedback.captureReviewRemark,
+    onGitLabNote: feedback.captureReviewRemark,
+    onGitLabConfirmed: feedback.confirmGitLabRemark,
+    onCodeReviewItemRejected: feedback.removeUnprocessedRawByOrigin,
+  },
+});
+
+work.configureProposalApplied(feedback.recordAppliedProposalToPassport);
 
 tasks.configureTasksDependencies({ workspaces, preparation, execution });
 

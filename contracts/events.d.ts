@@ -1,4 +1,4 @@
-import type { Task, PlanStep, TaskQueue, MaterialType, StageSummary, TaskDeviation, MultitaskRepo, MultitaskFinishRun } from './index';
+import type { Task, PlanStep, TaskQueue, MaterialType, StageSummary, TaskDeviation, MultitaskRepo, MultitaskFinishRun, FeedbackScope } from './index';
 export interface QueueEventBase {
     taskId: string;
     projectId?: string;
@@ -97,3 +97,10 @@ export type WorkspaceEvent = ServerEvent & {
     projectId: string;
     workspace: Workspace | null;
 };
+export interface FeedbackEvent {
+    type: 'feedback_updated';
+    scope: FeedbackScope;
+    scopeId: string;
+    reason: 'raw_captured' | 'run_updated' | 'cycle_closed' | 'passport_updated';
+    runId?: string;
+}

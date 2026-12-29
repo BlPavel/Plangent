@@ -2,6 +2,7 @@ export type * from './agents';
 export type * from './projects';
 export type * from './tasks';
 export type * from './work';
+export type * from './feedback';
 export type * from './queue';
 export type * from './multitasks';
 export type * from './library';

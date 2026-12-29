@@ -13,6 +13,7 @@ import { DATA_DIR, getDb } from './infrastructure/db/schema';
 import { configureSecretVault, DevFileVault, SecretVault } from './infrastructure/secrets';
 import { resetInterruptedDocsSyncs } from './core/projects/sources';
 import { syncAllInstructions } from './core/settings';
+import { recoverInterruptedFeedbackRuns, runRetentionCleanup } from './core/feedback';
 import { agentCliPath, initSessions, shutdown as shutdownAgents } from './infrastructure/agents/adapter';
 
 process.on('uncaughtException', (err) => {
@@ -30,6 +31,16 @@ export async function startServer(port = DEFAULT_PORT, vault?: SecretVault): Pro
   process.env.PATH = agentCliPath(process.env.PATH);
   configureSecretVault(vault ?? new DevFileVault(DATA_DIR));
   getDb();
+  try {
+    recoverInterruptedFeedbackRuns();
+  } catch (e) {
+    console.error('[startup] feedback run recovery failed:', e);
+  }
+  try {
+    runRetentionCleanup();
+  } catch (e) {
+    console.error('[startup] feedback retention cleanup failed:', e);
+  }
   initializeAgentPresets();
   initSessions();
   resetInterruptedDocsSyncs();

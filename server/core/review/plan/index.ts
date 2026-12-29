@@ -5,6 +5,7 @@ import { broadcast } from '../../shared';
 import { onPlanSaved, type PlanSaved } from '../../preparation';
 import { parseMaterialIdentifiers } from '../../preparation';
 import { onMaterialSaved, type MaterialSaved } from '../../preparation';
+import { moduleDependencies } from '../dependencies';
 
 import { kindsOf, referenceIds, quoteOf, text, decide, remapRemark, remapMaterialRemark } from './remarks';
 import { overview } from './overview';
@@ -75,6 +76,24 @@ export function createPlanReviewService(records = createPlanReviewRepository()) 
       result.outdated = true;
       store.saveRemark(result);
     }
+    const stage = r.target === 'architecture' ? 'architecture' : r.target === 'qa' ? 'qa' : 'planning';
+    try {
+      moduleDependencies.feedback?.onPlanRemark({
+        projectId,
+        taskId: r.task_id,
+        stage,
+        source: 'agent_reviewer',
+        originRef: `plan_remark:${result.id}`,
+        text: result.text,
+        context: JSON.stringify({
+          kind: result.kind,
+          steps: result.steps,
+          quote: result.quote,
+        }),
+      });
+    } catch (error) {
+      console.error('[feedback] onPlanRemark failed:', error);
+    }
     notify(taskId, id);
     return result;
   }
@@ -100,6 +119,13 @@ export function createPlanReviewService(records = createPlanReviewRepository()) 
       store.saveRemark(result);
       if (input.status !== undefined && result.decision) store.addMessage(key, 'developer', result.decision);
     });
+    if (result.status === 'rejected') {
+      try {
+        moduleDependencies.feedback?.onPlanRemarkRejected(`plan_remark:${result.id}`);
+      } catch (error) {
+        console.error('[feedback] onPlanRemarkRejected failed:', error);
+      }
+    }
     notify(taskId, id);
     return detail(projectId, taskId, id);
   }
