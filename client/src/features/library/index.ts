@@ -5,6 +5,7 @@ export { default as InstructionGuideEditor } from './components/InstructionGuide
 export { default as CodeFixerInstructionEditor } from './components/CodeFixerInstructionEditor.vue'
 export { default as CommitSettings } from './components/CommitSettings.vue'
 export { default as LibrarianPanel } from './components/LibrarianPanel.vue'
+export { default as ProposalCard } from './components/ProposalCard.vue'
 export { libraryAgentKey, pageTitledKey } from './agent-context'
 export { useLibraryStore } from './stores/library'
 

@@ -46,6 +46,9 @@
         </AppEmptyState>
         <BranchReviewTab v-else :key="currentProject.id" :project-id="currentProject.id" @open-instructions="openReviewSkills" />
       </div>
+      <div v-if="activeTab === 'feedback'" class="tab-content">
+        <FeedbackTab :scope="isGroup ? 'group' : 'project'" :scope-id="currentProject.id" />
+      </div>
       <div v-if="activeTab === 'settings'" class="tab-content">
         <ProjectSettings :key="currentProject.id" :project="currentProject" :requested="settingsRequest" @delete="deleteProject" />
       </div>
@@ -64,7 +67,7 @@
 </template>
 
 <script lang="ts">
-type HomeTab = 'agents' | 'projects' | 'tasks' | 'code' | 'review' | 'settings'
+type HomeTab = 'agents' | 'projects' | 'tasks' | 'code' | 'review' | 'feedback' | 'settings'
 // Module-level so it survives HomeView being unmounted while a task is open.
 const lastTab: { projectId: string | null; tab: HomeTab } = { projectId: null, tab: 'tasks' }
 </script>
@@ -74,6 +77,7 @@ import { tasksEndpoints } from '@features/tasks'
 import { AgentChats, useChatStore, useComposerReveal } from '@features/agent-chat'
 import { CodeTab, useCodeAttentionStore } from '@features/code'
 import { BranchReviewTab } from '@features/branch-review'
+import { FeedbackTab } from '@features/feedback'
 import { ref, computed, watch, onMounted, onErrorCaptured } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAppStore } from '@core/stores/app'
@@ -108,7 +112,7 @@ const tasks = ref<Task[]>([])
 
 // Groups start on their projects; returning to the same entity restores an available tab.
 const defaultTab = (): HomeTab => isGroup.value ? 'projects' : 'tasks'
-const groupTabs: HomeTab[] = ['projects', 'tasks', 'agents', 'settings']
+const groupTabs: HomeTab[] = ['projects', 'tasks', 'agents', 'feedback', 'settings']
 const restoredTab = lastTab.projectId === currentProject.value?.id ? lastTab.tab : defaultTab()
 const activeTab = ref<HomeTab>(isGroup.value && !groupTabs.includes(restoredTab) ? 'projects' : restoredTab)
 // «Настройки» in the header opens the settings in place of the tabs' content; pressed again, it returns to the work tab.
@@ -138,12 +142,14 @@ const tabs = computed<TabItem[]>(() => isGroup.value
       { id: 'projects', label: `Проекты · ${members.value.length}` },
       { id: 'tasks', label: 'Задачи', count: currentProject.value ? workAttention.countFor(currentProject.value.id) : 0, countTitle: 'Работы, которым нужно ваше действие' },
       { id: 'agents', label: 'Чат' },
+      { id: 'feedback', label: 'Замечания' },
     ]
   : [
       { id: 'tasks', label: 'Задачи', count: currentProject.value ? workAttention.countFor(currentProject.value.id) : 0, countTitle: 'Работы, которым нужно ваше действие' },
       { id: 'agents', label: 'Чат' },
       { id: 'code', label: 'Код', count: codeAttentionCount.value, countTitle: 'Пункты, по которым нужно ваше решение' },
       { id: 'review', label: 'Ревью' },
+      { id: 'feedback', label: 'Замечания' },
     ])
 
 // «Код» opened from a task (query set by the task's button or a notification) shows the way back to it.

@@ -40,6 +40,7 @@
         <CodeFixerInstructionEditor scope="project" :type="LIBRARY_SECTIONS.project.commits.types[0]" :project-id="project.id" />
       </template>
       <GroupRepoLinksSettings v-else-if="page === 'repo-links' && isGroup" :project="project" />
+      <FeedbackSettingsSection v-else-if="page === 'feedback'" :scope="isProject ? 'project' : 'group'" :scope-id="project.id" />
       <RestrictionsManager v-else-if="page === 'restrictions'" ref="restrictions" :key="project.id" :scope="isProject ? 'project' : 'group'" :target-id="project.id" />
     </div>
 
@@ -55,7 +56,7 @@
 </template>
 
 <script lang="ts">
-export type ProjectSettingsPage = 'general' | 'git-agents' | 'review-agent' | 'queue' | 'workspace-files' | 'workspace-setup' | 'hosting' | 'branches' | 'mr' | 'mr-reply' | 'repo-links' | 'items' | 'guide' | 'fixer' | 'commits' | 'restrictions' | 'plan-template' | 'architecture-template' | 'qa-template' | 'mr-review' | 'plan-review' | 'architecture-review' | 'qa-review'
+export type ProjectSettingsPage = 'general' | 'git-agents' | 'review-agent' | 'feedback' | 'queue' | 'workspace-files' | 'workspace-setup' | 'hosting' | 'branches' | 'mr' | 'mr-reply' | 'repo-links' | 'items' | 'guide' | 'fixer' | 'commits' | 'restrictions' | 'plan-template' | 'architecture-template' | 'qa-template' | 'mr-review' | 'plan-review' | 'architecture-review' | 'qa-review'
 </script>
 
 <script setup lang="ts">
@@ -64,6 +65,7 @@ import type { Project } from '@contracts'
 import { AppButton, AppNavTree, AppPageHeader, AppSettingsLayout, navTreePage, type NavTreeItem } from '@shared/ui'
 import { CodeFixerInstructionEditor, CommitSettings, InstructionGuideEditor, LibrarianPanel, PlanTemplateEditor, SkillsManager, libraryAgentKey, pageTitledKey } from '@features/library'
 import { RestrictionsAgentPanel, RestrictionsManager } from '@features/settings'
+import { FeedbackSettingsSection } from '@features/feedback'
 import { librarySection, LIBRARY_SECTIONS } from '../../../../../common/library-registry'
 import { useProjectsStore } from '../stores/projects'
 import ProjectGeneralSettings from './ProjectGeneralSettings.vue'
@@ -113,6 +115,7 @@ const nav = computed<NavTreeItem[]>(() => [
     id: 'review', label: 'Ревью',
     children: [{ page: 'review-agent', label: 'Агенты' }, { page: 'mr-review', label: LIBRARY_SECTIONS.project['mr-review'].title }, { page: 'plan-review', label: 'План' }, { page: 'architecture-review', label: 'Архитектура' }, { page: 'qa-review', label: 'QA' }],
   },
+  { id: 'feedback', label: 'Замечания', page: 'feedback' },
   { id: 'queue', label: 'Очередь', page: 'queue' },
 ])
 const header = computed(() => navTreePage(nav.value, page.value))
@@ -128,6 +131,7 @@ const description = computed(() => ({
   'git-agents': inherits.value,
   'review-agent': inherits.value,
   'queue': 'Агент для выполнения шагов, оркестратор очереди и его инструкция. ' + inherits.value,
+  feedback: 'Сбор замечаний, модели разбора и анализа и пороги сравнения циклов. ' + inherits.value,
   'workspace-files': `Для каждой работы Plangent создаёт отдельную рабочую копию проекта (git worktree) на своей ветке, поэтому параллельные работы не мешают друг другу. В неё попадает только закоммиченное: файлы вне git нужно скопировать. ${inherits.value}`,
   'workspace-setup': `Рабочая копия создаётся без зависимостей и сборки: их готовит эта команда. ${inherits.value}`,
   branches: inherits.value,
