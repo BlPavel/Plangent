@@ -335,7 +335,7 @@ test('global review settings show and save the fixer agent separately', async ()
     putProjectsGitDefaults: async ({ body }) => { saved.push(body); return { own: body, values: body, sources: {} } },
   }
   const load = loader({
-    '@features/projects': { projectsEndpoints, GitAgentFields, GitSettingsFields },
+    '@features/projects': { projectsEndpoints, GitAgentFields, GitSettingsFields, CodeReviewAutoFixFields: Empty, PreparationReviewBehaviorFields: Empty },
     '@core/stores/app': { useAppStore: () => ({ toast() {} }) },
     '@shared/ui/SaveStatus.vue': { default: Empty },
     '@shared/utils/errorText': { errorText: cause => String(cause) },

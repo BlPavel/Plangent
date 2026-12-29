@@ -51,7 +51,8 @@ const chatStore = useChatStore()
 const chat = (id?: string) => id ? chatStore.sessions.find(c => c.id === id) : undefined
 const state = computed(() => sessionState(props.session!, chat(props.session?.sessionId)))
 const agentName = computed(() => props.agents.find(a => a.id === props.session?.agentId)?.name ?? props.session?.agentId)
-const pointsText = computed(() => props.session?.kind === 'review' ? (props.session.status === 'complete' ? `Ревью: ${remarksLabel(props.session.remarks ?? 0)}` : 'Ревью') : pointsLabel(props.session?.points ?? []))
+const pointsText = computed(() => props.session?.kind === 'review' ? (props.session.status === 'complete' ? `Ревью: ${remarksLabel(props.session.remarks ?? 0)}` : 'Ревью')
+  : props.session?.kind === 'review_fix' ? 'Исправление ревью' : pointsLabel(props.session?.points ?? []))
 const sessionSteps = computed(() => (props.session?.points ?? []).map(p => props.steps.find(s => s.id === p)).filter((s): s is PlanStep => !!s))
 const menu = computed(() => liveSessionMenu(queue, props.session!))
 const chatId = computed(() => props.session?.sessionId)
@@ -80,7 +81,9 @@ async function reorchestrate() {
 }
 const emptyText = computed(() => props.session?.kind === 'review'
   ? props.session.status === 'complete' ? 'Чат этого ревью недоступен. Замечания — в «Коде».' : 'Ревью ещё не запускалось. Здесь появится чат ревьюера, когда очередь до него дойдёт.'
-  : props.session?.status === 'complete' ? 'Шаг отмечен выполненным без агента.' : 'Шаг ещё не запускался. Здесь появится чат агента, когда очередь до него дойдёт.')
+  : props.session?.kind === 'review_fix'
+    ? props.session.status === 'complete' ? 'Чат исправителя недоступен.' : 'Исправитель ещё не запускался. Здесь появится чат исправителя, когда очередь до него дойдёт.'
+    : props.session?.status === 'complete' ? 'Шаг отмечен выполненным без агента.' : 'Шаг ещё не запускался. Здесь появится чат агента, когда очередь до него дойдёт.')
 
 </script>
 

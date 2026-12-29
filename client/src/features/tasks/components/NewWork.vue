@@ -89,6 +89,7 @@
               placeholder="Что знать агенту и на что обратить внимание" @update:model-value="setReviewerContext(row, $event)" />
           </div>
         </div>
+        <AutoFixConfigForm v-if="AutoFixConfigForm" v-model="reviewAutoFix" :project-id="targetProject.id" :default-agent-id="targetDefaultAgentId" :settings="projectSettings" :disabled="busy" />
         <p class="nw-review-hint">Проверят изменения после выполнения; замечания появятся черновиками в «Проверке».</p>
       </div>
     </div>
@@ -110,10 +111,10 @@ import { IconTrash } from '@shared/ui/icons'
 
 import { useDraft } from '@core/composables/useDraft'
 import { computed, nextTick, ref, watch } from 'vue'
-import type { Agent, CodeReviewerChoice, ErrandReviewer, IterativeOutputMode, IterativeTaskInput, MultitaskBranchChoice, Project, Task } from '@contracts'
+import type { Agent, CodeReviewAutoFixConfig, CodeReviewerChoice, ErrandReviewer, IterativeOutputMode, IterativeTaskInput, MultitaskBranchChoice, Project, ProjectGitSettings, Task } from '@contracts'
 import { AgentSettingsBar, ReviewAgentBar, SuggestMenu, useAgentLaunchOptions, useMentionFiles, type ReviewAgentPick, type SuggestItem } from '@features/agent-chat'
 import { branchReviewEndpoints } from '@features/branch-review'
-import { gitApi } from '@features/code'
+import { AutoFixConfigForm, gitApi } from '@features/code'
 import AppButton from '@shared/ui/AppButton.vue'
 import AppSelect from '@shared/ui/AppSelect.vue'
 import FormField from '@shared/ui/FormField.vue'
@@ -221,6 +222,8 @@ function goalKeydown(event: KeyboardEvent) {
 
 // Errand: who does it and how — chosen every time, starting from the project's agent and its own settings.
 const agentId = ref(''), policy = ref('allow-all'), review = ref(false)
+const reviewAutoFix = ref<CodeReviewAutoFixConfig | null>(null)
+const projectSettings = ref<Partial<ProjectGitSettings> | null>(null)
 type ReviewerRow = { id: number; choice: CodeReviewerChoice; skillTouched: boolean }
 const reviewers = ref<ReviewerRow[]>([])
 let nextReviewerId = 0
@@ -230,6 +233,22 @@ const defaultSkill = computed(() => reviewSkills.value.find(s => s.is_default)?.
 const skillOptions = computed(() => [{ value: '', label: 'Без скилла' },
   ...reviewSkills.value.map(s => ({ value: s.id, label: s.origin ? `${s.title} · ${originLabels[s.origin] ?? s.origin}` : s.title }))])
 const reviewConfigured = computed(() => effectiveKind.value === 'errand' && review.value && !isGroupTask.value)
+function defaultAutoFix(settings: Partial<ProjectGitSettings>): CodeReviewAutoFixConfig {
+  const fixerId = typeof settings.fixer_agent_id === 'string' ? settings.fixer_agent_id.trim() : ''
+  const reviewId = typeof settings.review_agent_id === 'string' ? settings.review_agent_id.trim() : ''
+  const policy = settings.fixer_agent_policy === 'ask' || settings.fixer_agent_policy === 'allow-edits' || settings.fixer_agent_policy === 'allow-all'
+    ? settings.fixer_agent_policy : 'allow-all'
+  const rawIterations = Number(settings.code_review_auto_fix_iterations)
+  const iterations = Number.isFinite(rawIterations) ? Math.min(10, Math.max(1, Math.trunc(rawIterations))) : 1
+  const agentId = fixerId || reviewId || targetDefaultAgentId.value?.trim() || ''
+  const model = fixerId ? settings.fixer_agent_model ?? '' : reviewId ? settings.review_agent_model ?? '' : ''
+  const effort = fixerId ? settings.fixer_agent_effort ?? '' : reviewId ? settings.review_agent_effort ?? '' : ''
+  return {
+    enabled: !!settings.code_review_auto_fix, iterations,
+    target: settings.code_review_auto_fix_target === 'fixer' ? 'new' : 'work', session_mode: 'reuse', policy,
+    ...(agentId ? { agent_id: agentId } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}),
+  }
+}
 function addReviewer() {
   reviewers.value.push({ id: nextReviewerId++, choice: { skill_id: defaultSkill.value }, skillTouched: false })
 }
@@ -287,12 +306,17 @@ watch(() => targetProject.value.id, async (id, _old, cleanup) => {
   cleanup(() => { stale = true })
   place.value = { place: 'new', branch_name: '', base_branch: '', branch: '' }
   review.value = false
+  reviewAutoFix.value = null
+  projectSettings.value = null
   reviewers.value = []
   reviewSkills.value = []
   if (isGroupTask.value) return
   try {
     const settings = await gitApi.settings(id)
-    if (!stale && id === targetProject.value.id) review.value = !!settings.auto_review
+    if (!stale && id === targetProject.value.id) {
+      projectSettings.value = settings as unknown as Partial<ProjectGitSettings>
+      review.value = !!settings.auto_review
+    }
   } catch { /* keep off */ }
   try {
     const value = await branchReviewEndpoints.getProjectsByProjectIdBranchReviewSkills({ params: { projectId: id } })
@@ -306,6 +330,8 @@ watch(defaultSkill, skill => {
 // Each reviewer owns its skill and context; closing the review block (or switching the work kind) clears the roster.
 watch(reviewConfigured, visible => {
   reviewers.value = []
+  if (!visible) reviewAutoFix.value = null
+  else if (!reviewAutoFix.value && projectSettings.value) reviewAutoFix.value = defaultAutoFix(projectSettings.value)
   if (visible) addReviewer()
 }, { immediate: true })
 
@@ -391,6 +417,7 @@ async function submit() {
         const chosen = reviewConfigured.value ? errandReviewers() : []
         const first = chosen[0]
         const { task } = await workApi.errand(targetProject.value.id, { ...common, auto_review: review.value,
+          ...(reviewConfigured.value && reviewAutoFix.value ? { review_auto_fix: reviewAutoFix.value } : {}),
           ...(first ? { review_agent: { agent_id: first.agent_id, model: first.model ?? '', effort: first.effort ?? '' }, review_reviewers: chosen } : {}),
           agent_id: agentId.value, policy: policy.value, ...launch() })
         emit('created', task, 'chat')

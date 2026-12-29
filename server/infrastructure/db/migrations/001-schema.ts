@@ -13,6 +13,7 @@ import { addConflictWorkflow } from './026-conflict-workflow';
 import { addDeviationWorkflow } from './027-deviation-workflow';
 import { addTaskRepoBranches } from './028-task-repo-branches';
 import { addIterativeTasks } from './028-iterative-tasks';
+import { addTaskReviewAutoFix } from './028-task-review-auto-fix';
 import { addBranchQuestionRemark } from './012-branch-question-remark';
 import { addWorkspacePortSlot } from './013-workspace-port-slot';
 import { addTaskReviewAgent } from './014-task-review-agent';
@@ -297,6 +298,7 @@ export function migrate(db: Database.Database): void {
   addAgentSessionsSchema(db);
   addDeviationWorkflow(db);
   addTaskRepoBranches(db);
+  addTaskReviewAutoFix(db);
   addCodeReviewExternal(db);
   addConflictWorkflow(db);
   addLibraryContentColumns(db);

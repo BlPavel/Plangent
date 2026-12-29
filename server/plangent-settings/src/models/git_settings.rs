@@ -44,6 +44,15 @@ macro_rules! git_setting_fields {
             queue_agent_id,
             queue_agent_model,
             queue_agent_effort,
+            code_review_auto_fix,
+            code_review_auto_fix_iterations,
+            code_review_auto_fix_target,
+            plan_auto_review,
+            plan_review_auto_fix,
+            architecture_auto_review,
+            architecture_review_auto_fix,
+            qa_auto_review,
+            qa_review_auto_fix,
         }
     };
 }
@@ -138,6 +147,24 @@ pub struct GitSettings {
     pub queue_agent_model: String,
     /// Reasoning effort of the queue execution agent.
     pub queue_agent_effort: String,
+    /// Whether code review remarks are fixed automatically by default.
+    pub code_review_auto_fix: bool,
+    /// Number of «review → fix» cycles by default (1..=10).
+    pub code_review_auto_fix_iterations: u8,
+    /// Default recipient of code review fixes (`work` or `fixer`).
+    pub code_review_auto_fix_target: String,
+    /// Whether a plan is reviewed automatically after composing.
+    pub plan_auto_review: bool,
+    /// Whether plan review remarks are fixed automatically.
+    pub plan_review_auto_fix: bool,
+    /// Whether architecture is reviewed automatically after composing.
+    pub architecture_auto_review: bool,
+    /// Whether architecture review remarks are fixed automatically.
+    pub architecture_review_auto_fix: bool,
+    /// Whether QA is reviewed automatically after composing.
+    pub qa_auto_review: bool,
+    /// Whether QA review remarks are fixed automatically.
+    pub qa_review_auto_fix: bool,
 }
 
 impl Default for GitSettings {
@@ -191,6 +218,15 @@ impl Default for GitSettings {
             queue_agent_id: String::new(),
             queue_agent_model: String::new(),
             queue_agent_effort: String::new(),
+            code_review_auto_fix: false,
+            code_review_auto_fix_iterations: 1,
+            code_review_auto_fix_target: "work".to_string(),
+            plan_auto_review: false,
+            plan_review_auto_fix: false,
+            architecture_auto_review: false,
+            architecture_review_auto_fix: false,
+            qa_auto_review: false,
+            qa_review_auto_fix: false,
         }
     }
 }
@@ -292,6 +328,24 @@ pub struct PartialGitSettings {
     pub queue_agent_model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue_agent_effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_review_auto_fix: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_review_auto_fix_iterations: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_review_auto_fix_target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_auto_review: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_review_auto_fix: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub architecture_auto_review: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub architecture_review_auto_fix: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qa_auto_review: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qa_review_auto_fix: Option<bool>,
 }
 
 impl PartialGitSettings {

@@ -6,6 +6,8 @@ export { default as AvailabilityField, type Availability } from './components/Av
 export { default as ProjectGitPanel } from './components/ProjectGitPanel.vue'
 export { default as GitAgentFields } from './components/GitAgentFields.vue'
 export { default as ConflictBehaviorFields } from './components/ConflictBehaviorFields.vue'
+export { default as CodeReviewAutoFixFields } from './components/CodeReviewAutoFixFields.vue'
+export { default as PreparationReviewBehaviorFields } from './components/PreparationReviewBehaviorFields.vue'
 export { default as GitSettingsFields } from './components/GitSettingsFields.vue'
 export { useReviewAgentChoice, type ReviewAgentChoice, type ReviewAgentPurpose } from './composables/useReviewAgentChoice'
 

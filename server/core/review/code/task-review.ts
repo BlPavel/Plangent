@@ -1,8 +1,8 @@
 import { moduleDependencies } from '../dependencies';
 import { sendReviewBatch } from '../kernel';
-import { additionalReviewers, queueReviewers } from '../kernel/reviewer-queue';
+import { additionalReviewers, cancelReviewerQueue, queueReviewers } from '../kernel/reviewer-queue';
 import { activeWorkspace, getWorkspace } from '../../workspaces';
-import { markAgentWorkFinished } from '../../agents';
+import { markAgentWorkFinished, cancelSession } from '../../agents';
 import { rootForTask } from '../../workspaces';
 import type { Agent, OrchestratorQueueSession, TaskQueue } from '../../../models';
 import type { AgentSession } from '../../agents';
@@ -19,6 +19,7 @@ import type { withWorkStart } from '../../work';
 import { getLatestPlan } from '../../preparation';
 import { analysisToolContext } from '../../preparation';
 import { repositoryInfo, reviewBase, taskWorktreeChanges } from '../../../infrastructure/git/operations';
+import type { RepositoryInfo } from '../../../infrastructure/git/operations';
 import type { WorkPOSTTasksTaskIdReviewBody } from '@contracts';
 import { reviews } from './reviews';
 import { resolveMrReviewInstruction, resolveReviewSkill } from '../../settings';
@@ -26,6 +27,7 @@ import { getOrchestrator } from '../../execution';
 import { isActive, saveQueue, getQueue, listTaskDeviations } from '../../execution';
 import { DomainError } from '../../../models/domain-error';
 import { getReadyMaterials } from '../../preparation';
+import { registerAutoFixRun, validateCodeReviewAutoFix, type AutoFixRun } from './auto-fix';
 
 export const TASK_REVIEW_PROTOCOL = [
   'You are a task reviewer. Read files and run read-only commands only. Never edit files or change Git state.',
@@ -217,8 +219,38 @@ onAgentEvent('error-state', (id: string, error: string) => {
   recomputeReviewerWorkspaceStale(id);
 });
 
-export async function launchIndependentReview(taskId: string, input: WorkPOSTTasksTaskIdReviewBody = {}, expectedReviewId?: string) {
+async function startIndependentReviewBatch(taskId: string, input: WorkPOSTTasksTaskIdReviewBody, expectedReviewId?: string) {
+  const task = getTask(taskId);
+  if (!task || task.closed_at || task.status === 'done') throw new DomainError('Работа закрыта или не найдена', 409);
+  if (getOrchestrator(taskId)) throw new DomainError('Дождитесь завершения очереди', 409);
+  const sessions = listSessions(task.project_id).filter(s => s.task_id === taskId);
+  if (sessions.some(s => s.role === 'task-reviewer' && s.metadata.task_review_active
+    && ['starting', 'thinking', 'waiting'].includes(s.status))) throw new DomainError('Ревью уже выполняется', 409);
+  // Explicit pick, then the one made at creation, then the project's review agent from the settings.
+  const picked = input.agent_id ? undefined : pickedReviewAgent(taskId, task.project_id);
+  const selected = reviewAgent(task.project_id, { agentId: input.agent_id ?? picked?.agent_id, model: input.model ?? picked?.model, effort: input.effort ?? picked?.effort });
+  const baseAgent = getAgent(selected.agentId);
+  if (!baseAgent) throw new DomainError('Агент не найден');
+  const agent = { ...baseAgent, model: selected.model || baseAgent.model, reasoning_effort: selected.effort || baseAgent.reasoning_effort };
+  const queue = { ...getQueue(taskId, task.project_id), status: 'running' as const };
+  const item: OrchestratorQueueSession = { id: randomUUID(), kind: 'review', status: 'reviewing',
+    agentId: agent.id, queueMode: 'execute', permissionPolicy: 'ask', skillId: input.skill_id };
+  try { await launchTaskReview(queue, item, agent, () => {}, true, { range: { mode: input.mode ?? 'task', ref: input.ref?.trim() }, context: input.context, config: input.config, expectedReviewId }); }
+  catch (error) { if (item.sessionId) finishIndependentReview(item.sessionId, String(error)); throw error; }
+  return { sessionId: item.sessionId!, reviewId: item.reviewId!, task };
+}
+
+function monitorIndependentReviewers(taskId: string, input: WorkPOSTTasksTaskIdReviewBody, sessionId: string, reviewId: string,
+  onBatchDone?: (sessionIds: string[], ok: boolean) => void) {
   const following = additionalReviewers(input.additional_reviewers);
+  queueReviewers(sessionId, following, async choice => {
+    const inputForFollower = { ...input, ...choice, additional_reviewers: undefined, auto_fix: undefined };
+    return (await moduleDependencies.work.withWorkStart(taskId, () => startIndependentReviewBatch(taskId, inputForFollower, reviewId))).sessionId;
+  }, id => getSession(id).status === 'complete', onBatchDone);
+}
+
+export async function launchIndependentReview(taskId: string, input: WorkPOSTTasksTaskIdReviewBody = {}, expectedReviewId?: string) {
+  additionalReviewers(input.additional_reviewers);
   for (const key of ['agent_id', 'model', 'effort', 'skill_id', 'context', 'ref'] as const) {
     if (input[key] !== undefined && typeof input[key] !== 'string') throw new DomainError('Invalid ' + key);
   }
@@ -226,26 +258,42 @@ export async function launchIndependentReview(taskId: string, input: WorkPOSTTas
   if (input.mode === 'branch' && !input.ref?.trim()) throw new DomainError('Выберите ветку для сравнения');
   if (input.config !== undefined && (!input.config || typeof input.config !== 'object' || Array.isArray(input.config)
     || Object.values(input.config).some(value => typeof value !== 'string'))) throw new DomainError('Invalid config');
+  const autoFix = validateCodeReviewAutoFix(input.auto_fix);
   return moduleDependencies.work.withWorkStart(taskId, async () => {
-    const task = getTask(taskId);
-    if (!task || task.closed_at || task.status === 'done') throw new DomainError('Работа закрыта или не найдена', 409);
-    if (getOrchestrator(taskId)) throw new DomainError('Дождитесь завершения очереди', 409);
-    const sessions = listSessions(task.project_id).filter(s => s.task_id === taskId);
-    if (sessions.some(s => s.role === 'task-reviewer' && s.metadata.task_review_active
-      && ['starting', 'thinking', 'waiting'].includes(s.status))) throw new DomainError('Ревью уже выполняется', 409);
-    // Explicit pick, then the one made at creation, then the project's review agent from the settings.
-    const picked = input.agent_id ? undefined : pickedReviewAgent(taskId, task.project_id);
-    const selected = reviewAgent(task.project_id, { agentId: input.agent_id ?? picked?.agent_id, model: input.model ?? picked?.model, effort: input.effort ?? picked?.effort });
-    const baseAgent = getAgent(selected.agentId);
-    if (!baseAgent) throw new DomainError('Агент не найден');
-    const agent = { ...baseAgent, model: selected.model || baseAgent.model, reasoning_effort: selected.effort || baseAgent.reasoning_effort };
-    const queue = { ...getQueue(taskId, task.project_id), status: 'running' as const };
-    const item: OrchestratorQueueSession = { id: randomUUID(), kind: 'review', status: 'reviewing',
-      agentId: agent.id, queueMode: 'execute', permissionPolicy: 'ask', skillId: input.skill_id };
-    try { await launchTaskReview(queue, item, agent, () => {}, true, { range: { mode: input.mode ?? 'task', ref: input.ref?.trim() }, context: input.context, config: input.config, expectedReviewId }); }
-    catch (error) { if (item.sessionId) finishIndependentReview(item.sessionId, String(error)); throw error; }
-    queueReviewers(item.sessionId!, following, async choice => (await launchIndependentReview(taskId,
-      { ...input, ...choice, additional_reviewers: undefined }, item.reviewId)).id, id => getSession(id).status === 'complete');
-    return getSession(item.sessionId!);
+    let run: AutoFixRun | undefined;
+    let early: { sessionIds: string[]; ok: boolean } | undefined;
+    const started = await startIndependentReviewBatch(taskId, input, expectedReviewId);
+    if (autoFix?.enabled) {
+      const session = getSession(started.sessionId);
+      const repository = (session.metadata.task_review_repository as RepositoryInfo | null | undefined) ?? null;
+      try {
+        run = registerAutoFixRun({
+          reviewId: started.reviewId, projectId: started.task.project_id, taskId,
+          workspaceId: activeWorkspace(taskId)?.id ?? null, config: autoFix,
+          mode: input.mode ?? 'task', ref: input.ref?.trim(),
+          root: rootForTask(taskId), captured: repository,
+          launchReviewers: async (iteration, activeRun) => {
+            const launched = await moduleDependencies.work.withWorkStart(taskId, () => startIndependentReviewBatch(taskId, { ...input, auto_fix: undefined }, started.reviewId))
+              .catch(error => {
+                if (error instanceof DomainError && /нет изменений/.test(error.message)) return null;
+                throw error;
+              });
+            if (!launched) return false;
+            monitorIndependentReviewers(taskId, input, launched.sessionId, started.reviewId,
+              (sessionIds, ok) => activeRun.reportBatch(iteration, sessionIds, ok));
+            return true;
+          },
+        });
+      } catch (error) {
+        cancelReviewerQueue(started.sessionId);
+        void cancelSession(started.sessionId).catch(() => undefined);
+        finishIndependentReview(started.sessionId, error instanceof Error ? error.message : String(error));
+        throw error;
+      }
+      if (early) run.reportBatch(1, early.sessionIds, early.ok);
+    }
+    monitorIndependentReviewers(taskId, input, started.sessionId, started.reviewId,
+      autoFix?.enabled ? (sessionIds, ok) => { if (run) run.reportBatch(1, sessionIds, ok); else early = { sessionIds, ok }; } : undefined);
+    return getSession(started.sessionId);
   });
 }

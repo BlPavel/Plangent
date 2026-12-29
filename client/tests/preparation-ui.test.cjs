@@ -15,7 +15,10 @@ global.cancelAnimationFrame = clearTimeout
 Object.defineProperty(window.HTMLTextAreaElement.prototype, 'value', {
   configurable: true, get() { return this.testValue ?? '' }, set(value) { this.testValue = String(value) },
 })
-const { createApp, h, reactive, nextTick } = require('vue')
+Object.defineProperty(window.HTMLInputElement.prototype, 'checked', {
+  configurable: true, get() { return this.testChecked ?? false }, set(value) { this.testChecked = !!value },
+})
+const { createApp, h, reactive, ref, nextTick } = require('vue')
 const { createPinia } = require('pinia')
 const serverListeners = new Set()
 global.subscribeTestEvent = callback => {
@@ -50,6 +53,7 @@ const compiled = (async () => {
       export * from './client/src/features/tasks/utils/document-target'
       export { DocumentLinksKey } from './client/src/shared/markdown/documentLinks'
       export { computeWorkState } from './server/core/work/state'
+      export { useAgentChatLaunch } from './client/src/features/tasks/composables/useAgentChatLaunch'
     `, resolveDir: process.cwd(), loader: 'ts' },
     bundle: true, write: false, platform: 'node', format: 'cjs', external: ['vue', 'pinia'], loader: { '.css': 'empty' },
     alias: { '@shared': path.resolve('client/src/shared'), '@core': path.resolve('client/src/core'), '@features': path.resolve('client/src/features') },
@@ -57,6 +61,10 @@ const compiled = (async () => {
       build.onResolve({ filter: /^mermaid$/ }, () => ({ path: 'mermaid', namespace: 'mermaid-mock' }))
       build.onLoad({ filter: /.*/, namespace: 'mermaid-mock' }, () => ({
         contents: `export default { initialize() {}, async render() { return { svg: '<svg data-test="mermaid"></svg>' } } }`, loader: 'js',
+      }))
+      build.onResolve({ filter: /^@features\/projects$/ }, () => ({ path: 'projects-mock', namespace: 'projects-mock' }))
+      build.onLoad({ filter: /.*/, namespace: 'projects-mock' }, () => ({
+        contents: `export const projectsEndpoints = { gitSettings: async ({ params }) => ({ values: (globalThis.prepGitSettingsByProject && globalThis.prepGitSettingsByProject[params.id]) ?? globalThis.prepGitSettings ?? {} }) };`, loader: 'ts',
       }))
       build.onLoad({ filter: /features[\\/]code[\\/]stores[\\/]review-agent\.ts$/ }, () => ({
         contents: 'export const useReviewAgentStore = () => ({ work: null, session: null })', loader: 'ts',
@@ -72,7 +80,7 @@ const compiled = (async () => {
       }))
       // Agent launch and review have their own suites; keep the real document renderer and API.
       build.onLoad({ filter: /features[\\/]agent-chat[\\/]index\.ts$/ }, () => ({
-        contents: "export { writeMentionDrag } from './utils/mention-drag'; export { default as MessageMarkdown } from '../../shared/markdown/MessageMarkdown.vue'; export const NewChatPanel = { render: () => null }; export const useComposerReveal = () => {}; export const useChatStore = () => ({ agentOptions: { 'test-agent': {} }, fetchAgentOptions: async () => {} }); export const modelAndEffort = () => ({ models: [], efforts: [] })", loader: 'ts', resolveDir: path.resolve('client/src/features/agent-chat'),
+        contents: "import { h } from 'vue'; export { writeMentionDrag } from './utils/mention-drag'; export { default as MessageMarkdown } from '../../shared/markdown/MessageMarkdown.vue'; export const NewChatPanel = { emits: ['start'], setup(_, { emit }) { return () => h('button', { type: 'button', class: 'test-author-start', onClick: () => emit('start', { agent_id: globalThis.prepAuthorAgentId ?? 'author-agent', policy: 'ask', model: 'author-model', mode: '', config: {}, content: [{ type: 'text', text: 'Go' }] }) }, 'Start author chat') } }; export const useComposerReveal = () => {}; export const useChatStore = () => ({ agentOptions: { 'test-agent': {} }, fetchAgentOptions: async () => {} }); export const modelAndEffort = () => ({ models: [], efforts: [] })", loader: 'ts', resolveDir: path.resolve('client/src/features/agent-chat'),
       }))
       build.onLoad({ filter: /features[\\/]agents[\\/]index\.ts$/ }, () => ({ contents: "export { useAgentsStore } from './stores/agents'; export const ensureAgentCli = async () => ({ installed: true, state: 'done' }); export const getAgentInstallMode = async () => 'ask'", loader: 'ts', resolveDir: path.resolve('client/src/features/agents') }))
       build.onLoad({ filter: /features[\\/]code[\\/]index\.ts$/ }, () => ({ contents: "export { gitApi, codeApi } from './api'", loader: 'ts', resolveDir: path.resolve('client/src/features/code') }))
@@ -101,7 +109,8 @@ const compiled = (async () => {
           && !['SearchPanel.vue', 'FileViewer.vue', 'CodeFileTabs.vue'].includes(path.basename(args.path))) {
           return { contents: 'export default { render: () => null }', loader: 'ts' }
         }
-        if (['TaskChats.vue', 'PlanReviewPanel.vue'].includes(path.basename(args.path))) return { contents: 'export default { render: () => null }', loader: 'ts' }
+        if (path.basename(args.path) === 'PlanReviewPanel.vue') return { contents: 'export default { render: () => null }', loader: 'ts' }
+        if (path.basename(args.path) === 'TaskChats.vue') return { contents: "import { h } from 'vue'; export default { props: ['workspaceId', 'label', 'chats', 'selected', 'initials'], setup(props, { slots }) { return () => props.chats && props.chats.length && props.selected ? h('div') : (slots.new ? slots.new() : h('div')) } }", loader: 'ts' }
         const { descriptor } = parse(fs.readFileSync(args.path, 'utf8'), { filename: args.path })
         const contents = descriptor.script || descriptor.scriptSetup
           ? compileScript(descriptor, { id: args.path, inlineTemplate: true }).content
@@ -170,7 +179,7 @@ test('markdown document links open valid targets and use safe configurable label
 function mount(Component, initial, provide) {
   const props = reactive(initial), events = []
   const listeners = {}
-  for (const event of ['complete', 'skip', 'select', 'reload', 'changed', 'close']) if (Component.emits?.includes(event)) {
+  for (const event of ['complete', 'skip', 'select', 'reload', 'changed', 'close', 'launchPlanning', 'launch']) if (Component.emits?.includes(event)) {
     listeners['on' + event[0].toUpperCase() + event.slice(1)] = (...args) => events.push([event, ...args])
   }
   const app = createApp({ render: () => h(Component, { ...props, ...listeners }) })
@@ -837,4 +846,143 @@ test('new work branch picker offers local and origin bases and sends their exact
     ;[...document.querySelectorAll('[role="option"]')].find(option => option.textContent === 'origin/feature/current').click(); await flush()
     assert.equal(updates.at(-1)?.base_branch, 'origin/feature/current')
   } finally { view.unmount(); delete global.fetch }
+})
+
+const plain = value => JSON.parse(JSON.stringify(value))
+const flash = async () => { await flush(); await flush(); await flush() }
+const autoReviewSettings = {
+  plan_auto_review: true,
+  plan_review_auto_fix: true,
+  architecture_auto_review: true,
+  architecture_review_auto_fix: false,
+  qa_auto_review: false,
+  qa_review_auto_fix: true,
+  review_agent_id: 'review-agent',
+  review_agent_model: 'review-model',
+  review_agent_effort: 'high',
+}
+function autoReviewFetch() {
+  global.fetch = async url => {
+    if (String(url).includes('/plan-reviews/skills')) return Response.json([{ id: 'skill-1', title: 'Skill One', origin: 'direct' }])
+    throw Error('Unexpected ' + url)
+  }
+}
+async function setCheckbox(input, checked) {
+  input.checked = checked
+  input.dispatchEvent(new window.Event('change', { bubbles: true }))
+  await flash()
+}
+
+test('PlanPanel prepares auto-review from settings and passes auto_review to launch', async () => {
+  globalThis.prepGitSettings = autoReviewSettings
+  autoReviewFetch()
+  const { PlanPanel } = await compiled
+  const view = mount(PlanPanel, {
+    readonly: false, plan: null, projectId: 'project', workspaceId: null, taskId: 'task', queueFrozen: false,
+    defaultAgentId: 'default-agent', staleDraft: false, planningOpen: true, planningLive: false,
+    planningChats: [], selectedPlanningChat: null, initials: {}, planningLaunching: false, planningError: '',
+    editingPlan: false, savingPlan: false, planContent: '', doneCount: 0, progressPct: 0,
+  })
+  try {
+    await flash()
+    const panel = document.querySelector('[data-prep-auto-review]')
+    assert.ok(panel, 'auto-review panel is shown in the planning launch panel')
+    assert.match(panel.textContent, /Авторевью после сохранения/)
+    assert.match(panel.textContent, /review-agent/)
+    assert.match(panel.textContent, /Skill One/)
+    await click('Другой агент')
+    document.querySelector('.test-author-start').click()
+    await flash()
+    const event = view.events.at(-1)
+    assert.equal(event[0], 'launchPlanning')
+    assert.deepEqual(plain(event[1].auto_review), {
+      enabled: true, agent_id: 'review-agent', model: 'review-model', reasoning_effort: 'high', skill_id: 'skill-1',
+      auto_fix: { enabled: true, target: 'new' },
+    })
+  } finally { view.unmount(); delete globalThis.prepGitSettings; delete global.fetch }
+})
+
+test('MaterialPanel prepares auto-review and recipient for architecture and QA', async () => {
+  autoReviewFetch()
+  const { MaterialPanel } = await compiled
+  try {
+    globalThis.prepGitSettings = autoReviewSettings
+    const architecture = mount(MaterialPanel, {
+      ...materialProps(), type: 'architecture', material: material('Body'),
+    })
+    try {
+      await flash()
+      await click('▸ Изменить с агентом')
+      await flash()
+      const panel = document.querySelector('[data-prep-auto-review]')
+      assert.ok(panel, 'auto-review panel is shown for the architecture author')
+      const switches = [...panel.querySelectorAll('input[type="checkbox"]')]
+      assert.equal(switches.length, 2)
+      assert.equal(switches[0].checked, true, 'architecture_auto_review is applied')
+      assert.equal(switches[1].checked, false, 'architecture_review_auto_fix is applied')
+      await setCheckbox(switches[1], true)
+      await click('Другой агент')
+      document.querySelector('.test-author-start').click()
+      await flash()
+      const event = architecture.events.at(-1)
+      assert.equal(event[0], 'launch')
+      assert.deepEqual(plain(event[1].auto_review), {
+        enabled: true, agent_id: 'review-agent', model: 'review-model', reasoning_effort: 'high', skill_id: 'skill-1',
+        auto_fix: { enabled: true, target: 'new' },
+      })
+    } finally { architecture.unmount() }
+
+    globalThis.prepGitSettings = {
+      ...autoReviewSettings, review_agent_id: '', review_agent_model: '', review_agent_effort: '',
+      architecture_auto_review: false, qa_auto_review: false, qa_review_auto_fix: true,
+    }
+    const qa = mount(MaterialPanel, { ...materialProps(), type: 'qa', material: material('**Q1** Criterion'), defaultAgentId: 'default-agent' })
+    try {
+      await flash()
+      await click('▸ Изменить с агентом')
+      await flash()
+      let panel = document.querySelector('[data-prep-auto-review]')
+      assert.ok(panel)
+      let switches = [...panel.querySelectorAll('input[type="checkbox"]')]
+      assert.equal(switches.length, 2)
+      assert.equal(switches[0].checked, false, 'qa_auto_review is applied')
+      assert.equal(switches[1].checked, true, 'qa_review_auto_fix is applied independently')
+      await setCheckbox(switches[0], true)
+      panel = document.querySelector('[data-prep-auto-review]')
+      switches = [...panel.querySelectorAll('input[type="checkbox"]')]
+      assert.equal(switches.length, 2)
+      assert.equal(switches[1].checked, true, 'qa_review_auto_fix is applied')
+      document.querySelector('.test-author-start').click()
+      await flash()
+      const event = qa.events.at(-1)
+      assert.equal(event[0], 'launch')
+      assert.deepEqual(plain(event[1].auto_review), {
+        enabled: true, agent_id: 'default-agent', skill_id: 'skill-1',
+        auto_fix: { enabled: true, target: 'author' },
+      })
+    } finally { qa.unmount() }
+  } finally { delete globalThis.prepGitSettings; delete global.fetch }
+})
+
+test('useAgentChatLaunch passes auto_review to POST /runs', async () => {
+  const { useAgentChatLaunch } = await compiled
+  const requests = []
+  global.fetch = async (url, options) => {
+    if (String(url).endsWith('/runs')) {
+      requests.push({ url, body: JSON.parse(options.body) })
+      return Response.json({ session_id: 'session-1', mode: 'acp' })
+    }
+    throw Error('Unexpected ' + url)
+  }
+  try {
+    const { launch } = useAgentChatLaunch(ref('project'), ref('task'), 'plan')
+    const autoReview = { enabled: true, agent_id: 'review-agent', skill_id: 'skill-1', auto_fix: { enabled: true, target: 'author' } }
+    const result = await launch({ agent_id: 'author-agent', policy: 'read-only', model: 'author-model', mode: '', config: {}, content: [], auto_review: autoReview })
+    assert.equal(result.session_id, 'session-1')
+    assert.equal(requests.length, 1)
+    assert.match(requests[0].url, /projects\/project\/tasks\/task\/runs$/)
+    assert.deepEqual(plain(requests[0].body.auto_review), autoReview)
+    assert.equal(requests[0].body.purpose, 'plan')
+    assert.equal(requests[0].body.agent_id, 'author-agent')
+  } finally { delete global.fetch }
 })

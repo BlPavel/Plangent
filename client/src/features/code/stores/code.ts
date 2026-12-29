@@ -6,7 +6,7 @@ import { subscribeCodeProject } from '../events'
 import { codeApi, codeReviewsApi } from '../api'
 import { countUnresolved, screenState } from '../utils/screen-state'
 import { deleteTreeLevel, readTreeCache, writeTreeLevel } from '../utils/tree-cache'
-import type { CodeFile, TreeEntry, RepositoryInfo, GitChange, LineStat, CurrentReview, ReviewDetail, ReviewHistory, ReviewDraft, DraftPatch, DiffOptions, SearchOptions, SearchEvent, BaseChanges, CodeReviewItem, ExternalThreads } from '../types'
+import type { CodeFile, TreeEntry, RepositoryInfo, GitChange, LineStat, CurrentReview, ReviewDetail, ReviewHistory, ReviewDraft, DraftPatch, DiffOptions, SearchOptions, SearchEvent, BaseChanges, CodeReviewItem, ExternalThreads, CodeReviewAutoFixState } from '../types'
 
 export type CompareBase = 'head' | 'agent' | 'review' | 'remote'
 /** «Продолжить» on the commit banner is remembered per review until HEAD moves again. */
@@ -37,7 +37,9 @@ export const useCodeStore = (instance = 'main') => defineStore(instance === 'mai
   const includeIgnored = ref(false)
   const selectedPath = ref<string | null>(null)
   const file = ref<CodeFile | null>(null)
-  const current = ref<CurrentReview | null>(null)
+  const current = ref<(CurrentReview & { auto_fix?: CodeReviewAutoFixState | null }) | null>(null)
+  /** State of the active or last auto-fix cycle of the current review. */
+  const autoFix = ref<CodeReviewAutoFixState | null>(null)
   const openedReviewId = ref<string | null>(null)
   const openedReview = ref<ReviewDetail | null>(null)
   const history = ref<ReviewHistory[]>([])
@@ -205,7 +207,10 @@ export const useCodeStore = (instance = 'main') => defineStore(instance === 'mai
     const paths = new Set(['', ...Object.keys(trees.value)])
     const repositoryJob = read('repository', (p, s) => codeApi.repository(p, s, workspaceId.value), value => { assign(repository, value) })
     const changesJob = read('changes', (p, s) => codeApi.changes(p, s, workspaceId.value), value => { assign(changes, value) })
-    const currentJob = read('current', (p, s) => codeReviewsApi.current(p, s, workspaceId.value), value => { assign(current, value) })
+    const currentJob = read('current', (p, s) => codeReviewsApi.current(p, s, workspaceId.value), value => {
+      assign(current, value)
+      if ('auto_fix' in value) setAutoFix(value.auto_fix ?? null)
+    })
     const jobs: Promise<unknown>[] = [
       repositoryJob,
       changesJob,
@@ -267,6 +272,10 @@ export const useCodeStore = (instance = 'main') => defineStore(instance === 'mai
     if (runningRefresh) return queueRefresh(foreground)
     return launchRefresh(foreground)
   }
+  function setAutoFix(value: CodeReviewAutoFixState | null) {
+    if (JSON.stringify(autoFix.value) === JSON.stringify(value)) return
+    autoFix.value = value
+  }
   function refresh(): Promise<void> { return runRefresh(true) }
   function scheduleRefresh() {
     clearTimeout(timer)
@@ -284,7 +293,7 @@ export const useCodeStore = (instance = 'main') => defineStore(instance === 'mai
     initialSubscribe = false; reconnected = false
     projectId.value = null; workspaceId.value = undefined; loading.value = false; searching.value = false
     repository.value = null; changes.value = []; stats.value = {}; trees.value = {}; files.value = []
-    selectedPath.value = null; file.value = null; current.value = null
+    selectedPath.value = null; file.value = null; current.value = null; autoFix.value = null
     openedReviewId.value = null; openedReview.value = null; history.value = []
     base.value = 'head'; remoteRef.value = ''; baseRound.value = null; baseData.value = null; continuedHead.value = null
     externalMr.value = null
@@ -294,7 +303,7 @@ export const useCodeStore = (instance = 'main') => defineStore(instance === 'mai
     stop(); projectId.value = p; workspaceId.value = workspace
     initialSubscribe = true; reconnected = false
     trees.value = readTreeCache(p, workspace, includeIgnored.value)
-    stopEvents = onServerEvent<{ type: string; projectId?: string; workspaceId?: string; error?: string; session?: { project_id: string; role: string } }>(event => {
+    stopEvents = onServerEvent<{ type: string; projectId?: string; workspaceId?: string; error?: string; reviewId?: string; autoFix?: CodeReviewAutoFixState | null; session?: { project_id: string; role: string } }>(event => {
       if (event.type === 'events:disconnected') { watchError.value = 'Connection lost; reconnecting'; reconnected = true; return }
       if (event.type === 'events:connected') return
       // Session lifecycle events carry the project inside session, rather than at the top level.
@@ -310,6 +319,14 @@ export const useCodeStore = (instance = 'main') => defineStore(instance === 'mai
         initialSubscribe = false; reconnected = false
         if (isInitial) return
         scheduleRefresh(); return
+      }
+      if (event.type === 'code_review_updated' && 'autoFix' in event) {
+        const currentReview = current.value?.review?.id
+        if (!event.reviewId || !currentReview || event.reviewId === currentReview) {
+          const state = event.autoFix ?? null
+          setAutoFix(state)
+          if (current.value) current.value = { ...current.value, auto_fix: state }
+        }
       }
       if (reviewSessionChanged || ['code:changed', 'code_review_updated', 'code_review_needs_decision'].includes(event.type)) scheduleRefresh()
     })
@@ -490,7 +507,7 @@ export const useCodeStore = (instance = 'main') => defineStore(instance === 'mai
     return codeApi.diff(projectId.value, path, options, signal, workspaceId.value)
   }
   onScopeDispose(stop)
-  return { instance, projectId, workspaceId, repository, head, branch, changes, stats, trees, files, includeIgnored, selectedPath, file, current, openedReviewId, openedReview, review, items, rounds, readOnly, history, loading, error, watchError,
+  return { instance, projectId, workspaceId, repository, head, branch, changes, stats, trees, files, includeIgnored, selectedPath, file, current, autoFix, openedReviewId, openedReview, review, items, rounds, readOnly, history, loading, error, watchError,
     base, remoteRef, baseRound, baseData, externalMr, screen, unresolved, liveReview, agentWorking, effectiveBase, shownChanges, shownStats, diffEnds, commitBannerShown, otherReview, dismissOtherReview, runningElsewhere, setBase, continueReview,
     matches, searchSummary, searching, searchError, start, stop, refresh, loadTree, selectFile, openReview, loadHistory, setIncludeIgnored, search, cancelSearch, clearSearch, diff,
     messages, addDraft, updateDraft, removeItem, makeGeneral, addMessage, removeMessage, closeItem, sendRound, stopAgent, finish, removeReview,

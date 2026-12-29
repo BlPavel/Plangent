@@ -12,6 +12,7 @@ import * as preparation from './core/preparation';
 import * as execution from './core/execution';
 import * as review from './core/review';
 import * as work from './core/work';
+import { ensureTaskChat } from './core/work/task-chat';
 import * as terminals from './core/terminals';
 
 settings.configureSettingsDependencies({
@@ -47,9 +48,21 @@ git.configureGitDependencies({
 
 files.onRootChanged(work.onWorkspaceRootChanged);
 
-preparation.configurePreparationDependencies({ execution });
+preparation.configurePreparationDependencies({
+  execution,
+  review: {
+    launchPlanReview: (projectId, taskId, input) =>
+      review.planReviewer.launch(projectId, taskId, input as unknown as Record<string, unknown>),
+  },
+});
 
-review.configureReviewDependencies({ work });
+review.configureReviewDependencies({
+  work: {
+    withWorkStart: work.withWorkStart,
+    recomputeStaleForUpstream: work.recomputeStaleForUpstream,
+    ensureTaskChat,
+  },
+});
 
 tasks.configureTasksDependencies({ workspaces, preparation, execution });
 

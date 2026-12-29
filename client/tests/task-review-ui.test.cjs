@@ -48,7 +48,7 @@ async function component(file) {
         : args.path === '@core/api' ? 'export const api = globalThis.__reviewApi;'
         : args.path === '@core/stores/app' ? 'export const useAppStore = () => globalThis.__reviewApp;'
         : args.path === 'vue-router' ? 'export const useRouter = () => ({ push: target => globalThis.__reviewRoutes.push(target) });'
-        : args.path === '@features/code' ? 'export const codeTarget = (project, task) => ({ project, task });'
+        : args.path === '@features/code' ? 'export const codeTarget = (project, task) => ({ project, task }); export const AutoFixConfigForm = { render: () => null };'
         : args.path.includes('useTaskQueue') ? 'export const TaskQueueKey = globalThis.__reviewQueueKey; export const liveSessionMenu = () => [];'
         : `export const useChatStore = () => ({ sessions: [], agentOptions: { agent: {} }, fetchAgentOptions: async () => {} });
            export const SuggestMenu = {};

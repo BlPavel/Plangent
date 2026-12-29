@@ -29,7 +29,7 @@ import {
   waitForSessionTurnEnd,
 } from '../agents';
 import type { AgentSession } from '../agents';
-import type { MultitaskBranchChoice, OrchestratorQueueSession, Project, Task, TaskDeviation, TaskQueue } from '../../models';
+import type { Agent, CodeReviewAutoFixConfig, CodeFixerPick, ExecutionPolicy, MultitaskBranchChoice, OrchestratorQueueSession, Project, QueueStage, Task, TaskDeviation, TaskQueue } from '../../models';
 import {
   createMultitaskRepo,
   createTask,
@@ -58,8 +58,9 @@ import {
 } from '../preparation';
 import { captureTaskBaseCommit } from '../git';
 import { resolvePlanTemplate } from '../settings';
-import { effectiveGitSettings, reviewAgent } from '../settings';
+import { effectiveGitSettings, fixerAgent, reviewAgent } from '../settings';
 import { deleteBranch, repositoryInfo } from '../../infrastructure/git/operations';
+import type { RepositoryInfo } from '../../infrastructure/git/operations';
 import {
   archiveFinished,
   archiveOrchestratorSession,
@@ -75,6 +76,9 @@ import { cancelStageHandoff, captureUpstreamSnapshots, runStageHandoff } from '.
 import { broadcast, slugify } from '../shared';
 import { DomainError } from '../../models/domain-error';
 import type { launchTaskReview, taskReviewCount } from '../review';
+
+const QUEUE_FIX_BRIEFING = 'You are the queue fixer: fix the code review remarks of this task. Call get_review to see the sent items, work on them in this workspace, and finish with a short summary. Do not change Git state or mark plan steps complete. Respond in the developer’s language, Russian by default.';
+const FIXER_POLICIES: ExecutionPolicy[] = ['ask', 'allow-edits', 'allow-all'];
 
 // Per-task orchestrator of a running (or paused) queue
 const active = new Map<string, Orchestrator>();
@@ -100,7 +104,8 @@ for (const signal of ['help', 'error-state']) onAgentEvent(signal, (id: string, 
   // Events of an executor whose step is being handled by the orchestrator are stale.
   if (session.status === 'orchestrating') return;
   if (signal === 'error-state' && session.kind === 'review') { void orch.failReview(session, reason); return; }
-  if (orch.supervisor && (session.kind ?? 'steps') === 'steps' && session.status === 'running' && session.queueMode !== 'review_first') {
+  const kind = session.kind ?? 'steps';
+  if (orch.supervisor && (kind === 'steps' || kind === 'review_fix') && session.status === 'running' && session.queueMode !== 'review_first') {
     void orch.supervisor.handleIncident(session, signal === 'help' ? 'request_help' : 'agent_error', reason)
       .catch(error => orch.waitForDeveloper(session, String(error)));
     return;
@@ -234,7 +239,7 @@ export class Orchestrator {
     const done = new Set(parsePlanSteps(getLatestPlan(this.queue.taskId)?.content ?? '').filter(s => s.done && s.id).map(s => s.id!));
     for (const s of this.sessions()) {
       if (s.status === 'complete') continue;
-      if (s.kind === 'review') { Object.assign(s, { status: 'queued', reason: undefined }); continue; }
+      if (s.kind === 'review' || s.kind === 'review_fix') { Object.assign(s, { status: 'queued', reason: undefined }); continue; }
       const pending = (s.points ?? []).filter(p => !done.has(p));
       s.orchestratorAttempts = 0;
       if (!pending.length) { s.status = 'complete'; continue; }
@@ -477,6 +482,31 @@ export class Orchestrator {
       if (chat.status !== 'complete') updateChat(id, { status: 'complete' });
       session.status = 'running'; await this.completeSession(session); return;
     }
+    if (session.kind === 'review_fix') {
+      if (chat.status === 'waiting') { this.waitForDeveloper(session, chat.reason, false); return; }
+      if (chat.status === 'error') {
+        if (this.supervisor) await this.supervisor.handleIncident(session, 'agent_error', chat.reason || 'Ошибка исправителя');
+        else this.waitForDeveloper(session, chat.reason || 'Ошибка исправителя');
+        return;
+      }
+      const decisions = session.reviewId
+        ? moduleDependencies.review.unresolvedDecisionSummary(session.reviewId, session.reviewItemIds ?? [])
+        : { needsDecision: 0, summary: '' };
+      if (decisions.needsDecision > 0) {
+        if (this.supervisor) await this.supervisor.handleIncident(session, 'review_needs_decision', decisions.summary);
+        else this.waitForDeveloper(session, decisions.summary);
+        return;
+      }
+      if (chat.status === 'complete' || chat.status === 'ready') {
+        session.status = 'running';
+        await this.completeSession(session);
+        return;
+      }
+      const reason = chat.reason || 'Агент остановился без отчёта';
+      if (this.supervisor) await this.supervisor.handleIncident(session, 'turn_end_no_report', reason);
+      else this.waitForDeveloper(session, reason);
+      return;
+    }
     if (chat.policy === 'read-only') { await this.markReadyForExecution(session.id); return; }
     if (chat.status === 'complete') { session.status = 'running'; await this.completeSession(session); return; }
     const reason = chat.reason || 'Агент остановился без отчёта';
@@ -681,21 +711,35 @@ export class Orchestrator {
     const { parentTask, parentProject, chatTask, chatProject, record, isMultitask } = target;
 
     if (session.kind === 'review') {
+      const iteration = session.reviewIteration ?? 1;
+      const expectedReviewId = iteration > 1 ? session.reviewId : undefined;
+      let options: { expectedReviewId?: string; range?: { mode: 'task' | 'worktree' | 'branch'; ref?: string } } | undefined;
+      if (expectedReviewId) {
+        const sourceStage = this.findSourceReviewStage(expectedReviewId, session.projectId);
+        const sourceSessions = sourceStage?.sessions.filter(item => item.kind === 'review'
+          && item.reviewId === expectedReviewId && item.projectId === session.projectId) ?? [];
+        options = { expectedReviewId, range: this.reviewRangeOf(sourceSessions) };
+      }
       session.status = 'reviewing';
       session.remarks = 0;
-      session.reviewId = undefined;
+      if (!expectedReviewId) session.reviewId = undefined;
       session.sessionId = undefined;
       try {
         if (isMultitask && record) {
           const childQueue = { ...this.queue, taskId: chatTask.id, projectId: chatProject.id } as TaskQueue;
           Object.defineProperty(childQueue, 'status', { get: () => this.queue.status, enumerable: true });
-          await moduleDependencies.review.launchTaskReview(childQueue, session, agent, () => this.save());
+          await moduleDependencies.review.launchTaskReview(childQueue, session, agent, () => this.save(), false, options);
         } else {
-          await moduleDependencies.review.launchTaskReview(this.queue, session, agent, () => this.save());
+          await moduleDependencies.review.launchTaskReview(this.queue, session, agent, () => this.save(), false, options);
         }
       } catch (error) {
         await this.failReview(session, String(error));
       }
+      return;
+    }
+
+    if (session.kind === 'review_fix') {
+      await this.launchReviewFix(session, agent, chatTask, chatProject);
       return;
     }
 
@@ -785,7 +829,7 @@ export class Orchestrator {
     session.reason = undefined;
     const plan = getLatestPlan(this.queue.taskId), task = getTask(this.queue.taskId), project = getProject(this.queue.projectId);
     if (session.kind === 'review' && session.sessionId) session.remarks = moduleDependencies.review.taskReviewCount(session.sessionId);
-    if (session.kind !== 'review' && plan && task && project) {
+    if ((session.kind ?? 'steps') === 'steps' && plan && task && project) {
       let content = plan.content;
       for (const step of parsePlanSteps(content)) if (step.id && (session.points ?? []).includes(step.id)) content = setStepDone(content, step.index, true);
       await materializePlanFile(task, updatePlan(plan.id, content, plan)!, project.repo_path);
@@ -805,6 +849,253 @@ export class Orchestrator {
       catch { /* stale recomputation must not block queue progress */ }
     }
     await this.maybeAdvance();
+  }
+
+  private findSourceReviewStage(reviewId: string, projectId?: string): QueueStage | undefined {
+    const matches = (stage: QueueStage) => stage.sessions.some(session => session.kind === 'review'
+      && session.reviewId === reviewId && session.projectId === projectId);
+    for (let index = this.queue.stageIndex - 1; index >= 0; index--) {
+      if (matches(this.queue.stages[index])) return this.queue.stages[index];
+    }
+    for (const run of this.queue.history ?? []) {
+      for (let index = run.stages.length - 1; index >= 0; index--) {
+        if (matches(run.stages[index])) return run.stages[index];
+      }
+    }
+    return undefined;
+  }
+
+  private reviewRangeOf(sessions: OrchestratorQueueSession[]): { mode: 'task' | 'worktree' | 'branch'; ref?: string } {
+    for (const session of sessions) {
+      if (!session.sessionId) continue;
+      try {
+        const range = getChat(session.sessionId).metadata.task_review_range as { mode?: unknown; ref?: unknown } | undefined;
+        if (range && (range.mode === 'task' || range.mode === 'worktree' || range.mode === 'branch')) {
+          const ref = typeof range.ref === 'string' && range.ref.trim() ? range.ref : undefined;
+          if (range.mode !== 'branch' || ref) return { mode: range.mode, ...(ref ? { ref } : {}) };
+        }
+      } catch { /* the reviewer chat may be gone */ }
+    }
+    return { mode: 'task' };
+  }
+
+  private async capturedForReviewSessions(sessions: OrchestratorQueueSession[], root: string): Promise<RepositoryInfo | null> {
+    for (const session of sessions) {
+      if (!session.sessionId) continue;
+      try {
+        const metadata = getChat(session.sessionId).metadata;
+        if (Object.prototype.hasOwnProperty.call(metadata, 'task_review_repository'))
+          return (metadata.task_review_repository as RepositoryInfo | null | undefined) ?? null;
+      } catch { /* the reviewer chat may be gone */ }
+    }
+    return repositoryInfo(root);
+  }
+
+  private async failReviewAutoFix(reason: string): Promise<void> {
+    await this.stop(reason);
+    this.queue.status = 'failed';
+    this.queue.reason = reason;
+    this.queue.pauseRequested = false;
+    this.save();
+    this.emit({ type: 'run_failed', reason });
+  }
+
+  private createReviewFixSession(stage: QueueStage, reviewSession: OrchestratorQueueSession, itemIds: string[], iteration: number): OrchestratorQueueSession {
+    const config = stage.reviewAutoFix!;
+    const projectId = reviewSession.projectId ?? this.queue.projectId;
+    const pick: CodeFixerPick = config.per_iteration?.[iteration - 1] ?? config;
+    const fallbackPolicy = effectiveGitSettings(projectId).values.fixer_agent_policy || 'allow-all';
+    const policy = pick.policy ?? config.policy ?? fallbackPolicy;
+    if (!FIXER_POLICIES.includes(policy as ExecutionPolicy)) throw new DomainError('Invalid fixer policy: ' + policy, 400);
+    const resolved = fixerAgent(projectId, { agentId: pick.agent_id, model: pick.model, effort: pick.effort });
+    if (!getAgent(resolved.agentId)) throw new DomainError('Агент-исправитель не найден', 400);
+    return {
+      id: uuidv4(),
+      kind: 'review_fix',
+      status: 'queued',
+      ...(reviewSession.projectId ? { projectId: reviewSession.projectId } : {}),
+      agentId: resolved.agentId,
+      ...(resolved.model ? { model: resolved.model } : {}),
+      ...(resolved.effort ? { reasoningEffort: resolved.effort } : {}),
+      queueMode: 'execute',
+      permissionPolicy: policy as ExecutionPolicy,
+      reviewId: reviewSession.reviewId,
+      reviewIteration: iteration,
+      reviewItemIds: itemIds,
+    };
+  }
+
+  private async advanceReviewStageAutoFix(stage: QueueStage): Promise<boolean> {
+    if (stage.sessions.some(session => session.kind === 'review_fix')) return this.advanceReviewFixStage(stage);
+    const config: CodeReviewAutoFixConfig | undefined = stage.reviewAutoFix;
+    const reviews = stage.sessions.filter(session => session.kind === 'review');
+    if (!config?.enabled || !reviews.length || !reviews.every(session => session.status === 'complete')) return true;
+    const groups = new Map<string, OrchestratorQueueSession[]>();
+    for (const session of reviews) {
+      const key = `${session.projectId ?? ''}\u0000${session.reviewId ?? ''}`;
+      const group = groups.get(key) ?? [];
+      group.push(session);
+      groups.set(key, group);
+    }
+    const iteration = Math.max(1, ...reviews.map(session => session.reviewIteration ?? 1));
+    const fixes: OrchestratorQueueSession[] = [];
+    for (const group of groups.values()) {
+      const lead = group[0];
+      const target = this.sessionTarget(lead);
+      if (!target || !lead.reviewId) {
+        await this.failReviewAutoFix('Не найдены задача, проект или ревью для автоисправления');
+        return false;
+      }
+      const root = rootForTask(target.chatTask.id);
+      const captured = await this.capturedForReviewSessions(group, root);
+      try {
+        await moduleDependencies.review.assertReviewInvariants({
+          projectId: target.chatProject.id, taskId: target.chatTask.id, reviewId: lead.reviewId, root, captured,
+        });
+      } catch (error) {
+        await this.failReviewAutoFix(error instanceof Error ? error.message : String(error));
+        return false;
+      }
+      const reviewerSessionIds = group.map(session => session.sessionId).filter((id): id is string => !!id);
+      const itemIds = moduleDependencies.review.collectIterationDraftItemIds(lead.reviewId, reviewerSessionIds);
+      if (!itemIds.length) continue;
+      try {
+        fixes.push(this.createReviewFixSession(stage, lead, itemIds, iteration));
+      } catch (error) {
+        await this.failReviewAutoFix(error instanceof Error ? error.message : String(error));
+        return false;
+      }
+    }
+    if (!fixes.length) return true;
+    this.queue.stages.splice(this.queue.stageIndex + 1, 0, { id: uuidv4(), pauseAfter: false, sessions: fixes });
+    this.save();
+    return true;
+  }
+
+  private async launchReviewFix(session: OrchestratorQueueSession, agent: Agent, chatTask: Task, chatProject: Project): Promise<void> {
+    const active = () => this.queue.status === 'running' && session.status === 'running';
+    const markFailed = async (message: string): Promise<void> => {
+      if (!active()) return;
+      session.status = 'failed';
+      session.reason = message;
+      this.save();
+      this.emit({ type: 'session_failed', sessionId: session.id, reason: message });
+      await this.failReviewAutoFix(message);
+    };
+    session.status = 'running';
+    session.reason = undefined;
+    const sourceStage = session.reviewId ? this.findSourceReviewStage(session.reviewId, session.projectId) : undefined;
+    const sourceSessions = sourceStage?.sessions.filter(item => item.kind === 'review'
+      && item.reviewId === session.reviewId && item.projectId === session.projectId) ?? [];
+    const root = rootForTask(chatTask.id);
+    try {
+      if (!session.reviewId || !session.reviewItemIds?.length) throw new DomainError('Не заданы замечания для исправления', 409);
+      const captured = await this.capturedForReviewSessions(sourceSessions, root);
+      await moduleDependencies.review.assertReviewInvariants({
+        projectId: chatProject.id, taskId: chatTask.id, reviewId: session.reviewId, root, captured,
+      });
+    } catch (error) {
+      await markFailed(error instanceof Error ? error.message : String(error));
+      return;
+    }
+    if (!active()) return;
+    const workspaceId = activeWorkspace(chatTask.id)?.id;
+    const chat = createChat({
+      project_id: chatProject.id, task_id: chatTask.id,
+      agent_id: agent.id, model: agent.model,
+      role: 'task-chat', policy: session.permissionPolicy,
+      title: `${chatTask.key} · Исправление ревью`,
+      metadata: {
+        queue_step: true,
+        ...(workspaceId ? { workspace_id: workspaceId } : {}),
+        reasoningEffort: agent.reasoning_effort,
+        briefing: QUEUE_FIX_BRIEFING,
+      },
+    });
+    session.sessionId = chat.id;
+    session.mode = 'acp';
+    session.status = 'running';
+    session.reason = undefined;
+    this.save();
+    this.emit({ type: 'session_started', sessionId: session.id, terminalSessionId: chat.id, mode: 'acp', points: [] });
+    try {
+      await moduleDependencies.review.sendQueueFixRound(chatProject.id, chatTask.id, session.reviewId!, chat.id, session.reviewItemIds ?? [], {
+        cancelled: () => !active(),
+      });
+    } catch (error) {
+      await markFailed(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  private async advanceReviewFixStage(stage: QueueStage): Promise<boolean> {
+    const fixes = stage.sessions.filter(session => session.kind === 'review_fix' && session.status === 'complete');
+    if (!fixes.length) return true;
+    const nextSessions: OrchestratorQueueSession[] = [];
+    let nextConfig: CodeReviewAutoFixConfig | undefined;
+    const seen = new Set<string>();
+    for (const session of fixes) {
+      if (!session.reviewId) continue;
+      const groupKey = `${session.projectId ?? ''}\u0000${session.reviewId}`;
+      if (seen.has(groupKey)) continue;
+      seen.add(groupKey);
+      const iteration = session.reviewIteration ?? 1;
+      const sourceStage = this.findSourceReviewStage(session.reviewId, session.projectId);
+      const config = sourceStage?.reviewAutoFix;
+      if (!sourceStage || !config?.enabled || iteration >= config.iterations) continue;
+      const sourceSessions = sourceStage.sessions.filter(item => item.kind === 'review'
+        && item.reviewId === session.reviewId && item.projectId === session.projectId);
+      const target = this.sessionTarget(session);
+      if (!target || !sourceSessions.length) {
+        await this.failReviewAutoFix('Не найдены ревьюеры для следующей итерации автоисправления');
+        return false;
+      }
+      const root = rootForTask(target.chatTask.id);
+      const captured = await this.capturedForReviewSessions(sourceSessions, root);
+      try {
+        await moduleDependencies.review.assertReviewInvariants({
+          projectId: target.chatProject.id, taskId: target.chatTask.id, reviewId: session.reviewId, root, captured,
+        });
+      } catch (error) {
+        await this.failReviewAutoFix(error instanceof Error ? error.message : String(error));
+        return false;
+      }
+      const range = this.reviewRangeOf(sourceSessions);
+      try {
+        const hasDiff = await moduleDependencies.review.hasReviewDiff({
+          taskId: target.chatTask.id, root, mode: range.mode, ref: range.ref,
+        });
+        if (!hasDiff) continue;
+      } catch (error) {
+        await this.failReviewAutoFix(error instanceof Error ? error.message : String(error));
+        return false;
+      }
+      const nextIteration = iteration + 1;
+      nextConfig ??= config;
+      nextSessions.push(...sourceSessions.map((original): OrchestratorQueueSession => ({
+        id: uuidv4(),
+        kind: 'review',
+        status: 'queued',
+        ...(original.projectId ? { projectId: original.projectId } : {}),
+        agentId: original.agentId,
+        ...(original.model ? { model: original.model } : {}),
+        ...(original.reasoningEffort ? { reasoningEffort: original.reasoningEffort } : {}),
+        ...(original.skillId ? { skillId: original.skillId } : {}),
+        ...(original.reviewContext ? { reviewContext: original.reviewContext } : {}),
+        queueMode: original.queueMode ?? 'execute',
+        permissionPolicy: original.permissionPolicy,
+        reviewIteration: nextIteration,
+        reviewId: session.reviewId,
+      })));
+    }
+    if (!nextSessions.length) return true;
+    this.queue.stages.splice(this.queue.stageIndex + 1, 0, {
+      id: uuidv4(),
+      pauseAfter: false,
+      sessions: nextSessions,
+      ...(nextConfig ? { reviewAutoFix: nextConfig } : {}),
+    });
+    this.save();
+    return true;
   }
 
   private async killSessionProcess(session: OrchestratorQueueSession): Promise<void> {
@@ -972,9 +1263,9 @@ export class Orchestrator {
     active.delete(this.queue.taskId);
     await cancelStageHandoff(this.queue.taskId).catch(() => {});
     await this.supervisor?.dispose(reason);
-    const inFlight = this.sessions().filter(s => isActive(s) || (s.kind === 'review' && s.status === 'queued'));
+    const inFlight = this.sessions().filter(s => isActive(s) || ((s.kind === 'review' || s.kind === 'review_fix') && s.status === 'queued'));
     // An executor that already reported complete_step has finished its steps: they are checked off, not lost to the stop.
-    const reported = inFlight.filter(s => s.kind !== 'review' && s.sessionId && s.status === 'running' && getChat(s.sessionId).status === 'complete');
+    const reported = inFlight.filter(s => s.kind !== 'review' && s.kind !== 'review_fix' && s.sessionId && s.status === 'running' && getChat(s.sessionId).status === 'complete');
     const live = inFlight.filter(s => !reported.includes(s));
     this.queue.status = 'stopped'; // before completing, so that no next stage starts
     for (const s of reported) await this.completeSession(s);
@@ -1127,6 +1418,8 @@ export class Orchestrator {
     const stage = this.queue.stages[this.queue.stageIndex];
     if (!stage) { await this.finish(); return; }
     if (stage.sessions.some(isActive) || stage.sessions.some(s => s.status === 'queued')) return;
+    if (!(await this.advanceReviewStageAutoFix(stage))) return;
+    if (this.queue.status !== 'running') return;
     if (this.isMultitask()) {
       const ready = await this.runMultitaskBarrier(this.queue.stageIndex);
       if (!ready || this.queue.status !== 'running') return;

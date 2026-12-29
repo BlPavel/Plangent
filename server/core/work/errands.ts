@@ -11,7 +11,7 @@ import { runAgentWork, onAgentEvent } from '../agents';
 import { activeWorkspace, ensureWorkspaceSetup, recreateWorkspace } from '../workspaces';
 import { broadcast } from '../shared';
 import { DomainError } from '../../models/domain-error';
-import { optional, prepareWorkPlace, readReviewAgent, readReviewReviewers, readWorkPlace, reviewAgentOf } from './place';
+import { optional, prepareWorkPlace, readReviewAgent, readReviewAutoFix, readReviewReviewers, readWorkPlace, reviewAgentOf } from './place';
 import type { WorkPlace } from './place';
 import { withWorkStart } from './start';
 import { captureTaskBaseCommit } from '../git';
@@ -39,10 +39,11 @@ export async function createErrand(projectId: string, input: ErrandInput, create
   const savedReviewers = reviewers?.length ? reviewers : undefined;
   const reviewAgentPick = savedReviewers ? reviewAgentOf(savedReviewers[0]) : legacyReviewAgent;
   const reviewContext = optional(input.review_context, 'review_context').slice(0, 20000);
+  const reviewAutoFix = readReviewAutoFix(input.review_auto_fix);
   const place = await readWorkPlace(project, input);
   const task = createTask({ project_id: projectId, kind: 'errand', title, external_key: externalKey || null, description: text || undefined,
     auto_review: input.auto_review ?? effectiveGitSettings(projectId).values.auto_review, review_agent: reviewAgentPick ?? null,
-    review_reviewers: savedReviewers ?? null, review_context: reviewContext || null });
+    review_reviewers: savedReviewers ?? null, review_context: reviewContext || null, review_auto_fix: reviewAutoFix ?? null });
   updateTask(task.id, { status: 'in_progress' });
   broadcast({ type: 'task_updated', taskId: task.id, projectId });
   created?.(getTask(task.id)!);
@@ -127,13 +128,15 @@ function automaticReviewer(reviewer: ErrandReviewer, commonContext: string): Aut
 function automaticReviewInput(task: Task): WorkPOSTTasksTaskIdReviewBody {
   const reviewers: ErrandReviewer[] = task.review_reviewers?.length ? task.review_reviewers : task.review_agent ? [task.review_agent] : [];
   const common = task.review_context?.trim() ?? '';
-  if (!reviewers.length) return { skill_id: '', ...(common ? { context: common } : {}) };
+  const autoFix = task.review_auto_fix?.enabled ? { auto_fix: task.review_auto_fix } : {};
+  if (!reviewers.length) return { skill_id: '', ...(common ? { context: common } : {}), ...autoFix };
   const [first, ...rest] = reviewers.map(reviewer => automaticReviewer(reviewer, common));
   return {
     agent_id: first.agent_id, model: first.model, effort: first.effort, skill_id: first.skill_id,
     ...(first.config ? { config: first.config } : {}),
     ...(first.context ? { context: first.context } : {}),
     ...(rest.length ? { additional_reviewers: rest } : {}),
+    ...autoFix,
   };
 }
 onAgentEvent('turn_end', (id: string) => {

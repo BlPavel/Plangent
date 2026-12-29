@@ -24,7 +24,7 @@
     "electron:release": "npm run build && tsc -p tsconfig.electron.json && npx electron-rebuild --force --only better-sqlite3 && electron-builder --publish=always",
     "typecheck": "tsc -p contracts/tsconfig.json && tsc -p tsconfig.server.json --noEmit && vue-tsc --noEmit -p client/tsconfig.json && tsc -p tsconfig.electron.json --noEmit",
     "test:workspaces": "tsx --test --require ./server/tests/support/environment.cjs \"server/tests/workspaces/**/*.test.ts\"",
-    "test:code-ui": "node --test client/tests/code-client.test.cjs client/tests/code-git.test.cjs",
+    "test:code-ui": "node --test client/tests/code-client.test.cjs client/tests/code-git.test.cjs client/tests/code-auto-fix.test.cjs",
     "test:chat-ui": "node --test client/tests/chat-drafts.test.cjs",
     "test:preparation-ui": "node --test client/tests/preparation-ui.test.cjs",
     "test:library-ui": "node --test client/tests/library-ui.test.cjs",

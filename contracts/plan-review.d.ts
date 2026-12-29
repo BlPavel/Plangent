@@ -56,6 +56,26 @@ export interface PlanReviewSkill {
     title: string;
     origin: 'direct' | 'group' | 'global';
 }
+/** One-pass auto-fix configuration for a plan/architecture/QA review. */
+export interface PlanReviewAutoFixConfig {
+    enabled: boolean;
+    /** 'author' — the current document author chat (falls back to a new chat when unavailable); 'new' — a new chat. */
+    target: 'author' | 'new';
+    session_id?: string | null;
+    agent_id?: string;
+    model?: string;
+    reasoning_effort?: string;
+}
+/** One-shot auto-review configuration after an agent saves a preparation document. */
+export interface PreparationAutoReviewConfig {
+    enabled: boolean;
+    agent_id?: string;
+    model?: string;
+    reasoning_effort?: string;
+    skill_id?: string;
+    wish?: string;
+    auto_fix?: PlanReviewAutoFixConfig;
+}
 export interface LaunchPlanReview {
     agent_id: string;
     model?: string;
@@ -67,6 +87,7 @@ export interface LaunchPlanReview {
         name: string;
         content: string;
     }[];
+    auto_fix?: PlanReviewAutoFixConfig;
 }
 // HTTP endpoint map: full mounted paths, including the /api prefix.
 import type * as C from "./index";

@@ -4,6 +4,10 @@
       <GitAgentFields kind="review" :model-value="own" :inherited="{}" fallback="Агент по умолчанию проекта" @update:model-value="change" />
       <GitAgentFields kind="fixer" :model-value="own" :inherited="{}" fallback="Как агент для ревью" @update:model-value="change" />
       <GitSettingsFields section="review" :model-value="own" :inherited="{}" @update:model-value="change" />
+      <CodeReviewAutoFixFields :model-value="own" :inherited="{}" @update:model-value="change" />
+    </template>
+    <template v-else-if="prepTarget">
+      <PreparationReviewBehaviorFields :target="prepTarget" :model-value="own" :inherited="{}" @update:model-value="change" />
     </template>
     <template v-else-if="section === 'queue'">
       <h3 class="settings-section">Выполнение шагов</h3>
@@ -23,15 +27,22 @@
 <script setup lang="ts">
 import { projectsEndpoints } from '@features/projects'
 
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import type { ProjectGitSettings } from '@contracts'
 import { useAppStore } from '@core/stores/app'
 import SaveStatus, { type SaveState } from '@shared/ui/SaveStatus.vue'
 import { errorText } from '@shared/utils/errorText'
-import { ConflictBehaviorFields, GitAgentFields, GitSettingsFields } from '@features/projects'
+import { CodeReviewAutoFixFields, ConflictBehaviorFields, GitAgentFields, GitSettingsFields, PreparationReviewBehaviorFields } from '@features/projects'
 
-/** The app-wide agents and review defaults kept in the git settings: every project and group without its own choice uses them. `section` picks the git agents, the review and fixer agents or the queue settings. Saves on change. */
-defineProps<{ section: 'git' | 'review' | 'queue' }>()
+type Section = 'git' | 'review' | 'queue' | 'plan-review' | 'architecture-review' | 'qa-review'
+const PREP_TARGETS: Partial<Record<Section, 'plan' | 'architecture' | 'qa'>> = {
+  'plan-review': 'plan',
+  'architecture-review': 'architecture',
+  'qa-review': 'qa',
+}
+/** The app-wide agents and review defaults kept in the git settings: every project and group without its own choice uses them. `section` picks the git agents, the review and fixer agents, the queue settings or the preparation review behavior. Saves on change. */
+const props = defineProps<{ section: Section }>()
+const prepTarget = computed(() => PREP_TARGETS[props.section])
 const app = useAppStore()
 const own = ref<ProjectGitSettings>({}), state = ref<SaveState>('idle')
 projectsEndpoints.getProjectsGitDefaults({ params: {  } }).then(data => { own.value = data.own }, cause => app.toast(errorText(cause), 'error'))

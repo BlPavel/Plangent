@@ -8,10 +8,41 @@ export interface CodeReviewerChoice {
     /** Optional context for this reviewer. */
     context?: string;
 }
+/** Agent choice for fixing code review remarks. */
+export interface CodeFixerPick {
+    /** 'work' — the work chat / existing task-chat; 'new' — a new session with the chosen agent. */
+    target: 'work' | 'new';
+    /** Empty — uses fixer_agent_* settings with review_agent_* and project default fallbacks. */
+    agent_id?: string;
+    model?: string;
+    effort?: string;
+    config?: Record<string, string>;
+    policy?: 'ask' | 'allow-edits' | 'allow-all';
+}
+/** Cyclic auto-fix configuration for a code review. */
+export interface CodeReviewAutoFixConfig extends CodeFixerPick {
+    enabled: boolean;
+    /** Number of full «review → fix» cycles, an integer in 1..10. */
+    iterations: number;
+    /** 'reuse' — one fixer session for all iterations (default); 'fresh' — a new session each iteration. */
+    session_mode?: 'reuse' | 'fresh';
+    /** Optional fixer overrides by iteration (index 0 = iteration 1). */
+    per_iteration?: CodeFixerPick[];
+}
+/** Runtime state of an active or finished out-of-queue auto-fix cycle. */
+export interface CodeReviewAutoFixState {
+    review_id: string;
+    iteration: number;
+    max_iterations: number;
+    phase: 'reviewing' | 'fixing' | 'done' | 'needs_decision' | 'stopped' | 'error';
+    fixer_session_id?: string | null;
+    reason?: string;
+}
 export interface CodeReviewLaunch extends CodeReviewerChoice {
     mode: 'worktree' | 'branch';
     ref?: string;
     additional_reviewers?: CodeReviewerChoice[];
+    auto_fix?: CodeReviewAutoFixConfig;
 }
 export interface CodeReviewPreview { base: string; branch: string | null; files: string[] }
 export type CodeReviewStatus = 'open' | 'closed' | 'abandoned';
@@ -242,6 +273,7 @@ export type CodeReviewsGETCurrentComparisonResponse = {
 export type CodeReviewsGETCurrentResponse = {
     "repository": null | C.RepositoryInfo;
     "review": null | C.CodeReview;
+    "auto_fix"?: C.CodeReviewAutoFixState | null;
     "items": (C.CodeReviewItem)[];
     "messages": (C.CodeReviewMessage)[];
     "rounds": (C.CodeReviewRound)[];

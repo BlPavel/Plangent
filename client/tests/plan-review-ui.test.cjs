@@ -32,15 +32,16 @@ async function component(file) {
     entryPoints: [path.resolve(file)], bundle: true, write: false, platform: 'node', format: 'cjs',
     external: ['vue', 'pinia'], loader: { '.css': 'empty' }, alias: { '@core': path.resolve('client/src/core'), '@shared': path.resolve('client/src/shared'), '@features': path.resolve('client/src/features') },
     plugins: [{ name: 'vue-test', setup(build) {
-      build.onResolve({ filter: /^@features\/(agents|agent-chat)$/ }, args => ({ path: args.path, namespace: 'mock' }));
+      build.onResolve({ filter: /^@features\/(agents|agent-chat|projects)$/ }, args => ({ path: args.path, namespace: 'mock' }));
       build.onLoad({ filter: /.*/, namespace: 'mock' }, () => ({ contents: `
         export { default as ReviewAgentControls } from '@features/agent-chat/components/ReviewAgentControls.vue';
         export { agentChatEndpoints } from '@features/agent-chat/api';
         export const ChatView = { props: ['sessionId'], render() { return 'Log of ' + this.sessionId; } };
         export const ChatComposer = { setup(_, { expose }) { expose({ content: () => [], clear: () => {} }); return () => null; } };
-        export const useAgentsStore = () => ({ agents: [{id: 'agent', name: 'Test Agent'}] });
+        export const useAgentsStore = () => ({ agents: [{id: 'agent', name: 'Test Agent'}, {id: 'settings-agent', name: 'Settings Agent'}] });
         export const ensureAgentCli = async () => ({ installed: true, state: 'done' });
         export const getAgentInstallMode = async () => 'ask';
+        export const projectsEndpoints = { gitSettings: async () => ({ values: globalThis.reviewGitSettings ?? {} }) };
         export const useChatStore = () => ({ sessions: globalThis.reviewTestSessions ?? [{id: 'session', agent_id: 'agent', model: 'saved-model', metadata: {reasoningEffort: 'high'}}],
           put(session) { const index = this.sessions.findIndex(s => s.id === session.id); this.sessions[index] = session; },
           agentOptions: { agent: {} }, fetchAgentOptions: async () => {} });
@@ -375,4 +376,104 @@ test('closing a plan review card hides it at once and rolls back when the server
     assert.match(document.body.textContent, /Close refused/);
     assert.equal(button('Закрыть', cardOf('applied')).disabled, false);
   } finally { app.unmount(); }
+});
+
+test('plan review setup uses review agent settings, auto-fix defaults and sends auto_fix on launch', async () => {
+  const calls = [];
+  globalThis.reviewTestSessions = [];
+  globalThis.reviewGitSettings = {
+    review_agent_id: 'settings-agent', review_agent_model: 'settings-model', review_agent_effort: 'high',
+    plan_review_auto_fix: true,
+  };
+  global.fetch = async (url, options) => {
+    const input = options?.body ? JSON.parse(options.body) : undefined;
+    calls.push({ url, input, method: options?.method });
+    let result;
+    if (url.endsWith('/plan-reviews/skills')) result = [{ id: 'skill-1', title: 'Skill One', origin: 'direct' }];
+    else if (url.endsWith('/plan-reviews')) result = [];
+    else if (url.endsWith('/launch')) result = {
+      session_id: 'review-session',
+      review: { id: 'r1', task_id: 't', target: 'plan', plan_version: 1, round: 1, session_id: 'review-session', skill_id: 'skill-1', overview: '', coverage: [], status: 'open' },
+      remarks: [],
+    };
+    else throw Error('Unexpected ' + url);
+    return Response.json(result);
+  };
+  const Panel = await component('client/src/features/tasks/components/plan-review/PlanReviewPanel.vue');
+  const app = createApp({ render: () => h(Panel, { projectId: 'p', taskId: 't', defaultAgentId: 'default-agent', locked: false, readonly: false }) });
+  app.mount('#app');
+  try {
+    await flush(); await flush(); await flush();
+    assert.match(document.body.textContent, /Автоисправление замечаний/);
+    assert.match(document.body.textContent, /Skill One/);
+    const autoFixSwitch = document.querySelector('.setup-auto-fix input[type="checkbox"]');
+    assert.ok(autoFixSwitch);
+    assert.equal(Boolean(autoFixSwitch.checked || autoFixSwitch.hasAttribute('checked')), true);
+    button('Новый агент').click(); await flush();
+    button('Запустить ревью').click(); await flush(); await flush();
+    const launched = calls.find(call => call.url.endsWith('/launch'));
+    assert.ok(launched);
+    assert.equal(launched.input.agent_id, 'settings-agent');
+    assert.equal(launched.input.model, 'settings-model');
+    assert.equal(launched.input.reasoning_effort, 'high');
+    assert.equal(launched.input.skill_id, 'skill-1');
+    assert.deepEqual(launched.input.auto_fix, { enabled: true, target: 'new' });
+  } finally { app.unmount(); delete globalThis.reviewTestSessions; delete globalThis.reviewGitSettings; delete global.fetch; }
+});
+
+test('manual planner work does not offer the auto-fix Stop action', async () => {
+  const { reactive } = require('vue');
+  const reviewer = { id: 'reviewer', agent_id: 'agent', status: 'ready', metadata: {} };
+  const planner = { id: 'planner', agent_id: 'agent', status: 'thinking', metadata: {} };
+  globalThis.reviewTestSessions = reactive([reviewer, planner]);
+  globalThis.reviewGitSettings = {};
+  const review = { id: 'manual', task_id: 't', target: 'plan', round: 1, plan_version: 1, session_id: 'reviewer', skill_id: null, overview: '', coverage: [], status: 'completed' };
+  const remark = { id: 'card', steps: [], kind: 'risk', text: 'Manual card', suggestion: '', status: 'sent', planner_session_id: 'planner', decision: '', outdated: false, applied_version: null, closed: false, messages: [] };
+  global.fetch = async url => {
+    let value;
+    if (url.endsWith('/manual')) value = { review, remarks: [remark] };
+    else if (url.includes('/skills')) value = [];
+    else if (url.endsWith('/plan-reviews')) value = [review];
+    else throw Error('Unexpected ' + url);
+    return Response.json(value);
+  };
+  const Panel = await component('client/src/features/tasks/components/plan-review/PlanReviewPanel.vue');
+  const app = createApp({ render: () => h(Panel, { projectId: 'p', taskId: 't', defaultAgentId: 'agent', locked: false, readonly: false }) });
+  app.mount('#app');
+  try {
+    await flush(); await flush(); await flush();
+    assert.match(document.body.textContent, /Manual card/);
+    assert.equal([...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'Остановить'), false);
+  } finally { app.unmount(); delete globalThis.reviewTestSessions; delete globalThis.reviewGitSettings; delete global.fetch; }
+});
+
+test('plan review panel keeps Stop available while the auto-fix recipient is working', async () => {
+  const { reactive } = require('vue');
+  const reviewer = { id: 'reviewer', agent_id: 'agent', status: 'ready', metadata: { plan_review_auto_fix_recipient_session_id: 'author' } };
+  const author = { id: 'author', agent_id: 'agent', status: 'thinking', metadata: {} };
+  globalThis.reviewTestSessions = reactive([reviewer, author]);
+  globalThis.reviewGitSettings = {};
+  const review = { id: 'auto', task_id: 't', target: 'plan', round: 1, plan_version: 1, session_id: 'reviewer', skill_id: null, overview: '', coverage: [], status: 'completed' };
+  const cancellations = [];
+  global.fetch = async (url, options) => {
+    let value;
+    if (url.endsWith('/agent-sessions/reviewer/cancel')) {
+      cancellations.push(options.method);
+      value = { session: { ...reviewer, status: 'ready', metadata: { ...reviewer.metadata, review_stopped: true } } };
+    } else if (url.endsWith('/auto')) value = { review, remarks: [] };
+    else if (url.includes('/skills')) value = [];
+    else if (url.endsWith('/plan-reviews')) value = [review];
+    else throw Error('Unexpected ' + url);
+    return Response.json(value);
+  };
+  const Panel = await component('client/src/features/tasks/components/plan-review/PlanReviewPanel.vue');
+  const app = createApp({ render: () => h(Panel, { projectId: 'p', taskId: 't', defaultAgentId: 'agent', locked: false, readonly: false }) });
+  app.mount('#app');
+  try {
+    await flush(); await flush(); await flush();
+    const stop = button('Остановить');
+    assert.ok(stop);
+    stop.click(); await flush(); await flush();
+    assert.deepEqual(cancellations, ['POST']);
+  } finally { app.unmount(); delete globalThis.reviewTestSessions; delete globalThis.reviewGitSettings; delete global.fetch; }
 });

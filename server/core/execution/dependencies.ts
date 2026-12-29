@@ -3,7 +3,15 @@ import type * as review from '../review';
 import type * as work from '../work';
 
 export const moduleDependencies = {} as {
-  review: Pick<typeof review, 'launchTaskReview' | 'taskReviewCount'>;
+  review: Pick<typeof review,
+    | 'launchTaskReview'
+    | 'taskReviewCount'
+    | 'collectIterationDraftItemIds'
+    | 'sendQueueFixRound'
+    | 'unresolvedDecisionSummary'
+    | 'validateCodeReviewAutoFix'
+    | 'assertReviewInvariants'
+    | 'hasReviewDiff'>;
   work?: Pick<typeof work, 'recomputeStaleForUpstream'>;
 };
 

@@ -31,6 +31,15 @@ export interface ProjectGitSettings {
     queue_agent_id?: string;
     queue_agent_model?: string;
     queue_agent_effort?: string;
+    code_review_auto_fix?: boolean;
+    code_review_auto_fix_iterations?: number;
+    code_review_auto_fix_target?: 'work' | 'fixer';
+    plan_auto_review?: boolean;
+    plan_review_auto_fix?: boolean;
+    architecture_auto_review?: boolean;
+    architecture_review_auto_fix?: boolean;
+    qa_auto_review?: boolean;
+    qa_review_auto_fix?: boolean;
     workspace_copy_files?: string[];
     workspace_link_dirs?: string[];
     workspace_setup_command?: string;
@@ -129,6 +138,15 @@ export type ProjectsGETGitDefaultsResponse = {
         "queue_agent_id"?: string;
         "queue_agent_model"?: string;
         "queue_agent_effort"?: string;
+        "code_review_auto_fix"?: false | true;
+        "code_review_auto_fix_iterations"?: number;
+        "code_review_auto_fix_target"?: "work" | "fixer";
+        "plan_auto_review"?: false | true;
+        "plan_review_auto_fix"?: false | true;
+        "architecture_auto_review"?: false | true;
+        "architecture_review_auto_fix"?: false | true;
+        "qa_auto_review"?: false | true;
+        "qa_review_auto_fix"?: false | true;
     };
     "values": {
         "commit_pattern": string;
@@ -170,6 +188,15 @@ export type ProjectsGETGitDefaultsResponse = {
         "queue_agent_id": string;
         "queue_agent_model": string;
         "queue_agent_effort": string;
+        "code_review_auto_fix": boolean;
+        "code_review_auto_fix_iterations": number;
+        "code_review_auto_fix_target": "work" | "fixer";
+        "plan_auto_review": boolean;
+        "plan_review_auto_fix": boolean;
+        "architecture_auto_review": boolean;
+        "architecture_review_auto_fix": boolean;
+        "qa_auto_review": boolean;
+        "qa_review_auto_fix": boolean;
     };
     "sources": {
         [key: string]: string;
@@ -216,6 +243,15 @@ export type ProjectsGETIdGitSettingsResponse = {
         "queue_agent_id": string;
         "queue_agent_model": string;
         "queue_agent_effort": string;
+        "code_review_auto_fix": boolean;
+        "code_review_auto_fix_iterations": number;
+        "code_review_auto_fix_target": "work" | "fixer";
+        "plan_auto_review": boolean;
+        "plan_review_auto_fix": boolean;
+        "architecture_auto_review": boolean;
+        "architecture_review_auto_fix": boolean;
+        "qa_auto_review": boolean;
+        "qa_review_auto_fix": boolean;
     };
     "sources": {
         [key: string]: string;
@@ -297,6 +333,15 @@ export type ProjectsPOSTBody = {
         "queue_agent_id"?: string;
         "queue_agent_model"?: string;
         "queue_agent_effort"?: string;
+        "code_review_auto_fix"?: false | true;
+        "code_review_auto_fix_iterations"?: number;
+        "code_review_auto_fix_target"?: "work" | "fixer";
+        "plan_auto_review"?: false | true;
+        "plan_review_auto_fix"?: false | true;
+        "architecture_auto_review"?: false | true;
+        "architecture_review_auto_fix"?: false | true;
+        "qa_auto_review"?: false | true;
+        "qa_review_auto_fix"?: false | true;
     };
     "source_type"?: "folder" | "docs";
     "connection_id"?: null | string;
@@ -358,6 +403,15 @@ export type ProjectsPATCHIdBody = {
         "queue_agent_id"?: string;
         "queue_agent_model"?: string;
         "queue_agent_effort"?: string;
+        "code_review_auto_fix"?: false | true;
+        "code_review_auto_fix_iterations"?: number;
+        "code_review_auto_fix_target"?: "work" | "fixer";
+        "plan_auto_review"?: false | true;
+        "plan_review_auto_fix"?: false | true;
+        "architecture_auto_review"?: false | true;
+        "architecture_review_auto_fix"?: false | true;
+        "qa_auto_review"?: false | true;
+        "qa_review_auto_fix"?: false | true;
     };
     "source_type"?: "folder" | "docs";
     "connection_id"?: null | string;

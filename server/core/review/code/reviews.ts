@@ -1,6 +1,6 @@
 import { createCodeReviewRepository } from '../../../infrastructure/db/repositories/review/code/service-repository';
 import { parseReply, reviewBrief, sendReviewBatch } from '../kernel';
-import { updateSession } from '../../agents';
+import { runAgentWork, updateSession } from '../../agents';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -11,6 +11,7 @@ import type { RepositoryInfo } from '../../../infrastructure/git/operations';
 import type { CodeReview, CodeReviewItem, CodeReviewMessageKind, CreateCodeReviewItem, UpdateCodeReviewItem } from '../../../models/code-review';
 
 import { cancelReviewerQueue } from '../kernel/reviewer-queue';
+import { cancelAutoFix, getAutoFixState } from './auto-fix';
 import { stopReviewTurns } from '../kernel/stop';
 import { captureRound } from './rounds';
 import type { AgentSession } from '../../agents';
@@ -304,6 +305,7 @@ export function createReviewService(records = createCodeReviewRepository(), depe
   /** «Остановить»: interrupts the agent's turn; one that does not stop in a few seconds is shut down. */
   async function stop(projectId: string, reviewId: string) {
     reviewFor(projectId, reviewId);
+    cancelAutoFix(reviewId);
     const host = dependencies.cancelSession && dependencies.closeSession ? null : await import('../../agents');
     const cancel = dependencies.cancelSession ?? host!.cancelSession;
     const close = dependencies.closeSession ?? host!.closeSession;
@@ -349,9 +351,15 @@ export function createReviewService(records = createCodeReviewRepository(), depe
         origin_id: review.origin_id, count: items.length, items }] : [];
     });
   }
-  async function sendRound(projectId: string, reviewId: string, sessionId: string, note = '', itemIds?: string[]) {
+  async function sendRound(projectId: string, reviewId: string, sessionId: string, note = '', itemIds?: string[], options?: { cancelled?: () => boolean }) {
+    const aborted = () => options?.cancelled?.() === true;
+    const abortIfCancelled = () => {
+      if (aborted()) throw new DomainError('Отправка раунда остановлена', 409);
+    };
     return exclusive(projectId, async () => {
+      abortIfCancelled();
       const { root, info } = await context(projectId);
+      abortIfCancelled();
       const review = reviewFor(projectId, reviewId);
       editable(review, info);
       let session = sessionFor(sessionId);
@@ -376,19 +384,17 @@ export function createReviewService(records = createCodeReviewRepository(), depe
       }
       if (session.status === 'starting') {
         await (dependencies.startSession ?? (await import('../../agents')).runAgentWork)(sessionId);
+        abortIfCancelled();
         session = sessionFor(sessionId);
       }
       if (!['ready', 'complete', 'error'].includes(session.status)) throw new DomainError('Agent is working', 409);
       const sent = await captureRound(records, review, session, root, async () => {
+        abortIfCancelled();
         await ensureSame(root, info);
         if (blocked() || !['ready', 'complete', 'error'].includes(sessionFor(sessionId).status))
           throw new DomainError('Agent is working', 409);
       }, itemIds);
-      // Name a new chat after the review instead of the round announcement.
-      queries.renameUntitledSession(`Доработка · ревью #${review.number}`, sessionId);
-      if (['task-chat', 'errand'].includes(session.role)) updateSession(sessionId, { metadata: { ...session.metadata, work_fix_pending: true } });
-      await sendReviewBatch(sessionId,
-        note.trim() ? `${sent.text}\n\nDeveloper comment: ${note.trim().slice(0, 4000)}` : sent.text, () => {
+      const rollback = () => {
         if (['task-chat', 'errand'].includes(session.role)) updateSession(sessionId, { metadata: { ...session.metadata, work_fix_pending: false } });
         records.transaction(() => {
           // Restore each item and put its replies back in the queue.
@@ -397,7 +403,21 @@ export function createReviewService(records = createCodeReviewRepository(), depe
           store.deleteRound(sent.round.id);
         });
         notify(reviewId);
-      }, dependencies.sendPrompt);
+      };
+      if (aborted()) {
+        rollback();
+        throw new DomainError('Отправка раунда остановлена', 409);
+      }
+      // Name a new chat after the review instead of the round announcement.
+      queries.renameUntitledSession(`Доработка · ревью #${review.number}`, sessionId);
+      if (['task-chat', 'errand'].includes(session.role)) updateSession(sessionId, { metadata: { ...session.metadata, work_fix_pending: true } });
+      const deliver = dependencies.sendPrompt ?? runAgentWork;
+      await sendReviewBatch(sessionId,
+        note.trim() ? `${sent.text}\n\nDeveloper comment: ${note.trim().slice(0, 4000)}` : sent.text,
+        rollback,
+        options?.cancelled
+          ? async (id, content) => { abortIfCancelled(); await deliver(id, content); }
+          : dependencies.sendPrompt);
       notify(reviewId);
       return { round: sent.round, items: sent.items };
     });
@@ -761,7 +781,7 @@ export function createReviewService(records = createCodeReviewRepository(), depe
       const items = review ? store.listItems(review.id) : [];
       const commits = review?.head_start && info?.head
         ? await reviewCommitCount(root, review.head_start, info.head).catch(() => null) : null;
-      return { repository: info, review, items, messages: review ? store.listMessages(review.id) : [], rounds: review ? store.listRounds(review.id) : [],
+      return { repository: info, review, auto_fix: review ? getAutoFixState(review.id) : null, items, messages: review ? store.listMessages(review.id) : [], rounds: review ? store.listRounds(review.id) : [],
         summary: review ? { head_start: review.head_start, head_current: info?.head ?? null, commits,
           rounds: store.listRounds(review.id).length, items: items.length, unresolved: items.filter(unresolved).length } : null,
         file_views: review && info ? await viewedFiles(root, review.id) : [], other_reviews, running_other_reviews,

@@ -32,7 +32,10 @@
         </template>
       </SkillsManager>
       <PlanTemplateEditor v-else-if="templateType" :key="page" scope="project" :type="templateType" :project-id="project.id" />
-      <CodeFixerInstructionEditor v-else-if="reviewType" :key="page" scope="project" :type="reviewType" :project-id="project.id" />
+      <template v-else-if="reviewType">
+        <ProjectGitPanel v-if="preparationPage" :key="'prep-' + page" :project-id="project.id" :section="preparationPage" />
+        <CodeFixerInstructionEditor :key="page" scope="project" :type="reviewType" :project-id="project.id" />
+      </template>
       <InstructionGuideEditor v-else-if="page === 'guide'" scope="project" :project-id="project.id" />
       <CodeFixerInstructionEditor v-else-if="page === 'fixer'" scope="project" :project-id="project.id" />
       <template v-else-if="page === 'commits'">
@@ -120,6 +123,7 @@ const header = computed(() => navTreePage(nav.value, page.value))
 const templateType = computed(() => (['plan-template', 'architecture-template', 'qa-template'] as const).find(id => id === page.value))
 const reviewPage = computed(() => (['mr-review', 'plan-review', 'architecture-review', 'qa-review'] as const).find(id => id === page.value))
 const reviewType = computed(() => reviewPage.value && LIBRARY_SECTIONS.project[reviewPage.value].types[0])
+const preparationPage = computed(() => (['plan-review', 'architecture-review', 'qa-review'] as const).find(id => id === page.value))
 // A project inherits from its group, the group from the global settings; a value set here overrides them.
 const inherits = computed(() => isProject.value && props.project.group_id
   ? 'Что не задано здесь, берётся из настроек группы, затем из глобальных; заданное здесь их переопределяет.'

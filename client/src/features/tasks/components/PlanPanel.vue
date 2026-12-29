@@ -35,19 +35,49 @@
               @remove="(id, name) => $emit('removePlanningChat', id, name)"
             >
               <template #new>
-                <NewChatPanel interview :draft-key="`task:${taskId}:plan-chat`"
-                  :project-id="projectId"
-                  :workspace-id="workspaceId"
-                  :default-agent-id="defaultAgentId"
-                  title="Планирование"
-                  :text="plan ? 'Скажите, что изменить в плане. Агент изучит код и обновит план — в проекте он ничего не меняет.' : 'Опишите задачу — агент изучит код и составит план. В проекте он ничего не меняет, план появится слева.'"
-                  :placeholder="plan ? 'Что изменить в плане…' : 'Опишите задачу…  @ — файл'"
-                  fixed-policy="read-only"
-                  :initial-text="plan ? '' : 'Составь план реализации задачи'"
-                  :busy="planningLaunching"
-                  :error="planningError"
-                  @start="$emit('launchPlanning', $event)"
-                />
+                <div class="author-launch">
+                  <NewChatPanel interview :draft-key="`task:${taskId}:plan-chat`"
+                    :project-id="projectId"
+                    :workspace-id="workspaceId"
+                    :default-agent-id="defaultAgentId"
+                    title="Планирование"
+                    :text="plan ? 'Скажите, что изменить в плане. Агент изучит код и обновит план — в проекте он ничего не меняет.' : 'Опишите задачу — агент изучит код и составит план. В проекте он ничего не меняет, план появится слева.'"
+                    :placeholder="plan ? 'Что изменить в плане…' : 'Опишите задачу…  @ — файл'"
+                    fixed-policy="read-only"
+                    :initial-text="plan ? '' : 'Составь план реализации задачи'"
+                    :busy="planningLaunching"
+                    :error="planningError"
+                    @start="startPlanning"
+                  />
+                  <section class="prep-auto-review" data-prep-auto-review>
+                    <AppSwitch v-model="autoReview.enabled" :disabled="planningLaunching">Авторевью после сохранения</AppSwitch>
+                    <div class="prep-auto-review-fields">
+                      <div class="prep-auto-review-field">
+                        <span class="prep-auto-review-label">Ревьюер</span>
+                        <AppSelect
+                          :model-value="autoReview.agent_id" :options="autoReviewAgentOptions" :disabled="planningLaunching"
+                          placeholder="Агент из настроек" label="Агент-ревьюер" heading="Ревьюер" block size="sm"
+                          @update:model-value="setAutoReviewAgent"
+                        />
+                      </div>
+                      <div v-if="autoReviewSkills.length" class="prep-auto-review-field">
+                        <span class="prep-auto-review-label">Скилл ревью</span>
+                        <AppSelect
+                          :model-value="autoReview.skill_id" :options="autoReviewSkillOptions" :disabled="planningLaunching"
+                          label="Скилл ревью" heading="Скилл ревью" block size="sm"
+                          @update:model-value="autoReview.skill_id = $event"
+                        />
+                      </div>
+                      <div class="prep-auto-review-field">
+                        <AppSwitch v-model="autoReview.auto_fix" :disabled="planningLaunching">Автоисправление замечаний</AppSwitch>
+                      </div>
+                      <div class="prep-auto-review-field">
+                        <span class="prep-auto-review-label">Получатель исправлений</span>
+                        <AppSegmented :model-value="autoReview.target" :options="autoFixTargetOptions" label="Получатель исправлений" @update:model-value="autoReview.target = $event === 'new' ? 'new' : 'author'" />
+                      </div>
+                    </div>
+                  </section>
+                </div>
               </template>
             </TaskChats>
           </template>
@@ -131,18 +161,24 @@
 <script setup lang="ts">
 import AppBadge from '@shared/ui/AppBadge.vue'
 import StaleDraftNote from '@shared/ui/StaleDraftNote.vue'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useScrollTransfer } from '../composables/useScrollTransfer'
 import PlanReviewPanel from './plan-review/PlanReviewPanel.vue'
 import AnalysisLinks from './AnalysisLinks.vue'
 import TaskChats from './TaskChats.vue'
 import StageEmpty from './StageEmpty.vue'
 import { NewChatPanel, MessageMarkdown, useComposerReveal, type NewChatRequest, type ContentBlock } from '@features/agent-chat'
+import { useAgentsStore } from '@features/agents'
+import { projectsEndpoints } from '@features/projects'
 import AppButton from '@shared/ui/AppButton.vue'
+import AppSegmented from '@shared/ui/AppSegmented.vue'
+import AppSelect from '@shared/ui/AppSelect.vue'
+import AppSwitch from '@shared/ui/AppSwitch.vue'
 import AppTextarea from '@shared/ui/AppTextarea.vue'
 import SplitPane from '@shared/ui/SplitPane.vue'
 import { IconEye as UIIconEye } from '@shared/ui/icons'
-import type { Plan } from '@contracts'
+import type { Plan, PreparationAutoReviewConfig, ProjectGitSettings } from '@contracts'
+import { planReviewApi } from '../plan-review/api'
 
 const props = defineProps<{
   readonly?: boolean
@@ -174,7 +210,7 @@ const emit = defineEmits<{
   closePlanning: []
   selectPlanningChat: [id: string | null]
   removePlanningChat: [id: string, name: string]
-  launchPlanning: [request: NewChatRequest]
+  launchPlanning: [request: NewChatRequest & { auto_review?: PreparationAutoReviewConfig }]
   startManualEdit: []
   togglePlanEdit: []
   closeEditor: []
@@ -226,6 +262,107 @@ useScrollTransfer(() => paneMode.value, mode => mode === 'planning' ? planningPa
 const planText = computed(() => readable(props.plan?.content ?? ''))
 const editedText = computed(() => readable(props.planContent))
 
+// ── Auto-review of the saved plan and one-pass auto-fix, prefilled from the effective settings ──
+type PrepTarget = 'plan' | 'architecture' | 'qa'
+const AUTO_REVIEW_KEYS: Record<PrepTarget, { auto: keyof ProjectGitSettings; fix: keyof ProjectGitSettings }> = {
+  plan: { auto: 'plan_auto_review', fix: 'plan_review_auto_fix' },
+  architecture: { auto: 'architecture_auto_review', fix: 'architecture_review_auto_fix' },
+  qa: { auto: 'qa_auto_review', fix: 'qa_review_auto_fix' },
+}
+const agentsStore = useAgentsStore()
+const autoReview = reactive({
+  enabled: false, agent_id: '', model: '', reasoning_effort: '', skill_id: '',
+  auto_fix: false, target: 'author' as 'author' | 'new',
+})
+const autoReviewSkills = ref<{ id: string; title: string; origin?: string }[]>([])
+const autoFixTargetOptions = [
+  { value: 'author', label: 'Этот же чат' },
+  { value: 'new', label: 'Другой агент' },
+]
+const originLabels: Record<string, string> = { direct: 'проект', group: 'группа', global: 'везде' }
+const autoReviewAgentOptions = computed(() => {
+  const list = (agentsStore.agents ?? []).filter(agent => agent.active !== false).map(agent => ({ value: agent.id, label: agent.name }))
+  if (autoReview.agent_id && !list.some(option => option.value === autoReview.agent_id)) {
+    list.unshift({ value: autoReview.agent_id, label: (agentsStore.agents ?? []).find(agent => agent.id === autoReview.agent_id)?.name ?? autoReview.agent_id })
+  }
+  return list
+})
+const autoReviewSkillOptions = computed(() => autoReviewSkills.value.map(skill => ({
+  value: skill.id,
+  label: skill.origin ? `${skill.title} · ${originLabels[skill.origin] ?? skill.origin}` : skill.title,
+})))
+const autoReviewPanelVisible = computed(() => !props.readonly && props.planningOpen && !props.selectedPlanningChat)
+let autoReviewLoad = 0
+let autoReviewLoadedFor = ''
+function resetAutoReviewSettings() {
+  autoReview.enabled = false
+  autoReview.auto_fix = false
+  autoReview.target = 'author'
+  autoReview.agent_id = ''
+  autoReview.model = ''
+  autoReview.reasoning_effort = ''
+  autoReview.skill_id = ''
+  autoReviewSkills.value = []
+  autoReviewLoadedFor = ''
+}
+async function loadAutoReviewSettings() {
+  const projectId = props.projectId, taskId = props.taskId, target: PrepTarget = 'plan'
+  if (!projectId || !taskId) return
+  const key = `${projectId}:${taskId}:${target}`
+  if (autoReviewLoadedFor === key) return
+  autoReviewLoadedFor = key
+  const token = ++autoReviewLoad
+  if (!agentsStore.agents?.length && typeof agentsStore.load === 'function') void Promise.resolve(agentsStore.load()).catch(() => {})
+  const keys = AUTO_REVIEW_KEYS[target]
+  const fallbackId = props.defaultAgentId?.trim() || (agentsStore.agents ?? []).find(agent => agent.active !== false)?.id || ''
+  if (!autoReview.agent_id) autoReview.agent_id = fallbackId
+  try {
+    const response = await projectsEndpoints.gitSettings({ params: { id: projectId } })
+    if (token !== autoReviewLoad || props.projectId !== projectId || props.taskId !== taskId) return
+    const raw = response && typeof response === 'object' ? response as Record<string, unknown> : {}
+    const values = ((raw.values && typeof raw.values === 'object' ? raw.values : raw) ?? {}) as Partial<ProjectGitSettings>
+    autoReview.enabled = Boolean(values[keys.auto])
+    autoReview.auto_fix = Boolean(values[keys.fix])
+    const configuredId = typeof values.review_agent_id === 'string' ? values.review_agent_id.trim() : ''
+    autoReview.agent_id = configuredId || fallbackId
+    autoReview.model = configuredId && typeof values.review_agent_model === 'string' ? values.review_agent_model : ''
+    autoReview.reasoning_effort = configuredId && typeof values.review_agent_effort === 'string' ? values.review_agent_effort : ''
+  } catch { /* keep the defaults */ }
+  try {
+    const skills = await planReviewApi.skills(projectId, taskId, target)
+    if (token !== autoReviewLoad || props.projectId !== projectId || props.taskId !== taskId) return
+    autoReviewSkills.value = Array.isArray(skills) ? skills : []
+    if (!autoReview.skill_id) autoReview.skill_id = autoReviewSkills.value[0]?.id ?? ''
+  } catch {
+    if (token === autoReviewLoad) autoReviewSkills.value = []
+  }
+}
+watch(() => [props.projectId, props.taskId] as const, () => {
+  autoReviewLoad++
+  resetAutoReviewSettings()
+  if (autoReviewPanelVisible.value) void loadAutoReviewSettings()
+}, { immediate: true })
+watch(autoReviewPanelVisible, visible => { if (visible) void loadAutoReviewSettings() }, { immediate: true })
+function setAutoReviewAgent(id: string) {
+  if (id === autoReview.agent_id) return
+  autoReview.agent_id = id
+  autoReview.model = ''
+  autoReview.reasoning_effort = ''
+}
+function autoReviewConfig(): PreparationAutoReviewConfig {
+  return {
+    enabled: autoReview.enabled,
+    ...(autoReview.agent_id ? { agent_id: autoReview.agent_id } : {}),
+    ...(autoReview.model ? { model: autoReview.model } : {}),
+    ...(autoReview.reasoning_effort ? { reasoning_effort: autoReview.reasoning_effort } : {}),
+    ...(autoReview.skill_id ? { skill_id: autoReview.skill_id } : {}),
+    auto_fix: { enabled: autoReview.auto_fix, target: autoReview.target },
+  }
+}
+function startPlanning(request: NewChatRequest) {
+  emit('launchPlanning', { ...request, auto_review: autoReviewConfig() })
+}
+
 function stepsWord(n: number) {
   const tens = n % 100, ones = n % 10
   return tens >= 11 && tens <= 14 ? 'шагов' : ones === 1 ? 'шаг' : ones >= 2 && ones <= 4 ? 'шага' : 'шагов'
@@ -253,6 +390,11 @@ function stepsWord(n: number) {
 .plan-doc :deep(ul ul) { padding-left: 20px; }
 /* [[раздел]] / [[раздел/файл]] in the plan document: the same label as AnalysisLinks in the step list */
 .chat-pane { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.author-launch { display: grid; grid-template-rows: minmax(0, 1fr) auto; flex: 1; min-height: 0; }
+.prep-auto-review { flex: 0 0 auto; display: flex; flex-direction: column; gap: 8px; margin: 0 var(--sp-5) var(--sp-4); padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg2); font-size: var(--fs-sm); max-height: 40%; overflow-y: auto; }
+.prep-auto-review-fields { display: flex; flex-direction: column; gap: 8px; }
+.prep-auto-review-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.prep-auto-review-label { color: var(--text-muted); font-size: var(--fs-xs); }
 
 .plan-tab-content { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 

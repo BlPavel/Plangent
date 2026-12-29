@@ -4,18 +4,18 @@ import { markAgentWorkFinished } from '../../agents';
 import { planReviews } from './index';
 import { reviewTask, assertUnfrozen } from './context';
 import { DomainError } from '../../../models/domain-error';
-import { selectAgent } from '../../agents';
-import { cancelSession, closeSession, createAgentSession, getSession, sessionAvailability, updateSession } from '../../agents';
+import { cancelSession, closeSession, createAgentSession, getAgent, getSession, sessionAvailability, updateSession } from '../../agents';
 import type { AgentSession } from '../../agents';
 import type { PlanRemark, PlanMessage } from '../../../models/plan-review';
 import { analysisToolContext } from '../../preparation';
-import { resolvePlanReviewInstruction } from '../../settings';
+import { resolvePlanReviewInstruction, reviewAgent } from '../../settings';
 import { resolvePlanReviewSkill } from '../../settings';
 import { text } from './remarks';
 import { getLatestMaterial, parseMaterialIdentifiers, type MaterialType } from '../../preparation';
 import { getReadyMaterials } from '../../preparation';
 import { resolveMaterialReviewInstruction, resolveMaterialReviewSkill } from '../../settings';
 import { isReviewTarget } from './index';
+import { hasActivePlanReviewAutoFix, runPlanReviewAutoFix, stopPlanReviewAutoFix, validatePlanReviewAutoFix } from './auto-fix';
 import type { ReviewTarget } from '../../../models/plan-review';
 
 const TARGET_NAMES = { plan: 'plan', architecture: 'architecture document', qa: 'QA document' } as const;
@@ -111,7 +111,19 @@ export function reviewerOutput(session: AgentSession, name: string, input: Recor
   if (name === 'add') return service.addRemark(session.project_id, session.task_id!, review.id, input);
   service.setOverview(session.project_id, session.task_id!, review.id, input);
   markAgentWorkFinished(session.id);
-  return service.setStatus(session.project_id, session.task_id!, review.id, 'completed');
+  const completed = service.setStatus(session.project_id, session.task_id!, review.id, 'completed');
+  const fresh = getSession(session.id);
+  const autoFix = fresh.metadata.plan_review_auto_fix as Parameters<typeof runPlanReviewAutoFix>[1];
+  if (autoFix?.enabled) {
+    void runPlanReviewAutoFix(fresh, autoFix).catch(error => {
+      try {
+        const current = getSession(session.id);
+        updateSession(session.id, { metadata: { ...current.metadata,
+          plan_review_auto_fix_error: error instanceof Error ? error.message : String(error) } });
+      } catch { /* the reviewer chat may be gone */ }
+    });
+  }
+  return completed;
 }
 /** Cards the developer discusses with the reviewer that hold comments the reviewer has not received yet. */
 export const waitingForReviewer = (remarks: (PlanRemark & { messages: PlanMessage[] })[]) => pendingThreads(remarks.filter(r => !r.closed && r.status === 'discussing'), r => r.messages);
@@ -127,11 +139,14 @@ export async function stopReviewer(session: AgentSession) {
     return busy ? [{ id: session.id, status: getSession(session.id).status, booting }] : [];
   };
   const stopped = await stopReviewTurns(active, cancelSession, closeSession);
-  if (!stopped.length) return;
-  service.requeueUnanswered(session.project_id, session.task_id, reviewId);
+  if (stopped.length) service.requeueUnanswered(session.project_id, session.task_id, reviewId);
+  await stopPlanReviewAutoFix(reviewId);
   const current = getSession(session.id);
-  updateSession(session.id, { status: ['starting', 'thinking', 'waiting'].includes(current.status) ? 'ready' : current.status,
-    reason: 'Остановлено разработчиком', metadata: { ...current.metadata, review_stopped: true } });
+  updateSession(session.id, {
+    ...(stopped.length && ['starting', 'thinking', 'waiting'].includes(current.status) ? { status: 'ready' as const } : {}),
+    ...(stopped.length ? { reason: 'Остановлено разработчиком' } : {}),
+    metadata: { ...current.metadata, review_stopped: true },
+  });
 }
 /** Sends the pending discussion comments of all cards to the reviewer's chat in one message. */
 export async function askReviewer(projectId: string, taskId: string, reviewId: string) {
@@ -160,24 +175,26 @@ function wishAttachments(value: unknown): { name: string; content: string }[] {
 export async function launch(projectId: string, taskId: string, input: Record<string, unknown>) {
   const { task, project } = reviewTask(projectId, taskId);
   assertUnfrozen(taskId);
+  const autoFix = validatePlanReviewAutoFix(input.auto_fix);
   const target = input.target ?? 'plan';
   if (!isReviewTarget(target)) throw new DomainError('Invalid review target');
   if (target !== 'plan' && !getLatestMaterial(taskId, target)) throw new DomainError('Nothing to review: the document does not exist yet', 409);
+  if (autoFix?.enabled && hasActivePlanReviewAutoFix(taskId, target)) throw new DomainError('Автоисправление ревью уже выполняется', 409);
   const previous = [...planReviews().list(projectId, taskId, target)].find(r => r.session_id);
-  let saved: AgentSession | undefined;
-  if (previous?.session_id) {
-    try { saved = (await import('../../agents')).getSession(previous.session_id); } catch { /* deleted */ }
-  }
-  const agent = selectAgent(projectId, { explicit: input.agent_id === undefined ? undefined : text(input.agent_id), saved: saved?.agent_id });
-  if (!agent) throw new DomainError('Choose an agent for the review', 409);
+  const explicit = input.agent_id === undefined ? undefined : text(input.agent_id);
+  const selectedModel = text(input.model, false) || undefined;
+  const selectedEffort = text(input.reasoning_effort, false) || undefined;
+  const chosen = reviewAgent(projectId, { agentId: explicit, model: selectedModel, effort: selectedEffort });
+  const agent = getAgent(chosen.agentId);
+  if (!agent) throw new DomainError('Агент не найден', 400);
   const wish = text(input.wish, false);
   const wishFiles = wishAttachments(input.attachments);
-  if (saved?.agent_id !== agent.id) saved = undefined;
   const session = createAgentSession({ project_id: projectId, task_id: taskId, agent_id: agent.id,
-    role: 'plan-reviewer', policy: 'read-only', model: text(input.model ?? saved?.model ?? agent.model, false),
+    role: 'plan-reviewer', policy: 'read-only', model: text(chosen.model || agent.model, false),
     title: task.key + ' · ' + { plan: 'Plan review', architecture: 'Architecture review', qa: 'QA review' }[target], metadata: { wish, wish_attachments: wishFiles, review_target: target,
-      reasoningEffort: text(input.reasoning_effort ?? saved?.metadata.reasoningEffort ?? agent.reasoning_effort, false),
-      briefing: protocolOf(target).join('\n') } });
+      reasoningEffort: text(chosen.effort || agent.reasoning_effort, false),
+      briefing: protocolOf(target).join('\n'),
+      ...(autoFix ? { plan_review_auto_fix: autoFix } : {}) } });
   const service = planReviews();
   const skillId = typeof input.skill_id === 'string' ? input.skill_id : previous?.skill_id;
   const skill = target === 'plan' ? resolvePlanReviewSkill(projectId, skillId) : resolveMaterialReviewSkill(target, projectId, skillId);

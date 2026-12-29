@@ -93,6 +93,7 @@
         >
           <div class="stage-head">
             <span class="stage-num"><span class="stage-dot" />{{ isReviewStage(stage) ? 'Финал · ревью' : `Этап ${i + 1}` }}</span>
+            <span v-if="reviewIterationLabel(stage)" class="stage-iteration" data-review-iteration>{{ reviewIterationLabel(stage) }}</span>
             <span v-if="stage.sessions.length > 1" class="stage-parallel" title="Шаги этого этапа выполняются одновременно">∥ параллельно · {{ stage.sessions.length }}</span>
             <span v-if="isParallelRepos(stage)" class="stage-repos" data-stage-repos>
               <AppBadge v-for="repo in stageRepos(stage)" :key="repo.id" tone="info" :title="repo.key ? '@' + repo.key : repo.name">{{ repo.name }}</AppBadge>
@@ -108,6 +109,17 @@
             >⏸ пауза после</AppButton>
             <span v-else-if="stage.pauseAfter && i < stages.length - 1" class="pause-toggle on static">⏸ пауза после</span>
             <AppMenu v-if="editable && !isReviewStage(stage)" :items="stageMenu(stage)" size="xs" title="Этап" />
+          </div>
+          <div v-if="editable && stageHasReview(stage) && AutoFixConfigForm && loadedGitSettings" class="stage-auto-fix" data-stage-auto-fix @click.stop>
+            <div class="stage-auto-fix-title">Автоисправление после ревью</div>
+            <AutoFixConfigForm
+              :model-value="stage.reviewAutoFix ?? null"
+              :project-id="queue.queue.value?.projectId ?? app.currentProject?.id ?? ''"
+              :default-agent-id="app.currentProject?.default_agent_id ?? null"
+              :settings="loadedGitSettings"
+              :disabled="!editable"
+              @update:model-value="setReviewAutoFix(stage.id, $event)"
+            />
           </div>
           <div class="stage-sessions">
             <QueueSessionItem
@@ -190,13 +202,14 @@
 import AppBadge from '@shared/ui/AppBadge.vue'
 import { IconChevronRight as UIIconChevronRight } from '@shared/ui/icons'
 import { computed, inject, ref, watch } from 'vue'
-import type { Agent, OrchestratorQueueSession, PlanStep, Project, QueueOrchestratorConfig, QueueStage } from '@contracts'
+import type { Agent, CodeReviewAutoFixConfig, OrchestratorQueueSession, PlanStep, Project, ProjectGitSettings, QueueOrchestratorConfig, QueueStage } from '@contracts'
 import AppButton from '@shared/ui/AppButton.vue'
 import AppMenu, { type MenuItem } from '@shared/ui/AppMenu.vue'
 import AppSelect from '@shared/ui/AppSelect.vue'
 import AppSwitch from '@shared/ui/AppSwitch.vue'
 import { useAppStore } from '@core/stores/app'
 import { useChatStore, modelAndEffort } from '@features/agent-chat'
+import { AutoFixConfigForm } from '@features/code'
 import { projectsEndpoints } from '@features/projects'
 import { TaskQueueKey } from '../composables/useTaskQueue'
 import { isReviewStage, orchestratorConfigFromSettings, queueStatusLabel, sessionState, stageColor } from '../utils/queue-status'
@@ -298,6 +311,7 @@ async function skipHook() {
 
 // ── Queue orchestrator: settings prefilled from the project, editable before a run ──
 const loadedDefaults = ref<QueueOrchestratorConfig | null>(null)
+const loadedGitSettings = ref<Partial<ProjectGitSettings> | null>(null)
 const orchestratorDefaults = computed(() => props.orchestratorDefaults ?? loadedDefaults.value)
 const orchestratorConfig = computed(() => {
   const saved = queue.queue.value?.orchestrator
@@ -327,18 +341,46 @@ watch(() => orchestratorConfig.value.agentId, id => {
 
 let defaultsProject = ''
 async function loadOrchestratorDefaults(id: string) {
-  if (props.orchestratorDefaults != null) return
+  if (!id || defaultsProject === id) return
   defaultsProject = id
+  loadedGitSettings.value = null
+  const current = () => id === (queue.queue.value?.projectId ?? app.currentProject?.id)
   try {
     const data = await projectsEndpoints.gitSettings({ params: { id } })
-    const current = queue.queue.value?.projectId ?? app.currentProject?.id
-    if (id === current && data?.values) loadedDefaults.value = orchestratorConfigFromSettings(data.values)
-  } catch { /* keep the current defaults */ }
+    if (!current()) return
+    const raw = data && typeof data === 'object' ? data as Record<string, unknown> : {}
+    const values = ((raw.values && typeof raw.values === 'object' ? raw.values : raw) ?? {}) as Partial<ProjectGitSettings>
+    loadedGitSettings.value = values
+    if (props.orchestratorDefaults == null) loadedDefaults.value = orchestratorConfigFromSettings(values)
+  } catch {
+    if (current()) {
+      if (!loadedGitSettings.value) loadedGitSettings.value = {}
+      if (props.orchestratorDefaults == null) loadedDefaults.value = null
+    }
+  }
 }
 watch(() => [queue.queue.value?.projectId, app.currentProject?.id] as const, ([queueProject, currentProject]) => {
   const id = queueProject ?? currentProject
-  if (id && defaultsProject !== id && props.orchestratorDefaults == null) void loadOrchestratorDefaults(id)
+  if (id && defaultsProject !== id) void loadOrchestratorDefaults(id)
 }, { immediate: true })
+function stageHasReview(stage: QueueStage) {
+  return stage.sessions.some(session => session.kind === 'review')
+}
+function reviewIterationLabel(stage: QueueStage) {
+  const iterations = stage.sessions.filter(session => session.kind === 'review').map(session => session.reviewIteration ?? 1)
+  if (!iterations.length) return ''
+  const iteration = Math.max(1, ...iterations)
+  const total = Math.max(iteration, stage.reviewAutoFix?.iterations ?? 1)
+  if (iteration <= 1 && total <= 1) return ''
+  return `Итерация ${iteration}/${total}`
+}
+function setReviewAutoFix(stageId: string, config: CodeReviewAutoFixConfig) {
+  if (!editable.value) return
+  const stage = stages.value.find(st => st.id === stageId)
+  if (!stage) return
+  if (stage.reviewAutoFix && JSON.stringify(stage.reviewAutoFix) === JSON.stringify(config)) return
+  void queue.updateStage(stageId, { reviewAutoFix: config })
+}
 
 function saveOrchestrator(patch: Partial<{ enabled: boolean; agentId: string; model: string; reasoningEffort: string }>) {
   if (!editable.value) return
@@ -483,6 +525,9 @@ function drop(to: { stageId: string } | { index: number }) {
 .stage-head { display: flex; align-items: center; gap: 8px; padding: 0 2px; min-height: var(--size-xs); }
 .stage-num { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-xs); font-weight: 600; color: var(--stage-color); text-transform: uppercase; letter-spacing: 0.4px; }
 .stage-dot { width: 8px; height: 8px; border-radius: var(--radius-xs); background: var(--stage-color); }
+.stage-iteration { font-size: var(--fs-xs); color: var(--text-muted); white-space: nowrap; }
+.stage-auto-fix { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); background: var(--bg2); }
+.stage-auto-fix-title { font-size: var(--fs-xs); font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.4px; }
 
 .history { display: flex; flex-direction: column; gap: 8px; padding-top: 4px; border-top: 1px solid var(--border); }
 .history > button svg { width: 14px; height: 14px; transition: transform var(--motion-modal); }

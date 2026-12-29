@@ -1,4 +1,5 @@
 import type { Task } from './index';
+import type { CodeReviewAutoFixConfig } from './code-reviews';
 import type { MultitaskBranchChoice, MultitaskCloseCheckResponse } from './multitasks';
 export type WorkspaceMode = 'full' | 'readonly';
 export interface Workspace {
@@ -79,6 +80,8 @@ export interface ErrandInput {
     review_reviewers?: ErrandReviewer[];
     /** What all reviewers of the errand should know; an individual reviewer's context overrides it. */
     review_context?: string;
+    /** Auto-fix configuration for the errand review; null disables it. */
+    review_auto_fix?: CodeReviewAutoFixConfig | null;
     place?: ErrandPlace;
     base_branch?: string;
     branch_name?: string;
@@ -154,6 +157,7 @@ export type WorkPOSTTasksTaskIdReviewBody = {
     ref?: string;
     /** What the agent should know about the changes (free text). */
     context?: string;
+    auto_fix?: CodeReviewAutoFixConfig;
 };
 export type WorkCheck = {
     "changes": ({
@@ -164,6 +168,7 @@ export type WorkCheck = {
     "reviewers": (C.AgentSession)[];
     "repository": null | C.RepositoryInfo;
     "review": null | C.CodeReview;
+    "auto_fix"?: C.CodeReviewAutoFixState | null;
     "items": (C.CodeReviewItem)[];
     "messages": (C.CodeReviewMessage)[];
     "rounds": (C.CodeReviewRound)[];

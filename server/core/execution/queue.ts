@@ -1,4 +1,5 @@
 import * as queries from '../../infrastructure/db/repositories/execution/queue';
+import { moduleDependencies } from './dependencies';
 import { remapDeviationPoints } from './deviations';
 import { v4 as uuidv4 } from 'uuid';
 import { broadcast } from '../shared';
@@ -7,7 +8,7 @@ import { getTask, listMultitaskRepoRecords } from '../tasks';
 import { getProject } from '../projects';
 import { getLatestPlan, isGitProjectFolder, parsePlanSteps } from '../preparation';
 import { DomainError } from '../../models/domain-error';
-import type { ExecutionPolicy, OrchestratorQueueSession, QueueRun, QueueStage, TaskQueue } from '../../models';
+import type { CodeReviewAutoFixConfig, ExecutionPolicy, OrchestratorQueueSession, QueueRun, QueueStage, TaskQueue } from '../../models';
 
 export function initQueues(): void {
   queries.initQueueTable();
@@ -18,7 +19,7 @@ export function initQueues(): void {
     queue.status = 'stopped';
     queue.reason = 'Приложение перезапущено';
     for (const s of queue.stages.flatMap(st => st.sessions)) {
-      if (!isActive(s) && !(s.kind === 'review' && s.status === 'queued')) continue;
+      if (!isActive(s) && !((s.kind === 'review' || s.kind === 'review_fix') && s.status === 'queued')) continue;
       s.status = 'stopped';
       // initSessions() flagged their chats "waiting — continue the session"; the queue will start them anew instead.
       for (const id of [s.sessionId]) {
@@ -37,7 +38,7 @@ export const isFrozen = (q: TaskQueue) => q.status === 'running' || q.status ===
 
 // Drop obsolete queue configuration when loading queues saved by older versions.
 function parseQueue(data: string): TaskQueue {
-  const fields: (keyof OrchestratorQueueSession)[] = ['projectId', 'kind', 'skillId', 'reviewContext', 'reviewId', 'remarks', 'id', 'points', 'agentId', 'queueMode', 'permissionPolicy', 'status', 'reason', 'model', 'reasoningEffort', 'sessionId', 'mode', 'orchestratorAttempts'];
+  const fields: (keyof OrchestratorQueueSession)[] = ['projectId', 'kind', 'skillId', 'reviewContext', 'reviewId', 'reviewIteration', 'reviewItemIds', 'remarks', 'id', 'points', 'agentId', 'queueMode', 'permissionPolicy', 'status', 'reason', 'model', 'reasoningEffort', 'sessionId', 'mode', 'orchestratorAttempts'];
   return JSON.parse(data, (key, value) => key === 'sessions' && Array.isArray(value)
     ? value.map(session => ({ kind: 'steps', ...Object.fromEntries(fields.filter(field => field in session).map(field => [field, session[field]])) })) : value);
 }
@@ -141,7 +142,7 @@ export function remapQueuePoints(taskId: string, idMap: Record<string, string>):
   if (!row) return;
   const queue: TaskQueue = JSON.parse(row.data);
   for (const s of queue.stages.flatMap(st => st.sessions)) {
-    if (s.kind !== 'review') s.points = (s.points ?? []).map(p => idMap[p.toLowerCase()] ?? p);
+    if (s.kind !== 'review' && s.kind !== 'review_fix') s.points = (s.points ?? []).map(p => idMap[p.toLowerCase()] ?? p);
   }
   saveQueue(queue);
 }
@@ -149,6 +150,7 @@ export function remapQueuePoints(taskId: string, idMap: Record<string, string>):
 export interface StageInput {
   id?: string;
   pauseAfter?: boolean;
+  reviewAutoFix?: CodeReviewAutoFixConfig;
   sessions: (Partial<OrchestratorQueueSession> & { points?: string[]; agentId: string })[];
 }
 
@@ -181,7 +183,7 @@ export function assertValidMultitaskQueue(queue: TaskQueue): void {
       if (fixedProjectIds && !fixedProjectIds.has(project.id)) {
         throw new DomainError('Multitask queue repository outside the fixed multitask composition: ' + project.key, 409);
       }
-      if ((session.kind ?? 'steps') === 'review') continue;
+      if ((session.kind ?? 'steps') === 'review' || session.kind === 'review_fix') continue;
       for (const point of session.points ?? []) {
         const step = steps.find(item => item.id?.toLowerCase() === String(point).toLowerCase());
         if (!step) throw new DomainError(`Queue step ${point} not found in the plan`, 400);
@@ -238,7 +240,14 @@ export function replaceStages(queue: TaskQueue, input: StageInput[]): TaskQueue 
       };
       return session;
     });
-    if (sessions.length) stages.push({ id: st.id || uuidv4(), pauseAfter: !!st.pauseAfter, sessions });
+    const hasReview = sessions.some(s => s.kind === 'review');
+    const reviewAutoFix = hasReview && st.reviewAutoFix !== undefined && st.reviewAutoFix !== null
+      ? moduleDependencies.review.validateCodeReviewAutoFix(st.reviewAutoFix)
+      : undefined;
+    if (sessions.length) stages.push({
+      id: st.id || uuidv4(), pauseAfter: !!st.pauseAfter, sessions,
+      ...(reviewAutoFix ? { reviewAutoFix } : {}),
+    });
   }
   queue.stages = stages;
   if (!stages.length) { queue.status = 'idle'; queue.reason = undefined; }

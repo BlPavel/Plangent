@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { connectMockAgent, PROTOCOL_VERSION } from './mock-acp-protocol.mjs';
 
 let cancelled = false;
@@ -5,6 +6,26 @@ let mcpServers = [];
 let workspaceCwd = '';
 let currentMode = 'read-only';
 let shellFailure = '';
+
+async function callMcpTool(name, args = {}) {
+  const mcp = mcpServers.find(server => server.name === 'plangent');
+  if (!mcp) throw new Error('Missing Plangent MCP server for ' + name);
+  const response = await fetch(mcp.url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json', Accept: 'application/json, text/event-stream',
+      ...Object.fromEntries(mcp.headers.map(({ name, value }) => [name, value])),
+    },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+  });
+  const body = await response.json();
+  if (!response.ok || body.error || body.result?.isError) {
+    throw new Error('Mock MCP ' + name + ' failed: ' + JSON.stringify(body));
+  }
+  const resultText = body.result?.content?.[0]?.text;
+  if (resultText === undefined) return body.result;
+  try { return JSON.parse(resultText); } catch { return resultText; }
+}
 
 function reportedModes() {
   if (!process.argv.includes('--codex-modes')) return {};
@@ -61,6 +82,49 @@ connectMockAgent({
           .filter(block => !block.startsWith('Use native file tools or a single plain shell command for file reads'))
           .join('');
         if (process.argv.includes('--fail-prompt')) throw new Error('Mock prompt failure');
+        if (process.argv.includes('--mock-preparation-author')) {
+          if (text.includes('mock-save-plan-and-hold')) {
+            await callMcpTool('submit_plan', { content: '- [ ] (p1) First task\n- [ ] (p2) Second task' });
+            while (!cancelled) await wait(20);
+            return { stopReason: 'cancelled' };
+          }
+          if (text.includes('mock-save-plan-and-fail')) {
+            await callMcpTool('submit_plan', { content: '- [ ] (p1) First task\n- [ ] (p2) Second task' });
+            throw new Error('Mock author save failure');
+          }
+          if (text.includes('mock-save-plan')) {
+            await callMcpTool('submit_plan', { content: '- [ ] (p1) First task\n- [ ] (p2) Second task' });
+          }
+          if (text.includes('mock-save-material')) {
+            const material = await callMcpTool('get_material', {});
+            await callMcpTool('submit_material', {
+              content: material.material === 'qa' ? '**Q1** Criterion one' : '**D1** Decision one',
+            });
+          }
+        }
+        if (process.argv.includes('--mock-plan-review') && text.includes('get_plan_review_brief')) {
+          const brief = await callMcpTool('get_plan_review_brief', {});
+          if (!process.argv.includes('--mock-plan-review-empty')) {
+            if (brief.target === 'architecture' || brief.target === 'qa') {
+              await callMcpTool('add_plan_remark', {
+                steps: [], kind: 'suggestion', text: 'Mock suggestion', suggestion: 'Apply it',
+              });
+            } else {
+              const step = /\(p\d+\)/.exec(String(brief.plan?.content ?? ''))?.[0] ?? '(p1)';
+              await callMcpTool('add_plan_remark', {
+                steps: [step.slice(1, -1)], kind: 'risk', text: 'Mock risk', suggestion: 'Fix risk',
+              });
+            }
+          }
+          const gateArg = process.argv.find(arg => arg.startsWith('--mock-plan-review-gate='));
+          if (gateArg) {
+            const gate = gateArg.slice('--mock-plan-review-gate='.length);
+            while (!fs.existsSync(gate) && !cancelled) await wait(20);
+            if (cancelled) return { stopReason: 'cancelled' };
+          }
+          await callMcpTool('set_plan_review_overview', { overview: 'Mock review', coverage: [] });
+          return { stopReason: 'end_turn' };
+        }
         if (text === 'shell-routing-stop') {
           const response = await client.request('session/request_permission', {
             sessionId: params.sessionId,
@@ -263,7 +327,9 @@ connectMockAgent({
           return { stopReason: 'end_turn' };
         }
         if ((process.argv.includes('--hold-task-review') && text.includes('get_task_review_brief'))
-          || (process.argv.includes('--hold-plan-review') && text.includes('get_plan_review_brief'))) {
+          || (process.argv.includes('--hold-plan-review') && text.includes('get_plan_review_brief'))
+          || (process.argv.includes('--hold-fixer') && /Review #\d+, round/.test(text))
+          || (process.argv.includes('--hold-plan-fixer') && text.includes('get_plan_review_items'))) {
           while (!cancelled) await wait(20);
           return { stopReason: 'cancelled' };
         }
