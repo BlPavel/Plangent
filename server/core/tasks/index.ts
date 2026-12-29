@@ -35,7 +35,7 @@ function parseReviewReviewers(value: unknown): Task['review_reviewers'] {
 }
 
 function validateWorkFields(data: Partial<Task>): void {
-  if (data.kind !== undefined && !['task', 'errand'].includes(data.kind)) throw new Error('Invalid task kind');
+  if (data.kind !== undefined && !['task', 'errand', 'iterative'].includes(data.kind)) throw new Error('Invalid task kind');
   if (data.auto_review !== undefined && typeof data.auto_review !== 'boolean') throw new Error('Invalid auto_review');
   if (data.review_agent != null && (typeof data.review_agent !== 'object' || typeof data.review_agent.agent_id !== 'string' || !data.review_agent.agent_id)) throw new Error('Invalid review_agent');
   if (data.review_reviewers != null && (!Array.isArray(data.review_reviewers) || data.review_reviewers.some(reviewer => !reviewer || typeof reviewer !== 'object' || typeof reviewer.agent_id !== 'string' || !reviewer.agent_id))) throw new Error('Invalid review_reviewers');
@@ -150,6 +150,8 @@ export { getAnalysisDirectory } from './task-files';
 export { materializeAnalysis } from './task-files';
 export { deleteTaskDirectory } from './task-files';
 export { materializeMaterial } from './task-files';
+export { getIterativeReportPath } from './task-files';
+export { materializeIterativeReport } from './task-files';
 export { getTaskDirectory } from './task-files';
 export { migratePlanFile } from './task-files';
 export { initTaskFile } from './task-files-startup';

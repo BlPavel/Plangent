@@ -7,6 +7,7 @@ import { useChatStore, type ChatSession, type NewChatRequest } from '@features/a
 import { useCodeStore } from './code'
 import { isSendable } from '../utils/accepted'
 import { threadState } from '../utils/thread'
+import type { TaskKind } from '@contracts'
 
 /** Sessions that can take a round: the review's own fixer, or the chat of the work (errand or task) it belongs to. */
 const FIXERS = ['code-fixer', 'errand', 'task-chat']
@@ -37,7 +38,7 @@ export const useReviewAgentStore = (instanceOrPinia: string | Pinia = 'main') =>
    * Проверка of a work: an errand's own chat (its executor, with all the context) takes the remarks by
    * default; a task's fixer comes from the settings (or the agent picked for this work).
    */
-  const work = ref<{ projectId: string; taskId: string; workspaceId?: string; kind?: 'task' | 'errand' } | null>(null)
+  const work = ref<{ projectId: string; taskId: string; workspaceId?: string; kind?: TaskKind } | null>(null)
   /** A task has its own follow-up agent, created or replaced when remarks are sent. */
   const ownFixer = computed(() => work.value?.kind === 'task')
   /**

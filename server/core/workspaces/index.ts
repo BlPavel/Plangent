@@ -31,6 +31,7 @@ async function validBranch(_root: string, branch: string) {
 }
 export interface CreateWorkspaceInput { branch: string; base: string; portSlot?: number; mode?: 'new' | 'existing' }
 export interface CreateWorkspaceOptions extends GitOperationOptions { mode?: 'new' | 'existing' }
+export interface CreateReadonlyWorkspaceOptions { baseRef: string }
 export async function createWorkspace(taskId: string, input: CreateWorkspaceInput, options: CreateWorkspaceOptions = {}) {
   const { task, project } = context(taskId), root = project.repo_path;
   const mode = input.mode ?? options.mode;
@@ -80,6 +81,36 @@ export async function createWorkspace(taskId: string, input: CreateWorkspaceInpu
   });
 }
 
+/**
+ * Creates a lightweight detached worktree for read-only work: no task branch,
+ * no port slot and no heavy preparation. Git access stays serialized with
+ * ordinary workspaces.
+ */
+export async function createReadonlyWorkspace(taskId: string, input: CreateReadonlyWorkspaceOptions, options: GitOperationOptions = {}): Promise<Workspace> {
+  const { task, project } = context(taskId), root = project.repo_path;
+  const baseRef = typeof input?.baseRef === 'string' ? input.baseRef.trim() : '';
+  if (!baseRef || baseRef.startsWith('-') || baseRef.includes('..') || /[\r\n\0]/.test(baseRef))
+    throw new DomainError('Invalid base ref');
+  return serializeGit(root, async () => {
+    if (activeWorkspace(taskId)) throw new DomainError('Task already has an active workspace', 409);
+    const destination = workspaceFolder(project, task.key);
+    if (await fs.lstat(destination).then(() => true, () => false)) throw new DomainError('Workspace folder already exists', 409);
+    const workspace = insertWorkspace({
+      project_id: project.id, task_id: taskId, branch: '', base_branch: baseRef, path: destination, port_slot: 0, mode: 'readonly',
+    });
+    try {
+      await fs.mkdir(path.dirname(destination), { recursive: true });
+      await createWorktree(root, { destination, source: { detached: { reference: baseRef } } }, options);
+      options.signal?.throwIfAborted();
+      return updateWorkspace(workspace.id, { status: 'ready', error: '', setup_log: '', setup_done: 1 });
+    } catch (error) {
+      const detail = error instanceof GitOperationError ? error.output.trim() : '';
+      updateWorkspace(workspace.id, { status: 'failed', error: String(error) + (detail ? '\n' + detail : '') });
+      throw error;
+    }
+  });
+}
+
 const setups = new Map<string, Promise<Workspace>>();
 /**
  * Prepares the task's workspace once, when its work really starts: later calls (or concurrent ones) find it set up.
@@ -88,6 +119,11 @@ const setups = new Map<string, Promise<Workspace>>();
 export async function ensureWorkspaceSetup(taskId: string, options: { signal?: AbortSignal } = {}): Promise<void> {
   const workspace = activeWorkspace(taskId);
   if (!workspace || workspace.setup_done) return;
+  // A readonly workspace is a lightweight checkout without dependencies or a setup command.
+  if (workspace.mode === 'readonly') {
+    updateWorkspace(workspace.id, { setup_done: 1 });
+    return;
+  }
   if (workspace.status !== 'ready') throw new DomainError(workspace.error || 'Workspace is not ready', 409);
   let running = setups.get(workspace.id);
   if (!running) {
@@ -161,6 +197,8 @@ export async function recreateWorkspace(id: string, input: { discard?: boolean }
   const workspace = getWorkspace(id), { project } = context(workspace.task_id);
   return serializeGit(project.repo_path, async () => {
     await removeWorkspace(id, input, options);
+    if (workspace.mode === 'readonly')
+      return createReadonlyWorkspace(workspace.task_id, { baseRef: workspace.base_branch }, options);
     const created = await createWorkspace(workspace.task_id, { branch: workspace.branch, base: workspace.base_branch, portSlot: workspace.port_slot }, options);
     // A workspace that was already prepared comes back prepared.
     if (!workspace.setup_done) return created;

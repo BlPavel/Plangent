@@ -41,6 +41,9 @@
     </section>
   </div>
   <div v-else class="work-check">
+    <div v-if="showAlternatives" class="check-alternatives">
+      <IterativeAlternativesTable :task="task" :run="iterativeRun" />
+    </div>
     <header class="check-bar">
       <span class="check-summary">
         {{ data?.changes.length ?? 0 }} {{ plural(data?.changes.length ?? 0) }}
@@ -105,7 +108,7 @@ import AppTextarea from '@shared/ui/AppTextarea.vue'
 import { AppButton, AppCheckbox, AppEmptyState, AppTabs } from '@shared/ui'
 import { useDraft } from '@core/composables/useDraft'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import type { MultitaskRepo, Project, Task } from '@contracts'
+import type { IterativeRun, MultitaskRepo, Project, Task } from '@contracts'
 import { multitaskEndpoints, tasksEndpoints } from '../api'
 import { codeEndpoints, CodeTab } from '@features/code'
 import { useAppStore } from '@core/stores/app'
@@ -117,10 +120,21 @@ import type { CodeReviewItem } from '@features/code'
 import { errorText } from '@shared/utils/errorText'
 import WorkChat from './WorkChat.vue'
 import MultitaskRepoSidebar from './MultitaskRepoSidebar.vue'
+import IterativeAlternativesTable from './IterativeAlternativesTable.vue'
+import { useIterativeStore } from '../stores/iterative'
 useCodeScreen()
 
-const props = defineProps<{ task: Task; defaultAgentId?: string | null }>()
+const props = defineProps<{ task: Task; defaultAgentId?: string | null; run?: IterativeRun | null }>()
 const emit = defineEmits<{ close: [] }>()
+
+let iterativeStoreInstance: ReturnType<typeof useIterativeStore> | null = null
+const iterativeStore = () => iterativeStoreInstance ?? (iterativeStoreInstance = useIterativeStore())
+const iterativeRun = computed<IterativeRun | null>(() => {
+  if (props.task.kind !== 'iterative') return null
+  if (props.run) return props.run
+  return props.task.id ? iterativeStore().runFor(props.task.id) : null
+})
+const showAlternatives = computed(() => props.task.kind === 'iterative' && iterativeRun.value?.outputMode === 'code')
 const appStore = useAppStore()
 const projectsStore = useProjectsStore()
 const isGroupTask = computed(() => appStore.currentProject?.kind === 'group')
@@ -170,31 +184,31 @@ async function load() {
   } catch (cause) { if (mine === version) error.value = String(cause) }
   finally { if (mine === version) loading.value = false }
 }
-async function run(action: () => Promise<unknown>) {
+async function perform(action: () => Promise<unknown>) {
   busy.value = true; error.value = ''
   try { await action(); await load() } catch (cause) { error.value = String(cause) } finally { busy.value = false }
 }
 async function review() {
-  await run(async () => {
+  await perform(async () => {
     const session = await tasksEndpoints.reviewTask({ params: params(), body: {} })
     chats.put(session)
   })
 }
 async function send() {
-  await run(async () => {
+  await perform(async () => {
     const chat = await tasksEndpoints.sendCheck({ params: params(), body: { item_ids: chosen.value } })
     chats.put(chat); selected.value = []; side.value = 'chat'
   })
 }
 async function reply(item: CodeReviewItem) {
-  await run(async () => {
+  await perform(async () => {
     await codeEndpoints.taskMessage({ params: { projectId: props.task.project_id, reviewId: item.review_id, itemId: item.id }, query: query(), body: { kind: 'text', text: replies.value[item.id] } })
     const chat = await tasksEndpoints.sendCheck({ params: params(), body: { item_ids: [item.id] } })
     chats.put(chat); replies.value[item.id] = ''
   })
 }
 async function reject(item: CodeReviewItem) {
-  await run(() => codeEndpoints.rejectTaskItem({ params: { projectId: props.task.project_id, reviewId: item.review_id, itemId: item.id }, query: query(), body: { resolution: 'reject' } }))
+  await perform(() => codeEndpoints.rejectTaskItem({ params: { projectId: props.task.project_id, reviewId: item.review_id, itemId: item.id }, query: query(), body: { resolution: 'reject' } }))
 }
 async function openFile(path: string) {
   opened.value = path; selection.value = undefined; file.value = undefined
@@ -205,7 +219,7 @@ async function openFile(path: string) {
   } catch (cause) { error.value = String(cause) }
 }
 async function addRemark() {
-  await run(async () => {
+  await perform(async () => {
     const value = selection.value
     const result = await codeEndpoints.addTaskItem({ params: { projectId: props.task.project_id }, query: query(), body: {
       origin: 'task', origin_id: props.task.id, scope: value ? 'line' : 'file', file: opened.value,
@@ -305,6 +319,7 @@ watch(() => props.task.id, () => {
 .check-summary { font-size: var(--fs-md); color: var(--text-muted); }
 .check-spacer { flex: 1; }
 .check-error { padding: 6px 16px; color: var(--danger-hover); }
+.check-alternatives { flex-shrink: 0; max-height: 46%; overflow-y: auto; padding: var(--sp-3); border-bottom: 1px solid var(--border); }
 .check-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(180px, 1fr) minmax(0, 3fr) minmax(320px, 2fr); }
 .check-files, .check-diff, .check-side { min-height: 0; overflow: auto; }
 .check-files { padding: 8px; border-right: 1px solid var(--border); }

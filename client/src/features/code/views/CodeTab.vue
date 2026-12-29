@@ -199,7 +199,7 @@ import { provideCodeStores } from '../stores/context'
 import { useReviewAgentStore } from '../stores/review-agent'
 import { threadState } from '../utils/thread'
 import type { CodeReviewItem, GitChange, ReviewHistory } from '../types'
-import type { MultitaskRepo, Project } from '@contracts'
+import type { MultitaskRepo, Project, TaskKind } from '@contracts'
 import { useGitStore } from '../stores/git'
 import BranchBar from '../components/BranchBar.vue'
 import CommitBox from '../components/CommitBox.vue'
@@ -229,7 +229,7 @@ const props = defineProps<{
   /** Workspace the screen shows (the one being viewed); null — the main place. */
   workspaceId?: string | null
   /** The task the screen was opened from: shows the «← Задача-N» crumb and files the review under it. */
-  task?: { id: string; key: string; kind?: 'task' | 'errand' } | null
+  task?: { id: string; key: string; kind?: TaskKind } | null
   /** Agent preselected when sending a round: the task's agent, else the project's. */
   defaultAgentId?: string | null
   /** Проверка inside a work's page: the work's folder is finished in place, remarks go to the work's chat. */

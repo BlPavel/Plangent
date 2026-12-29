@@ -36,7 +36,8 @@ test('NewWork configures several errand reviewers, each with their own skill and
     '@shared/ui/AppButton.vue': { default: Button },
     '@shared/ui/FormField.vue': { default: Empty },
     '@features/agent-chat': {
-      AgentSettingsBar: Empty, ReviewAgentBar: Picker,
+      AgentSettingsBar: Empty, ReviewAgentBar: Picker, SuggestMenu: Empty,
+      useMentionFiles: () => ({ suggestions: ref([]), loading: ref(false), search() {}, clear() {} }),
       useAgentLaunchOptions: () => ({ resolvedSelects: ref([]), state: ref(''), launch: () => ({ model: '', mode: '', config: {} }), pick() {}, retry() {} }),
     },
     '@features/branch-review': { branchReviewEndpoints: { getProjectsByProjectIdBranchReviewSkills: async () => [

@@ -41,6 +41,8 @@ export interface FinishRun {
     scenario: Exclude<FinishScenario, 'nothing'>;
     options: FinishOptions;
     base_head: string;
+    /** Branch HEAD when the finish started; the commits of the run are reassembled on top of `base_head`. */
+    start_head?: string;
     branch: string;
     snapshot_tree: string;
     stage: FinishStage;

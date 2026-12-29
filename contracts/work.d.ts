@@ -1,9 +1,11 @@
 import type { Task } from './index';
 import type { MultitaskBranchChoice, MultitaskCloseCheckResponse } from './multitasks';
+export type WorkspaceMode = 'full' | 'readonly';
 export interface Workspace {
     id: string;
     project_id: string;
     task_id: string;
+    mode: WorkspaceMode;
     branch: string;
     base_branch: string;
     path: string;

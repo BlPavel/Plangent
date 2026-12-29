@@ -704,6 +704,21 @@ export function stopIdleSessions(now = Date.now()): void {
 // Permissions and filesystem authorization
 
 async function sessionScope(session: Awaited<ReturnType<typeof getSession>>): Promise<FolderScope | undefined> {
+  const declared = session.metadata?.folder_scope;
+  if (declared && typeof declared === 'object' && !Array.isArray(declared)) {
+    const scope = declared as Partial<FolderScope>;
+    if (typeof scope.root === 'string' && scope.root.trim()
+      && Array.isArray(scope.writable) && scope.writable.every(entry => typeof entry === 'string')) {
+      return {
+        root: scope.root,
+        writable: scope.writable,
+        readOnly: Array.isArray(scope.readOnly)
+          ? scope.readOnly.filter((entry): entry is string => typeof entry === 'string')
+          : [],
+        restrictWrites: scope.restrictWrites === true,
+      };
+    }
+  }
   const project = getProject(session.project_id);
   if (!project) return undefined;
   const sessionRoot = await moduleDependencies.workspaces.rootForSession(session);

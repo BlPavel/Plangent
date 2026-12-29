@@ -12,6 +12,7 @@ import { addLibraryContentColumns, backfillLibraryContentToSqlite } from './025-
 import { addConflictWorkflow } from './026-conflict-workflow';
 import { addDeviationWorkflow } from './027-deviation-workflow';
 import { addTaskRepoBranches } from './028-task-repo-branches';
+import { addIterativeTasks } from './028-iterative-tasks';
 import { addBranchQuestionRemark } from './012-branch-question-remark';
 import { addWorkspacePortSlot } from './013-workspace-port-slot';
 import { addTaskReviewAgent } from './014-task-review-agent';
@@ -239,7 +240,7 @@ export function migrate(db: Database.Database): void {
 
   const workColumns = new Set((db.prepare('PRAGMA table_info(tasks)').all() as { name: string }[]).map(c => c.name));
   for (const [name, definition] of Object.entries({
-    kind: "TEXT NOT NULL DEFAULT 'task' CHECK(kind IN ('task','errand'))",
+    kind: "TEXT NOT NULL DEFAULT 'task' CHECK(kind IN ('task','errand','iterative'))",
     auto_review: "INTEGER NOT NULL DEFAULT 0 CHECK(auto_review IN (0,1))",
     closed_at: 'TEXT', close_reason: "TEXT CHECK(close_reason IN ('done','cancelled'))",
     origin_task_id: 'TEXT REFERENCES tasks(id) ON DELETE SET NULL',
@@ -300,5 +301,6 @@ export function migrate(db: Database.Database): void {
   addConflictWorkflow(db);
   addLibraryContentColumns(db);
   backfillLibraryContentToSqlite(db);
+  addIterativeTasks(db);
 }
 

@@ -4,6 +4,7 @@ import { recoverWorkspaces } from './core/workspaces/recovery';
 import { initWorkEvents } from './core/work/events';
 import { initTaskFiles } from './core/tasks/task-files-startup';
 import { initQueues } from './core/execution/queue';
+import { initIterativeRuns } from './core/execution';
 import { configureSessionHost } from './core/agents/sessions/host';
 import { sessionMcpConfig } from './api/mcp/server';
 import { shutdownTerminals } from './core/terminals';
@@ -34,6 +35,7 @@ export async function startServer(port = DEFAULT_PORT, vault?: SecretVault): Pro
   initSessions();
   resetInterruptedDocsSyncs();
   initQueues();
+  await initIterativeRuns();
   await initTaskFiles();
   await recoverWorkspaces();
   initWorkEvents();

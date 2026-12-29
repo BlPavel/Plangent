@@ -210,14 +210,17 @@ export function openWorkspace(id: string) {
 /** Copies configured files, links dependency folders and runs the setup command. */
 /** `background`: the folder stays usable while it is prepared; a failure is only recorded in `error`. */
 export async function prepareWorkspace(id: string, options: { timeoutMs?: number; signal?: AbortSignal; background?: boolean } = {}) {
-  const project = getProject(getWorkspace(id).project_id);
-  if (!project || project.kind !== 'project') throw new Error('Workspace is unavailable');
+  const workspace = getWorkspace(id), project = getProject(workspace.project_id);
+  if (!project || project.kind !== 'project' || workspace.status === 'removed') throw new Error('Workspace is unavailable');
+  // A readonly workspace is already complete: no copied files, linked folders or setup command.
+  if (workspace.mode === 'readonly') return workspace.setup_done ? workspace : updateWorkspace(id, { setup_done: 1 });
   return serializeGit(project.repo_path, () => prepare(id, options));
 }
 
 async function prepare(id: string, options: { timeoutMs?: number; signal?: AbortSignal; background?: boolean }) {
   const workspace = getWorkspace(id), project = getProject(workspace.project_id);
   if (!project || workspace.status === 'removed') throw new Error('Workspace is unavailable');
+  if (workspace.mode === 'readonly') return workspace.setup_done ? workspace : updateWorkspace(id, { setup_done: 1 });
   const settings = effectiveGitSettings(project.id).values;
   let output = '', written: ReturnType<typeof setTimeout> | undefined;
   // The log can reach 1 MB and every write is sent to all clients: write it at most a few times a second.

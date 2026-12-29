@@ -34,6 +34,7 @@ import { clipboardRouter } from './routes/clipboard';
 import { settingsRouter } from './routes/settings';
 import { orchestratorRouter, queuesRouter } from './routes/orchestrator';
 import { multitasksRouter } from './routes/multitasks';
+import { iterativeRouter, iterativeTasksRouter } from './routes/iterative';
 import { APP_VERSION } from '../../core/shared/app-version';
 
 // Walk up from this file's location to find the app root. The directory depth
@@ -85,11 +86,13 @@ export function createApp() {
   app.use('/api/projects/:projectId/workspaces', workspacesRouter);
   app.use('/api/projects/:projectId/commands', commandsRouter);
   app.use('/api/projects/:projectId', workRouter);
+  app.use('/api/projects/:projectId', iterativeRouter);
   app.use('/api/projects/:groupId', multitasksRouter);
   app.use('/api/projects', projectsRouter);
   app.use('/api/projects/:projectId/tasks', tasksRouter);
   app.use('/api/projects/:projectId/tasks/:taskId/plans', plansRouter);
   app.use('/api/projects/:projectId/tasks/:taskId/runs', runsRouter);
+  app.use('/api/projects/:projectId/tasks/:taskId', iterativeTasksRouter);
   // Orchestrator endpoints (execute, done, orchestrator state)
   app.use('/api/projects/:projectId/tasks/:taskId', orchestratorRouter);
   app.use('/api/queues', queuesRouter);

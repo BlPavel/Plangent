@@ -1,4 +1,4 @@
-import type { Task, PlanStep, TaskQueue, MaterialType, StageSummary, TaskDeviation, MultitaskRepo, MultitaskFinishRun } from './index';
+import type { Task, PlanStep, TaskQueue, MaterialType, StageSummary, TaskDeviation, MultitaskRepo, MultitaskFinishRun, IterativeRun, IterativeOutputMode } from './index';
 export interface QueueEventBase {
     taskId: string;
     projectId?: string;
@@ -79,6 +79,22 @@ export type OrchestratorEvent = QueueEventBase & ({
     projectId: string;
     taskId: string;
     run: MultitaskFinishRun;
+} | IterativeEvent);
+export type IterativeEvent = QueueEventBase & ({
+    type: 'iterative_updated';
+    run: IterativeRun;
+} | {
+    type: 'iterative_waiting';
+    orchestratorSessionId: string;
+    message: string;
+    options?: string[];
+} | {
+    type: 'iterative_finished';
+    outputMode: IterativeOutputMode;
+    stopReason: string;
+} | {
+    type: 'iterative_failed';
+    reason: string;
 });
 import type { Workspace } from './work';
 export interface ServerEvent {

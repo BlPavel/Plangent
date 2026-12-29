@@ -1,31 +1,39 @@
 <template>
   <span v-if="!ordinary" class="where-fixed" title="Работа групп идёт в основных папках их проектов">📁 основные папки проектов</span>
   <span v-else ref="root" class="where" :class="{ open, inline }">
-    <AppButton v-if="!inline" variant="subtle" size="sm" :disabled="locked" :pressed="open" :aria-expanded="open" aria-haspopup="dialog" :title="disabledReason || (invalid ? 'Выберите ветку выполнения' : 'Ветка выполнения: ' + label)" @click="open = !open">
+    <AppButton v-if="!inline" variant="subtle" size="sm" :disabled="locked" :pressed="open" :aria-expanded="open" aria-haspopup="dialog" :title="disabledReason || buttonTitle" @click="open = !open">
       <UIIconGitBranch class="where-branch-icon" />
       <span class="where-trigger-text">{{ label }}</span>
       <UIIconChevron />
     </AppButton>
     <AppPopover :model-value="open || !!inline" :inline="inline" :anchor="root" :min-width="360" :role="inline ? 'group' : 'dialog'" label="Где работать" @update:model-value="open = $event">
       <div class="where-content">
-      <AppSegmented :model-value="modelValue.place" :options="[{ value: 'new', label: 'Создать новую', disabled: locked }, { value: 'existing', label: 'Использовать существующую', disabled: locked }]" label="Способ выбора ветки" @update:model-value="set({ place: $event as 'new' | 'existing' })" />
-      <template v-if="modelValue.place === 'new'">
-        <label class="where-field"><span>Имя новой ветки</span>
-          <BranchNameInput :model-value="modelValue.branch_name" :prefixes="prefixes" :disabled="locked" placeholder="Имя новой ветки" label="Имя новой ветки" @update:model-value="set({ branch_name: $event })" @enter="open = false" />
-        </label>
-        <label class="where-field"><span>Создать от ветки</span>
+      <template v-if="baseOnly">
+        <label class="where-field"><span>Базовая ветка</span>
           <BranchSelect :model-value="modelValue.base_branch" :options="baseOptions" :disabled="locked" small placeholder="Из настроек проекта" label="Базовая ветка" @update:model-value="set({ base_branch: $event })" />
         </label>
-        <p class="where-note">{{ workspaceId ? 'Новая ветка будет открыта в рабочей папке задачи.' : 'Для задачи будет создана отдельная рабочая папка на новой ветке.' }}</p>
+        <p class="where-note">Лёгкий read-only срез кода на выбранной ветке — без новой ветки и без изменений в коде.</p>
       </template>
       <template v-else>
-        <label class="where-field"><span>Ветка проекта</span>
-          <BranchSelect block :model-value="modelValue.branch" :options="existingOptions" :disabled="locked" small placeholder="Выберите ветку" label="Существующая ветка" :allow-custom="false" empty-label="Ветки не найдены" @update:model-value="set({ branch: $event })" />
-        </label>
-        <p v-if="!workspaceId && modelValue.branch && modelValue.branch === current" class="where-note warn">
-          Ветка открыта в основной папке — агент будет работать там. Одновременно в ней может идти только одна работа.<template v-if="dirty"> Там есть незакоммиченные изменения: агент будет работать поверх них.</template>
-        </p>
-        <p v-else-if="modelValue.branch" class="where-note">{{ workspaceId ? 'Выбранная ветка будет открыта в рабочей папке задачи.' : 'Агент будет работать в отдельной рабочей папке на выбранной ветке.' }}</p>
+        <AppSegmented :model-value="modelValue.place" :options="[{ value: 'new', label: 'Создать новую', disabled: locked }, { value: 'existing', label: 'Использовать существующую', disabled: locked }]" label="Способ выбора ветки" @update:model-value="set({ place: $event as 'new' | 'existing' })" />
+        <template v-if="modelValue.place === 'new'">
+          <label class="where-field"><span>Имя новой ветки</span>
+            <BranchNameInput :model-value="modelValue.branch_name" :prefixes="prefixes" :disabled="locked" placeholder="Имя новой ветки" label="Имя новой ветки" @update:model-value="set({ branch_name: $event })" @enter="open = false" />
+          </label>
+          <label class="where-field"><span>Создать от ветки</span>
+            <BranchSelect :model-value="modelValue.base_branch" :options="baseOptions" :disabled="locked" small placeholder="Из настроек проекта" label="Базовая ветка" @update:model-value="set({ base_branch: $event })" />
+          </label>
+          <p class="where-note">{{ workspaceId ? 'Новая ветка будет открыта в рабочей папке задачи.' : 'Для задачи будет создана отдельная рабочая папка на новой ветке.' }}</p>
+        </template>
+        <template v-else>
+          <label class="where-field"><span>Ветка проекта</span>
+            <BranchSelect block :model-value="modelValue.branch" :options="existingOptions" :disabled="locked" small placeholder="Выберите ветку" label="Существующая ветка" :allow-custom="false" empty-label="Ветки не найдены" @update:model-value="set({ branch: $event })" />
+          </label>
+          <p v-if="!workspaceId && modelValue.branch && modelValue.branch === current" class="where-note warn">
+            Ветка открыта в основной папке — агент будет работать там. Одновременно в ней может идти только одна работа.<template v-if="dirty"> Там есть незакоммиченные изменения: агент будет работать поверх них.</template>
+          </p>
+          <p v-else-if="modelValue.branch" class="where-note">{{ workspaceId ? 'Выбранная ветка будет открыта в рабочей папке задачи.' : 'Агент будет работать в отдельной рабочей папке на выбранной ветке.' }}</p>
+        </template>
       </template>
       <div v-if="error" class="where-error">{{ error }}</div>
       <div v-if="notice" role="alert" class="where-error">{{ notice }}</div>
@@ -44,7 +52,7 @@ import { AppButton, AppPopover, AppSegmented } from '@shared/ui'
 import { gitApi, codeApi, type GitBranch } from '@features/code'
 
 export interface WorkPlace { place: 'new' | 'existing'; branch_name: string; base_branch: string; branch: string }
-const props = defineProps<{ modelValue: WorkPlace; projectId: string; ordinary: boolean; inline?: boolean; workspaceId?: string; disabled?: boolean; disabledReason?: string; notice?: string; /** branch → the work that already has it */ taken: Record<string, string> }>()
+const props = defineProps<{ modelValue: WorkPlace; projectId: string; ordinary: boolean; inline?: boolean; workspaceId?: string; disabled?: boolean; disabledReason?: string; notice?: string; /** Only the base branch is chosen (a read-only report slice). */ baseOnly?: boolean; /** branch → the work that already has it */ taken: Record<string, string> }>()
 const emit = defineEmits<{ 'update:modelValue': [WorkPlace]; closed: [] }>()
 const root = ref<HTMLElement>()
 const open = ref(false), error = ref('')
@@ -75,12 +83,17 @@ const baseOptions = computed(() => {
     return [{ value: name, label: name }]
   })
 })
-const invalid = computed(() => props.modelValue.place === 'new' ? !props.modelValue.branch_name.trim() || props.modelValue.branch_name.endsWith('/') : !props.modelValue.branch)
+const invalid = computed(() => props.baseOnly ? false : props.modelValue.place === 'new' ? !props.modelValue.branch_name.trim() || props.modelValue.branch_name.endsWith('/') : !props.modelValue.branch)
 const label = computed(() => {
   const v = props.modelValue
+  if (props.baseOnly) return v.base_branch || 'из настроек'
   if (v.place === 'existing') return v.branch ? v.branch + (!props.workspaceId && v.branch === current.value ? ' · основная папка' : '') : 'выберите ветку'
   const name = v.branch_name && !v.branch_name.endsWith('/') ? v.branch_name : 'новая ветка'
   return name + ' от ' + (v.base_branch || 'базовой')
+})
+const buttonTitle = computed(() => {
+  if (props.baseOnly) return 'Базовая ветка: ' + label.value
+  return invalid.value ? 'Выберите ветку выполнения' : 'Ветка выполнения: ' + label.value
 })
 
 // The project's branches, prefixes and base branch, as the «Код» tab shows them; the main folder's branch and its edits.
@@ -98,7 +111,7 @@ watch(() => [props.projectId, props.ordinary, props.workspaceId], async () => {
     const fallbackBase = ['main', 'master'].flatMap(name => [name, 'origin/' + name]).find(name => names.has(name)) || ''
     const patch: Partial<WorkPlace> = {}
     if (!props.modelValue.base_branch) patch.base_branch = workspaceId ? current.value : settings.base_branch || current.value || fallbackBase
-    if (!props.modelValue.branch_name && settings.branch_prefixes[0]) patch.branch_name = settings.branch_prefixes[0] + '/'
+    if (!props.baseOnly && !props.modelValue.branch_name && settings.branch_prefixes[0]) patch.branch_name = settings.branch_prefixes[0] + '/'
     if (Object.keys(patch).length) set(patch)
   } catch (cause) { error.value = 'Не удалось получить ветки: ' + (cause instanceof Error ? cause.message : String(cause)) }
   finally { if (id === props.projectId && workspaceId === props.workspaceId) loading.value = false }

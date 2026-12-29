@@ -21,6 +21,9 @@ export function getPlanFilePath(repoPath: string, key: string): string {
 export function getAnalysisDirectory(repoPath: string, key: string): string {
   return path.join(getTaskDirectory(repoPath, key), 'analysis');
 }
+export function getIterativeReportPath(repoPath: string, key: string): string {
+  return path.join(getTaskDirectory(repoPath, key), 'iterative-report.md');
+}
 export function migratePlanFile(repoPath: string, key: string): void {
   const oldPath = path.join(path.resolve(repoPath), '.plangent', component(key) + '.plan.md');
   const newPath = getPlanFilePath(repoPath, key);
@@ -53,6 +56,11 @@ export function materializeMaterial(task: Task, repoPath: string, type: 'archite
   const dir = getTaskDirectory(repoPath, task.key);
   fs.mkdirSync(dir, { recursive: true });
   writeIfChanged(path.join(dir, type + '.md'), content);
+}
+export function materializeIterativeReport(task: Pick<Task, 'key'>, repoPath: string, markdown: string): void {
+  const dir = getTaskDirectory(repoPath, task.key);
+  fs.mkdirSync(dir, { recursive: true });
+  writeIfChanged(getIterativeReportPath(repoPath, task.key), markdown);
 }
 export function materializeAnalysis(task: Task, repoPath: string, sections: AnalysisSection[], files: AnalysisFile[],
   syncDescription: (updates: { id: string; description: string }[]) => void): void {

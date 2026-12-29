@@ -1,6 +1,7 @@
 export type * from './agents';
 export type * from './projects';
 export type * from './tasks';
+export type * from './iterative';
 export type * from './work';
 export type * from './queue';
 export type * from './multitasks';

@@ -9,6 +9,11 @@ export const moduleDependencies = {} as {
     /** Recomputes multitask staleness after a server-side Git action in a workspace. */
     onWorkspaceChanged?: (root: string) => void | Promise<void>;
   };
+  /** Iterative code tasks squash their checkpoint history when their finish starts. */
+  iterativeFinish?: {
+    prepareFinish: (taskId: string, root: string, message: string) => Promise<{ baseCommit: string; headSha: string } | null>;
+    isIterativeCodeTask: (taskId: string) => boolean;
+  };
 };
 
 export function configureDependencies(dependencies: typeof moduleDependencies): void {

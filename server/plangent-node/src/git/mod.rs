@@ -14,10 +14,11 @@ use plangent_git::{
     AmendRequest, BranchAction, Changes, CherryPickRequest, CloneRequest, CommitId,
     CommitMessageRequest, CommitMessageSettings, CommitPlan, CommitRequest, ConflictSide,
     Conflicts, CreateWorktree, DiffQuery, DiscardRequest, ExcludeUpdate, FetchRequest, FileQuery,
-    Git, GitContext, GitError, GitRef, HistoryQuery, MergeRequest, PushRequest, RebaseRequest,
-    RefPair, RefQuery, RemoteRefsQuery, Remotes, RemoveWorktree, RepoPath, Repository,
-    ResetRequest, Resolution, RevertRequest, RevisionFile, RollbackCommits, SearchQuery,
-    SearchStream, SquashRequest, StashAction, TagAction, WorktreeRemovalQuery, Worktrees,
+    Git, GitContext, GitError, GitRef, HistoryQuery, InternalRefAction, MergeRequest, PushRequest,
+    RebaseRequest, RefPair, RefQuery, RemoteRefsQuery, Remotes, RemoveWorktree, RepoPath,
+    Repository, ResetRequest, Resolution, RevertRequest, RevisionFile, RollbackCommits,
+    SearchQuery, SearchStream, SquashRequest, StashAction, TagAction, WorktreeRemovalQuery,
+    Worktrees,
 };
 
 use crate::bridge::{
@@ -1104,6 +1105,32 @@ impl GitModule {
             .git
             .changes(context)
             .tag(&as_repo(repository), action)
+            .await
+        {
+            Ok(value) => NativeCallResult::json(&value),
+            Err(error) => NativeCallResult::error(error),
+        }
+    }
+
+    #[napi]
+    pub async fn changes_update_internal_ref(
+        &self,
+        operation: String,
+        repository: String,
+        action: serde_json::Value,
+    ) -> NativeCallResult {
+        let context = match self.context(&operation) {
+            Ok(context) => context,
+            Err(result) => return result,
+        };
+        let action: InternalRefAction = match decode(action) {
+            Ok(action) => action,
+            Err(error) => return NativeCallResult::error(error),
+        };
+        match self
+            .git
+            .changes(context)
+            .update_internal_ref(&as_repo(repository), action)
             .await
         {
             Ok(value) => NativeCallResult::json(&value),

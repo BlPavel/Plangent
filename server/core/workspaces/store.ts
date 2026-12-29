@@ -3,9 +3,14 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR } from '../../infrastructure/paths';
-import type { Workspace } from '../../models';
+import type { Workspace, WorkspaceMode } from '../../models';
 import { DomainError } from '../../models/domain-error';
 import { broadcast } from '../shared';
+
+/** Rows created before the mode column existed are ordinary full workspaces. */
+function normalizeWorkspace(row: Workspace): Workspace {
+  return { ...row, mode: row.mode === 'readonly' ? 'readonly' : 'full' };
+}
 
 function sameVolume(a: string, b: string): boolean {
   if (process.platform === 'win32') return path.parse(path.resolve(a)).root.toLowerCase() === path.parse(path.resolve(b)).root.toLowerCase();
@@ -34,20 +39,22 @@ export function isManagedWorkspacePath(folder: string, project: { id: string; re
 export function getWorkspace(id: string): Workspace {
   const row = records.getWorkspaceWorkspaces(id) as Workspace | undefined;
   if (!row) throw new DomainError('Workspace not found', 404);
-  return row;
+  return normalizeWorkspace(row);
 }
 export function activeWorkspace(taskId: string): Workspace | null {
-  return records.findActiveWorkspace(taskId) as Workspace | undefined ?? null;
+  const row = records.findActiveWorkspace(taskId) as Workspace | undefined;
+  return row ? normalizeWorkspace(row) : null;
 }
 export function listWorkspaces(projectId: string): Workspace[] {
-  return records.listWorkspacesWorkspaces(projectId) as Workspace[];
+  return (records.listWorkspacesWorkspaces(projectId) as Workspace[]).map(normalizeWorkspace);
 }
 export function listActiveWorkspaces(): Workspace[] {
-  return records.listActiveWorkspacesWorkspaces() as Workspace[];
+  return (records.listActiveWorkspacesWorkspaces() as Workspace[]).map(normalizeWorkspace);
 }
-export function insertWorkspace(input: Pick<Workspace, 'project_id' | 'task_id' | 'branch' | 'base_branch' | 'path'> & { port_slot?: number }): Workspace {
-  const id = randomUUID();
-  records.insertWorkspaceWorkspaces(id, input.project_id, input.task_id, input.branch, input.base_branch, input.path, input.port_slot ?? 0);
+export function insertWorkspace(input: Pick<Workspace, 'project_id' | 'task_id' | 'branch' | 'base_branch' | 'path'> & { port_slot?: number; mode?: WorkspaceMode }): Workspace {
+  const id = randomUUID(), mode = input.mode ?? 'full';
+  if (mode !== 'full' && mode !== 'readonly') throw new DomainError('Invalid workspace mode');
+  records.insertWorkspaceWorkspaces(id, input.project_id, input.task_id, mode, input.branch, input.base_branch, input.path, input.port_slot ?? 0);
   return updateWorkspace(id, {});
 }
 export function activePortSlots(projectId: string): number[] {

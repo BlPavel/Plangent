@@ -2,7 +2,7 @@
   <div v-if="!leavingClosing" ref="viewRoot" class="task-view" :class="{ deleting }">
     <div v-if="deleting" class="deleting-note" role="status"><i class="deleting-spin" />Удаляется…</div>
     <WorkHeader v-if="task" :task="task" :branch="workspace?.branch ?? task.branch_name" :main-folder="inMainFolder" :menu="menuItems" :project="appStore.currentProject" :repos="involvedRepos" @back="goBack" />
-    <WorkStages v-if="task" :task="task" :state="entry?.state ?? null" :has-plan="hasPlan" :active="activeTab ?? ''" :tabs="tabs" :stages="task.kind === 'errand' ? [] : stages" :stages-with-content="stagesWithContent" :draft-stages="draftStages" :locked="!!analysisLockedReason || markingStage" :editor-open="stageEditorOpen" @select="activeTab = $event as Tab" @complete="completeStage" @skip="skipStage" />
+    <WorkStages v-if="task" :task="task" :state="entry?.state ?? null" :has-plan="hasPlan" :active="activeTab ?? ''" :tabs="tabs" :stages="task.kind === 'task' ? stages : []" :stages-with-content="stagesWithContent" :draft-stages="draftStages" :locked="!!analysisLockedReason || markingStage" :editor-open="stageEditorOpen" @select="activeTab = $event as Tab" @complete="completeStage" @skip="skipStage" />
     <WorkspaceFailedNotice v-if="task && task.kind !== 'errand' && !workClosed && workspace?.status === 'failed'" :workspace="workspace" :retrying="retryingWorkspace" @retry="retryWorkspace" />
 
     <AppModal :model-value="editingTitle" :title="task?.kind === 'errand' ? 'Редактировать поручение' : 'Редактировать задачу'" :confirm-label="savingTitle ? 'Сохранение…' : 'Сохранить'" @update:model-value="cancelTitleEdit" @confirm="saveTitle">
@@ -15,18 +15,29 @@
 
     <div v-if="activeTab === 'chat' && task" class="tab-body"><WorkChat :key="task.id" :task="task" :workspace="workspace" :default-agent-id="defaultAgentId" /></div>
     <div v-if="activeTab === 'check' && task" class="tab-body">
-      <!-- Проверка is the «Код» screen of the work's folder: files, diff, remarks with the agent, commits, МР. -->
-      <!-- A closed work has no folder of its own any more: the main folder's changes are not its own. -->
-      <AppEmptyState v-if="isOrdinary && workClosed && !workspace" title="Работа закрыта">
-        {{ task.branch_name ? `Весь закоммиченный код остался в ветке «${task.branch_name}». Её можно открыть в основной папке.` : 'Закоммиченный код остался в ветке.' }}
-        <template #actions><AppButton size="sm" @click="reopenTask">Открыть снова</AppButton></template>
-      </AppEmptyState>
-      <p v-else-if="workspace && workspace.status !== 'ready'" class="exec-no-plan">{{ workspace.status === 'failed' ? 'Рабочее место недоступно: ' + workspace.error : 'Готовлю рабочее место…' }}</p>
-      <CodeTab
-        v-else-if="isOrdinary" :key="task.id + (workspace?.id ?? '')" :project-id="task.project_id" :workspace-id="workspace?.id ?? null"
-        :task="{ id: task.id, key: task.key, kind: task.kind }" :default-agent-id="defaultAgentId" :finish-blocked="workClosed ? 'Работа закрыта' : ''" work :agent-review="agentReview" @close-work="closeWork"
+      <IterativeReportView
+        v-if="task.kind === 'iterative' && iterativeRun?.outputMode === 'report'"
+        :key="task.id + ':report'"
+        :task="task"
+        :run="iterativeRun"
       />
-      <WorkCheck v-else :key="task.id" :task="task" :default-agent-id="defaultAgentId" @close="closeWork" />
+      <template v-else>
+        <div v-if="task.kind === 'iterative' && iterativeRun?.outputMode === 'code' && isOrdinary" class="iterative-check-alternatives">
+          <IterativeAlternativesTable :task="task" :run="iterativeRun" />
+        </div>
+        <!-- Проверка is the «Код» screen of the work's folder: files, diff, remarks with the agent, commits, МР. -->
+        <!-- A closed work has no folder of its own any more: the main folder's changes are not its own. -->
+        <AppEmptyState v-if="isOrdinary && workClosed && !workspace" title="Работа закрыта">
+          {{ task.branch_name ? `Весь закоммиченный код остался в ветке «${task.branch_name}». Её можно открыть в основной папке.` : 'Закоммиченный код остался в ветке.' }}
+          <template #actions><AppButton size="sm" @click="reopenTask">Открыть снова</AppButton></template>
+        </AppEmptyState>
+        <p v-else-if="workspace && workspace.status !== 'ready'" class="exec-no-plan">{{ workspace.status === 'failed' ? 'Рабочее место недоступно: ' + workspace.error : 'Готовлю рабочее место…' }}</p>
+        <CodeTab
+          v-else-if="isOrdinary" :key="task.id + (workspace?.id ?? '')" :project-id="task.project_id" :workspace-id="workspace?.id ?? null"
+          :task="{ id: task.id, key: task.key, kind: task.kind }" :default-agent-id="defaultAgentId" :finish-blocked="workClosed ? 'Работа закрыта' : ''" work :agent-review="agentReview" @close-work="closeWork"
+        />
+        <WorkCheck v-else :key="task.id" :task="task" :default-agent-id="defaultAgentId" :run="iterativeRun" @close="closeWork" />
+      </template>
     </div>
     <div v-show="activeTab === 'analysis'" class="tab-body">
       <AnalysisPanel
@@ -86,8 +97,13 @@
       />
     </div>
 
+    <!-- Iterative execution: run header, summary, dynamic iterations and agent chats. -->
+    <div v-if="!taskDone && task?.kind === 'iterative'" v-show="activeTab === 'exec'" class="tab-body">
+      <IterativeExecutionPanel :task="task" :workspace-id="workspace?.id ?? null" />
+    </div>
+
     <!-- Execution: plan on the left; queue or selected agent on the right. -->
-    <div v-if="!taskDone && task?.kind !== 'errand'" v-show="activeTab === 'exec'" class="tab-body">
+    <div v-if="!taskDone && task?.kind !== 'errand' && task?.kind !== 'iterative'" v-show="activeTab === 'exec'" class="tab-body">
       <div v-if="!plan || !hasPlan" class="exec-no-plan">Нет плана. Создайте план на вкладке «План».</div>
       <ExecutionWorkspace v-else :agent-open="!!selectedSession || !!selectedOrchestratorId" :multitask="isMultitask" :repos="groupMembers" @back="returnToQueue">
         <template #plan>
@@ -186,6 +202,10 @@ import { workApi, workspacesApi, preparationApi } from '../api'
 import ExecutionWorkspace from '../components/ExecutionWorkspace.vue'
 import ExecutionQueue from '../components/ExecutionQueue.vue'
 import StepDetailPanel from '../components/StepDetailPanel.vue'
+import IterativeExecutionPanel from '../components/IterativeExecutionPanel.vue'
+import IterativeAlternativesTable from '../components/IterativeAlternativesTable.vue'
+import IterativeReportView from '../components/IterativeReportView.vue'
+import { useIterativeStore } from '../stores/iterative'
 import AppModal from '@shared/ui/AppModal.vue'
 import AppButton from '@shared/ui/AppButton.vue'
 import AppEmptyState from '@shared/ui/AppEmptyState.vue'
@@ -511,12 +531,23 @@ const stagesWithContent = computed<PreparationStage[]>(() => {
 /** The active stage supplies the default tab. */
 function currentStageTab(): Tab {
   if (!task.value) return 'analysis'
-  const order = workStagesOf(task.value), index = workStageIndex(task.value, entry.value?.state ?? null, stages.value, draftStages.value)
+  const order = workStagesOf(task.value, iterativeRun.value?.outputMode), index = workStageIndex(task.value, entry.value?.state ?? null, stages.value, draftStages.value)
   const tab = order[Math.min(index, order.length - 1)].tab as Tab
-  return (tab !== 'exec' || hasPlan.value) && tabs.value.some(t => t.id === tab) ? tab : 'plan'
+  return (tab !== 'exec' || hasPlan.value || task.value.kind === 'iterative') && tabs.value.some(t => t.id === tab) ? tab : 'plan'
 }
 const queue = useTaskQueue(pid, tid)
 provide(TaskQueueKey, queue)
+// Only iterative tasks need this store; keeping it lazy lets other task kinds render without an active Pinia in tests.
+let iterativeInstance: ReturnType<typeof useIterativeStore> | null = null
+const iterativeStore = () => iterativeInstance ?? (iterativeInstance = useIterativeStore())
+const iterativeRun = computed(() => {
+  if (task.value?.kind !== 'iterative') return null
+  return tid.value ? iterativeStore().runFor(tid.value) : null
+})
+const iterativeAttention = computed(() => {
+  const run = iterativeRun.value
+  return !!run && ['waiting_developer', 'paused', 'failed'].includes(run.status) ? 1 : 0
+})
 const multitaskCanChooseBranches = computed(() => isMultitask.value && (!queue.queue.value || queue.queue.value.status === 'idle'))
 const involvedRepos = computed<Project[]>(() => {
   if (!isMultitask.value) return []
@@ -609,6 +640,20 @@ const tabs = computed<TabItem[]>(() => {
     { id: 'chat', label: 'Выполнение', count: chatAttention(taskChats('errand')), countTitle: 'Агент ждёт вашего ответа или остановился с ошибкой' },
     check,
   ]
+  if (task.value.kind === 'iterative') {
+    const iterativeCheck: TabItem = {
+      ...check,
+      label: iterativeRun.value?.outputMode === 'report' ? 'Отчёт' : 'Проверка',
+    }
+    const exec: TabItem = {
+      id: 'exec',
+      label: 'Выполнение',
+      count: iterativeAttention.value,
+      countTitle: 'Оркестратор ждёт вашего ответа или прогон требует внимания',
+      live: iterativeRun.value?.status === 'running',
+    }
+    return taskDone.value ? [iterativeCheck] : [exec, iterativeCheck]
+  }
   const architecture = materialAttention.value.architecture + chatAttention(materialChats('architecture')) + reviewerAttention('architecture')
   const qa = materialAttention.value.qa + chatAttention(materialChats('qa')) + reviewerAttention('qa')
   const plan = planAttention.value + chatAttention(planningChats.value) + reviewerAttention('plan')
@@ -631,7 +676,7 @@ watch(() => route.query.tab, applyRouteTab)
 const viewRoot = ref<HTMLElement>()
 useComposerReveal(viewRoot, () => ({ projectId: task.value?.project_id ?? '', workspaceId: workspace.value?.id }), () => {
   if (activeTab.value && isStage(activeTab.value)) return
-  if (task.value) activeTab.value = task.value.kind === 'errand' ? 'chat' : 'plan'
+  if (task.value) activeTab.value = task.value.kind === 'errand' ? 'chat' : task.value.kind === 'iterative' ? 'exec' : 'plan'
 })
 
 const menuItems = computed<MenuItem[]>(() => {
@@ -807,8 +852,15 @@ onMounted(async () => {
   await loadTask()
   if (leavingClosing.value || closing.value) { leaveClosing(); return }
   restorePlanning()
-  await Promise.all([loadPlan(), loadAnalysis(), loadStages(), ...materialTypes.map(loadMaterial), agentsStore.load(), loadOrchestratorDefaults(), queue.load()])
+  const iterativeLoad = task.value?.kind === 'iterative' && task.value.project_id && task.value.id
+    ? iterativeStore().loadRun(task.value.project_id, task.value.id)
+    : Promise.resolve(null)
+  await Promise.all([loadPlan(), loadAnalysis(), loadStages(), ...materialTypes.map(loadMaterial), agentsStore.load(), loadOrchestratorDefaults(), queue.load(), iterativeLoad])
   if (task.value?.kind === 'errand') activeTab.value = 'chat'
+  else if (task.value?.kind === 'iterative') {
+    const run = iterativeRun.value
+    activeTab.value = run && ['finished', 'stopped'].includes(run.status) ? 'check' : 'exec'
+  }
   else if (queue.queue.value?.status === 'finished') activeTab.value = 'check'
   else activeTab.value = currentStageTab()
   // Open where the work is: a running queue, or a step that waits for the developer.
@@ -840,7 +892,11 @@ watch([planningOpen, selectedAnalysisChat, selectedPlanningChat, selectedMateria
   })
 }, { deep: true })
 
-watch(taskDone, done => { if (done && (activeTab.value === 'exec' || typeof route.query.session === 'string')) activeTab.value = 'plan' })
+watch(taskDone, done => {
+  if (done && (activeTab.value === 'exec' || typeof route.query.session === 'string')) {
+    activeTab.value = task.value?.kind === 'iterative' ? 'check' : 'plan'
+  }
+})
 const analysisLockedReason = computed(() => {
   if (taskDone.value) return 'Завершённая задача доступна только для чтения'
   const working = queue.sessions.value.some(s => {
@@ -965,6 +1021,7 @@ async function closePlanEditor() {
 }
 
 .exec-no-plan { font-size: var(--fs-md); color: var(--text-muted); padding: 16px 20px; }
+.iterative-check-alternatives { flex-shrink: 0; max-height: 46%; overflow-y: auto; padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border); }
 .orchestrator-chat { height: 100%; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .orchestrator-chat-view { flex: 1; min-height: 0; }
 </style>

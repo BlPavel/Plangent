@@ -94,6 +94,7 @@ interface NativeGit {
   changesBranch(operation: string, repository: string, action: unknown): Promise<NativeCallResult>;
   changesStash(operation: string, repository: string, action: unknown): Promise<NativeCallResult>;
   changesTag(operation: string, repository: string, action: unknown): Promise<NativeCallResult>;
+  changesUpdateInternalRef(operation: string, repository: string, action: unknown): Promise<NativeCallResult>;
   changesMerge(operation: string, repository: string, request: unknown): Promise<NativeCallResult>;
   changesRebase(operation: string, repository: string, request: unknown): Promise<NativeCallResult>;
   changesApplyCommitPlan(operation: string, repository: string, plan: unknown): Promise<NativeCallResult>;
@@ -527,6 +528,11 @@ export interface TagOutcome {
   commit: string;
 }
 
+export type InternalRefAction =
+  | { update: { name: string; target: string } }
+  | { delete: { name: string } }
+  | { deletePrefix: { prefix: string } };
+
 export interface MergeRequest {
   reference: string;
 }
@@ -817,6 +823,7 @@ export interface ChangesOperations {
   branch(repository: string, action: BranchAction, options?: GitOperationOptions): Promise<BranchOutcome>;
   stash(repository: string, action: StashAction, options?: GitOperationOptions): Promise<StashOutcome>;
   tag(repository: string, action: TagAction, options?: GitOperationOptions): Promise<TagOutcome>;
+  updateInternalRef(repository: string, action: InternalRefAction, options?: GitOperationOptions): Promise<void>;
   merge(repository: string, request: MergeRequest, options?: GitOperationOptions): Promise<IntegrationOutcome>;
   rebase(repository: string, request: RebaseRequest, options?: GitOperationOptions): Promise<IntegrationOutcome>;
   applyCommitPlan(repository: string, plan: CommitPlan, options?: GitOperationOptions): Promise<CommitPlanOutcome>;
@@ -998,6 +1005,7 @@ function createAdapter(): GitAdapter {
       branch: (repository, action, options = {}) => withOperation(options, operation => git().changesBranch(operation, repository, action)),
       stash: (repository, action, options = {}) => withOperation(options, operation => git().changesStash(operation, repository, action)),
       tag: (repository, action, options = {}) => withOperation(options, operation => git().changesTag(operation, repository, action)),
+      updateInternalRef: (repository, action, options = {}) => withOperation(options, operation => git().changesUpdateInternalRef(operation, repository, action)),
       merge: (repository, request, options = {}) => withOperation(options, operation => git().changesMerge(operation, repository, request)),
       rebase: (repository, request, options = {}) => withOperation(options, operation => git().changesRebase(operation, repository, request)),
       applyCommitPlan: (repository, plan, options = {}) => withOperation(options, operation => git().changesApplyCommitPlan(operation, repository, plan)),

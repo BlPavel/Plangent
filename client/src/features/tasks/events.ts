@@ -1,5 +1,5 @@
 import { onServerEvent } from '@core/api/events'
-import type { OrchestratorEvent, WorkEvent, WorkspaceEvent } from '@contracts'
+import type { IterativeEvent, OrchestratorEvent, WorkEvent, WorkspaceEvent } from '@contracts'
 export const onWorkEvent = (handler: (event: WorkEvent) => void) =>
   onServerEvent(event => { if (['work:update', 'work:ready_for_check', 'work:fixes_ready'].includes(event.type)) handler(event as WorkEvent) })
 export const onWorkspaceEvent = (handler: (event: WorkspaceEvent) => void) =>
@@ -11,3 +11,8 @@ export const onMultitaskReposUpdated = (handler: (event: MultitaskReposUpdatedEv
 export type MultitaskEvent = Extract<OrchestratorEvent, { type: 'multitask:repos_updated' | 'multitask:finish_updated' }>
 export const onMultitaskEvent = (handler: (event: MultitaskEvent) => void) =>
   onServerEvent(event => { if (event.type === 'multitask:repos_updated' || event.type === 'multitask:finish_updated') handler(event as MultitaskEvent) })
+/** Server pushes iterative run snapshots, escalations and lifecycle transitions. */
+export type IterativeServerEvent = IterativeEvent
+const iterativeEventTypes = ['iterative_updated', 'iterative_waiting', 'iterative_finished', 'iterative_failed']
+export const onIterativeEvent = (handler: (event: IterativeServerEvent) => void) =>
+  onServerEvent(event => { if (iterativeEventTypes.includes(event.type)) handler(event as IterativeServerEvent) })

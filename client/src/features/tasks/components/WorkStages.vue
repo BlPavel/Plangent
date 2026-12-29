@@ -41,18 +41,25 @@ const current = computed(() => workStageIndex(props.task, props.state, props.sta
 const selected = computed(() => props.tabs.findIndex(s => s.id === props.active))
 const next = computed(() => selected.value >= 0 ? props.tabs[selected.value + 1] : undefined)
 const summary = computed(() => props.stages.find(s => s.stage === props.active))
+const checkLabel = computed(() => props.tabs.find(s => s.id === 'check')?.label ?? 'Проверка')
 
 /** Проверка opens once the agent has done the work; the reason is the button's hint. */
 function blocked(id: string): string {
-  if (id === 'exec' && !props.hasPlan && props.active !== 'exec') return 'Выполнение откроется, когда появится план'
+  if (id === 'exec' && props.task.kind !== 'iterative' && !props.hasPlan && props.active !== 'exec') return 'Выполнение откроется, когда появится план'
   if (id !== 'check' || props.active === 'check' || !props.state || props.state.canCheck) return ''
+  if (props.task.kind === 'iterative') return props.state.agentWorking
+    ? `${checkLabel.value} откроется после завершения итеративного прогона`
+    : `${checkLabel.value} откроется, когда итеративный прогон завершится`
   if (props.task.kind !== 'errand') return props.state.agentWorking ? 'Проверка откроется, когда очередь остановится' : 'Проверка откроется, когда появится план'
   return props.state.agentWorking ? 'Агент ещё работает: Проверка откроется, когда он закончит' : 'Сначала напишите агенту, что сделать'
 }
 
 const waiting = computed(() => props.state?.agentWorking ? 'Агент работает…'
-  : props.task.kind === 'errand' ? 'Напишите агенту, что сделать' : 'Запустите очередь')
-const live = (id: string) => !!props.tabs.find(s => s.id === id)?.live || (id === 'chat' && props.state?.stage === 'execution' && props.state.agentWorking)
+  : props.task.kind === 'errand' ? 'Напишите агенту, что сделать'
+  : props.task.kind === 'iterative' ? 'Итеративный прогон ещё не завершён' : 'Запустите очередь')
+const live = (id: string) => !!props.tabs.find(s => s.id === id)?.live
+  || (id === 'chat' && props.state?.stage === 'execution' && props.state.agentWorking)
+  || (id === 'exec' && props.task.kind === 'iterative' && !!props.state?.agentWorking)
 
 function mark(id: string): 'ready' | 'skipped' | 'active' | 'empty' {
   const i = order.value.findIndex(s => s.tab === id)
@@ -75,7 +82,7 @@ const empty = computed(() => !summary.value?.has_material)
 const nextLabel = computed(() => !marking.value ? `${next.value?.label} →`
   : summary.value!.stage === 'plan' ? 'Утвердить план' : empty.value ? 'Пропустить этап' : 'Завершить этап')
 const nextBlocked = computed(() => {
-  if (!marking.value) return next.value?.id === 'exec' && !props.hasPlan ? blocked('exec') : summary.value ? '' : blocked(next.value?.id ?? '')
+  if (!marking.value) return next.value?.id === 'exec' && props.task.kind !== 'iterative' && !props.hasPlan ? blocked('exec') : summary.value ? '' : blocked(next.value?.id ?? '')
   if (summary.value!.stage === 'plan' && !props.hasPlan) return 'Сначала составьте план'
   return props.locked ? 'Пока выполняется очередь или работа закрыта, этапы не отмечаются' : ''
 })

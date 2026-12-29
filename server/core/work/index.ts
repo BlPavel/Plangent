@@ -2,7 +2,7 @@ import * as records from '../../infrastructure/db/repositories/work/index';
 import { getTask, listTasks, listMultitaskRepoRecords } from '../tasks';
 import { getProject, listProjects } from '../projects';
 import { activeWorkspace } from '../workspaces';
-import { getQueue } from '../execution';
+import { getQueue, getIterativeRunByTaskId } from '../execution';
 import { history, listSessions, listTaskSessions } from '../agents';
 import { getLatestPlan, getPreparationStages } from '../preparation';
 import { taskFinishState, getActiveMultitaskFinish } from '../git';
@@ -53,14 +53,17 @@ export function workEntry(taskId: string) {
   // The errand's chat waits for the developer's first message (history is read only for such a fresh chat).
   const awaitingBrief = sessions.some(s => s.role === 'errand' && s.metadata.awaiting_brief && !history(s.id).some(e => e.type === 'user'));
   const queue = getQueue(task.id, task.project_id);
+  const iterativeRun = task.kind === 'iterative' ? getIterativeRunByTaskId(task.id) : null;
   // Проверка opens once the agent has done the work: an errand was explicitly completed, a plan's queue was launched at least once
   // (the state keeps it closed while a queue runs) or the work was checked already.
   const workDone = task.kind === 'errand'
     ? sessions.some(s => s.role === 'errand' && (s.metadata.work_done || s.metadata.auto_review_turn || s.status === 'complete'))
-    : queue.status !== 'idle' || !!queue.history?.length || sessions.some(s => ['task-chat', 'task-reviewer'].includes(s.role));
+    : task.kind === 'iterative'
+      ? !!iterativeRun && ['finished', 'stopped', 'failed'].includes(iterativeRun.status)
+      : queue.status !== 'idle' || !!queue.history?.length || sessions.some(s => ['task-chat', 'task-reviewer'].includes(s.role));
   // A task's list row leads to its current preparation stage, as the stage strip on its page.
   return { task, workspace, ...(task.kind === 'task' ? { stages: getPreparationStages(task.id) } : {}), state: computeWorkState({ task, workspace, awaitingBrief, workDone,
-    queue, sessions,
+    queue, sessions, iterativeRun,
     plan: getLatestPlan(task.id)?.content, remarks, finish, mrState, stale, hasBranch }) };
 }
 export function listWork(projectId: string) { return listTasks(projectId).map(task => workEntry(task.id)); }
@@ -71,6 +74,7 @@ export function workAttention() {
 
 export { withWorkStart } from './start';
 export { closeWork, closeCheck, closeMultitaskRepo } from './actions';
+export { createIterativeTask, createTasksFromFindings } from './iterative-tasks';
 export * from './multitask-sync';
 export { completeAgentWork, publishWorkCompletion, markAgentWorkFinished, requestAgentHelp } from './completion';
 export { librarianSectionBriefing, librarianTargetTypes } from './librarian-context';
