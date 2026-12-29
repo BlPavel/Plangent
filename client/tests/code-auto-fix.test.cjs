@@ -122,7 +122,8 @@ test('NewWork sends review_auto_fix built from effective Git settings', async ()
     '@shared/ui/AppSelect.vue': { default: Select }, '@shared/ui/AppButton.vue': { default: Button },
     '@shared/ui/FormField.vue': { default: Empty },
     '@features/agent-chat': {
-      AgentSettingsBar: Empty, ReviewAgentBar: Picker,
+      AgentSettingsBar: Empty, ReviewAgentBar: Picker, SuggestMenu: Empty,
+      useMentionFiles: () => ({ suggestions: ref([]), loading: ref(false), search() {}, clear() {} }),
       useAgentLaunchOptions: () => ({ resolvedSelects: ref([]), state: ref(''), launch: () => ({ model: '', mode: '', config: {} }), pick() {}, retry() {} }),
       useChatStore: () => reactive({ agentOptions: {}, fetchAgentOptions: async () => undefined }),
       modelAndEffort: () => ({ models: [{ value: 'model-a', label: 'Model A' }], efforts: [{ value: 'high', label: 'High' }] }),
