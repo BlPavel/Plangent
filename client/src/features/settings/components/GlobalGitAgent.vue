@@ -27,12 +27,13 @@
 <script setup lang="ts">
 import { projectsEndpoints } from '@features/projects'
 
-import { ref, computed } from 'vue'
+import { ref, computed, onBeforeUnmount } from 'vue'
 import type { ProjectGitSettings } from '@contracts'
 import { useAppStore } from '@core/stores/app'
 import SaveStatus, { type SaveState } from '@shared/ui/SaveStatus.vue'
 import { errorText } from '@shared/utils/errorText'
 import { CodeReviewAutoFixFields, ConflictBehaviorFields, GitAgentFields, GitSettingsFields, PreparationReviewBehaviorFields } from '@features/projects'
+import { onSettingsChanged } from '../events'
 
 type Section = 'git' | 'review' | 'queue' | 'plan-review' | 'architecture-review' | 'qa-review'
 const PREP_TARGETS: Partial<Record<Section, 'plan' | 'architecture' | 'qa'>> = {
@@ -45,12 +46,23 @@ const props = defineProps<{ section: Section }>()
 const prepTarget = computed(() => PREP_TARGETS[props.section])
 const app = useAppStore()
 const own = ref<ProjectGitSettings>({}), state = ref<SaveState>('idle')
-projectsEndpoints.getProjectsGitDefaults({ params: {  } }).then(data => { own.value = data.own }, cause => app.toast(errorText(cause), 'error'))
+async function load() {
+  try { own.value = (await projectsEndpoints.getProjectsGitDefaults({ params: {  } })).own }
+  catch (cause) { app.toast(errorText(cause), 'error') }
+}
+void load()
 async function change(value: ProjectGitSettings) {
   own.value = value; state.value = 'saving'
   try { own.value = (await projectsEndpoints.putProjectsGitDefaults({ params: {  }, body: value })).own; state.value = 'saved' }
   catch (cause) { state.value = 'idle'; app.toast(errorText(cause), 'error') }
 }
+const stopSettings = onSettingsChanged(event => {
+  if (event.scope !== 'global' || event.targetId != null) return
+  if (!event.areas.some(area => area === 'git_settings' || area === 'roles' || area === 'queue')) return
+  if (state.value === 'saving') return
+  void load()
+})
+onBeforeUnmount(stopSettings)
 </script>
 
 <style scoped>

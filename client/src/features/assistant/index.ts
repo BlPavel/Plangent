@@ -1,0 +1,5 @@
+export { default as AssistantDrawer } from './components/AssistantDrawer.vue'
+export { default as SettingsProposalCard } from './components/SettingsProposalCard.vue'
+export { useAssistantStore } from './stores/assistant'
+export { assistantEndpoints } from './api'
+export { subscribeAssistantEvents } from './events'

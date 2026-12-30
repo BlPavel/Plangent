@@ -33,7 +33,7 @@ export function startCodeNotifications() {
       if (session.role === 'code-fixer') {
         if (turn.seq <= (completed.get(session.id) ?? 0)) return
         completed.set(session.id, turn.seq)
-        const target = codeTarget(session.project_id)
+        const target = codeTarget(session.project_id ?? '')
         const text = compactNotificationText(`${session.title}: агент завершил обработку замечаний`, 110)
         if (document.hasFocus()) app.toast(text, 'success', actionFor(target))
         platform.notify?.('Ревью: агент закончил работу', text, target)
@@ -45,7 +45,7 @@ export function startCodeNotifications() {
         || reviewed.has(session.id)) return
       reviewed.add(session.id)
       const taskId = typeof session.task_id === 'string' && session.task_id ? session.task_id : ''
-      const target = taskId ? `/task/${taskId}?project=${session.project_id}&tab=check` : codeTarget(session.project_id)
+      const target = taskId ? `/task/${taskId}?project=${session.project_id ?? ''}&tab=check` : codeTarget(session.project_id ?? '')
       const remarks = Array.isArray(session.metadata.task_review_items) ? session.metadata.task_review_items.length : 0
       const text = compactNotificationText(`${session.title || 'Ревью'}: агент завершил ревью${remarks ? ` · замечаний: ${remarks}` : ''}`, 110)
       if (document.hasFocus()) app.toast(text, 'success', actionFor(target, taskId ? 'Открыть проверку' : 'Открыть код'))

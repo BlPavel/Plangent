@@ -37,7 +37,7 @@ async function developerToken(): Promise<string | null> {
 
 async function response(method: string, path: string, body?: unknown, signal?: AbortSignal, keepalive?: boolean): Promise<Response> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-  if (/^\/(?:api\/)?settings\/restrictions(?:[/?#]|$)/.test(path)) {
+  if (/^\/(?:api\/)?(?:settings\/restrictions|assistant\/proposals\/[^/?#]+\/(?:apply|reject))(?:[/?#]|$)/.test(path)) {
     const token = await developerToken()
     if (token) headers['X-Plangent-Developer-Token'] = token
   }

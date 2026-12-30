@@ -3,6 +3,7 @@ export { default as AppButton } from './AppButton.vue';
 export { default as AppCard } from './AppCard.vue';
 export { default as AppPageHeader } from './AppPageHeader.vue';
 export { default as AppItemCard } from './AppItemCard.vue';
+export { default as AppProposalCard, type ProposalAccent, type ProposalDiff, type ProposalField, type ProposalStatus } from './AppProposalCard.vue';
 export { default as AppCheckbox } from './AppCheckbox.vue';
 export { default as AppClosedItemsToggle } from './AppClosedItemsToggle.vue';
 export { default as AppClosedItemNotice } from './AppClosedItemNotice.vue';

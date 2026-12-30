@@ -20,6 +20,7 @@ import AppTextarea from '@shared/ui/AppTextarea.vue'
 import { settingsEndpoints } from '../api'
 
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { onSettingsChanged } from '../events'
 
 const KEY = 'improvement-notes'
 
@@ -59,19 +60,38 @@ function onBeforeUnload() {
   void settingsEndpoints.putSettingsByKey({ params: { key: KEY }, body: { value: content.value }, keepalive: true }).catch(() => {})
 }
 
-onMounted(async () => {
-  window.addEventListener('beforeunload', onBeforeUnload)
+function isSaving(): boolean {
+  return status.value === 'saving'
+}
+
+async function load() {
+  if (content.value !== savedContent.value || isSaving()) return
   try {
     const r = await settingsEndpoints.getSettingsByKey({ params: { key: KEY } })
+    if (content.value !== savedContent.value || isSaving()) return
     content.value = savedContent.value = r.value
+    status.value = 'saved'
   } catch {
     status.value = 'error'
   } finally {
     loading.value = false
   }
+}
+
+const stopSettings = onSettingsChanged(event => {
+  if (!event.areas.includes('app_settings')) return
+  if (event.scope !== 'global' || event.targetId != null) return
+  if (status.value === 'dirty' || status.value === 'saving') return
+  void load()
+})
+
+onMounted(() => {
+  window.addEventListener('beforeunload', onBeforeUnload)
+  void load()
 })
 
 onBeforeUnmount(() => {
+  stopSettings()
   window.removeEventListener('beforeunload', onBeforeUnload)
   void flush()
 })

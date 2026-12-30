@@ -222,6 +222,7 @@ import type {
   FeedbackAgentSelection,
   FeedbackSettings,
   FeedbackSettingsState,
+  SettingsChangedEvent,
 } from '@contracts'
 import AppBadge from '@shared/ui/AppBadge.vue'
 import AppButton from '@shared/ui/AppButton.vue'
@@ -233,6 +234,8 @@ import { errorText } from '@shared/utils/errorText'
 import { useAppStore } from '@core/stores/app'
 import { useAgentsStore } from '@features/agents'
 import { useChatStore, modelAndEffort } from '@features/agent-chat'
+import { onSettingsChanged } from '@features/settings'
+import { useProjectsStore } from '@features/projects'
 import { useFeedbackStore, feedbackSettingsKey } from '../stores/feedback'
 
 type SettingsScope = 'global' | 'group' | 'project'
@@ -248,6 +251,7 @@ const props = defineProps<{
 const app = useAppStore()
 const feedback = useFeedbackStore()
 const agents = useAgentsStore()
+const projects = useProjectsStore()
 const chat = useChatStore()
 
 if (!agents.agents.length) void agents.load()
@@ -555,7 +559,26 @@ watch(state, value => {
   }
 }, { immediate: true })
 
+function matchesChangedScope(event: SettingsChangedEvent): boolean {
+  if (!event.areas.includes('feedback')) return false
+  if (event.scope === 'global') return true
+  if (props.scope === 'global') return false
+  if (event.scope === props.scope) return event.targetId === props.scopeId
+  if (props.scope === 'project' && event.scope === 'group') {
+    const project = projects.byId(props.scopeId)
+    if (!project) return true
+    return project.group_id === event.targetId
+  }
+  return false
+}
+
+const stopSettings = onSettingsChanged(event => {
+  if (!matchesChangedScope(event)) return
+  if (pendingSaves.value > 0) return
+  void load()
+})
 onBeforeUnmount(() => {
+  stopSettings()
   if (timerPending.value) void flushNumeric()
 })
 </script>

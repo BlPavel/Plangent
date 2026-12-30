@@ -127,7 +127,7 @@
         <ChatComposer
           v-if="!noComposer"
           ref="composer"
-          :project-id="noProjectContext ? '' : snap.session.project_id"
+          :project-id="noProjectContext ? '' : snap.session.project_id ?? ''"
           :workspace-id="workspaceId"
           :draft-key="`session:${sessionId}`"
           :commands="commands"
@@ -148,7 +148,7 @@
           :selects="selects"
           :locked="locked"
           :busy="busy"
-          :agents="['errand', 'queue-orchestrator'].includes(snap.session.role) ? agentList : undefined"
+          :agents="chatAgentOptions"
           :agent="snap.session.agent_id"
           @agent="agentChanged"
           @policy="policyChanged"
@@ -184,7 +184,8 @@ import { mergeCommands, type ChatCommand } from '../utils/commands'
 import { useChatStore, statusLabel, statusTone, type ChatEvent} from '../stores/sessions'
 
 // `cards`: event types the host feature renders itself through the `card` slot (e.g. library proposals).
-const props = defineProps<{ sessionId: string; workspaceId?: string | null; initialContent?: ContentBlock[]; /** Git actions are allowed for the initial message. */ initialGit?: boolean; cards?: string[]; noProjectContext?: boolean; /** Messages are written elsewhere (e.g. a batch of review questions): no input field. */ noComposer?: boolean; /** The host awaits the first request: no head, the prompt is centered until the conversation starts. */ start?: boolean }>()
+interface ChatAgentOption { value: string; label: string; description?: string; disabled?: boolean }
+const props = defineProps<{ sessionId: string; workspaceId?: string | null; initialContent?: ContentBlock[]; /** Git actions are allowed for the initial message. */ initialGit?: boolean; cards?: string[]; noProjectContext?: boolean; /** Messages are written elsewhere (e.g. a batch of review questions): no input field. */ noComposer?: boolean; /** The host awaits the first request: no head, the prompt is centered until the conversation starts. */ start?: boolean; /** Host-filtered agent choices (e.g. the Assistant compatibility list). */ agentOptions?: ChatAgentOption[] }>()
 defineEmits<{ session: [id: string] }>()
 defineExpose({ setText: (text: string) => composer.value?.setText(text) })
 const store = useChatStore()
@@ -219,6 +220,7 @@ function permissionRuleTitle(permission: PermissionWithRule): string {
 }
 
 const agentList = computed(() => agents.agents.filter(a => a.active || a.id === snap.value?.session.agent_id).map(a => ({ value: a.id, label: a.name })))
+const chatAgentOptions = computed(() => props.agentOptions ?? (['errand', 'queue-orchestrator'].includes(snap.value?.session.role ?? '') ? agentList.value : undefined))
 const agentName = computed(() => agents.agents.find(a => a.id === snap.value?.session.agent_id)?.name
   ?? (snap.value?.session.metadata.deletedAgentName ? `${snap.value.session.metadata.deletedAgentName} (удалён)` : ''))
 const busy = computed(() => ['thinking', 'starting'].includes(snap.value?.session.status ?? ''))

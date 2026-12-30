@@ -56,7 +56,8 @@ test('NewWork allows errands for group projects only, never for the group itself
     '@shared/ui/AppButton.vue': { default: Button },
     '@shared/ui/FormField.vue': { default: OwnerField },
     '@features/agent-chat': {
-      AgentSettingsBar: Empty, ReviewAgentBar: Empty,
+      AgentSettingsBar: Empty, ReviewAgentBar: Empty, SuggestMenu: Empty,
+      useMentionFiles: () => ({ suggestions: ref([]), loading: ref(false), search() {}, clear() {} }),
       useAgentLaunchOptions: () => ({ resolvedSelects: ref([]), state: ref(''), launch: () => ({ model: '', mode: '', config: {} }), pick() {}, retry() {} }),
     },
     '@features/branch-review': { branchReviewEndpoints: { getProjectsByProjectIdBranchReviewSkills: async () => [] } },

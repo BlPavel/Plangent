@@ -31,12 +31,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import AppButton from '@shared/ui/AppButton.vue'
 import AppInput from '@shared/ui/AppInput.vue'
 import AppRadioGroup from '@shared/ui/AppRadioGroup.vue'
 import FormField from '@shared/ui/FormField.vue'
 import { settingsEndpoints } from '../api'
+import { onSettingsChanged } from '../events'
 
 const KEY = 'command_slots'
 const autoLimit = ref<number | null>(null)
@@ -62,9 +63,11 @@ const statusLabel = computed(() => {
 })
 
 async function load() {
+  if (dirty.value) return
   loadError.value = false
   try {
     const setting = await settingsEndpoints.getSettingsByKey({ params: { key: KEY } })
+    if (dirty.value) return
     if (setting.autoLimit === undefined) throw new Error('Missing automatic command slot limit')
     const slots = Math.floor(Number(setting.value))
     savedValue.value = Number.isFinite(slots) && slots > 0 ? String(slots) : ''
@@ -72,7 +75,7 @@ async function load() {
     value.value = savedValue.value || String(setting.autoLimit)
     autoLimit.value = setting.autoLimit
   } catch {
-    loadError.value = true
+    if (!dirty.value) loadError.value = true
   }
 }
 
@@ -91,7 +94,14 @@ async function save() {
   }
 }
 
+const stopSettings = onSettingsChanged(event => {
+  if (!event.areas.includes('app_settings')) return
+  if (event.scope !== 'global' || event.targetId != null) return
+  if (dirty.value || saving.value) return
+  void load()
+})
 onMounted(load)
+onBeforeUnmount(stopSettings)
 </script>
 
 <style scoped>

@@ -69,6 +69,7 @@
 
 <script setup lang="ts">
 import { branchReviewEndpoints } from '@features/branch-review'
+import { onSettingsChanged } from '@features/settings'
 import { onServerEvent } from '@core/api/events'
 import AppSelect from '@shared/ui/AppSelect.vue'
 import { codeEndpoints } from '@features/code'
@@ -108,6 +109,11 @@ const reviewSkills = ref<{ id: string; title: string }[]>([])
 const skillOptions = computed(() => [{ value: '', label: 'Не задан' }, ...reviewSkills.value.map(s => ({ value: s.id, label: s.title }))])
 const defaultSkill = computed(() => reviewSkills.value.find(s => s.id === gitSettings.value.review_skill_id)?.id ?? '')
 let skillRequest = 0
+// Typing in a text field saves after a pause; a click saves at once. A pending save is flushed on leaving.
+let timer: ReturnType<typeof setTimeout> | undefined, pending: (() => Promise<void>) | undefined
+function hasPendingEdits(): boolean {
+  return timer !== undefined || pending !== undefined || saveState.value === 'saving'
+}
 async function loadReviewSkills() {
   const request = ++skillRequest, id = props.projectId
   if (props.section !== 'review-skills') return
@@ -129,19 +135,40 @@ function normalizeSettings(raw: ProjectGitSettings | undefined): ProjectGitSetti
   }
   return next
 }
-watch(() => props.projectId, () => { gitSettings.value = normalizeSettings(project.value?.git_settings) }, { immediate: true })
+watch(() => props.projectId, () => {
+  if (!hasPendingEdits()) gitSettings.value = normalizeSettings(project.value?.git_settings)
+}, { immediate: true })
+watch(() => project.value?.git_settings, value => {
+  if (!hasPendingEdits()) gitSettings.value = normalizeSettings(value)
+}, { deep: true })
+watch(() => project.value?.group_id, () => { void loadInheritedSettings() })
+
+let inheritedRequest = 0
+async function loadInheritedSettings(): Promise<boolean> {
+  const p = project.value
+  const projectId = props.projectId
+  if (!p || props.section === 'review-skills') return false
+  const request = ++inheritedRequest
+  try {
+    const group = p.group_id
+    const data = await (group ? projectsEndpoints.gitSettings({ params: { id: group } }) : projectsEndpoints.getProjectsGitDefaults({ params: {} }))
+    if (p.id !== projectId || request !== inheritedRequest) return false
+    inherited.value = data.values
+    // The group's own values come back from its endpoint as «project».
+    inheritedSources.value = Object.fromEntries(Object.entries(data.sources).map(([key, source]) => [key, source === 'project' ? 'group' : source]))
+    return true
+  } catch (cause) {
+    if (p.id === projectId && request === inheritedRequest) error.value = errorText(cause)
+    return false
+  }
+}
 
 watch(() => [props.projectId, props.section], async () => {
   const p = project.value
   error.value = ''
   if (!p || props.section === 'review-skills') return
+  if (!await loadInheritedSettings() || p.id !== props.projectId) return
   try {
-    const group = p.group_id
-    const data = await (group ? projectsEndpoints.gitSettings({ params: { id: group } }) : projectsEndpoints.getProjectsGitDefaults({ params: {} }))
-    if (p.id !== props.projectId) return
-    inherited.value = data.values
-    // The group's own values come back from its endpoint as «project».
-    inheritedSources.value = Object.fromEntries(Object.entries(data.sources).map(([key, source]) => [key, source === 'project' ? 'group' : source]))
     // Only a project has a repository to list branches from.
     if (props.section === 'branches' && p.kind === 'project') {
       const list = await codeEndpoints.getProjectsByProjectIdGitBranches({ params: { projectId: p.id }, query: {} })
@@ -157,8 +184,19 @@ watch(() => [props.projectId, props.section], async () => {
   } catch (cause) { if (p.id === props.projectId) error.value = errorText(cause) }
 }, { immediate: true })
 
-// Typing in a text field saves after a pause; a click saves at once. A pending save is flushed on leaving.
-let timer: ReturnType<typeof setTimeout> | undefined, pending: (() => Promise<void>) | undefined
+const stopSettings = onSettingsChanged(event => {
+  if (!event.areas.some(area => area === 'git_settings' || area === 'roles' || area === 'queue')) return
+  const p = project.value
+  if (!p) return
+  const ownScope = p.kind === 'group' ? 'group' : 'project'
+  const ownChanged = event.scope === ownScope && event.targetId === p.id
+  const inheritedChanged = event.scope === 'global'
+    || (p.kind === 'project' && !!p.group_id && event.scope === 'group' && event.targetId === p.group_id)
+  if (ownChanged && !hasPendingEdits()) {
+    gitSettings.value = normalizeSettings(project.value?.git_settings)
+  }
+  if (inheritedChanged) void loadInheritedSettings()
+})
 function change(value: ProjectGitSettings) {
   gitSettings.value = value
   const id = props.projectId
@@ -173,7 +211,7 @@ async function save(id: string, value: ProjectGitSettings) {
   try { await projects.update(id, { git_settings: value }); saveState.value = 'saved' }
   catch (e) { saveState.value = 'idle'; app.toast(errorText(e), 'error') }
 }
-onBeforeUnmount(() => { void flush() })
+onBeforeUnmount(() => { stopSettings(); void flush() })
 </script>
 
 <style scoped>

@@ -26,6 +26,7 @@ const compiled = (async () => {
       export { default as AppCombobox } from './client/src/shared/ui/AppCombobox.vue'
       export { default as AppTabs } from './client/src/shared/ui/AppTabs.vue'
       export { default as AppCheckbox } from './client/src/shared/ui/AppCheckbox.vue'
+      export { default as AppProposalCard } from './client/src/shared/ui/AppProposalCard.vue'
       export { default as FormField } from './client/src/shared/ui/FormField.vue'
       export { diffTextHunks, diffLines } from './client/src/shared/code-viewer/text-diff'
       export { endpoint } from './client/src/core/api/endpoint'
@@ -180,6 +181,123 @@ test('FormField preserves option-slot compatibility without a native select', as
     assert.ok(view.host.querySelector('button').textContent.includes('Beta'))
     assert.equal(view.host.querySelector('label').getAttribute('for'), view.host.querySelector('button').id)
   } finally { view.dispose() }
+})
+test('proposal card renders statuses, change fields and state-specific controls', async () => {
+  const { AppProposalCard } = await compiled
+  const base = {
+    kind: 'Изменение настроек',
+    title: 'Правила группы',
+    target: 'Группа «X»',
+    explanation: 'Что меняется',
+    fields: [
+      { label: 'Поле', before: 'старое', after: 'новое' },
+      { label: 'Новое', after: 'значение' },
+    ],
+  }
+  const pending = mount(AppProposalCard, { ...base, status: 'pending', applyDisabled: true, hint: 'Выберите цель.' })
+  try {
+    assert.equal(pending.host.querySelector('[data-proposal-status]').textContent.trim(), 'ждёт решения')
+    assert.match(pending.host.querySelector('[data-item-title]').textContent, /Изменение настроек.*Правила группы.*Группа «X»/)
+    assert.equal(pending.host.querySelector('.explanation').textContent, 'Что меняется')
+    const fields = pending.host.querySelectorAll('.field')
+    assert.equal(fields.length, 2)
+    assert.equal(fields[0].querySelector('del').textContent, 'старое')
+    assert.ok(fields[0].textContent.includes('новое'))
+    assert.equal(fields[1].querySelector('del'), null)
+    assert.ok(fields[1].textContent.includes('значение'))
+    const apply = pending.host.querySelector('[data-action="apply"]')
+    assert.equal(apply.disabled, true)
+    assert.equal(apply.textContent.trim(), 'Применить')
+    assert.ok(pending.host.querySelector('[data-action="reject"]'))
+    assert.ok(pending.host.querySelector('[data-action="discuss"]'))
+    assert.ok(pending.host.textContent.includes('Выберите цель.'))
+    assert.equal(pending.host.querySelector('.diff'), null)
+  } finally { pending.dispose() }
+
+  const stale = mount(AppProposalCard, { ...base, status: 'stale', staleMessage: 'Настройки изменились.' })
+  try {
+    assert.equal(stale.host.querySelector('[data-proposal-status]').textContent.trim(), 'устарело')
+    assert.ok(stale.host.querySelector('[data-proposal-state="stale"]').textContent.includes('Настройки изменились.'))
+    assert.ok(stale.host.querySelector('[data-action="refresh"]'))
+    assert.equal(stale.host.querySelector('[data-action="apply"]'), null)
+  } finally { stale.dispose() }
+
+  for (const [status, label, message] of [
+    ['applied', 'применено', '✓ Готово'],
+    ['rejected', 'отклонено', 'Библиотека не менялась.'],
+  ]) {
+    const view = mount(AppProposalCard, {
+      ...base, status, appliedMessage: '✓ Готово', rejectedMessage: 'Библиотека не менялась.',
+    })
+    try {
+      assert.equal(view.host.querySelector('[data-proposal-status]').textContent.trim(), label)
+      assert.equal(view.host.querySelector(`[data-proposal-state="${status}"]`).textContent.trim(), message)
+      assert.equal(view.host.querySelector('[data-action="apply"]'), null)
+      assert.equal(view.host.querySelector('[data-action="refresh"]'), null)
+    } finally { view.dispose() }
+  }
+})
+test('proposal card emits its actions and disables them while busy', async () => {
+  const { AppProposalCard } = await compiled
+  const events = { apply: 0, reject: 0, discuss: 0, refresh: 0 }
+  const pending = mount(AppProposalCard, { status: 'pending', title: 'T' }, {
+    onApply: () => events.apply++,
+    onReject: () => events.reject++,
+    onDiscuss: () => events.discuss++,
+  })
+  try {
+    pending.host.querySelector('[data-action="apply"]').click()
+    pending.host.querySelector('[data-action="reject"]').click()
+    pending.host.querySelector('[data-action="discuss"]').click()
+    assert.deepEqual(events, { apply: 1, reject: 1, discuss: 1, refresh: 0 })
+  } finally { pending.dispose() }
+
+  const busy = mount(AppProposalCard, { status: 'pending', title: 'T', busy: true }, {
+    onApply: () => events.apply++,
+    onReject: () => events.reject++,
+    onDiscuss: () => events.discuss++,
+  })
+  try {
+    const apply = busy.host.querySelector('[data-action="apply"]')
+    assert.equal(apply.textContent.trim(), 'Применяю…')
+    assert.equal(apply.disabled, true)
+    for (const action of ['apply', 'reject', 'discuss']) {
+      const button = busy.host.querySelector(`[data-action="${action}"]`)
+      assert.equal(button.disabled, true)
+      button.click()
+    }
+    assert.deepEqual(events, { apply: 1, reject: 1, discuss: 1, refresh: 0 })
+  } finally { busy.dispose() }
+
+  const stale = mount(AppProposalCard, { status: 'stale', title: 'T' }, { onRefresh: () => events.refresh++ })
+  try {
+    stale.host.querySelector('[data-action="refresh"]').click()
+    assert.equal(events.refresh, 1)
+  } finally { stale.dispose() }
+})
+test('proposal card renders an optional collapsible diff with change stats', async () => {
+  const { AppProposalCard } = await compiled
+  const view = mount(AppProposalCard, {
+    status: 'pending', title: 'T', diff: { before: 'a\nb', after: 'a\nc', open: true },
+  }, {}, { diff: () => h('span', { 'data-diff-body': '' }, 'diff body') })
+  try {
+    const details = view.host.querySelector('details.diff')
+    assert.ok(details)
+    assert.ok(details.querySelector('summary').textContent.includes('Изменения'))
+    assert.equal(details.querySelector('.plus').textContent.trim(), '+1')
+    assert.equal(details.querySelector('.minus').textContent.trim(), '−1')
+    assert.ok(details.querySelector('[data-diff-body]'))
+  } finally { view.dispose() }
+
+  const text = mount(AppProposalCard, {
+    status: 'pending', title: 'T', diff: { before: '', after: 'one', hasBase: false },
+  }, {}, { diff: () => h('span', 'text') })
+  try {
+    const summary = text.host.querySelector('details.diff summary')
+    assert.ok(summary.textContent.includes('Текст'))
+    assert.equal(summary.querySelector('.minus'), null)
+    assert.equal(summary.querySelector('.plus').textContent.trim(), '+1')
+  } finally { text.dispose() }
 })
 test('line diffs reconstruct both inputs, including repeated and empty lines', async () => {
   const { diffLines, diffTextHunks } = await compiled

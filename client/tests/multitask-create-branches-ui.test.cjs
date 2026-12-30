@@ -63,7 +63,8 @@ test('NewWork group task chooses branches for all group repositories in a modal 
     '@shared/ui/AppModal.vue': { default: Modal },
     '@shared/ui/AppItemCard.vue': { default: Card },
     '@features/agent-chat': {
-      AgentSettingsBar: Empty, ReviewAgentBar: Empty,
+      AgentSettingsBar: Empty, ReviewAgentBar: Empty, SuggestMenu: Empty,
+      useMentionFiles: () => ({ suggestions: ref([]), loading: ref(false), search() {}, clear() {} }),
       useAgentLaunchOptions: () => ({ resolvedSelects: ref([]), state: ref(''), launch: () => ({ model: '', mode: '', config: {} }), pick() {}, retry() {} }),
     },
     '@features/branch-review': { branchReviewEndpoints: { getProjectsByProjectIdBranchReviewSkills: async () => [] } },
@@ -77,7 +78,7 @@ test('NewWork group task chooses branches for all group repositories in a modal 
     '../api': { workApi: { planTask: async (projectId, body) => { captured.projectId = projectId; captured.body = body; return { task: { id: 'task-1' } } } } },
     '../stores/work': { useWorkStore: () => ({ entries: [] }) },
     './WhereToWork.vue': { default: WhereStub },
-  }, { localStorage: { getItem: () => null, setItem() {} } })
+  }, { localStorage: { getItem: key => key === 'work.newKind' ? 'task' : null, setItem() {} } })
   const NewWork = load('client/src/features/tasks/components/NewWork.vue').default
   const root = document.createElement('div'); document.body.append(root)
   const app = createApp({ render: () => h(NewWork, {

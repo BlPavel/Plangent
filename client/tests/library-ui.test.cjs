@@ -130,6 +130,84 @@ test('review library shows only MR skills', async () => {
   } finally { app.unmount() }
 })
 
+test('library proposal card preserves its behaviour on the shared proposal card', async () => {
+  const { loader } = require('./client-test-loader.cjs')
+  const proposals = reactive({
+    'proposal-1': {
+      id: 'proposal-1', session_id: 'session-1', project_id: 'project-a', scope: 'project',
+      action: 'update', type: 'skill', title: 'Новый заголовок', slug: 'my-skill',
+      description: 'Новое описание', content: 'new line', base_content: 'old line',
+      frontmatter: {}, targets: ['project-a'], own_only: [], status: 'pending',
+      explanation: 'Почему меняем',
+      snapshot: { title: 'Старый заголовок', description: 'Старое описание', content: 'old line', scope: 'project', targets: ['project-a'], frontmatter: {} },
+      created_at: '2026-12-29T00:00:00.000Z',
+    },
+  })
+  const calls = []
+  const library = {
+    proposals,
+    applyProposal: async (id, availability) => { calls.push(['apply', id, availability]); return { id: 'my-skill' } },
+    rejectProposal: async id => { calls.push(['reject', id]); proposals['proposal-1'] = { ...proposals['proposal-1'], status: 'rejected' } },
+  }
+  const toasts = []
+  const mocks = {
+    '@core/stores/app': { useAppStore: () => ({ toast: (text, tone) => toasts.push([text, tone]) }) },
+    '@features/projects': {
+      AvailabilityField: { name: 'AvailabilityField', props: ['modelValue', 'within', 'label'], render() { return h('div', { class: 'availability' }) } },
+      useProjectsStore: () => ({ byId: id => id === 'project-a' ? { id: 'project-a', name: 'A', kind: 'project', group_id: null } : undefined }),
+    },
+    '../stores/library': { useLibraryStore: () => library },
+    '@shared/code-viewer': {
+      CodeView: { name: 'CodeView', props: ['file', 'hunks', 'mode'], render() { return h('div', { 'data-code-view': '' }) } },
+      diffLines: (before, after) => [{ kind: 'del', text: before }, { kind: 'add', text: after }],
+      diffTextHunks: () => [],
+    },
+  }
+  const load = loader(mocks, {})
+  const actual = {
+    AppProposalCard: load('client/src/shared/ui/AppProposalCard.vue').default,
+    AppItemCard: load('client/src/shared/ui/AppItemCard.vue').default,
+    AppButton: load('client/src/shared/ui/AppButton.vue').default,
+  }
+  mocks['@shared/ui'] = actual
+  mocks['@shared/ui/AppButton.vue'] = actual.AppButton
+  const ProposalCard = load('client/src/features/library/components/ProposalCard.vue').default
+  const host = document.createElement('div')
+  document.body.append(host)
+  const discussed = []
+  const app = createApp({ render: () => h(ProposalCard, { proposalId: 'proposal-1', onDiscuss: text => discussed.push(text) }) })
+  app.mount(host)
+  try {
+    await flush()
+    assert.match(host.querySelector('[data-item-title]').textContent, /Изменение скилла.*Новый заголовок.*my-skill/)
+    assert.equal(host.querySelector('[data-proposal-status]').textContent.trim(), 'ждёт решения')
+    assert.equal(host.querySelector('[data-proposal-state]'), null)
+    assert.equal(host.querySelector('.explanation').textContent, 'Почему меняем')
+    const fields = [...host.querySelectorAll('.field')]
+    assert.ok(fields.some(field => field.textContent.includes('Старый заголовок') && field.textContent.includes('Новый заголовок')))
+    assert.ok(fields.some(field => field.textContent.includes('Старое описание') && field.textContent.includes('Новое описание')))
+    assert.ok(host.querySelector('details.diff summary').textContent.includes('Изменения'))
+
+    host.querySelector('[data-action="discuss"]').click()
+    assert.deepEqual(discussed, ['По предложению «my-skill»: '])
+
+    host.querySelector('[data-action="apply"]').click()
+    await flush()
+    assert.deepEqual(calls[0], ['apply', 'proposal-1', undefined])
+    assert.deepEqual(toasts, [['Изменение скилла «Новый заголовок» применено', 'success']])
+
+    host.querySelector('[data-action="reject"]').click()
+    await flush()
+    assert.deepEqual(calls[1], ['reject', 'proposal-1'])
+    assert.equal(host.querySelector('[data-proposal-status]').textContent.trim(), 'отклонено')
+    assert.equal(host.querySelector('[data-proposal-state="rejected"]').textContent.trim(), 'Отклонено, библиотека не менялась.')
+    assert.equal(host.querySelector('[data-action="apply"]'), null)
+  } finally {
+    app.unmount()
+    host.remove()
+  }
+})
+
 test('project instruction elements expose a review skill tab and its settings', async () => {
   const Skills = await compiled
   const items = [item('regular', 'project'), { ...item('architecture', 'project', 'review-skill'), slug: 'review_internal_id', description: 'Этот скилл никогда не вызывается' }]

@@ -108,7 +108,7 @@ watch(() => props.projectId, id => {
   const proposalLoad = restrictions.value ? Promise.resolve() : library.loadProposals(id)
   void Promise.all([chats.connect(), proposalLoad]).then(async () => {
     // Global chats of other projects bring their proposals along.
-    if (isGlobal.value && !restrictions.value) await Promise.all([...new Set(sessions.value.map(s => s.project_id))].filter(p => p !== id).map(p => library.loadProposals(p)))
+    if (isGlobal.value && !restrictions.value) await Promise.all([...new Set(sessions.value.map(s => s.project_id).filter((p): p is string => typeof p === 'string'))].filter(p => p !== id).map(p => library.loadProposals(p)))
     if (props.projectId === id) selected.value = startText.value ? '' : sessions.value[0]?.id ?? ''
   }).catch(e => app.toast(String(e), 'error'))
 }, { immediate: true })

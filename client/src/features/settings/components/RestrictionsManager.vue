@@ -104,7 +104,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, inject, onMounted, ref, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { ResolvedRestrictionRule, RestrictionDraft, RestrictionAction, RestrictionKind, RestrictionMatchMode, RestrictionRuleInput, RestrictionRuleOverrides, RestrictionScope } from '@contracts'
 import { AppBadge, AppEmptyState, AppItemCard, AppSwitch } from '@shared/ui'
 import AppButton from '@shared/ui/AppButton.vue'
@@ -113,6 +113,7 @@ import IconTrash from '@shared/ui/IconTrash.vue'
 import { useAppStore } from '@core/stores/app'
 import { errorText } from '@shared/utils/errorText'
 import { settingsEndpoints } from '../api'
+import { onSettingsChanged } from '../events'
 import { libraryAgentKey } from '@features/library'
 import { KIND_LABELS, ACTION_LABELS, ORIGIN_LABELS, MODE_LABELS } from '../utils/restriction-labels'
 import RestrictionRuleFields from './RestrictionRuleFields.vue'
@@ -323,6 +324,14 @@ async function save() {
 
 onMounted(() => { void reload() })
 defineExpose({ reload })
+const stopSettings = onSettingsChanged(event => {
+  if (!event.areas.includes('restrictions')) return
+  if (event.scope !== props.scope) return
+  if (props.scope === 'global' ? event.targetId != null : event.targetId !== props.targetId) return
+  if (saving.value) return
+  void reload()
+})
+onBeforeUnmount(stopSettings)
 watch(() => [props.scope, props.targetId], () => {
   entries.value = []
   showModal.value = false

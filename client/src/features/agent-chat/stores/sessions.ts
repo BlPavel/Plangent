@@ -34,6 +34,7 @@ export const useChatStore = defineStore('agent-chat', () => {
     sessions.value = rows.map(session => keepLatestMessage(session, previous.get(session.id)))
   }
   function shouldNotify(session: ChatSession): boolean {
+    if (session.role === 'assistant') return false
     if (session.status !== 'waiting' && session.status !== 'error') return false
     // Queue agents and the queue orchestrator are coordinated by the server: only an explicit
     // permission request or a queue event when the developer is really needed raises a notification.
@@ -142,7 +143,7 @@ export const useChatStore = defineStore('agent-chat', () => {
         if (event.type === 'agent_session_deleted') drop(event.sessionId)
         const id = event.sessionId ?? event.event?.session_id ?? event.session?.id
         if (event.type === 'agent_event' && (event.event.type === 'user' || event.event.type === 'assistant') && event.event.created_at) {
-          const session = sessions.value.find(s => s.id === id && s.role === 'chat')
+          const session = sessions.value.find(s => s.id === id && (s.role === 'chat' || s.role === 'assistant'))
           if (session) put({ ...session, last_message_at: event.event.created_at })
         }
         if (event.type === 'agent_delta' || event.type === 'agent_event') for (const buffer of missed.get(id) ?? []) buffer.push(event)

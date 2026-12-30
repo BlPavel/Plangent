@@ -10,6 +10,21 @@
         </AppButton>
       </div>
       <RouterLink to="/settings" class="rail-settings app-no-drag" :class="{ active: isSettingsRoute }" title="Настройки" aria-label="Настройки">⚙</RouterLink>
+      <div
+        class="rail-settings rail-assistant app-no-drag"
+        role="button"
+        tabindex="0"
+        title="Помощник"
+        aria-label="Помощник"
+        :aria-pressed="assistantStore.open"
+        :class="{ active: assistantStore.open }"
+        @click="assistantStore.toggle()"
+        @keydown.enter.prevent="assistantStore.toggle()"
+        @keydown.space.prevent="assistantStore.toggle()"
+      >
+        <IconAgent />
+        <span v-if="assistantStore.attention" class="assistant-attention" data-assistant-attention title="Помощник ждёт вашего ответа" aria-label="Есть ожидающие вопросы Помощника" role="status" />
+      </div>
     </nav>
     <aside v-else class="sidebar">
       <div class="logo-row">
@@ -34,6 +49,22 @@
       <RouterLink to="/settings" class="sidebar-link app-no-drag" :class="{ active: $route.path === '/settings' }">
         <span class="sidebar-link-icon">⚙</span> Настройки
       </RouterLink>
+      <div
+        class="sidebar-link assistant-link app-no-drag"
+        role="button"
+        tabindex="0"
+        title="Помощник"
+        aria-label="Помощник"
+        :aria-pressed="assistantStore.open"
+        :class="{ active: assistantStore.open }"
+        @click="assistantStore.toggle()"
+        @keydown.enter.prevent="assistantStore.toggle()"
+        @keydown.space.prevent="assistantStore.toggle()"
+      >
+        <span class="sidebar-link-icon assistant-link-icon" aria-hidden="true"><IconAgent /></span>
+        <span>Помощник</span>
+        <span v-if="assistantStore.attention" class="assistant-attention" data-assistant-attention title="Помощник ждёт вашего ответа" aria-label="Есть ожидающие вопросы Помощника" role="status" />
+      </div>
 
       <UpdateStatus :version="appVersion" />
     </aside>
@@ -57,14 +88,17 @@
     <ToastHost />
     <ConfirmHost />
 
+    <AssistantDrawer />
+
     <ProjectFormModal v-model="showCreate" :kind="createKind" :group-id="createGroupId" @saved="selectProject" />
   </div>
 </template>
 
 <script setup lang="ts">
 import { AppButton, AppPopover } from '@shared/ui'
-import { IconSidebar } from '@shared/ui/icons'
+import { IconAgent, IconSidebar } from '@shared/ui/icons'
 import { settingsEndpoints } from '@features/settings'
+import { AssistantDrawer, useAssistantStore } from '@features/assistant'
 
 import { useChatStore, useComposerTargetsStore, type MentionDrag } from '@features/agent-chat'
 import { ref, computed, onMounted, provide, nextTick, watch } from 'vue'
@@ -84,6 +118,7 @@ import ConfirmHost from './ConfirmHost.vue'
 
 const chatStore = useChatStore()
 void chatStore.connect()
+const assistantStore = useAssistantStore()
 const router = useRouter()
 const route = useRoute()
 const appStore = useAppStore()
@@ -311,6 +346,21 @@ function selectProject(p: Project) {
 }
 .rail-settings:hover { background: var(--bg3); color: var(--text); }
 .rail-settings.active { background: var(--bg3); color: var(--text); }
+.rail-assistant { margin-top: 0; position: relative; }
+.rail-assistant svg { width: 15px; height: 15px; }
+.rail-assistant .assistant-attention { position: absolute; top: 1px; right: 1px; }
+.assistant-link-icon { display: inline-flex; align-items: center; }
+.assistant-link-icon svg { width: 14px; height: 14px; }
+.assistant-attention {
+  width: 8px;
+  height: 8px;
+  margin-left: auto;
+  border-radius: var(--radius-round);
+  background: var(--warning);
+  box-shadow: 0 0 0 3px var(--warning-soft);
+  flex-shrink: 0;
+}
+.rail-assistant .assistant-attention { margin-left: 0; width: 6px; height: 6px; }
 
 .new-menu { position: relative; margin-bottom: var(--sp-3); }
 .new-option { display: flex; align-items: flex-start; gap: var(--sp-3); padding-block: var(--sp-1); }
