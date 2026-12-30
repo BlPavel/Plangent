@@ -3,36 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { selectSessionMode } from '../../../core/agents/sessions/session-modes';
-
-test('execution selects workspace writes for Codex and the ordinary mode for Claude', () => {
-  const codex = ['read-only', 'workspace-write', 'danger-full-access'];
-  const claude = ['default', 'acceptEdits', 'plan', 'bypassPermissions'];
-  for (const policy of ['allow-all', 'allow-edits'] as const) {
-    assert.equal(selectSessionMode(codex, policy), 'workspace-write');
-    assert.equal(selectSessionMode(claude, policy), 'default');
-  }
-  assert.equal(selectSessionMode(codex, 'ask'), 'read-only');
-  assert.equal(selectSessionMode(codex, 'read-only'), 'read-only');
-  assert.equal(selectSessionMode(claude, 'read-only'), 'plan');
-  assert.equal(selectSessionMode(codex, 'allow-all', 'discuss'), 'read-only');
-  assert.equal(selectSessionMode(codex, 'allow-all', 'read-only'), 'read-only');
-  assert.equal(selectSessionMode(claude, 'allow-edits', 'acceptEdits'), 'acceptEdits');
-  assert.equal(selectSessionMode(codex, 'allow-all', 'danger-full-access'), 'workspace-write');
-  assert.equal(selectSessionMode(['danger-full-access'], 'allow-all'), undefined);
-  assert.equal(selectSessionMode([], 'allow-all'), undefined);
-});
-
-test('code fixers with editing permission ignore inherited read-only probe modes', () => {
-  const modes = ['read-only', 'workspace-write', 'agent-full-access'];
-  for (const policy of ['allow-edits', 'allow-all'] as const) {
-    for (const preferred of ['read-only', 'discuss', 'plan'])
-      assert.equal(selectSessionMode(modes, policy, preferred, true, 'code-fixer'), 'workspace-write');
-  }
-  assert.equal(selectSessionMode(modes, 'read-only', 'read-only', true, 'code-fixer'), 'read-only');
-  assert.equal(selectSessionMode(modes, 'ask', 'read-only', false, 'code-fixer'), 'read-only');
-  assert.equal(selectSessionMode(modes, 'allow-edits', 'read-only', false, 'chat'), 'read-only');
-});
+import '../../../core-services';
 
 test('ACP applies the execution mode on start, after discussion and after restoring a session', async () => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'plangent-modes-'));
@@ -40,7 +11,7 @@ test('ACP applies the execution mode on start, after discussion and after restor
   const { getDb } = await import('../../../infrastructure/db/schema');
   const sessions = await import('../../../core-services').then(() => import('../../../core/agents/sessions/sessions'));
   const { createAgentSession } = await import('../../../core/agents');
-  const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/host'));
+  const host = await import('../../../core-services').then(() => import("../../../core/agents/index"));
   const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents'));
   const { createProject } = await import('../../../core-services').then(() => import('../../../core/projects'));
   sessions.initSessions();

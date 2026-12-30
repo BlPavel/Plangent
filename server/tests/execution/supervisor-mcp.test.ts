@@ -16,7 +16,7 @@ test('queue supervisor MCP tools route decisions and stay restricted to the orch
   const { closeDb } = await import('../../infrastructure/db/schema');
   await import('../../core-services');
   const agents = await import('../../core/agents');
-  const host = await import('../../core/agents/sessions/host');
+  const host = await import("../../core/agents/index");
   const projects = await import('../../core/projects');
   const tasks = await import('../../core/tasks');
   const preparation = await import('../../core/preparation');

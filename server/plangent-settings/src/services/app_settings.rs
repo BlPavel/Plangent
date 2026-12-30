@@ -1,5 +1,7 @@
 //! General text settings of the application (`app_settings`).
 
+use plangent_platform::db::sqlite::SqliteTransaction;
+
 use crate::models::{AppSetting, SettingsError, SettingsResult};
 use crate::repositories::SettingsRepository;
 
@@ -68,6 +70,28 @@ pub fn write_setting(repo: &dyn SettingsRepository, key: &str, value: &str) -> S
     require_known_key(key)?;
     validate_value(key, value)?;
     repo.write(key, value)
+}
+
+/// Reads a setting inside an active transaction; absent reads as empty.
+pub fn read_setting_in_tx(
+    repo: &dyn SettingsRepository,
+    tx: &SqliteTransaction<'_>,
+    key: &str,
+) -> SettingsResult<AppSetting> {
+    require_known_key(key)?;
+    Ok(repo.read_in_tx(tx, key)?.unwrap_or_else(AppSetting::empty))
+}
+
+/// Validates and writes a setting inside an active transaction.
+pub fn write_setting_in_tx(
+    repo: &dyn SettingsRepository,
+    tx: &SqliteTransaction<'_>,
+    key: &str,
+    value: &str,
+) -> SettingsResult<()> {
+    require_known_key(key)?;
+    validate_value(key, value)?;
+    repo.write_in_tx(tx, key, value)
 }
 
 #[cfg(test)]

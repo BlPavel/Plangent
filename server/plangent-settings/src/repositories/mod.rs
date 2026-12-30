@@ -18,11 +18,27 @@ use crate::models::{
 };
 
 /// Storage of the `app_settings` key/value table.
+///
+/// The `*_in_tx` primitives operate strictly on the supplied transaction
+/// connection and never acquire the database mutex again.
 pub trait SettingsRepository: Send + Sync {
     /// Reads one row; `None` when the key was never written.
     fn read(&self, key: &str) -> SettingsResult<Option<AppSetting>>;
     /// Inserts or updates one row and refreshes `updated_at`.
     fn write(&self, key: &str, value: &str) -> SettingsResult<()>;
+    /// Deletes one row; returns whether a row existed.
+    fn delete(&self, key: &str) -> SettingsResult<bool>;
+    /// Reads one row from the active transaction.
+    fn read_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        key: &str,
+    ) -> SettingsResult<Option<AppSetting>>;
+    /// Inserts or updates one row inside the active transaction.
+    fn write_in_tx(&self, tx: &SqliteTransaction<'_>, key: &str, value: &str)
+        -> SettingsResult<()>;
+    /// Deletes one row inside the active transaction.
+    fn delete_in_tx(&self, tx: &SqliteTransaction<'_>, key: &str) -> SettingsResult<bool>;
 }
 
 /// Storage of the instruction library tables: `library_items`,
@@ -158,17 +174,44 @@ pub trait RestrictionRulesRepository: Send + Sync {
 }
 
 /// Storage of the `agents` catalog table (DBMS-neutral).
+///
+/// The `*_in_tx` primitives operate strictly on the supplied transaction
+/// connection and never acquire the database mutex again.
 pub trait AgentsRepository: Send + Sync {
     /// Non-deleted agents; `active_only` additionally hides inactive ones.
     fn list(&self, active_only: bool) -> SettingsResult<Vec<AgentRecord>>;
+    /// Non-deleted agents from the active transaction.
+    fn list_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        active_only: bool,
+    ) -> SettingsResult<Vec<AgentRecord>>;
     /// Every row, including soft-deleted records (for stale layout cleanup).
     fn list_all_including_deleted(&self) -> SettingsResult<Vec<AgentRecord>>;
+    /// Every row including soft-deleted records from the active transaction.
+    fn list_all_including_deleted_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+    ) -> SettingsResult<Vec<AgentRecord>>;
     /// Reads one non-deleted agent.
     fn get(&self, id: &str) -> SettingsResult<Option<AgentRecord>>;
+    /// Reads one non-deleted agent from the active transaction.
+    fn get_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        id: &str,
+    ) -> SettingsResult<Option<AgentRecord>>;
     /// Inserts a new agent with a generated identifier.
     fn create(&self, input: &AgentInput) -> SettingsResult<AgentRecord>;
     /// Updates a non-deleted agent; `None` when it does not exist.
     fn update(&self, id: &str, patch: &AgentPatch) -> SettingsResult<Option<AgentRecord>>;
+    /// Updates a non-deleted agent inside the active transaction.
+    fn update_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        id: &str,
+        patch: &AgentPatch,
+    ) -> SettingsResult<Option<AgentRecord>>;
     /// Atomically soft-deletes an agent with the `[deleted:<id>]` name suffix
     /// and `active = 0`; returns the deleted record.
     fn soft_delete(&self, id: &str) -> SettingsResult<Option<AgentRecord>>;

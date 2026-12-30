@@ -5,7 +5,7 @@ import { initWorkEvents } from './core/work/events';
 import { initTaskFiles } from './core/tasks/task-files-startup';
 import { initQueues } from './core/execution/queue';
 import { initIterativeRuns } from './core/execution';
-import { configureSessionHost } from './core/agents/sessions/host';
+import { configureSessionHost, shutdownSessions } from './core/agents';
 import { sessionMcpConfig } from './api/mcp/server';
 import { shutdownTerminals } from './core/terminals';
 import { shutdownFiles } from './core/files';
@@ -79,6 +79,7 @@ export async function startServer(port = DEFAULT_PORT, vault?: SecretVault): Pro
 }
 
 export async function shutdown(): Promise<void> {
+  await shutdownSessions().catch(() => {});
   await shutdownAgents().catch(() => {});
   shutdownFiles();
   await Promise.all([shutdownTerminals()]);

@@ -5,6 +5,7 @@ mod agent_choice;
 mod agent_proxy;
 mod app_setting;
 mod error;
+mod feedback_settings;
 mod git_settings;
 mod instructions;
 mod restrictions;
@@ -18,6 +19,11 @@ pub use self::agent_choice::{AgentChoice, AgentChoiceInput, AgentPurpose, Explic
 pub use self::agent_proxy::{AgentProxySettings, ProxyConnection, SavedAgentProxy};
 pub use self::app_setting::AppSetting;
 pub use self::error::{SettingsError, SettingsResult};
+pub use self::feedback_settings::{
+    FeedbackAgentSelection, FeedbackSettingKey, FeedbackSettingSource, FeedbackSettings,
+    FeedbackSettingsPatch, FeedbackSettingsScope, FeedbackSettingsState, SaveFeedbackSettingsInput,
+    FEEDBACK_SETTING_FIELDS,
+};
 pub use self::git_settings::{
     GitSettings, PartialGitSettings, ResolvedGitSettings, SettingSource, WorkspacePort,
     GIT_SETTING_FIELDS,

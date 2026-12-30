@@ -313,6 +313,16 @@ pub fn uses_antigravity_adapter(config: &AgentRuntimeConfig) -> bool {
     false
 }
 
+/// Whether the adapter supports Plangent's verified tool interception
+/// (`PreToolUse` hook or ACP permission ruleset).
+pub fn has_verified_tool_interception(config: &AgentRuntimeConfig) -> bool {
+    uses_claude_adapter(config)
+        || uses_codex_adapter(config)
+        || uses_qwen_adapter(config)
+        || uses_antigravity_adapter(config)
+        || uses_opencode_adapter(config)
+}
+
 /// Adds a session-local PreToolUse gate to Codex and makes Plangent trust it.
 pub fn configure_codex_hook(
     env: &mut BTreeMap<String, String>,

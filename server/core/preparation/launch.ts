@@ -126,7 +126,8 @@ function reportAutoReviewFailure(sessionId: string, error: unknown) {
 }
 
 function triggerAutoReview(session: AgentSession, autoReview: PreparationAutoReviewConfig) {
-  if (!session.task_id) return;
+  if (!session.task_id || !session.project_id) return;
+  const projectId = session.project_id;
   const target: ReviewTarget | undefined = session.role === 'planner'
     ? 'plan'
     : session.metadata.material_type === 'architecture' || session.metadata.material_type === 'qa'
@@ -137,7 +138,7 @@ function triggerAutoReview(session: AgentSession, autoReview: PreparationAutoRev
   let effort = autoReview.reasoning_effort;
   if (!agentId) {
     try {
-      const chosen = reviewAgent(session.project_id, { model, effort });
+      const chosen = reviewAgent(projectId, { model, effort });
       agentId = chosen.agentId;
       model = model || chosen.model;
       effort = effort || chosen.effort;
@@ -159,7 +160,7 @@ function triggerAutoReview(session: AgentSession, autoReview: PreparationAutoRev
     ...(autoFix ? { auto_fix: autoFix } : {}),
   } as LaunchPlanReview & { target: ReviewTarget };
   try {
-    void Promise.resolve(moduleDependencies.review.launchPlanReview(session.project_id, session.task_id, input))
+    void Promise.resolve(moduleDependencies.review.launchPlanReview(projectId, session.task_id, input))
       .catch(error => reportAutoReviewFailure(session.id, error));
   } catch (error) {
     reportAutoReviewFailure(session.id, error);

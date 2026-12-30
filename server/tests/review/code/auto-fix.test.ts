@@ -15,7 +15,7 @@ test('out-of-queue code review auto-fix cycles, reuse, failures, decisions, stop
   const projects = await import('../../../core-services').then(() => import('../../../core/projects'));
   const tasks = await import('../../../core-services').then(() => import('../../../core/tasks'));
   const agents = await import('../../../core-services').then(() => import('../../../core/agents'));
-  const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/host'));
+  const host = await import('../../../core-services').then(() => import("../../../core/agents/index"));
   const sessions = await import('../../../core-services').then(() => import('../../../core/agents/sessions/sessions'));
   const { createErrand } = await import('../../../core-services').then(() => import('../../../core/work/errands'));
   const { launchCodeReview, addCodeRemark, submitCodeReview } = await import('../../../core-services').then(() => import('../../../core/review/code/agent-review'));

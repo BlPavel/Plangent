@@ -612,7 +612,7 @@ async fn project_workflow_resyncs_group_instructions_after_regroup() {
 
 fn session_input(project_id: &str, agent_id: &str) -> CreateSessionInput {
     CreateSessionInput {
-        project_id: project_id.to_string(),
+        project_id: Some(project_id.to_string()),
         task_id: None,
         step_ids: Vec::new(),
         role: "chat".into(),

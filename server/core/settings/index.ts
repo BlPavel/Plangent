@@ -46,6 +46,8 @@ export type {
   RestrictionScope,
   ResolvedRestrictionRule,
 } from '../../infrastructure/settings/adapter';
-export { configureSettingsDependencies, isRestrictionChat, isGlobalRestrictionChat, buildRestrictionProposal, resolveRestrictionProposal } from './restriction-proposals';
+export { configureSettingsDependencies, isRestrictionChat, isGlobalRestrictionChat, buildRestrictionProposal, buildAssistantRestrictionProposal, resolveRestrictionProposal } from './restriction-proposals';
+export { createRestrictionChatContext, cleanupRestrictionChatDirectory } from './restriction-chat-context';
+export type { RestrictionChatContextHelpers } from './restriction-chat-context';
 export * from './git-settings';
 export * from './library';

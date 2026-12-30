@@ -32,10 +32,6 @@ import {
   failInterruptedRuns,
   listFeedbackRuns,
   getLatestFeedbackRun,
-  feedbackSettingsKey,
-  readFeedbackSettingsJson,
-  writeFeedbackSettingsJson,
-  deleteFeedbackSettingsJson,
 } from '../../infrastructure/db/repositories/feedback';
 
 function resetStorage(): void {
@@ -394,25 +390,36 @@ test('runs and cycle closing are mutually exclusive and interrupted runs recover
   assert.equal(getLatestFeedbackRun('project', 'p2')?.id, interrupted.id);
 });
 
-test('feedback settings are stored directly in app_settings', () => {
+test('feedback settings are stored in app_settings by the native settings domain', async () => {
   resetStorage();
   const db = getDb();
-  assert.equal(readFeedbackSettingsJson('global'), null);
-  assert.equal(feedbackSettingsKey('global'), 'feedback_settings');
-  assert.equal(feedbackSettingsKey('group', 'g1'), 'feedback_settings:g1');
-  assert.equal(feedbackSettingsKey('project', 'p1'), 'feedback_settings:p1');
+  db.prepare("INSERT OR REPLACE INTO projects (id, name, kind, key, repo_path, group_id) VALUES ('g1', 'Group', 'group', NULL, '/tmp/g1', NULL)").run();
+  db.prepare("INSERT OR REPLACE INTO projects (id, name, kind, key, repo_path, group_id) VALUES ('p1', 'Project', 'project', 'p1', '/tmp/p1', 'g1')").run();
+  const { getFeedbackSettings, saveFeedbackSettings } = await import('../../core/feedback');
 
-  writeFeedbackSettingsJson('global', undefined, '{"capture_enabled":true}');
-  writeFeedbackSettingsJson('group', 'g1', '{"min_sample_tasks":3}');
-  writeFeedbackSettingsJson('project', 'p1', '{"raw_buffer_days":2}');
-  assert.equal(readFeedbackSettingsJson('global'), '{"capture_enabled":true}');
-  assert.equal(readFeedbackSettingsJson('group', 'g1'), '{"min_sample_tasks":3}');
-  assert.equal(readFeedbackSettingsJson('project', 'p1'), '{"raw_buffer_days":2}');
+  assert.equal((db.prepare("SELECT value FROM app_settings WHERE key = 'feedback_settings'").get() as { value: string } | undefined), undefined);
+  assert.deepEqual(getFeedbackSettings('global').values, {
+    capture_enabled: true,
+    extractor_agent: null,
+    analyzer_agent: null,
+    min_sample_tasks: 5,
+    raw_buffer_days: 7,
+  });
+
+  saveFeedbackSettings('global', undefined, { settings: { capture_enabled: true } });
+  saveFeedbackSettings('group', 'g1', { settings: { min_sample_tasks: 3 } });
+  saveFeedbackSettings('project', 'p1', { settings: { raw_buffer_days: 2 } });
   assert.equal((db.prepare("SELECT value FROM app_settings WHERE key = 'feedback_settings'").get() as { value: string }).value, '{"capture_enabled":true}');
   assert.equal((db.prepare("SELECT value FROM app_settings WHERE key = 'feedback_settings:g1'").get() as { value: string }).value, '{"min_sample_tasks":3}');
+  assert.equal((db.prepare("SELECT value FROM app_settings WHERE key = 'feedback_settings:p1'").get() as { value: string }).value, '{"raw_buffer_days":2}');
 
-  writeFeedbackSettingsJson('project', 'p1', '{"raw_buffer_days":1}');
-  assert.equal(readFeedbackSettingsJson('project', 'p1'), '{"raw_buffer_days":1}');
-  assert.equal(deleteFeedbackSettingsJson('group', 'g1'), true);
-  assert.equal(readFeedbackSettingsJson('group', 'g1'), null);
+  const projectState = getFeedbackSettings('project', 'p1');
+  assert.equal(projectState.values.capture_enabled, true);
+  assert.equal(projectState.values.min_sample_tasks, 3);
+  assert.equal(projectState.sources.min_sample_tasks, 'group');
+  assert.equal(projectState.sources.raw_buffer_days, 'own');
+
+  saveFeedbackSettings('project', 'p1', { reset: ['raw_buffer_days'] });
+  assert.equal((db.prepare("SELECT value FROM app_settings WHERE key = 'feedback_settings:p1'").get() as { value: string } | undefined), undefined);
+  assert.equal(getFeedbackSettings('project', 'p1').values.raw_buffer_days, 7);
 });

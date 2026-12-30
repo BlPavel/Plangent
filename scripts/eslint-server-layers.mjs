@@ -3,7 +3,7 @@ import path from 'node:path'
 const root = path.resolve('server')
 // Imports point down this order. Upward collaboration is composed through callbacks
 // in server/core-services.ts; type-only references do not load another module.
-const modules = ['shared', 'files', 'integrations', 'settings', 'projects', 'agents', 'tasks', 'workspaces', 'git', 'preparation', 'execution', 'review', 'work', 'feedback', 'commands', 'terminals']
+const modules = ['shared', 'files', 'integrations', 'settings', 'projects', 'agents', 'tasks', 'workspaces', 'git', 'preparation', 'execution', 'review', 'work', 'feedback', 'commands', 'terminals', 'assistant']
 export default {
   meta: { type: 'problem', schema: [], messages: { boundary: '{{reason}}' } },
   create(context) {

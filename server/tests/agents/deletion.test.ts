@@ -8,7 +8,7 @@ import express from 'express';
 import { agentsRouter } from '../../api/http/routes/agents';
 import { createAgent, getAgent, listAgents } from '../../core/agents';
 import { createSession, getSession, history, initSessions } from '../../core/agents/sessions/sessions';
-import { answerPermission, sendPrompt, shutdownSessions, snapshot, startSession, switchAgent } from '../../core/agents/sessions/host';
+import { answerPermission, sendPrompt, shutdownSessions, snapshot, startSession, switchAgent } from "../../core/agents/index";
 import { closeDb, DATA_DIR, getDb } from '../../infrastructure/db/schema';
 import { createProject } from '../../core/projects';
 

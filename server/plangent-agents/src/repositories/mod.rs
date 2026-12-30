@@ -38,6 +38,9 @@ pub trait AgentSessionsRepository: Send + Sync {
     /// Lists sessions, newest first, optionally scoped to one project.
     fn list_sessions(&self, project_id: Option<&str>) -> AgentsResult<Vec<AgentSessionRecord>>;
 
+    /// Lists sessions of one application role, newest first.
+    fn list_sessions_by_role(&self, role: &str) -> AgentsResult<Vec<AgentSessionRecord>>;
+
     /// Lists sessions of one task in a project, newest first.
     fn list_task_sessions(
         &self,

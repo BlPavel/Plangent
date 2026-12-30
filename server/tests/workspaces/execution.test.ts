@@ -19,7 +19,7 @@ test('execution roots, errands, task chats and independent review rounds', async
   const tasks = await import('../../core-services').then(() => import('../../core/tasks'));
   const { createAgent } = await import('../../core-services').then(() => import('../../core/agents'));
   const sessions = await import('../../core-services').then(() => import('../../core/agents/sessions/sessions'));
-  const host = await import('../../core-services').then(() => import('../../core/agents/sessions/host'));
+  const host = await import('../../core-services').then(() => import("../../core/agents/index"));
   const workspaces = await import('../../core-services').then(() => import('../../core/workspaces/index'));
   const { prepareWork } = await import('../../core-services').then(() => import('../../core/work/start'));
   const { createErrand, retryErrandPreparation } = await import('../../core-services').then(() => import('../../core/work/errands'));
@@ -490,7 +490,9 @@ test('execution roots, errands, task chats and independent review rounds', async
         /Поручение нельзя создать для группы/,
       );
       assert.equal(tasks.listTasks(group.id).filter(task => task.kind === 'errand').length, 0);
-      const member = projects.createProject({ name: 'Member', repo_path: repo, group_id: group.id, default_agent_id: agent.id, git_settings: { base_branch: 'main' } });
+      const memberRepo = path.join(temporary, 'member-repo');
+      git(temporary, 'clone', repo, memberRepo);
+      const member = projects.createProject({ name: 'Member', repo_path: memberRepo, group_id: group.id, default_agent_id: agent.id, git_settings: { base_branch: 'main' } });
       const errand = await createErrand(member.id, { text: 'Member work', agent_id: agent.id });
       const workspace = workspaces.activeWorkspace(errand.task.id);
       assert.ok(workspace);

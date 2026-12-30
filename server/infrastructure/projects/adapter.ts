@@ -12,7 +12,13 @@
  * `ExistingCloneError`, Git failures as `GitOperationError`, integrations
  * failures as `IntegrationError` and `cancelled` as `AbortError`.
  */
-import type { GitSettings, Project, ProjectConfig, ProjectKind } from '../../models';
+import type {
+  GitSettings,
+  GroupRepoLink,
+  Project,
+  ProjectConfig,
+  ProjectKind,
+} from '../../models';
 import type { DocsSelection, SourceType } from '../../models/integrations';
 import { IntegrationError } from '../../models/integration-error';
 import { ExistingCloneError, ProjectConflictError, ProjectError } from '../../models/project-error';
@@ -209,6 +215,33 @@ export function readOnlyRoots(): string[] {
 
 export function mentionedReferences(project: Project, text: string): string {
   return decode(ensureReady().mentionedReferences(payload(project), text));
+}
+
+// ---------------------------------------------------------------------------
+// Group repository links
+
+export function listGroupRepoLinks(groupId: string): GroupRepoLink[] {
+  return decode(ensureReady().listGroupRepoLinks(groupId));
+}
+
+export function getGroupRepoLink(linkId: string): GroupRepoLink | null {
+  return decode(ensureReady().getGroupRepoLink(linkId)) ?? null;
+}
+
+export function createGroupRepoLink(groupId: string, input: unknown): GroupRepoLink {
+  return decode(ensureReady().createGroupRepoLink(groupId, payload(input)));
+}
+
+export function updateGroupRepoLink(
+  groupId: string,
+  linkId: string,
+  input: unknown,
+): GroupRepoLink {
+  return decode(ensureReady().updateGroupRepoLink(groupId, linkId, payload(input)));
+}
+
+export function deleteGroupRepoLink(groupId: string, linkId: string): void {
+  decode(ensureReady().deleteGroupRepoLink(groupId, linkId));
 }
 
 // ---------------------------------------------------------------------------

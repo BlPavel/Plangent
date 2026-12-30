@@ -20,24 +20,28 @@
 //! and `NativeWorkflows` sections.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use plangent_agent_instructions::AgentInstructions;
 use plangent_agents::models::AgentsResult;
 use plangent_agents::repositories::ReviewSessionCleaner;
 use plangent_agents::Agents;
+use plangent_assistant::Assistant;
+use plangent_chat::ChatService;
 use plangent_git::Git;
 use plangent_integrations::{IntegrationError, Integrations};
 use plangent_platform::db::sqlite::{SqliteDatabase, SqliteTransaction};
+use plangent_platform::db::DbError;
 use plangent_platform::secrets::{InMemoryVault, SecretVault};
 use plangent_projects::models::{ProjectError, ProjectsResult};
 use plangent_projects::repositories::ActiveTasksCounter;
 use plangent_projects::Projects;
 use plangent_settings::Settings;
 use plangent_workflows::{
-    AgentWorkflows, ConnectionWorkflows, InstructionWorkflows, LibraryProposalApplyContext,
-    LibraryProposalBridge, ProjectWorkflows, WorkflowError, WorkflowResult, WorkspaceRootsLookup,
+    AgentWorkflows, AssistantWorkflows, ConnectionWorkflows, InstructionWorkflows,
+    LibraryProposalApplyContext, LibraryProposalBridge, ProjectWorkflows, WorkflowError,
+    WorkflowResult, WorkspaceRootsLookup,
 };
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
@@ -49,15 +53,40 @@ use crate::integrations::vault::{build_vault, NativeVaultConfig};
 pub(crate) struct Runtime {
     db: SqliteDatabase,
     data_dir: PathBuf,
+    help_dir: PathBuf,
     external_vault: bool,
     settings: Arc<Settings>,
     projects: Arc<Projects>,
     integrations: Arc<Integrations>,
     agents: Arc<Agents>,
+    chat: Arc<ChatService>,
+    assistant: Arc<Assistant>,
     instructions: Arc<InstructionWorkflows>,
+    assistant_workflows: Arc<AssistantWorkflows>,
     connections: Arc<ConnectionWorkflows>,
     project_workflows: Arc<ProjectWorkflows>,
     agent_workflows: Arc<AgentWorkflows>,
+}
+
+/// Resolves the bundled `help/` knowledge base directory.
+fn default_help_dir() -> PathBuf {
+    if let Some(value) = std::env::var_os("PLANGENT_HELP_DIR") {
+        if !value.is_empty() {
+            return PathBuf::from(value);
+        }
+    }
+    let from_manifest = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("help");
+    if from_manifest.join("index.json").is_file() {
+        return from_manifest;
+    }
+    let from_cwd = PathBuf::from("help");
+    if from_cwd.join("index.json").is_file() {
+        return from_cwd;
+    }
+    from_manifest
 }
 
 impl Runtime {
@@ -66,12 +95,24 @@ impl Runtime {
     ///
     /// `data_dir` is the root of managed service folders (`groups/`, `sources/`,
     /// `agent-cli/`, `adapters/`).
+    #[cfg(test)]
     pub(crate) fn with_database(
         db: SqliteDatabase,
         vault: Arc<dyn SecretVault>,
         external_vault: bool,
         data_dir: PathBuf,
     ) -> Result<Self, IntegrationError> {
+        Self::with_database_parts(db, vault, external_vault, data_dir, None)
+    }
+
+    fn with_database_parts(
+        db: SqliteDatabase,
+        vault: Arc<dyn SecretVault>,
+        external_vault: bool,
+        data_dir: PathBuf,
+        help_dir: Option<PathBuf>,
+    ) -> Result<Self, IntegrationError> {
+        let help_dir = help_dir.unwrap_or_else(default_help_dir);
         let integrations = Arc::new(Integrations::with_sqlite(db.clone(), vault.clone())?);
         let projects = Arc::new(Projects::with_sqlite(
             db.clone(),
@@ -90,6 +131,21 @@ impl Runtime {
             std::env::vars().collect(),
             data_dir.clone(),
         ));
+        let commands = crate::commands::shared_commands();
+        let chat = Arc::new(ChatService::new(
+            agents.clone(),
+            commands.clone(),
+            settings.clone(),
+            projects.clone(),
+            crate::chat::resolver(),
+            crate::chat::config(),
+        ));
+        for context in crate::chat::contexts() {
+            let _ = chat.register_context(context);
+        }
+        chat.set_event_sink(crate::chat::event_sink());
+        chat.set_tool_recognizer(crate::chat::recognizer());
+        agents.configure_host_callbacks(chat.agent_bridge());
         let agent_instructions = Arc::new(AgentInstructions::new(Git::default()));
         let workspaces: Arc<dyn WorkspaceRootsLookup> =
             Arc::new(SqliteWorkspaceRootsLookup::new(db.clone()));
@@ -102,6 +158,23 @@ impl Runtime {
             agent_instructions,
             workspaces,
             proposals,
+        ));
+        let assistant = Arc::new(Assistant::with_sqlite(
+            db.clone(),
+            chat.clone(),
+            settings.clone(),
+            projects.clone(),
+            help_dir.clone(),
+            data_dir.join("assistant"),
+        ));
+        let _ = chat.register_context(assistant.chat_context(crate::assistant::mcp_provider()));
+        let assistant_workflows = Arc::new(AssistantWorkflows::new(
+            db.clone(),
+            assistant.clone(),
+            settings.clone(),
+            projects.clone(),
+            agents.clone(),
+            instructions.clone(),
         ));
         let connections = Arc::new(ConnectionWorkflows::new(
             db.clone(),
@@ -122,12 +195,16 @@ impl Runtime {
         Ok(Self {
             db,
             data_dir,
+            help_dir,
             external_vault,
             settings,
             projects,
             integrations,
             agents,
+            chat,
+            assistant,
             instructions,
+            assistant_workflows,
             connections,
             project_workflows,
             agent_workflows,
@@ -155,8 +232,20 @@ impl Runtime {
         self.agents.clone()
     }
 
+    pub(crate) fn chat(&self) -> Arc<ChatService> {
+        self.chat.clone()
+    }
+
+    pub(crate) fn assistant(&self) -> Arc<Assistant> {
+        self.assistant.clone()
+    }
+
     pub(crate) fn instructions(&self) -> Arc<InstructionWorkflows> {
         self.instructions.clone()
+    }
+
+    pub(crate) fn assistant_workflows(&self) -> Arc<AssistantWorkflows> {
+        self.assistant_workflows.clone()
     }
 
     pub(crate) fn connections(&self) -> Arc<ConnectionWorkflows> {
@@ -180,8 +269,12 @@ impl Runtime {
         self.db.clone()
     }
 
-    fn rebuild_parts(&self) -> (SqliteDatabase, PathBuf) {
-        (self.db.clone(), self.data_dir.clone())
+    fn rebuild_parts(&self) -> (SqliteDatabase, PathBuf, PathBuf) {
+        (
+            self.db.clone(),
+            self.data_dir.clone(),
+            self.help_dir.clone(),
+        )
     }
 }
 
@@ -232,7 +325,12 @@ impl NativeRuntime {
 
     /// Opens the already migrated `db_path` and stores the managed `data_dir`.
     #[napi]
-    pub fn open(&self, db_path: String, data_dir: String) -> NativeCallResult {
+    pub fn open(
+        &self,
+        db_path: String,
+        data_dir: String,
+        help_dir: Option<String>,
+    ) -> NativeCallResult {
         let db = match SqliteDatabase::open(&db_path) {
             Ok(db) => db,
             Err(error) => return NativeCallResult::failure("internal", error.to_string(), 500),
@@ -241,11 +339,12 @@ impl NativeRuntime {
         if let Some(previous) = slot.runtime.take() {
             previous.close();
         }
-        match Runtime::with_database(
+        match Runtime::with_database_parts(
             db.clone(),
             slot.vault.clone(),
             slot.external,
             PathBuf::from(data_dir),
+            help_dir.map(PathBuf::from),
         ) {
             Ok(runtime) => {
                 slot.runtime = Some(Arc::new(runtime));
@@ -281,8 +380,8 @@ impl NativeRuntime {
         slot.vault = vault.clone();
         slot.external = external;
         let rebuild = slot.runtime.as_ref().map(|runtime| runtime.rebuild_parts());
-        if let Some((db, data_dir)) = rebuild {
-            match Runtime::with_database(db, vault, external, data_dir) {
+        if let Some((db, data_dir, help_dir)) = rebuild {
+            match Runtime::with_database_parts(db, vault, external, data_dir, Some(help_dir)) {
                 Ok(runtime) => slot.runtime = Some(Arc::new(runtime)),
                 Err(error) => {
                     slot.vault = previous_vault;
@@ -385,6 +484,33 @@ impl ActiveTasksCounter for SqliteActiveTasksCounter {
             .map_err(|error| ProjectError::Internal {
                 message: error.to_string(),
             })
+    }
+
+    fn active_multitasks_for_project_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        project_id: &str,
+    ) -> ProjectsResult<Vec<(String, String)>> {
+        let result: Result<Vec<(String, String)>, DbError> = (|| {
+            let mut statement = tx.conn().prepare(
+                "SELECT p.id, p.key FROM multitask_repos mr \
+                 JOIN tasks p ON p.id = mr.parent_task_id \
+                 WHERE mr.project_id = ?1 AND p.status <> 'done' \
+                 GROUP BY p.id, p.key \
+                 ORDER BY MIN(p.created_at), MIN(p.rowid)",
+            )?;
+            let rows = statement.query_map([project_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            let mut multitasks = Vec::new();
+            for row in rows {
+                multitasks.push(row?);
+            }
+            Ok(multitasks)
+        })();
+        result.map_err(|error| ProjectError::Internal {
+            message: error.to_string(),
+        })
     }
 }
 
@@ -524,7 +650,13 @@ mod tests {
     use std::process::Command;
     use std::time::Duration;
 
-    use plangent_agents::models::{CreateSessionInput, TurnLaunchContext};
+    use plangent_agents::models::{AgentSessionRecord, CreateSessionInput, TurnLaunchContext};
+    use plangent_chat::models::{
+        ChatError, ChatProfile, ChatResult, DiscussionMode, DynamicTurnContext, FileAccessMode,
+        PolicyMode, PromptGuidanceFlags, SendPromptOptions, TurnContextRequest, TurnEndBehavior,
+    };
+    use plangent_chat::ports::ChatContext;
+    use plangent_commands::WriteScopeRule;
     use plangent_projects::models::CreateFromFolderOptions;
     use plangent_settings::models::{
         AgentChoiceInput, AgentInput, AgentPatch, AgentPurpose, SettingSource,
@@ -627,6 +759,196 @@ mod tests {
             .into_owned()
     }
 
+    struct RuntimeTestContext {
+        cwd: PathBuf,
+    }
+
+    #[async_trait::async_trait]
+    impl ChatContext for RuntimeTestContext {
+        fn key(&self) -> &str {
+            "runtime-test"
+        }
+
+        fn profile(&self, _session: &AgentSessionRecord) -> ChatResult<ChatProfile> {
+            Ok(ChatProfile {
+                policy_mode: PolicyMode::FixedReadOnly,
+                discussion_mode: DiscussionMode::Never,
+                ignore_readonly_preferred_mode: false,
+                auto_title: false,
+                allow_agent_switch: false,
+                allow_git_for_turn: false,
+                allow_shell_commands: false,
+                file_access: FileAccessMode::None,
+                write_scope: WriteScopeRule::Standard,
+                require_verified_fs_interception: false,
+                idle_policy: plangent_agents::models::SessionIdlePolicy::default(),
+                turn_end: TurnEndBehavior {
+                    status: "ready".to_string(),
+                    reason: String::new(),
+                    readonly_reason: String::new(),
+                },
+                recover_unexplained_routing: false,
+                slash_commands: Vec::new(),
+                guidance: PromptGuidanceFlags {
+                    include_command_guidance: false,
+                    include_git_guidance: false,
+                    include_mcp_guidance: false,
+                    include_file_link_guidance: false,
+                },
+                has_run_command_tool: false,
+                has_git_action_tool: false,
+            })
+        }
+
+        async fn prepare_turn(
+            &self,
+            _session: &AgentSessionRecord,
+            _request: TurnContextRequest,
+        ) -> ChatResult<DynamicTurnContext> {
+            Ok(DynamicTurnContext {
+                cwd: self.cwd.clone(),
+                writable_roots: Vec::new(),
+                extra_read_only_roots: Vec::new(),
+                folder_scope_override: None,
+                extra_env: Default::default(),
+                mcp_servers: Vec::new(),
+                system_blocks: Vec::new(),
+                reference_query_text: None,
+                marks_briefed: false,
+            })
+        }
+    }
+
+    #[test]
+    fn runtime_initializes_chat_and_connects_the_agent_bridge() {
+        let app = TestApp::new();
+        let settings = app.runtime.settings();
+        let agents = app.runtime.agents();
+        let docs = PrevalidatedDocsHooks::new(None);
+        let agent = settings
+            .create_agent(AgentInput {
+                name: "Runtime chat".into(),
+                acp_command: "node".into(),
+                acp_args: vec![mock_adapter_script()],
+                command: "node".into(),
+                ..AgentInput::default()
+            })
+            .expect("create agent");
+        let project = app
+            .runtime
+            .project_workflows()
+            .create_project(
+                &json!({
+                    "name": "Runtime chat",
+                    "repo_path": app.folder("runtime-chat"),
+                }),
+                &docs,
+            )
+            .expect("create project");
+        let cwd = app.folder("runtime-chat-work");
+        app.runtime
+            .chat()
+            .register_context(Arc::new(RuntimeTestContext {
+                cwd: PathBuf::from(cwd),
+            }))
+            .expect("register context");
+        let session = app
+            .runtime
+            .chat()
+            .create_session(CreateSessionInput {
+                project_id: Some(project.id.clone()),
+                task_id: None,
+                step_ids: Vec::new(),
+                role: "chat".into(),
+                agent_id: agent.id.clone(),
+                model: String::new(),
+                title: None,
+                policy: "read-only".into(),
+                metadata: json!({ "context_key": "runtime-test" }),
+            })
+            .expect("create chat session");
+        assert_eq!(
+            session.metadata.get("context_key"),
+            Some(&json!("runtime-test"))
+        );
+
+        block_on(async {
+            let live = app
+                .runtime
+                .chat()
+                .start_session(&session.id)
+                .await
+                .expect("start chat session");
+            assert!(live.pid > 0);
+            assert!(app.runtime.chat().is_live(&session.id));
+            app.runtime
+                .chat()
+                .send_prompt(
+                    &session.id,
+                    vec![json!({ "type": "text", "text": "echo:runtime bridge" })],
+                    SendPromptOptions::default(),
+                )
+                .await
+                .expect("send prompt");
+            tokio::time::timeout(
+                Duration::from_secs(10),
+                app.runtime.chat().wait_for_turn_end(&session.id),
+            )
+            .await
+            .expect("turn must finish");
+            let history = agents.history(&session.id).expect("history");
+            assert!(
+                history.iter().any(|event| {
+                    event.event_type == "assistant"
+                        && event
+                            .payload
+                            .get("text")
+                            .and_then(Value::as_str)
+                            .is_some_and(|text| text.contains("runtime bridge"))
+                }),
+                "assistant reply must pass through the agent bridge: {history:?}"
+            );
+            app.runtime
+                .chat()
+                .close_session(&session.id)
+                .await
+                .expect("close chat session");
+            app.runtime.chat().shutdown().await.expect("shutdown chat");
+            agents.shutdown().await.expect("shutdown agents");
+        });
+    }
+
+    #[test]
+    fn runtime_chat_rejects_an_unregistered_context() {
+        let app = TestApp::new();
+        let settings = app.runtime.settings();
+        let agent = settings
+            .create_agent(AgentInput {
+                name: "No context".into(),
+                acp_command: "node".into(),
+                command: "node".into(),
+                ..AgentInput::default()
+            })
+            .expect("create agent");
+        let error = app
+            .runtime
+            .chat()
+            .create_session(CreateSessionInput {
+                project_id: None,
+                task_id: None,
+                step_ids: Vec::new(),
+                role: "chat".into(),
+                agent_id: agent.id,
+                model: String::new(),
+                title: None,
+                policy: "ask".into(),
+                metadata: json!({ "context_key": "missing-context" }),
+            })
+            .expect_err("unknown context must be rejected");
+        assert!(matches!(error, ChatError::UnknownContext { .. }));
+        assert_eq!(error.code(), "unknown_context");
+    }
+
     fn turn_context(cwd: &str, text: &str) -> TurnLaunchContext {
         TurnLaunchContext {
             cwd: PathBuf::from(cwd),
@@ -726,7 +1048,7 @@ mod tests {
             .expect("create project");
         let session = agents
             .create_session(CreateSessionInput {
-                project_id: project.id.clone(),
+                project_id: Some(project.id.clone()),
                 task_id: None,
                 step_ids: Vec::new(),
                 role: "chat".into(),
@@ -807,7 +1129,7 @@ mod tests {
             .expect("create project");
         let session = agents
             .create_session(CreateSessionInput {
-                project_id: project.id,
+                project_id: Some(project.id),
                 task_id: None,
                 step_ids: Vec::new(),
                 role: "chat".into(),
@@ -1021,7 +1343,7 @@ mod tests {
             .expect("create project");
         let session = agents
             .create_session(CreateSessionInput {
-                project_id: project.id,
+                project_id: Some(project.id),
                 task_id: None,
                 step_ids: Vec::new(),
                 role: "chat".into(),
@@ -1638,6 +1960,7 @@ mod tests {
         let opened = runtime.open(
             db_path.to_string_lossy().into_owned(),
             data_dir.to_string_lossy().into_owned(),
+            None,
         );
         assert!(
             opened.ok,

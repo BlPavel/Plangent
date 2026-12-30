@@ -7,9 +7,9 @@
  * best-effort `.git/info/exclude` updates stay in Rust; this adapter only
  * converts JSON shapes and restores typed failures.
  */
-import type { LibraryItem } from '@contracts';
+import type { LibraryItem, SettingsProposal } from '@contracts';
 import { loadNativeAddon } from '../native/addon';
-import type { NativeCallResult, NativeError, NativeWorkflows } from '../native/addon';
+import type { NativeCallResult, NativeDocsHooks, NativeError, NativeWorkflows } from '../native/addon';
 import { ensureNativeRuntime } from '../native/runtime';
 
 export interface LibraryItemWithContent extends LibraryItem {
@@ -36,6 +36,31 @@ export type ApplyLibraryProposalOutcome =
   | {
       outcome: 'stale';
       proposal_id: string;
+      reason: string;
+    };
+
+export type SettingsChangedArea =
+  | 'app_settings'
+  | 'git_settings'
+  | 'roles'
+  | 'queue'
+  | 'feedback'
+  | 'projects'
+  | 'sources'
+  | 'repo_links'
+  | 'agents'
+  | 'restrictions';
+
+export type ApplySettingsProposalOutcome =
+  | {
+      outcome: 'applied';
+      proposal: SettingsProposal;
+      changed_areas: SettingsChangedArea[];
+      exclude_warnings: ExcludeSyncWarning[];
+    }
+  | {
+      outcome: 'stale';
+      proposal: SettingsProposal;
       reason: string;
     };
 
@@ -129,4 +154,13 @@ export function cleanupAgentLayout(layout: unknown): void {
 
 export async function resyncAfterRegroup(before: unknown, after: unknown): Promise<void> {
   decode<null>(await workflowsNative().resyncAfterRegroup(payload(before), payload(after)));
+}
+
+export async function applySettingsProposal(
+  proposalId: string,
+  docsHooks: NativeDocsHooks,
+): Promise<ApplySettingsProposalOutcome> {
+  return decode<ApplySettingsProposalOutcome>(
+    await workflowsNative().applySettingsProposal(proposalId, docsHooks),
+  );
 }

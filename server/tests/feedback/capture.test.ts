@@ -17,7 +17,7 @@ test('feedback capture: passive task/message/review hooks, GitLab confirmation a
   const { createProject } = await import('../../core/projects');
   const { createTask } = await import('../../core/tasks');
   const agents = await import('../../core/agents');
-  const host = await import('../../core/agents/sessions/host');
+  const host = await import("../../core/agents/index");
   const sessions = await import('../../core/agents/sessions/sessions');
   const plan = await import('../../core/preparation/plans');
   const planReviewsModule = await import('../../core/review/plan/index');
@@ -369,12 +369,9 @@ test('feedback capture: passive task/message/review hooks, GitLab confirmation a
         assert.equal(remark.text, 'Review still works');
         service.decision(project.id, task.id, opened.review.id, remark.id, { status: 'rejected', comment: 'No' });
 
-        const agentsDependencies = await import('../../core/agents/dependencies');
-        const originalAgentFeedback = agentsDependencies.moduleDependencies.feedback;
-        agentsDependencies.moduleDependencies.feedback = {
-          onSessionTurnStarted: () => { throw new Error('turn hook failed'); },
-          onDeveloperMessage: () => { throw new Error('message hook failed'); },
-        };
+        const unsubscribe = agents.subscribeChatEvents(() => {
+          throw new Error('chat event hook failed');
+        });
         try {
           const chatTask = createWorkspaceTask('HOOKCHAT');
           const session = agents.createAgentSession({
@@ -386,7 +383,7 @@ test('feedback capture: passive task/message/review hooks, GitLab confirmation a
           assert.ok(sessions.history(session.id).some(event => event.type === 'assistant'));
           await host.closeSession(session.id);
         } finally {
-          agentsDependencies.moduleDependencies.feedback = originalAgentFeedback;
+          unsubscribe();
         }
       } finally {
         console.error = errorLog;

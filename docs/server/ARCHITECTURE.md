@@ -43,9 +43,11 @@ Core modules:
   `infrastructure/workflows/adapter.ts`, log `exclude_warnings` and broadcast
   `library_changed` after a committed change.
 - `projects/`: projects, groups, workspace roots, explicit references, remote URLs and documentation `sources/`.
-- `agents/`: `catalog/`, `sessions/`, selection, launch, turn waiting and one-shot work.
-  `sessions/code-fixer.ts` owns the code-fixer briefing; `sessions/host.ts` receives the
-  librarian section briefing through `configureAgentsDependencies` in `core-services.ts`.
+- `agents/`: `catalog/`, `sessions/`, selection, launch, turn waiting, one-shot work and
+  the Node facade over the Rust chat service. `contexts.ts` configures the `NativeChat`
+  bridge and registers the isolated Node contexts; domain owners register their own
+  `prepareTurn` handlers through `registerChatContext` in `core-services.ts`.
+  `sessions/code-fixer.ts` owns the code-fixer briefing.
 - `tasks/`: tasks, moves and task files.
 - `workspaces/`: task working folders and recovery.
 - `git/`: `repo/`, `commits/`, `hosts/`, `merge-requests/`, `conflicts/`, `finish/`.
@@ -69,6 +71,9 @@ Core modules:
   `listProjectLaunchCommands` resolves the main folder or workspace through
   `rootForWorkspace` and delegates to `listLaunchCommands` in the native adapter;
   the `LaunchCommand` contract and the HTTP route stay unchanged.
+- `assistant/`: thin facade over `NativeAssistant` and `AssistantWorkflows`; lists
+  Assistant agents, exposes proposals, applies them through the transactional workflow
+  and broadcasts `settings_proposal` and `settings_changed`.
 - `terminals/`: terminal domain lifecycle.
 
 Delivery lives in `api/http/` (including `routes/`, `typed-route.ts` and
@@ -194,11 +199,26 @@ Node composition.
     `plangent-*` files and the `.git/info/exclude` block directly through
     `plangent-git`) and prepares/restores temporary workspace overlays. It depends
     locally on `plangent-utils` and `plangent-git`.
-- **Level 2 — reserved for future application domains** (horizontal DAG links
-  allowed): future Rust orchestrators for `chat`, `tasks`, `preparation`, `review`
-  and `workspaces` may depend on Levels 0–1 and on each other acyclically. No crate
-  occupies Level 2 yet; those orchestrators currently stay in Node.js, while
-  `plangent-agents` and `plangent-agent-instructions` remain Level 1.
+- **Level 2 — application domains** (horizontal DAG links allowed; local
+  dependencies only on Levels 0–1 and on each other acyclically):
+  - `server/plangent-chat/` — the shared chat runtime. `ChatService` owns the
+    `context_key → ChatContext` registry, prompt dispatch/queueing, turn state,
+    cancellation, permissions, snapshots and lifecycle; `agent_bridge.rs`
+    implements `plangent_agents::SessionHostCallbacks`; `policy.rs` coordinates
+    ACP/`PreToolUse`/filesystem authorization through `plangent-commands`
+    (including `AllProjectsReadOnly` and `require_verified_fs_interception`);
+    `message_builder.rs`, `recovery.rs` and `shell_execution.rs` own prompt
+    assembly, bounded recovery and `run_command` integration. It depends directly
+    on `plangent-agents`, `plangent-commands`, `plangent-settings` and
+    `plangent-projects`, knows no domain role names and consumes domain behavior
+    only through `ChatContext`, `ContextKeyResolver` and `ChatEventSink`.
+  - `server/plangent-assistant/` — the Plangent Assistant domain: `help/`
+    knowledge base access with path-traversal guards, safe inspection and
+    redaction, settings proposals with snapshots/diff/cumulative planning and
+    staleness checks, and `AssistantChatContext` (`FixedReadOnly`,
+    `AllProjectsReadOnly`, verified interception). It registers its context
+    directly in Rust and performs no cross-domain writes; applying proposals
+    belongs to Level 3.
 - **Level 3 — `server/plangent-workflows/`** — the cross-domain workflow layer over
   Levels 0–2. It exports independent compact services instead of a single God
   facade:
@@ -220,7 +240,19 @@ Node composition.
     proposal records `status = 'applied'` and `applied_item_id` in the same
     transaction. Transactional ports `WorkspaceRootsLookup` (Node `workspaces`
     table) and `LibraryProposalBridge` (Node-owned `library_proposals` table) stay
-    temporary Rust ↔ Node boundary traits.
+    temporary Rust ↔ Node boundary traits. `resync_after_regroup_in_tx` performs
+    the regroup synchronization strictly inside a caller-supplied transaction and
+    backup journal without reacquiring the SQLite mutex.
+  - `AssistantWorkflows::apply_settings_proposal` applies one Assistant settings
+    proposal atomically: pre-transaction guards (`prepare_agent_mutation` for
+    `use_proxy`, `instructions.lock_write()` and workspace-root snapshot for
+    `group_id`), one `BEGIN IMMEDIATE` transaction checking the stored snapshot
+    for staleness, all writes through `*_in_tx` primitives (`plangent-settings`,
+    `plangent-projects`, `plangent-assistant`), `resync_after_regroup_in_tx`
+    before `COMMIT` with a shared file backup journal, and best-effort post-commit
+    excludes, group README updates and agent cache refresh. Public contract errors
+    of `Settings`/`Projects`/`plangent-assistant` stay mapped to their HTTP
+    statuses.
   - `ConnectionWorkflows::delete_connection` opens one `BEGIN IMMEDIATE`
     transaction, checks `Projects::is_connection_in_use_in_tx`, then calls
     `plangent_integrations::unchecked::delete_connection_in_tx`, returning
@@ -242,13 +274,17 @@ Node composition.
   It may depend on Levels 0–3. It converts requests, results and errors across the
   boundary, carries progress and cancellation, and hosts `NativeRuntime` composing
   the single `SqliteDatabase`, `SecretVault`, `Integrations`, `Projects`,
-  `Settings`, `Agents`, `AgentInstructions` and the Level 3 workflow services over
-  one shared connection. It exports `NativeSettings`, `NativeProjects`,
-  `NativeWorkflows`, `NativeAgents`, `NativeAgentInstructions`, `NativeCommands`,
-  `Git`, `Terminals`, `Integrations` and `Files`. The remaining temporary
-  Rust ↔ Node bridges live here: `SqliteActiveTasksCounter`,
-  `PrevalidatedDocsHooks`, `SqliteReviewSessionCleaner`, JS session host
-  callbacks, `SqliteWorkspaceRootsLookup` and `SqliteLibraryProposalBridge`.
+  `Settings`, `Agents`, `AgentInstructions`, `ChatService`, `Assistant` and the
+  Level 3 workflow services over one shared connection. It exports `NativeSettings`,
+  `NativeProjects`, `NativeWorkflows`, `NativeAgents`, `NativeAgentInstructions`,
+  `NativeCommands`, `NativeChat`, `NativeAssistant`, `Git`, `Terminals`,
+  `Integrations` and `Files`. The remaining temporary Rust ↔ Node bridges live
+  here: `SqliteActiveTasksCounter`, `PrevalidatedDocsHooks`,
+  `SqliteReviewSessionCleaner`, JS chat context bridges and MCP config, session
+  event fan-out, `SqliteWorkspaceRootsLookup` and `SqliteLibraryProposalBridge`.
+  Node keeps routes, roles, confirmation UI contracts, database migrations and the
+  domain-owned context registrations (`registerChatContext` from the owning core
+  module); the shared chat mechanics and Assistant domain run in Rust.
 
 ### Dependency injection rule
 
@@ -323,8 +359,21 @@ Node's default collation locale to `listLaunchCommands(root, locale)` for orderi
 mise file tasks and decodes the `LaunchCommand[]` JSON returned by the crate's
 `launch/` submodule. The process-wide commands facade shares the heavy-slot queue
 and temporary logs across sessions; process-tree termination uses
-`SystemProcessTree` directly from `plangent-terminals`, while session policy,
-permission cards and approvals stay in Node's `core/agents/sessions/`.
+`SystemProcessTree` directly from `plangent-terminals`. Session policy,
+permission cards, `run_command`/`command_output` and recovery belong to
+`plangent-chat` (`policy.rs`, `shell_execution.rs`, `recovery.rs`) over that
+commands facade, while Node supplies only domain `ChatContext` profiles and
+`prepareTurn`/`prepareCommand` handlers.
+
+For chat it is `infrastructure/chat/adapter.ts`: it owns the single `NativeChat`
+bridge, registers each Node `context_key` through `JsChatContextBridge`,
+forwards events to `core/agents`/WebSockets/`core/feedback`, and resolves legacy
+sessions with `ContextKeyResolver`. For the Assistant it is
+`infrastructure/assistant/adapter.ts`: it configures MCP servers for the Rust
+`AssistantChatContext`, lists agent compatibility through `NativeAssistant`, and
+delegates proposal application to `NativeWorkflows`. The Assistant context itself
+is registered directly in Rust in `plangent-node`'s runtime; Node never evaluates
+its policy or turn state.
 
 The former monolithic Node instruction-library module is dissolved. Its storage
 and resolution moved to `plangent-settings` (SQLite), its built-in texts to

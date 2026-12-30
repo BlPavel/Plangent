@@ -25,7 +25,7 @@ pub use models::{
     CommandsError, CommandsResult, DecisionOutcome, DecisionReasonKind, EvaluateFsRequest,
     EvaluatePermissionRequest, EvaluationDecision, FolderScope, FsOperationKind, LaunchCommand,
     MatchedRuleInfo, PermissionPolicy, RestrictionAction, RestrictionKind, RestrictionMatchMode,
-    RestrictionRule, SlotEntry, SlotStatus, ToolCallContext,
+    RestrictionRule, SlotEntry, SlotStatus, ToolCallContext, WriteScopeRule,
 };
 pub use policy::{
     evaluate_fs_operation, evaluate_permission, extract_command_paths, is_plain_git_command,

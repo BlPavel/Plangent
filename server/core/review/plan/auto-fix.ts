@@ -184,6 +184,7 @@ export async function runPlanReviewAutoFix(
   const config = validatePlanReviewAutoFix(fresh.metadata.plan_review_auto_fix ?? configured);
   if (!config?.enabled) return;
   if (fresh.role !== 'plan-reviewer' || !fresh.task_id || typeof fresh.metadata.plan_review_id !== 'string') return;
+  if (!fresh.project_id) return;
   const projectId = fresh.project_id;
   const taskId = fresh.task_id;
   const reviewId = fresh.metadata.plan_review_id;

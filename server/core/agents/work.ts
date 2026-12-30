@@ -2,7 +2,7 @@ import type { ContentBlock } from '../../models/acp';
 import type { AgentSession, Agent } from '../../models';
 import { getAgent } from '../../infrastructure/settings/adapter';
 import { createSession, getSession, updateSession } from './sessions/sessions';
-import { sendPrompt, startSession, sessionSignals, type SendPromptOptions } from './sessions/host';
+import { sendPrompt, startSession, sessionSignals, type SendPromptOptions } from './contexts';
 import { resolveAgentChoice } from '../settings';
 export { resolveAgentChoice } from '../settings';
 import { DomainError } from '../../models/domain-error';

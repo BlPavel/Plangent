@@ -11,7 +11,7 @@ export function addAgentSessionsSchema(db: Database.Database): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS agent_sessions (
       id TEXT PRIMARY KEY,
-      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
       task_id TEXT REFERENCES tasks(id) ON DELETE CASCADE,
       step_ids TEXT NOT NULL DEFAULT '[]',
       role TEXT NOT NULL,
@@ -27,6 +27,7 @@ export function addAgentSessionsSchema(db: Database.Database): void {
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE INDEX IF NOT EXISTS idx_agent_sessions_task_project ON agent_sessions(task_id, project_id);
+    CREATE INDEX IF NOT EXISTS idx_agent_sessions_role ON agent_sessions(role, updated_at);
     CREATE TABLE IF NOT EXISTS agent_session_events (
       session_id TEXT NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,
       seq INTEGER NOT NULL,

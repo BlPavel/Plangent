@@ -13,9 +13,15 @@ use plangent_platform::db::{DbError, DbResult};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::Value;
 
-use crate::models::{Project, ProjectError, ProjectKind, ProjectsResult, SourceType};
+use crate::models::{
+    GroupRepoLink, GroupRepoLinkCopyRule, Project, ProjectError, ProjectKind, ProjectsResult,
+    SourceType,
+};
 
-use super::{NewProjectRecord, ProjectsRepository, UpdateProjectRecord};
+use super::{
+    NewGroupRepoLink, NewProjectRecord, ProjectsRepository, UpdateGroupRepoLinkRecord,
+    UpdateProjectRecord,
+};
 
 /// Minimal DDL of the `projects` table, mirroring the Node migrations.
 const SCHEMA: &str = "
@@ -45,6 +51,22 @@ CREATE TABLE IF NOT EXISTS projects (
 );
 CREATE INDEX IF NOT EXISTS projects_group ON projects(group_id);
 CREATE INDEX IF NOT EXISTS projects_connection ON projects(connection_id);
+CREATE TABLE IF NOT EXISTS group_repo_links (
+  id TEXT PRIMARY KEY,
+  group_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  upstream_project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  target_project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL DEFAULT 0,
+  copy_files_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(copy_files_json)),
+  after_complete TEXT NOT NULL DEFAULT '',
+  before_start TEXT NOT NULL DEFAULT '',
+  before_finish TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now')),
+  UNIQUE(group_id, upstream_project_id, target_project_id)
+);
+CREATE INDEX IF NOT EXISTS group_repo_links_group_position
+  ON group_repo_links(group_id, position, created_at);
 ";
 
 /// Applies the minimal DDL of `projects` for standalone tests. Idempotent;
@@ -78,44 +100,13 @@ impl SqliteProjectsRepository {
 
     fn list_raw(&self, kind: Option<ProjectKind>) -> ProjectsResult<Vec<RawProject>> {
         self.db
-            .with_connection(|conn| {
-                let mut rows = Vec::new();
-                match kind {
-                    Some(kind) => {
-                        let mut statement = conn.prepare(
-                            "SELECT * FROM projects WHERE kind = ?1 ORDER BY name COLLATE NOCASE",
-                        )?;
-                        let mapped =
-                            statement.query_map(params![kind.as_str()], RawProject::from_row)?;
-                        for row in mapped {
-                            rows.push(row?);
-                        }
-                    }
-                    None => {
-                        let mut statement =
-                            conn.prepare("SELECT * FROM projects ORDER BY name COLLATE NOCASE")?;
-                        let mapped = statement.query_map([], RawProject::from_row)?;
-                        for row in mapped {
-                            rows.push(row?);
-                        }
-                    }
-                }
-                Ok(rows)
-            })
+            .with_connection(|conn| list_projects_conn(conn, kind))
             .map_err(ProjectError::from)
     }
 
     fn get_raw(&self, id: &str) -> ProjectsResult<Option<RawProject>> {
         self.db
-            .with_connection(|conn| {
-                Ok(conn
-                    .query_row(
-                        "SELECT * FROM projects WHERE id = ?1",
-                        params![id],
-                        RawProject::from_row,
-                    )
-                    .optional()?)
-            })
+            .with_connection(|conn| get_project_conn(conn, id))
             .map_err(ProjectError::from)
     }
 }
@@ -132,20 +123,35 @@ impl ProjectsRepository for SqliteProjectsRepository {
         self.get_raw(id)?.map(Project::try_from).transpose()
     }
 
+    fn list_in_tx(&self, tx: &SqliteTransaction<'_>) -> ProjectsResult<Vec<Project>> {
+        let raw = list_projects_conn(tx.conn(), None).map_err(ProjectError::from)?;
+        raw.into_iter().map(Project::try_from).collect()
+    }
+
+    fn get_in_tx(&self, tx: &SqliteTransaction<'_>, id: &str) -> ProjectsResult<Option<Project>> {
+        get_project_conn(tx.conn(), id)
+            .map_err(ProjectError::from)?
+            .map(Project::try_from)
+            .transpose()
+    }
+
     fn get_by_key(&self, key: &str) -> ProjectsResult<Option<Project>> {
         let raw = self
             .db
-            .with_connection(|conn| {
-                Ok(conn
-                    .query_row(
-                        "SELECT * FROM projects WHERE key = ?1 AND kind <> 'group'",
-                        params![key],
-                        RawProject::from_row,
-                    )
-                    .optional()?)
-            })
+            .with_connection(|conn| get_project_by_key_conn(conn, key))
             .map_err(ProjectError::from)?;
         raw.map(Project::try_from).transpose()
+    }
+
+    fn get_by_key_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        key: &str,
+    ) -> ProjectsResult<Option<Project>> {
+        get_project_by_key_conn(tx.conn(), key)
+            .map_err(ProjectError::from)?
+            .map(Project::try_from)
+            .transpose()
     }
 
     fn group_members(&self, group_id: &str) -> ProjectsResult<Vec<Project>> {
@@ -251,6 +257,112 @@ impl ProjectsRepository for SqliteProjectsRepository {
             .map_err(ProjectError::from)?;
         Ok(())
     }
+
+    fn list_group_repo_links(&self, group_id: &str) -> ProjectsResult<Vec<GroupRepoLink>> {
+        let links = self
+            .db
+            .with_connection(|conn| list_group_repo_links_conn(conn, group_id))
+            .map_err(ProjectError::from)?;
+        links.into_iter().map(GroupRepoLink::try_from).collect()
+    }
+
+    fn list_group_repo_links_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        group_id: &str,
+    ) -> ProjectsResult<Vec<GroupRepoLink>> {
+        let links = list_group_repo_links_conn(tx.conn(), group_id).map_err(ProjectError::from)?;
+        links.into_iter().map(GroupRepoLink::try_from).collect()
+    }
+
+    fn get_group_repo_link(&self, id: &str) -> ProjectsResult<Option<GroupRepoLink>> {
+        let raw = self
+            .db
+            .with_connection(|conn| get_group_repo_link_conn(conn, id))
+            .map_err(ProjectError::from)?;
+        raw.map(GroupRepoLink::try_from).transpose()
+    }
+
+    fn get_group_repo_link_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        id: &str,
+    ) -> ProjectsResult<Option<GroupRepoLink>> {
+        let raw = get_group_repo_link_conn(tx.conn(), id).map_err(ProjectError::from)?;
+        raw.map(GroupRepoLink::try_from).transpose()
+    }
+
+    fn insert_group_repo_link_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        record: &NewGroupRepoLink,
+    ) -> ProjectsResult<GroupRepoLink> {
+        insert_group_repo_link_conn(tx.conn(), record)
+    }
+
+    fn update_group_repo_link_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        id: &str,
+        record: &UpdateGroupRepoLinkRecord,
+    ) -> ProjectsResult<Option<GroupRepoLink>> {
+        update_group_repo_link_conn(tx.conn(), id, record)
+    }
+
+    fn delete_group_repo_link_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        id: &str,
+    ) -> ProjectsResult<bool> {
+        let changed = tx
+            .conn()
+            .execute("DELETE FROM group_repo_links WHERE id = ?1", params![id])
+            .map_err(|error| ProjectError::from(DbError::from(error)))?;
+        Ok(changed > 0)
+    }
+}
+
+fn list_projects_conn(conn: &Connection, kind: Option<ProjectKind>) -> DbResult<Vec<RawProject>> {
+    let mut rows = Vec::new();
+    match kind {
+        Some(kind) => {
+            let mut statement = conn
+                .prepare("SELECT * FROM projects WHERE kind = ?1 ORDER BY name COLLATE NOCASE")?;
+            let mapped = statement.query_map(params![kind.as_str()], RawProject::from_row)?;
+            for row in mapped {
+                rows.push(row?);
+            }
+        }
+        None => {
+            let mut statement =
+                conn.prepare("SELECT * FROM projects ORDER BY name COLLATE NOCASE")?;
+            let mapped = statement.query_map([], RawProject::from_row)?;
+            for row in mapped {
+                rows.push(row?);
+            }
+        }
+    }
+    Ok(rows)
+}
+
+fn get_project_conn(conn: &Connection, id: &str) -> DbResult<Option<RawProject>> {
+    Ok(conn
+        .query_row(
+            "SELECT * FROM projects WHERE id = ?1",
+            params![id],
+            RawProject::from_row,
+        )
+        .optional()?)
+}
+
+fn get_project_by_key_conn(conn: &Connection, key: &str) -> DbResult<Option<RawProject>> {
+    Ok(conn
+        .query_row(
+            "SELECT * FROM projects WHERE key = ?1 AND kind <> 'group'",
+            params![key],
+            RawProject::from_row,
+        )
+        .optional()?)
 }
 
 fn insert_project_conn(conn: &Connection, record: &NewProjectRecord) -> DbResult<()> {
@@ -441,6 +553,160 @@ fn encode_json_db(value: &Value) -> DbResult<String> {
     serde_json::to_string(value).map_err(|error| DbError::Query {
         message: error.to_string(),
     })
+}
+
+struct RawGroupRepoLink {
+    id: String,
+    group_id: String,
+    upstream_project_id: String,
+    target_project_id: String,
+    position: i64,
+    copy_files_json: String,
+    after_complete: String,
+    before_start: String,
+    before_finish: String,
+    created_at: String,
+    updated_at: String,
+}
+
+impl RawGroupRepoLink {
+    fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get("id")?,
+            group_id: row.get("group_id")?,
+            upstream_project_id: row.get("upstream_project_id")?,
+            target_project_id: row.get("target_project_id")?,
+            position: row.get("position")?,
+            copy_files_json: row.get("copy_files_json")?,
+            after_complete: row.get("after_complete")?,
+            before_start: row.get("before_start")?,
+            before_finish: row.get("before_finish")?,
+            created_at: row.get("created_at")?,
+            updated_at: row.get("updated_at")?,
+        })
+    }
+}
+
+impl TryFrom<RawGroupRepoLink> for GroupRepoLink {
+    type Error = ProjectError;
+
+    fn try_from(raw: RawGroupRepoLink) -> Result<Self, Self::Error> {
+        let copy_files = serde_json::from_str::<Vec<GroupRepoLinkCopyRule>>(&raw.copy_files_json)
+            .unwrap_or_default();
+        Ok(Self {
+            id: raw.id,
+            group_id: raw.group_id,
+            upstream_project_id: raw.upstream_project_id,
+            target_project_id: raw.target_project_id,
+            position: raw.position,
+            copy_files,
+            after_complete: raw.after_complete,
+            before_start: raw.before_start,
+            before_finish: raw.before_finish,
+            created_at: raw.created_at,
+            updated_at: raw.updated_at,
+        })
+    }
+}
+
+fn list_group_repo_links_conn(
+    conn: &Connection,
+    group_id: &str,
+) -> DbResult<Vec<RawGroupRepoLink>> {
+    let mut statement = conn.prepare(
+        "SELECT * FROM group_repo_links WHERE group_id = ?1 \
+         ORDER BY position ASC, created_at ASC, rowid ASC",
+    )?;
+    let mapped = statement.query_map(params![group_id], RawGroupRepoLink::from_row)?;
+    let mut rows = Vec::new();
+    for row in mapped {
+        rows.push(row?);
+    }
+    Ok(rows)
+}
+
+fn get_group_repo_link_conn(conn: &Connection, id: &str) -> DbResult<Option<RawGroupRepoLink>> {
+    Ok(conn
+        .query_row(
+            "SELECT * FROM group_repo_links WHERE id = ?1",
+            params![id],
+            RawGroupRepoLink::from_row,
+        )
+        .optional()?)
+}
+
+fn insert_group_repo_link_conn(
+    conn: &Connection,
+    record: &NewGroupRepoLink,
+) -> ProjectsResult<GroupRepoLink> {
+    let position = match record.position {
+        Some(position) => position,
+        None => conn
+            .query_row(
+                "SELECT COALESCE(MAX(position), -1) + 1 FROM group_repo_links WHERE group_id = ?1",
+                params![record.group_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .map_err(DbError::from)?,
+    };
+    let copy_files = serde_json::to_string(&record.copy_files)?;
+    conn.execute(
+        "INSERT INTO group_repo_links ( \
+           id, group_id, upstream_project_id, target_project_id, position, \
+           copy_files_json, after_complete, before_start, before_finish \
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            record.id,
+            record.group_id,
+            record.upstream_project_id,
+            record.target_project_id,
+            position,
+            copy_files,
+            record.after_complete,
+            record.before_start,
+            record.before_finish,
+        ],
+    )
+    .map_err(|error| ProjectError::from(DbError::from(error)))?;
+    get_group_repo_link_conn(conn, &record.id)
+        .map_err(ProjectError::from)?
+        .map(GroupRepoLink::try_from)
+        .transpose()?
+        .ok_or_else(|| ProjectError::internal("inserted repo link disappeared"))
+}
+
+fn update_group_repo_link_conn(
+    conn: &Connection,
+    id: &str,
+    record: &UpdateGroupRepoLinkRecord,
+) -> ProjectsResult<Option<GroupRepoLink>> {
+    let copy_files = serde_json::to_string(&record.copy_files)?;
+    let changed = conn
+        .execute(
+            "UPDATE group_repo_links SET \
+               upstream_project_id = ?1, target_project_id = ?2, position = ?3, \
+               copy_files_json = ?4, after_complete = ?5, before_start = ?6, \
+               before_finish = ?7, updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now') \
+             WHERE id = ?8",
+            params![
+                record.upstream_project_id,
+                record.target_project_id,
+                record.position,
+                copy_files,
+                record.after_complete,
+                record.before_start,
+                record.before_finish,
+                id,
+            ],
+        )
+        .map_err(|error| ProjectError::from(DbError::from(error)))?;
+    if changed == 0 {
+        return Ok(None);
+    }
+    get_group_repo_link_conn(conn, id)
+        .map_err(ProjectError::from)?
+        .map(GroupRepoLink::try_from)
+        .transpose()
 }
 
 #[cfg(test)]

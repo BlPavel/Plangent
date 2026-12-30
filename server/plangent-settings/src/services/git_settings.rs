@@ -1,5 +1,6 @@
 //! Hierarchical Git settings: defaults, validation, storage and inheritance.
 
+use plangent_platform::db::sqlite::SqliteTransaction;
 use plangent_projects::models::ProjectKind;
 use plangent_projects::Projects;
 use plangent_utils::regex::{validate_user_pattern, PatternFlags};
@@ -7,7 +8,7 @@ use plangent_utils::regex::{validate_user_pattern, PatternFlags};
 use serde_json::Value;
 
 use crate::models::{
-    GitSettings, PartialGitSettings, ResolvedGitSettings, SettingSource, SettingsError,
+    AppSetting, GitSettings, PartialGitSettings, ResolvedGitSettings, SettingSource, SettingsError,
     SettingsResult, WorkspacePort,
 };
 use crate::repositories::SettingsRepository;
@@ -417,15 +418,37 @@ pub(crate) fn stored_git_settings(value: &Value) -> PartialGitSettings {
     serde_json::from_value(Value::Object(sanitized)).unwrap_or_default()
 }
 
-/// App-wide Git settings; corrupt stored JSON reads as empty settings.
-pub fn global_git_settings(repo: &dyn SettingsRepository) -> SettingsResult<PartialGitSettings> {
-    let Some(setting) = repo.read(GIT_SETTINGS_KEY)? else {
-        return Ok(PartialGitSettings::default());
+fn parse_global_git_setting(setting: Option<AppSetting>) -> PartialGitSettings {
+    let Some(setting) = setting else {
+        return PartialGitSettings::default();
     };
     let Ok(value) = serde_json::from_str::<Value>(&setting.value) else {
-        return Ok(PartialGitSettings::default());
+        return PartialGitSettings::default();
     };
-    Ok(stored_git_settings(&value))
+    stored_git_settings(&value)
+}
+
+/// App-wide Git settings; corrupt stored JSON reads as empty settings.
+pub fn global_git_settings(repo: &dyn SettingsRepository) -> SettingsResult<PartialGitSettings> {
+    Ok(parse_global_git_setting(repo.read(GIT_SETTINGS_KEY)?))
+}
+
+/// App-wide Git settings read inside an active transaction.
+pub fn global_git_settings_in_tx(
+    repo: &dyn SettingsRepository,
+    tx: &SqliteTransaction<'_>,
+) -> SettingsResult<PartialGitSettings> {
+    Ok(parse_global_git_setting(
+        repo.read_in_tx(tx, GIT_SETTINGS_KEY)?,
+    ))
+}
+
+fn encode_global_git_settings(value: &Value) -> SettingsResult<(PartialGitSettings, String)> {
+    let settings = validate_git_settings(value)?;
+    let encoded = serde_json::to_string(&settings).map_err(|error| SettingsError::Internal {
+        message: error.to_string(),
+    })?;
+    Ok((settings, encoded))
 }
 
 /// Validates and stores the app-wide Git settings.
@@ -433,11 +456,19 @@ pub fn save_global_git_settings(
     repo: &dyn SettingsRepository,
     value: &Value,
 ) -> SettingsResult<PartialGitSettings> {
-    let settings = validate_git_settings(value)?;
-    let encoded = serde_json::to_string(&settings).map_err(|error| SettingsError::Internal {
-        message: error.to_string(),
-    })?;
+    let (settings, encoded) = encode_global_git_settings(value)?;
     repo.write(GIT_SETTINGS_KEY, &encoded)?;
+    Ok(settings)
+}
+
+/// Validates and stores the app-wide Git settings inside an active transaction.
+pub fn save_global_git_settings_in_tx(
+    repo: &dyn SettingsRepository,
+    tx: &SqliteTransaction<'_>,
+    value: &Value,
+) -> SettingsResult<PartialGitSettings> {
+    let (settings, encoded) = encode_global_git_settings(value)?;
+    repo.write_in_tx(tx, GIT_SETTINGS_KEY, &encoded)?;
     Ok(settings)
 }
 

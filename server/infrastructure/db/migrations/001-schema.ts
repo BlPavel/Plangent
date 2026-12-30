@@ -15,6 +15,8 @@ import { addTaskRepoBranches } from './028-task-repo-branches';
 import { addIterativeTasks } from './028-iterative-tasks';
 import { addTaskReviewAutoFix } from './028-task-review-auto-fix';
 import { addFeedbackSchema } from './028-feedback';
+import { makeSessionProjectNullable } from './029-nullable-session-project';
+import { addSettingsProposalsSchema } from './030-settings-proposals';
 import { addBranchQuestionRemark } from './012-branch-question-remark';
 import { addWorkspacePortSlot } from './013-workspace-port-slot';
 import { addTaskReviewAgent } from './014-task-review-agent';
@@ -297,6 +299,8 @@ export function migrate(db: Database.Database): void {
   migrateDangerousCommands(db);
   addMultitasks(db);
   addAgentSessionsSchema(db);
+  makeSessionProjectNullable(db);
+  addSettingsProposalsSchema(db);
   addDeviationWorkflow(db);
   addTaskRepoBranches(db);
   addTaskReviewAutoFix(db);

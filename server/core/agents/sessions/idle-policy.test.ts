@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { idleDeadline, idleTimeout, CHAT_IDLE_MS, COMPLETED_WORK_IDLE_MS } from './idle-policy';
+import { idleDeadline, idleTimeout, CHAT_IDLE_MS, COMPLETED_WORK_IDLE_MS } from "../index";
 
 test('only finished execution and document review work receives the one-minute deadline', () => {
   for (const role of ['executor', 'task-reviewer', 'plan-reviewer'] as const) {

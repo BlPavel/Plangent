@@ -14,10 +14,10 @@ test('code fixer rounds, MCP isolation, developer decisions and instruction inhe
   process.env.PLANGENT_DATA_DIR = path.join(root, 'data');
   const { getDb } = await import('../../../infrastructure/db/schema');
   const sessions = await import('../../../core-services').then(() => import('../../../core/agents/sessions/sessions'));
-  const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/host'));
+  const host = await import('../../../core-services').then(() => import("../../../core/agents/index"));
   const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents'));
   const { createProject } = await import('../../../core-services').then(() => import('../../../core/projects'));
-  const { permissionDecision } = await import('../../../core-services').then(() => import('../../../core/agents/sessions/permissions'));
+  const { permissionDecision } = await import('../../../core-services').then(() => import("../../support/permissions"));
   const { createReviewService } = await import('../../../core-services').then(() => import('../../../core/review/code/reviews'));
   const { createReviewStore } = await import('../../../infrastructure/db/repositories/review/code');
   const { mcpRouter, sessionMcpConfig, allowed } = await import('../../../core-services').then(() => import('../../../api/mcp/server'));

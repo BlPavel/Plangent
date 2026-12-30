@@ -14,6 +14,7 @@
 import type {
   Agent,
   AgentPreset,
+  FeedbackSettingsState,
   GitSettings,
   LayoutProfile,
   LibraryItem,
@@ -244,6 +245,26 @@ export function effectiveGitSettings(projectId: string): ResolvedGitSettings {
   return decode(
     settingsRuntime().effectiveGitSettings(projectId),
     { projectCodes: ['validation', 'not_found'] },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Feedback («Замечания») settings
+
+export function getFeedbackSettings(
+  scope: string,
+  scopeId?: string | null,
+): FeedbackSettingsState {
+  return decode(settingsRuntime().getFeedbackSettings(scope, scopeId ?? null));
+}
+
+export function saveFeedbackSettings(
+  scope: string,
+  scopeId: string | undefined,
+  input: unknown,
+): FeedbackSettingsState {
+  return decode(
+    settingsRuntime().saveFeedbackSettings(scope, scopeId ?? null, payload(input)),
   );
 }
 

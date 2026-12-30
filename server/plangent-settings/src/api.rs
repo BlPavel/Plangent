@@ -15,12 +15,13 @@ use serde_json::Value;
 
 use crate::models::{
     AgentChoice, AgentChoiceInput, AgentInput, AgentPatch, AgentPreset, AgentProxySettings,
-    AgentRecord, AppSetting, CodeReviewSkillSelection, ExplicitAgentOverride, GitSettings,
-    InstructionTextState, LibraryAvailability, LibraryItemFilter, LibraryItemRecord,
-    LibraryItemType, LibraryItemWithContent, LibraryScope, MaterialReviewSkillType,
-    PartialGitSettings, ProxyConnection, ResolvedGitSettings, ResolvedInstructionText,
-    ResolvedLibraryItem, ResolvedRestrictionRule, ResolvedReviewSkill, RestrictionRuleInput,
-    RestrictionRuleOverrides, RestrictionRuleRecord, RestrictionScope, ReviewSkillSummary,
+    AgentRecord, AppSetting, CodeReviewSkillSelection, ExplicitAgentOverride,
+    FeedbackSettingsScope, FeedbackSettingsState, GitSettings, InstructionTextState,
+    LibraryAvailability, LibraryItemFilter, LibraryItemRecord, LibraryItemType,
+    LibraryItemWithContent, LibraryScope, MaterialReviewSkillType, PartialGitSettings,
+    ProxyConnection, ResolvedGitSettings, ResolvedInstructionText, ResolvedLibraryItem,
+    ResolvedRestrictionRule, ResolvedReviewSkill, RestrictionRuleInput, RestrictionRuleOverrides,
+    RestrictionRuleRecord, RestrictionScope, ReviewSkillSummary, SaveFeedbackSettingsInput,
     SettingsError, SettingsResult, WorkspacePort,
 };
 use crate::repositories::sqlite::{init_sqlite_schema, SqliteSettingsRepository};
@@ -49,11 +50,34 @@ impl AgentsRepository for EmptyAgentsRepository {
         Ok(Vec::new())
     }
 
+    fn list_in_tx(
+        &self,
+        _tx: &plangent_platform::db::sqlite::SqliteTransaction<'_>,
+        _active_only: bool,
+    ) -> SettingsResult<Vec<AgentRecord>> {
+        Ok(Vec::new())
+    }
+
     fn list_all_including_deleted(&self) -> SettingsResult<Vec<AgentRecord>> {
         Ok(Vec::new())
     }
 
+    fn list_all_including_deleted_in_tx(
+        &self,
+        _tx: &plangent_platform::db::sqlite::SqliteTransaction<'_>,
+    ) -> SettingsResult<Vec<AgentRecord>> {
+        Ok(Vec::new())
+    }
+
     fn get(&self, _id: &str) -> SettingsResult<Option<AgentRecord>> {
+        Ok(None)
+    }
+
+    fn get_in_tx(
+        &self,
+        _tx: &plangent_platform::db::sqlite::SqliteTransaction<'_>,
+        _id: &str,
+    ) -> SettingsResult<Option<AgentRecord>> {
         Ok(None)
     }
 
@@ -64,6 +88,15 @@ impl AgentsRepository for EmptyAgentsRepository {
     }
 
     fn update(&self, _id: &str, _patch: &AgentPatch) -> SettingsResult<Option<AgentRecord>> {
+        Ok(None)
+    }
+
+    fn update_in_tx(
+        &self,
+        _tx: &plangent_platform::db::sqlite::SqliteTransaction<'_>,
+        _id: &str,
+        _patch: &AgentPatch,
+    ) -> SettingsResult<Option<AgentRecord>> {
         Ok(None)
     }
 
@@ -482,6 +515,49 @@ impl Settings {
     /// Validates and writes one of the generic settings keys.
     pub fn write_setting(&self, key: &str, value: &str) -> SettingsResult<()> {
         services::app_settings::write_setting(self.repo.as_ref(), key, value)
+    }
+
+    // Feedback («Замечания») settings
+
+    /// Effective feedback settings of a scope with inheritance sources.
+    pub fn get_feedback_settings(
+        &self,
+        scope: FeedbackSettingsScope,
+        scope_id: Option<&str>,
+    ) -> SettingsResult<FeedbackSettingsState> {
+        let projects = self.projects.as_ref();
+        let lookup_group = |id: &str| -> SettingsResult<Option<Option<String>>> {
+            Ok(projects.get_project(id)?.map(|project| project.group_id))
+        };
+        services::feedback_settings::get_feedback_settings(
+            self.repo.as_ref(),
+            &lookup_group,
+            scope,
+            scope_id,
+        )
+    }
+
+    /// Validates and saves feedback settings of a scope.
+    pub fn save_feedback_settings(
+        &self,
+        scope: FeedbackSettingsScope,
+        scope_id: Option<&str>,
+        input: SaveFeedbackSettingsInput,
+    ) -> SettingsResult<FeedbackSettingsState> {
+        let projects = self.projects.as_ref();
+        let agents = self.agents.as_ref();
+        let lookup_group = |id: &str| -> SettingsResult<Option<Option<String>>> {
+            Ok(projects.get_project(id)?.map(|project| project.group_id))
+        };
+        let lookup_agent = |id: &str| -> SettingsResult<bool> { Ok(agents.get(id)?.is_some()) };
+        services::feedback_settings::save_feedback_settings(
+            self.repo.as_ref(),
+            &lookup_group,
+            &lookup_agent,
+            scope,
+            scope_id,
+            input,
+        )
     }
 
     // Hierarchical Git settings

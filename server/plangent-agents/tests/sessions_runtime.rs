@@ -270,7 +270,7 @@ impl Fixture {
     ) -> AgentSessionRecord {
         self.agents
             .create_session(CreateSessionInput {
-                project_id: "project-1".to_string(),
+                project_id: Some("project-1".to_string()),
                 task_id: None,
                 step_ids: Vec::new(),
                 role: role.to_string(),
@@ -1156,7 +1156,7 @@ async fn missing_and_deleted_agents_cannot_launch_and_proxy_reads_current_settin
     let missing = fixture
         .agents
         .create_session(CreateSessionInput {
-            project_id: "project-1".to_string(),
+            project_id: Some("project-1".to_string()),
             task_id: None,
             step_ids: Vec::new(),
             role: "chat".to_string(),
@@ -1227,4 +1227,138 @@ async fn missing_and_deleted_agents_cannot_launch_and_proxy_reads_current_settin
         .await
         .expect_err("deleted agent cannot launch");
     assert_eq!(deleted.code(), "validation");
+}
+
+#[test]
+fn nullable_project_and_role_listing_through_the_agents_facade() {
+    let fixture = Fixture::new();
+    fixture.add_agent("agent-chat", "Chat", &[], "");
+    let global = fixture
+        .agents
+        .create_session(CreateSessionInput {
+            project_id: None,
+            task_id: None,
+            step_ids: Vec::new(),
+            role: "assistant".to_string(),
+            agent_id: "agent-chat".to_string(),
+            model: String::new(),
+            title: None,
+            policy: "read-only".to_string(),
+            metadata: Value::Null,
+        })
+        .expect("global session");
+    assert_eq!(global.project_id, None);
+    assert_eq!(
+        fixture
+            .agents
+            .get_session(&global.id)
+            .expect("read global session")
+            .project_id,
+        None
+    );
+
+    let project_session = fixture.create_session("agent-chat", "chat", "ask", Value::Null);
+    assert_eq!(project_session.project_id.as_deref(), Some("project-1"));
+
+    let assistants = fixture
+        .agents
+        .list_sessions_by_role("assistant")
+        .expect("assistant sessions");
+    assert_eq!(
+        assistants
+            .iter()
+            .map(|session| session.id.as_str())
+            .collect::<Vec<_>>(),
+        vec![global.id.as_str()]
+    );
+    assert_eq!(assistants[0].project_id, None);
+    let chats = fixture
+        .agents
+        .list_sessions_by_role("chat")
+        .expect("chat sessions");
+    assert_eq!(
+        chats
+            .iter()
+            .map(|session| session.id.as_str())
+            .collect::<Vec<_>>(),
+        vec![project_session.id.as_str()]
+    );
+    assert!(fixture
+        .agents
+        .list_sessions_by_role("missing")
+        .expect("missing role")
+        .is_empty());
+
+    let all = fixture.agents.list_sessions(None).expect("all sessions");
+    assert_eq!(all.len(), 2);
+    let project_only = fixture
+        .agents
+        .list_sessions(Some("project-1"))
+        .expect("project sessions");
+    assert_eq!(
+        project_only
+            .iter()
+            .map(|session| session.id.as_str())
+            .collect::<Vec<_>>(),
+        vec![project_session.id.as_str()]
+    );
+}
+
+#[test]
+fn verified_tool_interception_covers_supported_adapters_and_rejects_custom_agents() {
+    let fixture = Fixture::new();
+    fn config(id: &str, command: &str, acp_command: &str, args: &[&str]) -> AgentRuntimeConfig {
+        AgentRuntimeConfig {
+            id: id.to_string(),
+            name: id.to_string(),
+            acp_command: acp_command.to_string(),
+            acp_args: args.iter().map(|value| (*value).to_string()).collect(),
+            env: BTreeMap::new(),
+            use_proxy: false,
+            command: command.to_string(),
+            update_command: String::new(),
+            model: String::new(),
+            reasoning_effort: String::new(),
+            preset_acp_command: None,
+            preset_acp_args: Vec::new(),
+        }
+    }
+    let supported = [
+        config(
+            "claude-family",
+            "",
+            "npx",
+            &["--yes", "@agentclientprotocol/claude-agent-acp@0.108.0"],
+        ),
+        config(
+            "codex-family",
+            "",
+            "npx",
+            &["--yes", "@agentclientprotocol/codex-acp@2.15.0"],
+        ),
+        config("qwen-family", "", "qwen", &["--acp"]),
+        config("antigravity-family", "agy", "agy", &["acp"]),
+        config("opencode-family", "opencode", "opencode", &["acp"]),
+    ];
+    for config in &supported {
+        fixture.settings.insert_agent(config);
+        assert!(
+            fixture
+                .agents
+                .has_verified_tool_interception(&config.id)
+                .expect("interception check"),
+            "{} must be verified",
+            config.id
+        );
+    }
+    let custom = config("custom-agent", "my-agent", "my-agent", &["--stdio"]);
+    fixture.settings.insert_agent(&custom);
+    assert!(!fixture
+        .agents
+        .has_verified_tool_interception(&custom.id)
+        .expect("custom interception check"));
+    assert!(!fixture
+        .agents
+        .has_verified_tool_interception("missing")
+        .expect("missing interception check"));
 }

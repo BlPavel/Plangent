@@ -17,7 +17,7 @@ test('task reviews share queue lifecycle, survive reload, publish drafts and kee
   const { createTask, getTask } = await import('../../../core-services').then(() => import('../../../core/tasks'));
   const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents'));
   const sessions = await import('../../../core-services').then(() => import('../../../core/agents/sessions/sessions'));
-  const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/host'));
+  const host = await import('../../../core-services').then(() => import("../../../core/agents/index"));
   const { Orchestrator, getOrchestrator } = await import('../../../core-services').then(() => import('../../../core/execution/orchestrator'));
   const queues = await import('../../../core-services').then(() => import('../../../core/execution/queue'));
   const { createPlan, getLatestPlan } = await import('../../../core-services').then(() => import('../../../core/preparation/plans'));

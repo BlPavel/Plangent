@@ -220,6 +220,69 @@ fn sync_unsync_and_rollback_cycle_restores_files() {
 }
 
 #[test]
+fn unsync_item_files_with_backups_captures_removed_and_edited_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    let global = temp.path().join("global");
+    fs::create_dir_all(&root).unwrap();
+    let profile = layout_profile(".agent/skills", ".agent/commands", &global, "AGENTS.md");
+    let active = vec![descriptor("agent-1", "Agent One", true, Some(profile))];
+    let instructions = instructions();
+
+    let skill = item(
+        InstructionKind::Skill,
+        InstructionScope::Project,
+        "demo",
+        "Demo skill",
+        "Skill body",
+        vec![root.clone()],
+    );
+    let main = item(
+        InstructionKind::Main,
+        InstructionScope::Project,
+        "rules",
+        "",
+        "Rule line",
+        vec![root.clone()],
+    );
+    let main_path = root.join("AGENTS.md");
+    fs::write(&main_path, "Custom line\n").unwrap();
+
+    instructions
+        .sync_items_files(&[skill.clone(), main.clone()], &active)
+        .unwrap();
+    let skill_path = root.join(".agent/skills/plangent-demo/SKILL.md");
+    assert!(skill_path.exists());
+    assert!(fs::read_to_string(&main_path)
+        .unwrap()
+        .contains("Rule line"));
+
+    let skill_backups = instructions
+        .unsync_item_files_with_backups(&skill, &active, None)
+        .unwrap();
+    assert!(!skill_path.exists());
+    assert_eq!(skill_backups.len(), 1);
+    assert!(skill_backups[0].previous_bytes_base64.is_some());
+
+    let main_backups = instructions
+        .unsync_item_files_with_backups(&main, &active, None)
+        .unwrap();
+    assert_eq!(main_backups.len(), 1);
+    assert!(main_backups[0].previous_bytes_base64.is_some());
+    assert!(main_path.exists());
+    let remaining = fs::read_to_string(&main_path).unwrap();
+    assert!(remaining.contains("Custom line"));
+    assert!(!remaining.contains("Rule line"));
+
+    instructions.rollback_files(&main_backups).unwrap();
+    assert!(fs::read_to_string(&main_path)
+        .unwrap()
+        .contains("Rule line"));
+    instructions.rollback_files(&skill_backups).unwrap();
+    assert!(skill_path.exists());
+}
+
+#[test]
 fn sync_items_files_rolls_back_first_file_when_second_write_fails() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("project");

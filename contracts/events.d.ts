@@ -120,3 +120,24 @@ export interface FeedbackEvent {
     reason: 'raw_captured' | 'run_updated' | 'cycle_closed' | 'passport_updated';
     runId?: string;
 }
+export type SettingsChangedArea =
+    | 'app_settings'
+    | 'git_settings'
+    | 'roles'
+    | 'queue'
+    | 'feedback'
+    | 'projects'
+    | 'sources'
+    | 'repo_links'
+    | 'agents'
+    | 'restrictions';
+export interface SettingsProposalEvent {
+    type: 'settings_proposal';
+    proposal: import('./assistant').SettingsProposal;
+}
+export interface SettingsChangedEvent {
+    type: 'settings_changed';
+    scope: 'global' | 'group' | 'project' | 'source' | 'agent';
+    targetId: string | null;
+    areas: SettingsChangedArea[];
+}

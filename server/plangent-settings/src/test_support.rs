@@ -56,6 +56,36 @@ impl SettingsRepository for MemorySettingsRepository {
         );
         Ok(())
     }
+
+    fn delete(&self, key: &str) -> SettingsResult<bool> {
+        let mut rows = self.rows.lock().expect("settings mutex");
+        Ok(rows.remove(key).is_some())
+    }
+
+    fn read_in_tx(
+        &self,
+        _tx: &plangent_platform::db::sqlite::SqliteTransaction<'_>,
+        key: &str,
+    ) -> SettingsResult<Option<AppSetting>> {
+        SettingsRepository::read(self, key)
+    }
+
+    fn write_in_tx(
+        &self,
+        _tx: &plangent_platform::db::sqlite::SqliteTransaction<'_>,
+        key: &str,
+        value: &str,
+    ) -> SettingsResult<()> {
+        SettingsRepository::write(self, key, value)
+    }
+
+    fn delete_in_tx(
+        &self,
+        _tx: &plangent_platform::db::sqlite::SqliteTransaction<'_>,
+        key: &str,
+    ) -> SettingsResult<bool> {
+        SettingsRepository::delete(self, key)
+    }
 }
 
 /// Creates a fresh in-memory settings repository behind an `Arc`.
@@ -328,9 +358,24 @@ impl AgentsRepository for MemoryAgentsRepository {
             .collect())
     }
 
+    fn list_in_tx(
+        &self,
+        _tx: &plangent_platform::db::sqlite::SqliteTransaction<'_>,
+        active_only: bool,
+    ) -> SettingsResult<Vec<AgentRecord>> {
+        AgentsRepository::list(self, active_only)
+    }
+
     fn list_all_including_deleted(&self) -> SettingsResult<Vec<AgentRecord>> {
         let agents = self.agents.lock().expect("agents mutex");
         Ok(agents.iter().map(|stored| stored.record.clone()).collect())
+    }
+
+    fn list_all_including_deleted_in_tx(
+        &self,
+        _tx: &plangent_platform::db::sqlite::SqliteTransaction<'_>,
+    ) -> SettingsResult<Vec<AgentRecord>> {
+        AgentsRepository::list_all_including_deleted(self)
     }
 
     fn get(&self, id: &str) -> SettingsResult<Option<AgentRecord>> {
@@ -339,6 +384,14 @@ impl AgentsRepository for MemoryAgentsRepository {
             .iter()
             .find(|stored| !stored.deleted && stored.record.id == id)
             .map(|stored| stored.record.clone()))
+    }
+
+    fn get_in_tx(
+        &self,
+        _tx: &plangent_platform::db::sqlite::SqliteTransaction<'_>,
+        id: &str,
+    ) -> SettingsResult<Option<AgentRecord>> {
+        AgentsRepository::get(self, id)
     }
 
     fn create(&self, input: &AgentInput) -> SettingsResult<AgentRecord> {
@@ -417,6 +470,15 @@ impl AgentsRepository for MemoryAgentsRepository {
             record.active = value;
         }
         Ok(Some(record.clone()))
+    }
+
+    fn update_in_tx(
+        &self,
+        _tx: &plangent_platform::db::sqlite::SqliteTransaction<'_>,
+        id: &str,
+        patch: &AgentPatch,
+    ) -> SettingsResult<Option<AgentRecord>> {
+        AgentsRepository::update(self, id, patch)
     }
 
     fn soft_delete(&self, id: &str) -> SettingsResult<Option<AgentRecord>> {

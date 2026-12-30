@@ -17,7 +17,9 @@ extern crate napi_derive;
 
 mod agent_instructions;
 mod agents;
+mod assistant;
 mod bridge;
+mod chat;
 mod commands;
 mod files;
 mod git;
@@ -30,6 +32,8 @@ mod workflows;
 
 pub use agent_instructions::AgentInstructionsModule;
 pub use agents::AgentsModule;
+pub use assistant::AssistantModule;
+pub use chat::ChatModule;
 pub use commands::CommandsModule;
 pub use files::{FilesModule, NativeWatchEvent};
 pub use git::GitModule;

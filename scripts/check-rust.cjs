@@ -44,7 +44,7 @@ function auditDependencies() {
 // Dependency levels of the Rust workspace:
 // level 0 — static foundation and platform crates with no local dependencies;
 // level 1 — base domain crates, runtimes and configs (horizontal DAG links allowed);
-// level 2 — reserved for future application domains (horizontal DAG links allowed);
+// level 2 — application domains over base crates (horizontal DAG links allowed);
 // level 3 — cross-domain workflows (plangent-workflows);
 // level 4 — the entry/boundary crate plangent-node.
 // A crate at level 0 must not have local dependencies; a crate at level > 0
@@ -55,6 +55,8 @@ const DEPENDENCY_LEVELS = {
   'plangent-builtins': 0,
   'plangent-agent-instructions': 1,
   'plangent-agents': 1,
+  'plangent-assistant': 2,
+  'plangent-chat': 2,
   'plangent-commands': 1,
   'plangent-files': 1,
   'plangent-git': 1,

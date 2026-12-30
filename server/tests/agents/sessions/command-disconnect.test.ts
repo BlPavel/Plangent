@@ -11,7 +11,7 @@ test('MCP run_command waits for approval and cancels when the request closes', a
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'plangent-command-cancel-'));
   process.env.PLANGENT_DATA_DIR = temp;
   const repository = await import('../../../core-services').then(() => import('../../../core/agents/sessions/sessions'));
-  const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/host'));
+  const host = await import('../../../core-services').then(() => import("../../../core/agents/index"));
   const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents'));
   const { createProject } = await import('../../../core-services').then(() => import('../../../core/projects'));
   const { slotStatus } = await import('../../../infrastructure/commands/adapter');

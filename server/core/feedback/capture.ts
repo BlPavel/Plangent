@@ -195,6 +195,61 @@ export function recordTaskActivity(input: TaskActivityInput): void {
   }
 }
 
+/** Chat event subscriber: a started turn records the task activity of tracked stages. */
+export function recordChatThinking(sessionId: string): void {
+  try {
+    const session = getSession(sessionId);
+    recordTaskActivity({
+      sessionId: session.id,
+      projectId: session.project_id ?? undefined,
+      taskId: session.task_id,
+      role: session.role,
+      metadata: session.metadata,
+      agentId: session.agent_id,
+      model: session.model,
+    });
+  } catch (error) {
+    console.error('[feedback] recordChatThinking failed:', error);
+  }
+}
+
+function isInterviewMessage(blocks: unknown[]): boolean {
+  return blocks.some(block => {
+    if (!block || typeof block !== 'object') return false;
+    const meta = (block as { _meta?: unknown })._meta;
+    return !!meta && typeof meta === 'object' && 'plangent_interview' in (meta as Record<string, unknown>);
+  });
+}
+
+/** Chat event subscriber: captures a developer message, skipping interview answers. */
+export function captureChatDeveloperMessage(event: {
+  session_id: string;
+  seq: number;
+  text: string;
+  content_blocks?: unknown[];
+  previous_assistant_text: string;
+}): void {
+  try {
+    if (isInterviewMessage(event.content_blocks ?? [])) return;
+    const session = getSession(event.session_id);
+    if (!session.project_id) return;
+    captureDeveloperMessage({
+      sessionId: session.id,
+      projectId: session.project_id,
+      taskId: session.task_id,
+      role: session.role,
+      metadata: session.metadata,
+      agentId: session.agent_id,
+      model: session.model,
+      seq: event.seq,
+      developerText: event.text,
+      previousAgentText: event.previous_assistant_text,
+    });
+  } catch (error) {
+    console.error('[feedback] captureChatDeveloperMessage failed:', error);
+  }
+}
+
 function insertRemark(
   input: CaptureReviewRemarkInput,
   mode: 'insert' | 'confirm',

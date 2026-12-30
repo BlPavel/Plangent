@@ -29,7 +29,8 @@ mod test_support;
 
 pub use api::Projects;
 pub use models::{
-    ConnectionSummary, CreateFromFolderOptions, DocsSelection, OutputCallback, ParsedRemote,
+    ConnectionSummary, CreateFromFolderOptions, DocsSelection, GroupRepoLink,
+    GroupRepoLinkCopyRule, GroupRepoLinkInput, GroupRepoLinkPatch, OutputCallback, ParsedRemote,
     Project, ProjectError, ProjectGitInspection, ProjectKind, ProjectWithActiveTasks,
     ProjectsResult, SourceType,
 };

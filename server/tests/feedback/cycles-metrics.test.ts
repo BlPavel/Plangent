@@ -33,10 +33,8 @@ import {
   insertRawFeedback,
   listCycleTasks,
   listFeedbackCards,
-  readFeedbackSettingsJson,
   updateFeedbackRun,
   upsertCycleTask,
-  writeFeedbackSettingsJson,
 } from '../../infrastructure/db/repositories/feedback';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -206,15 +204,25 @@ test('feedback settings inherit project → group → global → default, suppor
   assert.equal(chain.sources.raw_buffer_days, 'global');
 
   // Reset removes only the requested own key and returns the inherited value.
-  writeFeedbackSettingsJson('global', undefined, JSON.stringify({
-    capture_enabled: false,
-    min_sample_tasks: 3,
-    extractor_agent: { agent_id: 'global-agent', effort: 'high' },
-  }));
-  writeFeedbackSettingsJson('group', 'g1', JSON.stringify({
-    extractor_agent: { agent_id: 'group-agent', model: 'group-model' },
-    raw_buffer_days: 2,
-  }));
+  const db = getDb();
+  for (const [id, name] of [['global-agent', 'Global Agent'], ['group-agent', 'Group Agent']] as const) {
+    db.prepare('INSERT OR REPLACE INTO agents (id, name, command) VALUES (?, ?, ?)').run(id, name, '');
+  }
+  saveFeedbackSettings('global', undefined, {
+    reset: ['raw_buffer_days'],
+    settings: {
+      capture_enabled: false,
+      min_sample_tasks: 3,
+      extractor_agent: { agent_id: 'global-agent', effort: 'high' },
+    },
+  });
+  saveFeedbackSettings('group', 'g1', {
+    reset: ['min_sample_tasks'],
+    settings: {
+      extractor_agent: { agent_id: 'group-agent', model: 'group-model' },
+      raw_buffer_days: 2,
+    },
+  });
   const beforeReset = getFeedbackSettings('group', 'g1');
   assert.deepEqual(beforeReset.values.extractor_agent, { agent_id: 'group-agent', model: 'group-model' });
   assert.equal(beforeReset.sources.extractor_agent, 'own');
@@ -231,7 +239,10 @@ test('feedback settings inherit project → group → global → default, suppor
   assert.deepEqual(afterAllReset.own, {});
   assert.equal(afterAllReset.values.raw_buffer_days, 7);
   assert.equal(afterAllReset.sources.raw_buffer_days, 'default');
-  assert.equal(readFeedbackSettingsJson('group', 'g1'), null);
+  assert.equal(
+    db.prepare("SELECT value FROM app_settings WHERE key = 'feedback_settings:g1'").get(),
+    undefined,
+  );
 
   // Explicit null is an own override, different from removing the override.
   const explicitNull = saveFeedbackSettings('group', 'g1', { settings: { extractor_agent: null } });

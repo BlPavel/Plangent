@@ -33,6 +33,7 @@ import { browseRouter } from './routes/browse';
 import { uploadRouter } from './routes/upload';
 import { clipboardRouter } from './routes/clipboard';
 import { settingsRouter } from './routes/settings';
+import { assistantRouter } from './routes/assistant';
 import { orchestratorRouter, queuesRouter } from './routes/orchestrator';
 import { multitasksRouter } from './routes/multitasks';
 import { iterativeRouter, iterativeTasksRouter } from './routes/iterative';
@@ -99,6 +100,7 @@ export function createApp() {
   app.use('/api/queues', queuesRouter);
   app.use('/api/terminals', terminalsRouter);
   app.use('/api/library', libraryRouter);
+  app.use('/api/assistant', assistantRouter);
   app.use('/api/feedback', feedbackRouter);
   app.use('/api/browse', browseRouter);
   app.use('/api/clipboard', clipboardRouter);

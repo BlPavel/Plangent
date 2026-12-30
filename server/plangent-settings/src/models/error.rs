@@ -114,6 +114,7 @@ impl From<ProjectError> for SettingsError {
             ProjectError::ExistingClone { message } | ProjectError::Conflict { message } => {
                 Self::Conflict { message }
             }
+            ProjectError::NotFound { message } => Self::NotFound { message },
             ProjectError::Cancelled => Self::Internal {
                 message: error.to_string(),
             },

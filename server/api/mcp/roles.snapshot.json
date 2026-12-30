@@ -150,6 +150,14 @@
   "restriction-librarian": [
     "propose_restriction_rule"
   ],
+  "assistant": [
+    "read_plangent_help",
+    "list_plangent_help",
+    "get_plangent_overview",
+    "get_plangent_target_settings",
+    "propose_settings_change",
+    "propose_restriction_rule"
+  ],
   "planner": [
     "get_interview_guide",
     "get_plan",

@@ -1,5 +1,7 @@
 //! Agent catalog CRUD, validation and single-domain mutations.
 
+use plangent_platform::db::sqlite::SqliteTransaction;
+
 use crate::models::{
     duplicate_agent_name_error, AgentInput, AgentPatch, AgentRecord, AgentUpdateOutcome,
     DeletedAgentRecord, SettingsResult,
@@ -14,14 +16,41 @@ pub fn list_agents(
     repo.list(active_only)
 }
 
+/// Lists non-deleted agents inside an active transaction.
+pub fn list_agents_in_tx(
+    repo: &dyn AgentsRepository,
+    tx: &SqliteTransaction<'_>,
+    active_only: bool,
+) -> SettingsResult<Vec<AgentRecord>> {
+    repo.list_in_tx(tx, active_only)
+}
+
 /// Lists every agent row, including soft-deleted records.
 pub fn list_all_agents(repo: &dyn AgentsRepository) -> SettingsResult<Vec<AgentRecord>> {
     repo.list_all_including_deleted()
 }
 
+/// Lists every agent row including soft-deleted records inside an active
+/// transaction.
+pub fn list_all_agents_in_tx(
+    repo: &dyn AgentsRepository,
+    tx: &SqliteTransaction<'_>,
+) -> SettingsResult<Vec<AgentRecord>> {
+    repo.list_all_including_deleted_in_tx(tx)
+}
+
 /// Reads one non-deleted agent.
 pub fn get_agent(repo: &dyn AgentsRepository, id: &str) -> SettingsResult<Option<AgentRecord>> {
     repo.get(id)
+}
+
+/// Reads one non-deleted agent inside an active transaction.
+pub fn get_agent_in_tx(
+    repo: &dyn AgentsRepository,
+    tx: &SqliteTransaction<'_>,
+    id: &str,
+) -> SettingsResult<Option<AgentRecord>> {
+    repo.get_in_tx(tx, id)
 }
 
 fn ensure_unique_name(
@@ -46,6 +75,20 @@ pub fn create_agent(repo: &dyn AgentsRepository, input: AgentInput) -> SettingsR
     repo.create(&input)
 }
 
+fn outcome(current: AgentRecord, updated: AgentRecord) -> AgentUpdateOutcome {
+    let connection_changed = current.acp_command != updated.acp_command
+        || current.acp_args != updated.acp_args
+        || current.env != updated.env
+        || current.use_proxy != updated.use_proxy;
+    let install_changed =
+        current.command != updated.command || current.update_command != updated.update_command;
+    AgentUpdateOutcome {
+        agent: updated,
+        connection_changed,
+        install_changed,
+    }
+}
+
 /// Validates and updates an agent, returning the updated record and the
 /// connection/install change flags for Level 3 workflows.
 pub fn update_agent(
@@ -65,17 +108,35 @@ pub fn update_agent(
     let Some(updated) = repo.update(id, &patch)? else {
         return Ok(None);
     };
-    let connection_changed = current.acp_command != updated.acp_command
-        || current.acp_args != updated.acp_args
-        || current.env != updated.env
-        || current.use_proxy != updated.use_proxy;
-    let install_changed =
-        current.command != updated.command || current.update_command != updated.update_command;
-    Ok(Some(AgentUpdateOutcome {
-        agent: updated,
-        connection_changed,
-        install_changed,
-    }))
+    Ok(Some(outcome(current, updated)))
+}
+
+/// Validates and updates an agent inside an active transaction.
+pub fn update_agent_in_tx(
+    repo: &dyn AgentsRepository,
+    tx: &SqliteTransaction<'_>,
+    id: &str,
+    patch: AgentPatch,
+) -> SettingsResult<Option<AgentUpdateOutcome>> {
+    let Some(current) = repo.get_in_tx(tx, id)? else {
+        return Ok(None);
+    };
+    patch.validate()?;
+    if let Some(name) = &patch.name {
+        if name != &current.name {
+            let agents = repo.list_in_tx(tx, false)?;
+            if agents
+                .iter()
+                .any(|agent| agent.name == *name && agent.id != id)
+            {
+                return Err(duplicate_agent_name_error());
+            }
+        }
+    }
+    let Some(updated) = repo.update_in_tx(tx, id, &patch)? else {
+        return Ok(None);
+    };
+    Ok(Some(outcome(current, updated)))
 }
 
 fn deleted_display_name(name: &str, id: &str) -> String {

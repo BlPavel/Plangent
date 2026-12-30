@@ -17,6 +17,8 @@
  * The database schema is loaded lazily: importing this module must not capture
  * `PLANGENT_DATA_DIR` before a test or the composition root configures it.
  */
+import fs from 'node:fs';
+import path from 'node:path';
 import type { NativeCallResult, NativeExternalVaultCallbacks, NativeRuntime, NativeVaultConfig } from './addon';
 import { loadNativeAddon } from './addon';
 import { DevFileVault, InMemoryVault, getSecretVault, type SecretVault } from '../secrets';
@@ -106,6 +108,27 @@ function syncVault(target: NativeRuntime): void {
   configuredVault = vault;
 }
 
+/** Locates the bundled `help/` assistant knowledge base. */
+function resolveHelpDir(): string | null {
+  const configured = process.env.PLANGENT_HELP_DIR?.trim();
+  if (configured) return configured;
+  const resources = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  if (resources) {
+    const packaged = path.join(resources, 'help');
+    if (fs.existsSync(path.join(packaged, 'index.json'))) return packaged;
+  }
+  let directory = __dirname;
+  for (let depth = 0; depth < 10; depth += 1) {
+    const candidate = path.join(directory, 'help');
+    if (fs.existsSync(path.join(candidate, 'index.json'))) return candidate;
+    const parent = path.dirname(directory);
+    if (parent === directory) break;
+    directory = parent;
+  }
+  const fromCwd = path.resolve(process.cwd(), 'help');
+  return fs.existsSync(path.join(fromCwd, 'index.json')) ? fromCwd : null;
+}
+
 /**
  * Ensures the migrations ran, opens the shared native runtime once and mirrors
  * the active vault. Reopening after `closeDb()` is lazy.
@@ -119,7 +142,7 @@ export function ensureNativeRuntime(): NativeRuntime {
     database.onDbClose(() => closeRuntime(target));
   }
   if (!opened) {
-    decode(target.open(database.DB_PATH, database.DATA_DIR));
+    decode(target.open(database.DB_PATH, database.DATA_DIR, resolveHelpDir()));
     opened = true;
     hookDirectClose(handle, target);
   }

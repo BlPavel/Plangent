@@ -427,7 +427,7 @@ export function createReviewService(records = createCodeReviewRepository(), depe
     if (!['code-fixer', 'task-chat', 'errand', 'task-reviewer'].includes(session.role)) throw new DomainError('Code review role required', 403);
     const row = queries.rowSelectCodeReviewRound(session.id) as { review_id: string } | undefined;
     if (!row) throw new DomainError('Chat is not bound to a review', 403);
-    return reviewFor(session.project_id, row.review_id);
+    return reviewFor(session.project_id!, row.review_id);
   }
   function waitingItems(reviewId: string) {
     const queued = new Set(store.listMessages(reviewId).filter(message => message.author === 'developer' && !message.sent).map(message => message.item_id));
@@ -561,7 +561,7 @@ export function createReviewService(records = createCodeReviewRepository(), depe
       : CODE_FIXER_PROTOCOL;
     const hasGitLab = assigned.some(item => item.external_source === 'gitlab');
     const mrReplyInstruction = hasGitLab
-      ? resolveMrReplyInstruction(session.project_id).trim()
+      ? resolveMrReplyInstruction(session.project_id!).trim()
       : '';
     return reviewBrief([
       ...protocol,
@@ -593,9 +593,9 @@ export function createReviewService(records = createCodeReviewRepository(), depe
   /** reply_review_item: the agent's message in the item's thread; the thread then waits for the developer. */
   async function replyItem(session: AgentSession, itemId: string, input: { kind?: unknown; text?: unknown; options?: unknown; files?: unknown; external_reply?: unknown }) {
     if (session.role === 'task-reviewer' && input.kind === 'change') throw new DomainError('Reviewers can only discuss findings', 403);
-    return exclusive(session.project_id, async () => {
+    return exclusive(session.project_id!, async () => {
       const { review, item } = assignedItem(session, itemId);
-      const { info } = await context(session.project_id);
+      const { info } = await context(session.project_id!);
       editable(review, info);
       const { kind, text } = parseReply(input);
       if (item.status !== 'sent') throw new DomainError('Item is not waiting for you', 409);

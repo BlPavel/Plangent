@@ -10,8 +10,8 @@ use serde_json::Value;
 pub struct AgentSessionRecord {
     /// Session identifier.
     pub id: String,
-    /// Owning project identifier.
-    pub project_id: String,
+    /// Owning project identifier, when the session belongs to a project.
+    pub project_id: Option<String>,
     /// Owning task identifier, when the session belongs to a task.
     pub task_id: Option<String>,
     /// Plan step identifiers associated with the session.
@@ -82,8 +82,8 @@ pub struct QueuedPromptRecord {
 /// Input for creating a session row.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CreateSessionInput {
-    /// Owning project identifier.
-    pub project_id: String,
+    /// Owning project identifier; `None` for global sessions.
+    pub project_id: Option<String>,
     /// Owning task identifier.
     pub task_id: Option<String>,
     /// Plan step identifiers.
@@ -229,7 +229,7 @@ mod tests {
     fn session_record_round_trips_and_event_type_uses_contract_field() {
         let session = AgentSessionRecord {
             id: "session-1".to_string(),
-            project_id: "project-1".to_string(),
+            project_id: Some("project-1".to_string()),
             task_id: Some("task-1".to_string()),
             step_ids: vec!["step-1".to_string()],
             role: "chat".to_string(),
@@ -247,6 +247,7 @@ mod tests {
         };
         let value = serde_json::to_value(&session).expect("session value");
         assert_eq!(value["step_ids"], json!(["step-1"]));
+        assert_eq!(value["project_id"], json!("project-1"));
         assert_eq!(value["task_id"], json!("task-1"));
         assert_eq!(value["last_message_at"], json!("2026-01-01T00:00:01.000Z"));
         let restored: AgentSessionRecord =
@@ -277,11 +278,21 @@ mod tests {
             "policy": "ask"
         }))
         .expect("deserialize create input");
+        assert_eq!(input.project_id.as_deref(), Some("project-1"));
         assert_eq!(input.task_id, None);
         assert!(input.step_ids.is_empty());
         assert_eq!(input.model, "");
         assert_eq!(input.title, None);
         assert_eq!(input.metadata, Value::Null);
+
+        let global: CreateSessionInput = serde_json::from_value(json!({
+            "project_id": null,
+            "role": "assistant",
+            "agent_id": "agent-claude",
+            "policy": "read-only"
+        }))
+        .expect("deserialize global create input");
+        assert_eq!(global.project_id, None);
 
         let mut patch = SessionPatch::default();
         assert!(patch.is_empty());

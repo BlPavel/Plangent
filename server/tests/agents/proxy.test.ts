@@ -94,7 +94,7 @@ test('proxy passwords round-trip through the external desktop vault and survive 
 
 test('missing proxy records a session error and route changes hold off new launches until saved', async t => {
   await import('../../core-services');
-  const host = await import('../../core/agents/sessions/host');
+  const host = await import("../../core/agents/index");
   const sessions = await import('../../core/agents/sessions/sessions');
   sessions.initSessions();
   const { createProject } = await import('../../core/projects');

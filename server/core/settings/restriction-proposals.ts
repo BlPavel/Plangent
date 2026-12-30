@@ -1,6 +1,7 @@
 import type { AgentSession, RestrictionDraft, RestrictionProposal, RestrictionProposalResolution } from '@contracts';
 import { DomainError } from '../../models/domain-error';
 import { createRestrictionRule, listRestrictionRules } from '../../infrastructure/settings/adapter';
+import { broadcast } from '../shared';
 
 interface SettingsDependencies {
   getProject(id: string): { id: string; name: string; kind: string } | null | undefined;
@@ -43,9 +44,40 @@ export function buildRestrictionProposal(session: AgentSession, input: unknown, 
   if (isGlobalRestrictionChat(session)) {
     return { rule, scope: 'global', targetId: null, targetName: null, explanation: explanation.trim() };
   }
+  if (!session.project_id) throw new DomainError('Проект или группа не найдены', 404);
   const target = moduleDependencies.getProject(session.project_id);
   if (!target || target.kind === 'source') throw new DomainError('Проект или группа не найдены', 404);
   return { rule, scope: target.kind as 'project' | 'group', targetId: target.id, targetName: target.name, explanation: explanation.trim() };
+}
+
+/** Builds a restriction proposal for the global Assistant with an explicit target. */
+export function buildAssistantRestrictionProposal(
+  session: AgentSession,
+  input: unknown,
+  explanation: unknown,
+  scopeInput: unknown,
+  targetIdInput: unknown,
+): RestrictionProposal {
+  if (session.role !== 'assistant') throw new DomainError('Предложение доступно только Помощнику', 400);
+  if (typeof explanation !== 'string' || !explanation.trim()) throw new DomainError('Добавьте объяснение правила', 400);
+  const rule = draft(input);
+  if (scopeInput !== 'global' && scopeInput !== 'group' && scopeInput !== 'project') {
+    throw new DomainError('Укажите область правила: global, group или project', 400);
+  }
+  if (scopeInput === 'global') {
+    if (targetIdInput !== undefined && targetIdInput !== null && targetIdInput !== '') {
+      throw new DomainError('Глобальное правило не должно указывать target_id', 400);
+    }
+    return { rule, scope: 'global', targetId: null, targetName: null, explanation: explanation.trim() };
+  }
+  if (typeof targetIdInput !== 'string' || !targetIdInput.trim()) {
+    throw new DomainError('Укажите target_id для правила группы или проекта', 400);
+  }
+  const targetId = targetIdInput.trim();
+  const target = moduleDependencies.getProject(targetId);
+  if (!target || target.kind === 'source') throw new DomainError('Проект или группа не найдены', 404);
+  if (target.kind !== scopeInput) throw new DomainError('Цель правила не соответствует области', 400);
+  return { rule, scope: scopeInput, targetId, targetName: target.name, explanation: explanation.trim() };
 }
 
 export function resolveRestrictionProposal(sessionId: string, seq: number, input: unknown): RestrictionProposalResolution {
@@ -53,7 +85,7 @@ export function resolveRestrictionProposal(sessionId: string, seq: number, input
   let session: AgentSession;
   try { session = moduleDependencies.getSession(sessionId); }
   catch { throw new DomainError('Чат не найден', 404); }
-  if (!isRestrictionChat(session)) throw new DomainError('Предложение не найдено', 404);
+  if (!isRestrictionChat(session) && session.role !== 'assistant') throw new DomainError('Предложение не найдено', 404);
   const events = moduleDependencies.history(sessionId);
   const proposal = events.find(event => event.seq === seq && event.type === 'propose_restriction_rule')?.payload.restrictionProposal as RestrictionProposal | undefined;
   if (!proposal) throw new DomainError('Предложение не найдено', 404);
@@ -68,9 +100,14 @@ export function resolveRestrictionProposal(sessionId: string, seq: number, input
     return resolved;
   }
   const result: RestrictionProposalResolution = { proposalSeq: seq, status };
+  let appliedTarget: { scope: RestrictionProposal['scope']; targetId: string | null } | undefined;
   if (action === 'apply') {
-    // Derive the level from the session, regardless of fields sent by the agent or client.
-    const { scope, targetId, rule: fields } = buildRestrictionProposal(session, rule, proposal.explanation);
+    // Derive the level from the stored session/proposal, regardless of client fields.
+    const resolvedProposal = session.role === 'assistant'
+      ? buildAssistantRestrictionProposal(session, rule, proposal.explanation, proposal.scope, proposal.targetId)
+      : buildRestrictionProposal(session, rule, proposal.explanation);
+    const { scope, targetId, rule: fields } = resolvedProposal;
+    appliedTarget = { scope, targetId };
     // An equivalent enabled rule also covers retries after a restart between save and event write.
     const existing = listRestrictionRules(scope, targetId ?? undefined).find(({ rule }) =>
       rule.scope === scope && rule.target_id === targetId && rule.enabled
@@ -79,5 +116,13 @@ export function resolveRestrictionProposal(sessionId: string, seq: number, input
     result.ruleId = existing?.rule.id ?? createRestrictionRule({ ...fields, scope, target_id: targetId, enabled: true }).id;
   }
   moduleDependencies.addEvent(sessionId, 'restriction_proposal_resolved', { restrictionResolution: result });
+  if (appliedTarget) {
+    broadcast({
+      type: 'settings_changed',
+      scope: appliedTarget.scope,
+      targetId: appliedTarget.targetId,
+      areas: ['restrictions'],
+    });
+  }
   return result;
 }

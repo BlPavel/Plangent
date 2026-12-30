@@ -140,7 +140,20 @@ impl AgentSessionsRepository for MemoryAgentSessionsRepository {
             .sessions
             .iter()
             .rev()
-            .filter(|session| project_id.is_none_or(|project| session.project_id == project))
+            .filter(|session| {
+                project_id.is_none_or(|project| session.project_id.as_deref() == Some(project))
+            })
+            .map(|session| Self::session_with_activity(&state, session))
+            .collect())
+    }
+
+    fn list_sessions_by_role(&self, role: &str) -> AgentsResult<Vec<AgentSessionRecord>> {
+        let state = self.state.lock().expect("memory sessions mutex");
+        Ok(state
+            .sessions
+            .iter()
+            .rev()
+            .filter(|session| session.role == role)
             .map(|session| Self::session_with_activity(&state, session))
             .collect())
     }
@@ -156,7 +169,8 @@ impl AgentSessionsRepository for MemoryAgentSessionsRepository {
             .iter()
             .rev()
             .filter(|session| {
-                session.project_id == project_id && session.task_id.as_deref() == Some(task_id)
+                session.project_id.as_deref() == Some(project_id)
+                    && session.task_id.as_deref() == Some(task_id)
             })
             .map(|session| Self::session_with_activity(&state, session))
             .collect())

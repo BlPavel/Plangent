@@ -399,6 +399,12 @@ impl AgentsModule {
         current_agents().is_some_and(|agents| agents.session_live(&session_id))
     }
 
+    /// Whether the agent's adapter supports verified tool interception.
+    #[napi]
+    pub fn has_verified_tool_interception(&self, agent_id: String) -> NativeCallResult {
+        call(move |agents| agents.has_verified_tool_interception(&agent_id))
+    }
+
     /// Runs one idle sweep with an optional explicit clock value.
     #[napi]
     pub async fn stop_idle_sessions(&self, now_ms: Option<i64>) -> NativeCallResult {

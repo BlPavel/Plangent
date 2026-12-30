@@ -34,7 +34,7 @@ pub const RESTART_REASON: &str = "Приложение перезапущено.
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS agent_sessions (
   id TEXT PRIMARY KEY,
-  project_id TEXT NOT NULL,
+  project_id TEXT,
   task_id TEXT,
   step_ids TEXT NOT NULL DEFAULT '[]',
   role TEXT NOT NULL,
@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS agent_sessions (
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_agent_sessions_task_project ON agent_sessions(task_id, project_id);
+CREATE INDEX IF NOT EXISTS idx_agent_sessions_role ON agent_sessions(role, updated_at);
 CREATE TABLE IF NOT EXISTS agent_session_events (
   session_id TEXT NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,
   seq INTEGER NOT NULL,
@@ -124,7 +125,7 @@ fn serialize_json<T: serde::Serialize>(value: &T) -> AgentsResult<String> {
 
 struct RawSession {
     id: String,
-    project_id: String,
+    project_id: Option<String>,
     task_id: Option<String>,
     step_ids: String,
     role: String,
@@ -290,6 +291,23 @@ impl AgentSessionsRepository for SqliteAgentSessionsRepository {
                 for row in mapped {
                     rows.push(row?);
                 }
+            }
+            Ok(rows)
+        })?;
+        decode_sessions(raw)
+    }
+
+    fn list_sessions_by_role(&self, role: &str) -> AgentsResult<Vec<AgentSessionRecord>> {
+        let sql = format!(
+            "{SESSIONS_WITH_ACTIVITY} WHERE s.role = ?1 \
+             ORDER BY s.created_at DESC, s.rowid DESC"
+        );
+        let raw = self.db.with_connection(|conn| {
+            let mut statement = conn.prepare(&sql)?;
+            let mapped = statement.query_map(params![role], RawSession::from_row)?;
+            let mut rows = Vec::new();
+            for row in mapped {
+                rows.push(row?);
             }
             Ok(rows)
         })?;

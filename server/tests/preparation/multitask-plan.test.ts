@@ -29,7 +29,7 @@ test('group plans validate @repo repositories and preparation permissions follow
     const planFile = await import('../../core/preparation/plan-file');
     const plans = await import('../../core/preparation/plans');
     const { buildPrompt, planningToolContext } = await import('../../core/preparation/prompts');
-    const permissions = await import('../../core/agents/sessions/permissions');
+    const permissions = await import("../support/permissions");
     const settings = await import('../../core/settings');
     stopWatchPlanFile = planFile.stopWatchPlanFile;
     initQueues();

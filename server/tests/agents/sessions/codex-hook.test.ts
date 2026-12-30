@@ -57,7 +57,7 @@ test('the installed Codex adapter checks a native file read before execution', {
   process.env.PLANGENT_URL = url;
   await import('../../../core-services');
   const api = await import('../../../core/agents');
-  const host = await import('../../../core/agents/sessions/host');
+  const host = await import("../../../core/agents/index");
   const { createProject } = await import('../../../core/projects');
   const { closeDb } = await import('../../../infrastructure/db/schema');
   try {

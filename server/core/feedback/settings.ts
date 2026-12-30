@@ -5,12 +5,7 @@ import type {
   FeedbackSettingsState,
 } from '../../models/feedback';
 import { DomainError } from '../../models/domain-error';
-import { getProject } from '../projects';
-import {
-  deleteFeedbackSettingsJson,
-  readFeedbackSettingsJson,
-  writeFeedbackSettingsJson,
-} from '../../infrastructure/db/repositories/feedback';
+import * as adapter from '../../infrastructure/settings/adapter';
 
 export type FeedbackSettingsScope = 'global' | FeedbackScope;
 
@@ -44,15 +39,6 @@ type AgentLookup = (id: string) => unknown | null;
 
 function hasOwn(object: object, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(object, key);
-}
-
-function assertScope(scope: FeedbackSettingsScope, scopeId?: string): void {
-  if (scope !== 'global' && scope !== 'group' && scope !== 'project') {
-    throw new DomainError('Invalid feedback settings scope', 400);
-  }
-  if (scope !== 'global' && (typeof scopeId !== 'string' || !scopeId.trim())) {
-    throw new DomainError('scopeId is required for scoped feedback settings', 400);
-  }
 }
 
 function validateAgentSelection(
@@ -139,46 +125,6 @@ export function validateFeedbackSettingsPatch(
   return result;
 }
 
-function parseStoredSettings(raw: string | null): Partial<FeedbackSettings> {
-  if (!raw) return {};
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return {};
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-  const record = parsed as Record<string, unknown>;
-  const own: Partial<FeedbackSettings> = {};
-  if (typeof record.capture_enabled === 'boolean') own.capture_enabled = record.capture_enabled;
-  if (typeof record.min_sample_tasks === 'number'
-    && Number.isInteger(record.min_sample_tasks)
-    && record.min_sample_tasks >= 1) {
-    own.min_sample_tasks = record.min_sample_tasks;
-  }
-  if (typeof record.raw_buffer_days === 'number'
-    && Number.isInteger(record.raw_buffer_days)
-    && record.raw_buffer_days >= 0) {
-    own.raw_buffer_days = record.raw_buffer_days;
-  }
-  for (const key of ['extractor_agent', 'analyzer_agent'] as const) {
-    if (!hasOwn(record, key)) continue;
-    const value = record[key];
-    if (value === null) {
-      own[key] = null;
-      continue;
-    }
-    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
-    const selection = value as Record<string, unknown>;
-    if (typeof selection.agent_id !== 'string' || !selection.agent_id.trim()) continue;
-    const normalized: FeedbackAgentSelection = { agent_id: selection.agent_id };
-    if (typeof selection.model === 'string' && selection.model.length > 0) normalized.model = selection.model;
-    if (typeof selection.effort === 'string' && selection.effort.length > 0) normalized.effort = selection.effort;
-    own[key] = normalized;
-  }
-  return own;
-}
-
 function resolveField<K extends FeedbackSettingKey>(
   scope: FeedbackSettingsScope,
   key: K,
@@ -221,24 +167,23 @@ export function resolveFeedbackSettingsState(
   return { own: { ...own }, values, sources };
 }
 
-function groupIdForProject(projectId: string): string | null {
-  const project = getProject(projectId);
-  if (!project) throw new DomainError('Project not found', 404);
-  return project.group_id;
+function asDomainError(error: unknown): never {
+  if (error instanceof DomainError) throw error;
+  if (error instanceof Error) {
+    const status = (error as { status?: unknown }).status;
+    if (typeof status === 'number' && status >= 400 && status < 500) {
+      throw new DomainError(error.message, status);
+    }
+  }
+  throw error;
 }
 
 export function getFeedbackSettings(scope: FeedbackSettingsScope, scopeId?: string): FeedbackSettingsState {
-  assertScope(scope, scopeId);
-  const global = parseStoredSettings(readFeedbackSettingsJson('global'));
-  if (scope === 'global') return resolveFeedbackSettingsState('global', { global });
-  if (scope === 'group') {
-    const group = parseStoredSettings(readFeedbackSettingsJson('group', scopeId));
-    return resolveFeedbackSettingsState('group', { group, global });
+  try {
+    return adapter.getFeedbackSettings(scope, scopeId);
+  } catch (error) {
+    asDomainError(error);
   }
-  const project = parseStoredSettings(readFeedbackSettingsJson('project', scopeId));
-  const groupId = groupIdForProject(scopeId as string);
-  const group = groupId ? parseStoredSettings(readFeedbackSettingsJson('group', groupId)) : {};
-  return resolveFeedbackSettingsState('project', { project, group, global });
 }
 
 export function saveFeedbackSettings(
@@ -246,27 +191,9 @@ export function saveFeedbackSettings(
   scopeId: string | undefined,
   patch: SaveFeedbackSettingsInput,
 ): FeedbackSettingsState {
-  assertScope(scope, scopeId);
-  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
-    throw new DomainError('Invalid feedback settings payload', 400);
+  try {
+    return adapter.saveFeedbackSettings(scope, scopeId, patch);
+  } catch (error) {
+    asDomainError(error);
   }
-  const reset = patch.reset ?? [];
-  if (!Array.isArray(reset)) throw new DomainError('reset must be an array', 400);
-  for (const key of reset) {
-    if (!(FEEDBACK_SETTING_KEYS as readonly unknown[]).includes(key)) {
-      throw new DomainError(`Unknown feedback setting: ${String(key)}`, 400);
-    }
-  }
-  const normalized = patch.settings === undefined ? {} : validateFeedbackSettingsPatch(patch.settings);
-  const normalizedScopeId = scope === 'global' ? undefined : scopeId;
-  const own: Partial<FeedbackSettings> = {
-    ...parseStoredSettings(readFeedbackSettingsJson(scope, normalizedScopeId)),
-  };
-  for (const key of reset) delete own[key];
-  for (const key of Object.keys(normalized) as FeedbackSettingKey[]) {
-    if (normalized[key] !== undefined) Object.assign(own, { [key]: normalized[key] });
-  }
-  if (Object.keys(own).length === 0) deleteFeedbackSettingsJson(scope, normalizedScopeId);
-  else writeFeedbackSettingsJson(scope, normalizedScopeId, JSON.stringify(own));
-  return getFeedbackSettings(scope, scopeId);
 }

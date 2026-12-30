@@ -3,7 +3,9 @@ resolver = "2"
 members = [
     "plangent-agent-instructions",
     "plangent-agents",
+    "plangent-assistant",
     "plangent-builtins",
+    "plangent-chat",
     "plangent-commands",
     "plangent-files",
     "plangent-git",

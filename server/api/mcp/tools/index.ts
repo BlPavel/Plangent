@@ -17,6 +17,7 @@ import { tools as group15 } from './commands';
 import { tools as group16 } from './supervisor';
 import { tools as group17 } from './iterative';
 import { tools as group18 } from './feedback';
+import { tools as group19 } from './assistant';
 import { tools as restrictionTools } from './restrictions';
-export const tools = { ...group0, ...group1, ...group2, ...group3, ...group4, ...group5, ...group6, ...group7, ...group8, ...group9, ...group10, ...group11, ...group12, ...group13, ...group14, ...group15, ...group16, ...group17, ...group18, ...restrictionTools };
+export const tools = { ...group0, ...group1, ...group2, ...group3, ...group4, ...group5, ...group6, ...group7, ...group8, ...group9, ...group10, ...group11, ...group12, ...group13, ...group14, ...group15, ...group16, ...group17, ...group18, ...group19, ...restrictionTools };
 export type PlangentTool = keyof typeof tools;

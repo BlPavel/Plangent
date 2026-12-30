@@ -13,7 +13,7 @@ use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use napi::bindgen_prelude::{AsyncBlock, AsyncBlockBuilder};
 use napi::Env;
@@ -141,6 +141,13 @@ async fn run_list_launch_commands(root: String, locale: Option<String>) -> Nativ
     launch_commands_result(outcome)
 }
 
+/// The process-wide command runner shared by the Node commands section and
+/// `plangent-chat` shell execution, so heavy slots and logs are one facade.
+pub(crate) fn shared_commands() -> Arc<Commands> {
+    static SHARED: OnceLock<Arc<Commands>> = OnceLock::new();
+    SHARED.get_or_init(|| Arc::new(Commands::new())).clone()
+}
+
 /// The commands section of the addon.
 #[napi(js_name = "NativeCommands")]
 pub struct CommandsModule {
@@ -151,7 +158,7 @@ pub struct CommandsModule {
 impl Default for CommandsModule {
     fn default() -> Self {
         Self {
-            commands: Arc::new(Commands::new()),
+            commands: shared_commands(),
             cancellations: Arc::new(CancellationRegistry::default()),
         }
     }

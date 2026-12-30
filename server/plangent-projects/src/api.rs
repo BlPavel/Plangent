@@ -7,6 +7,7 @@
 //! active-task counter. It contains no SQL and no business rules: every method
 //! delegates to `services/`.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -15,7 +16,8 @@ use plangent_integrations::Integrations;
 use plangent_platform::db::sqlite::SqliteDatabase;
 
 use crate::models::{
-    Project, ProjectGitInspection, ProjectKind, ProjectWithActiveTasks, ProjectsResult,
+    GroupRepoLink, GroupRepoLinkInput, GroupRepoLinkPatch, Project, ProjectGitInspection,
+    ProjectKind, ProjectWithActiveTasks, ProjectsResult,
 };
 use crate::repositories::sqlite::{init_sqlite_schema, SqliteProjectsRepository};
 use crate::repositories::{ActiveTasksCounter, DocsSourceHooks, ProjectsRepository};
@@ -154,6 +156,47 @@ impl Projects {
     /// Reads member origins through Git and rewrites the group README.
     pub async fn sync_group_readme(&self, group_id: &str) -> ProjectsResult<()> {
         services::groups::sync_group_readme(&self.context(), group_id).await
+    }
+
+    /// Groups whose generated `README.md` is affected by a project update.
+    pub fn affected_groups_for_update(before: &Project, after: &Project) -> BTreeSet<String> {
+        services::projects::affected_groups_for_update(before, after)
+    }
+
+    // Group repository links (`services/repo_links.rs`)
+
+    /// Links of a group ordered by position, creation time and row order.
+    pub fn list_group_repo_links(&self, group_id: &str) -> ProjectsResult<Vec<GroupRepoLink>> {
+        services::repo_links::list_group_repo_links(&self.context(), group_id)
+    }
+
+    /// One link by identifier; `None` when it does not exist.
+    pub fn get_group_repo_link(&self, link_id: &str) -> ProjectsResult<Option<GroupRepoLink>> {
+        services::repo_links::get_group_repo_link(&self.context(), link_id)
+    }
+
+    /// Creates a link between two projects of the group.
+    pub fn create_group_repo_link(
+        &self,
+        group_id: &str,
+        input: &GroupRepoLinkInput,
+    ) -> ProjectsResult<GroupRepoLink> {
+        services::repo_links::create_group_repo_link(&self.context(), group_id, input)
+    }
+
+    /// Applies a partial update to a link of the group.
+    pub fn update_group_repo_link(
+        &self,
+        group_id: &str,
+        link_id: &str,
+        patch: &GroupRepoLinkPatch,
+    ) -> ProjectsResult<GroupRepoLink> {
+        services::repo_links::update_group_repo_link(&self.context(), group_id, link_id, patch)
+    }
+
+    /// Deletes a link of the group.
+    pub fn delete_group_repo_link(&self, group_id: &str, link_id: &str) -> ProjectsResult<()> {
+        services::repo_links::delete_group_repo_link(&self.context(), group_id, link_id)
     }
 
     /// Folders an agent of this project/group may change.

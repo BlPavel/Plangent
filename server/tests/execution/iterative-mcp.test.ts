@@ -56,7 +56,7 @@ test('iterative MCP tools drive full code and report cycles through a mock ACP a
   await import('../../core-services');
   const { closeDb } = await import('../../infrastructure/db/schema');
   const agents = await import('../../core/agents');
-  const host = await import('../../core/agents/sessions/host');
+  const host = await import("../../core/agents/index");
   const projects = await import('../../core/projects');
   const tasks = await import('../../core/tasks');
   const workspaces = await import('../../core/workspaces');

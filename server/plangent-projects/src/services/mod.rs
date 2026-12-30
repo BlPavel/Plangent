@@ -7,6 +7,7 @@ pub mod access_roots;
 pub mod git_setup;
 pub mod groups;
 pub mod projects;
+pub mod repo_links;
 
 use std::path::Path;
 use std::sync::Mutex;

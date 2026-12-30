@@ -13,7 +13,9 @@
 pub mod docs_hooks;
 
 use napi::Env;
-use plangent_projects::models::{Project, ProjectError, ProjectKind, ProjectsResult};
+use plangent_projects::models::{
+    GroupRepoLinkInput, GroupRepoLinkPatch, Project, ProjectError, ProjectKind, ProjectsResult,
+};
 use plangent_projects::Projects;
 use serde::Serialize;
 use serde_json::Value;
@@ -40,6 +42,14 @@ fn call<T: Serialize>(work: impl FnOnce(&Projects) -> ProjectsResult<T>) -> Nati
 }
 
 fn decode_project(json: &str) -> ProjectsResult<Project> {
+    serde_json::from_str(json).map_err(|error| ProjectError::validation(error.to_string()))
+}
+
+fn decode_repo_link_input(json: &str) -> ProjectsResult<GroupRepoLinkInput> {
+    serde_json::from_str(json).map_err(|error| ProjectError::validation(error.to_string()))
+}
+
+fn decode_repo_link_patch(json: &str) -> ProjectsResult<GroupRepoLinkPatch> {
     serde_json::from_str(json).map_err(|error| ProjectError::validation(error.to_string()))
 }
 
@@ -150,6 +160,46 @@ impl ProjectsModule {
             Err(error) => return NativeCallResult::projects_error(error),
         };
         call(move |projects| projects.mentioned_references(&project, &text))
+    }
+
+    // Group repository links -----------------------------------------------
+
+    #[napi]
+    pub fn list_group_repo_links(&self, group_id: String) -> NativeCallResult {
+        call(move |projects| projects.list_group_repo_links(&group_id))
+    }
+
+    #[napi]
+    pub fn get_group_repo_link(&self, link_id: String) -> NativeCallResult {
+        call(move |projects| projects.get_group_repo_link(&link_id))
+    }
+
+    #[napi]
+    pub fn create_group_repo_link(&self, group_id: String, input_json: String) -> NativeCallResult {
+        let input = match decode_repo_link_input(&input_json) {
+            Ok(input) => input,
+            Err(error) => return NativeCallResult::projects_error(error),
+        };
+        call(move |projects| projects.create_group_repo_link(&group_id, &input))
+    }
+
+    #[napi]
+    pub fn update_group_repo_link(
+        &self,
+        group_id: String,
+        link_id: String,
+        patch_json: String,
+    ) -> NativeCallResult {
+        let patch = match decode_repo_link_patch(&patch_json) {
+            Ok(patch) => patch,
+            Err(error) => return NativeCallResult::projects_error(error),
+        };
+        call(move |projects| projects.update_group_repo_link(&group_id, &link_id, &patch))
+    }
+
+    #[napi]
+    pub fn delete_group_repo_link(&self, group_id: String, link_id: String) -> NativeCallResult {
+        call(move |projects| projects.delete_group_repo_link(&group_id, &link_id))
     }
 
     // Git inspection and folder setup --------------------------------------

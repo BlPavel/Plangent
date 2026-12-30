@@ -11,7 +11,7 @@ test('agent API centralizes selection, preferences, turn listeners and tool fail
   const { getDb } = await import('../../infrastructure/db/schema');
   const { createProject } = await import('../../core-services').then(() => import('../../core/projects'));
   const { saveGlobalGitSettings } = await import('../../core-services').then(() => import('../../core/settings'));
-  const { sessionSignals } = await import('../../core-services').then(() => import('../../core/agents/sessions/host'));
+  const { sessionSignals } = await import('../../core-services').then(() => import("../../core/agents/index"));
   const { callTool } = await import('../../core-services').then(() => import('../../api/mcp/server'));
   try {
     api.initSessions();

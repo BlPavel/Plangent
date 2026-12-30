@@ -145,7 +145,7 @@ test('work roots: task numbering, HTTP, subscriptions, review, baseline and para
     });
     await t.test('executor, preflight and task review use the work root and the absolute main plan', async () => {
       const { createAgent } = await import('../../core-services').then(() => import('../../core/agents'));
-      const host = await import('../../core-services').then(() => import('../../core/agents/sessions/host'));
+      const host = await import('../../core-services').then(() => import("../../core/agents/index"));
       const queues = await import('../../core-services').then(() => import('../../core/execution/queue'));
       const { Orchestrator } = await import('../../core-services').then(() => import('../../core/execution/orchestrator'));
       const { createPlan } = await import('../../core-services').then(() => import('../../core/preparation/plans'));

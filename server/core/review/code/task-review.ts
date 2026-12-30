@@ -121,7 +121,7 @@ function pickedReviewAgent(taskId: string, projectId: string) {
 
 export async function taskReviewBrief(session: AgentSession) {
   const { orch } = scope(session);
-  const task = getTask(session.task_id!)!, project = getProject(session.project_id)!;
+  const task = getTask(session.task_id!)!, project = getProject(session.project_id!)!;
   const parentTask = task.parent_task_id ? getTask(task.parent_task_id) : null;
   const parentProject = parentTask ? getProject(parentTask.project_id) : null;
   const planTask = parentTask ?? task;
@@ -150,7 +150,7 @@ export async function taskReviewBrief(session: AgentSession) {
 
 export async function addTaskRemark(session: AgentSession, input: Record<string, unknown>) {
   const { persisted } = scope(session);
-  const project = getProject(session.project_id)!;
+  const project = getProject(session.project_id!)!;
   const captured = session.metadata.task_review_repository as Awaited<ReturnType<typeof repositoryInfo>>;
   const now = await repositoryInfo(rootForTask(session.task_id!));
   if (captured?.branch !== now?.branch || (!captured?.branch && captured?.head !== now?.head))
@@ -158,7 +158,7 @@ export async function addTaskRemark(session: AgentSession, input: Record<string,
   const roundId = persisted.metadata.task_review_round;
   const round = typeof roundId === 'string' ? createReviewStore().getRound(roundId) : null;
   if (typeof roundId === 'string' && !round) throw new DomainError('No active code review round', 403);
-  const result = await reviews(activeWorkspace(session.task_id!)?.id, session.task_id!).addAgentDraft(session.project_id, session.task_id!, {
+  const result = await reviews(activeWorkspace(session.task_id!)?.id, session.task_id!).addAgentDraft(session.project_id!, session.task_id!, {
     scope: input.scope as 'line' | 'file' | 'general', kind: input.kind as 'fix' | 'question', text: input.text as string,
     file: input.file as string | undefined, line_start: input.line_start as number | undefined, line_end: input.line_end as number | undefined,
   }, round ? { reviewId: round.review_id, roundId: round.id, sessionId: session.id } : undefined);

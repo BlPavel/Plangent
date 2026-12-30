@@ -16,7 +16,7 @@ test('queue review auto-fix: iterations, policy, invariants, incidents, pause/st
   const projects = await import('../../core/projects');
   const tasks = await import('../../core/tasks');
   const agents = await import('../../core/agents');
-  const host = await import('../../core/agents/sessions/host');
+  const host = await import("../../core/agents/index");
   const execution = await import('../../core/execution');
   const { moduleDependencies } = await import('../../core/execution/dependencies');
   const taskReview = await import('../../core/review/code/task-review');

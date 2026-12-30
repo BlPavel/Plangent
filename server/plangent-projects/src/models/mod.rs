@@ -7,6 +7,7 @@
 
 pub mod error;
 pub mod project;
+pub mod repo_links;
 
 /// Callback receiving streamed clone output chunks.
 pub type OutputCallback = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
@@ -15,4 +16,7 @@ pub use error::{ProjectError, ProjectsResult};
 pub use project::{
     ConnectionSummary, CreateFromFolderOptions, DocsSelection, ParsedRemote, Project,
     ProjectGitInspection, ProjectKind, ProjectWithActiveTasks, SourceType,
+};
+pub use repo_links::{
+    GroupRepoLink, GroupRepoLinkCopyRule, GroupRepoLinkInput, GroupRepoLinkPatch,
 };

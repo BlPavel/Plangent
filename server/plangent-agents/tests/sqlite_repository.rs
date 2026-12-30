@@ -23,7 +23,7 @@ fn repository(db: &SqliteDatabase) -> SqliteAgentSessionsRepository {
 
 fn create_input(project: &str, role: &str, agent: &str) -> CreateSessionInput {
     CreateSessionInput {
-        project_id: project.to_string(),
+        project_id: Some(project.to_string()),
         task_id: None,
         step_ids: Vec::new(),
         role: role.to_string(),
@@ -473,4 +473,56 @@ fn prompt_queue_options_cache_and_deleted_agent_metadata() {
     invalid.metadata = json!("not an object");
     let error = repo.create_session(&invalid).expect_err("invalid metadata");
     assert_eq!(error.code(), "validation");
+}
+
+#[test]
+fn nullable_project_sessions_and_role_listing() {
+    let db = database();
+    let repo = repository(&db);
+
+    let mut global_input = create_input("ignored", "assistant", "agent-a");
+    global_input.project_id = None;
+    let global = repo.create_session(&global_input).expect("global session");
+    assert_eq!(global.project_id, None);
+    assert_eq!(
+        repo.get_session(&global.id)
+            .expect("read global")
+            .project_id,
+        None
+    );
+
+    let project = repo
+        .create_session(&create_input("project-1", "assistant", "agent-a"))
+        .expect("project session");
+    let assistants = repo
+        .list_sessions_by_role("assistant")
+        .expect("assistant sessions");
+    assert_eq!(
+        assistants
+            .iter()
+            .map(|session| session.id.as_str())
+            .collect::<Vec<_>>(),
+        vec![project.id.as_str(), global.id.as_str()]
+    );
+    assert!(repo
+        .list_sessions_by_role("chat")
+        .expect("chat sessions")
+        .is_empty());
+
+    let project_only = repo.list_sessions(Some("project-1")).expect("project");
+    assert_eq!(
+        project_only
+            .iter()
+            .map(|session| session.id.as_str())
+            .collect::<Vec<_>>(),
+        vec![project.id.as_str()]
+    );
+    let all = repo.list_sessions(None).expect("all");
+    assert_eq!(all.len(), 2);
+    assert_eq!(
+        all.iter()
+            .find(|session| session.id == global.id)
+            .and_then(|session| session.project_id.as_deref()),
+        None
+    );
 }

@@ -8,7 +8,7 @@ import { getTask } from '../../../core/tasks';
 import { getProject } from '../../../core/projects';
 export function planTask(session: AgentSession) {
   const task = session.task_id ? getTask(session.task_id) : null;
-  const project = getProject(session.project_id);
+  const project = session.project_id ? getProject(session.project_id) : null;
   if (!task || !project) throw new Error('Task not found');
   return { task, project };
 }

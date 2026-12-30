@@ -2048,8 +2048,54 @@ dependencies = [
 ]
 
 [[package]]
+name = "plangent-assistant"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "plangent-agents",
+ "plangent-chat",
+ "plangent-commands",
+ "plangent-git",
+ "plangent-integrations",
+ "plangent-platform",
+ "plangent-projects",
+ "plangent-settings",
+ "plangent-utils",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "uuid",
+]
+
+[[package]]
 name = "plangent-builtins"
 version = "0.1.0"
+
+[[package]]
+name = "plangent-chat"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "plangent-agents",
+ "plangent-commands",
+ "plangent-git",
+ "plangent-integrations",
+ "plangent-platform",
+ "plangent-projects",
+ "plangent-settings",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "uuid",
+]
 
 [[package]]
 name = "plangent-commands"
@@ -2130,7 +2176,9 @@ dependencies = [
  "napi-derive",
  "plangent-agent-instructions",
  "plangent-agents",
+ "plangent-assistant",
  "plangent-builtins",
+ "plangent-chat",
  "plangent-commands",
  "plangent-files",
  "plangent-git",
@@ -2146,6 +2194,8 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-util",
+ "uuid",
 ]
 
 [[package]]
@@ -2240,6 +2290,9 @@ version = "0.1.0"
 dependencies = [
  "plangent-agent-instructions",
  "plangent-agents",
+ "plangent-assistant",
+ "plangent-chat",
+ "plangent-commands",
  "plangent-git",
  "plangent-integrations",
  "plangent-platform",

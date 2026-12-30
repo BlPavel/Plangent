@@ -15,7 +15,7 @@ test('preparation auto-review triggers once and auto-fix delivers accepted cards
   const tasks = await import('../../../core-services').then(() => import('../../../core/tasks'));
   const agents = await import('../../../core-services').then(() => import('../../../core/agents'));
   const sessions = await import('../../../core-services').then(() => import('../../../core/agents/sessions/sessions'));
-  const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/host'));
+  const host = await import('../../../core-services').then(() => import("../../../core/agents/index"));
   const { launchTaskAgent } = await import('../../../core-services').then(() => import('../../../core/preparation/launch'));
   const { createPlan } = await import('../../../core-services').then(() => import('../../../core/preparation/plans'));
   const { getLatestPlan } = await import('../../../core-services').then(() => import('../../../core/preparation/plans'));

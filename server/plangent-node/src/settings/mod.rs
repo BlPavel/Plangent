@@ -18,9 +18,10 @@ use plangent_builtins::{
 };
 use plangent_settings::models::{
     AgentChoice, AgentChoiceInput, AgentProxySettings, AgentPurpose, CodeReviewSkillSelection,
-    ExplicitAgentOverride, LibraryAvailability, LibraryItemFilter, LibraryItemType, LibraryScope,
-    MaterialReviewSkillType, PartialGitSettings, ProxyConnection, RestrictionRuleInput,
-    RestrictionRuleOverrides, RestrictionScope, SavedAgentProxy, SettingsError,
+    ExplicitAgentOverride, FeedbackSettingsScope, LibraryAvailability, LibraryItemFilter,
+    LibraryItemType, LibraryScope, MaterialReviewSkillType, PartialGitSettings, ProxyConnection,
+    RestrictionRuleInput, RestrictionRuleOverrides, RestrictionScope, SaveFeedbackSettingsInput,
+    SavedAgentProxy, SettingsError,
 };
 use plangent_settings::Settings;
 use serde::{Deserialize, Serialize};
@@ -194,6 +195,15 @@ fn decode_choices(json: &str) -> Result<AgentChoiceInput, SettingsError> {
 fn decode_restriction_scope(scope: &str) -> Result<RestrictionScope, SettingsError> {
     serde_json::from_value(Value::String(scope.to_string()))
         .map_err(|error| validation(error.to_string()))
+}
+
+fn decode_feedback_scope(scope: &str) -> Result<FeedbackSettingsScope, SettingsError> {
+    FeedbackSettingsScope::parse(scope).ok_or_else(|| validation("Invalid feedback settings scope"))
+}
+
+fn parse_feedback_input(json: &str) -> Result<SaveFeedbackSettingsInput, SettingsError> {
+    let value: Value = serde_json::from_str(json).map_err(|error| validation(error.to_string()))?;
+    plangent_settings::services::feedback_settings::parse_save_feedback_settings_input(&value)
 }
 
 fn decode_restriction_input(json: &str) -> Result<RestrictionRuleInput, SettingsError> {
@@ -455,6 +465,39 @@ impl SettingsModule {
     #[napi]
     pub fn write_setting(&self, key: String, value: String) -> NativeCallResult {
         call(move |settings| settings.write_setting(&key, &value).map(|()| Value::Null))
+    }
+
+    // Feedback settings -----------------------------------------------------
+
+    #[napi]
+    pub fn get_feedback_settings(
+        &self,
+        scope: String,
+        scope_id: Option<String>,
+    ) -> NativeCallResult {
+        let scope = match decode_feedback_scope(&scope) {
+            Ok(scope) => scope,
+            Err(error) => return NativeCallResult::settings_error(error),
+        };
+        call(move |settings| settings.get_feedback_settings(scope, scope_id.as_deref()))
+    }
+
+    #[napi]
+    pub fn save_feedback_settings(
+        &self,
+        scope: String,
+        scope_id: Option<String>,
+        input_json: String,
+    ) -> NativeCallResult {
+        let scope = match decode_feedback_scope(&scope) {
+            Ok(scope) => scope,
+            Err(error) => return NativeCallResult::settings_error(error),
+        };
+        let input = match parse_feedback_input(&input_json) {
+            Ok(input) => input,
+            Err(error) => return NativeCallResult::settings_error(error),
+        };
+        call(move |settings| settings.save_feedback_settings(scope, scope_id.as_deref(), input))
     }
 
     // Agent restriction rules ----------------------------------------------

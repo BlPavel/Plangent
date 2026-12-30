@@ -9,7 +9,7 @@ test('commit generation stays separate from user chats', async () => {
   process.env.PLANGENT_DATA_DIR = path.join(root, 'data');
   const { getDb } = await import('../../../infrastructure/db/schema');
   const sessions = await import('../../../core-services').then(() => import('../../../core/agents/sessions/sessions'));
-  const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/host'));
+  const host = await import('../../../core-services').then(() => import("../../../core/agents/index"));
   const { oneShot } = await import('../../../core-services').then(() => import('../../../core/agents/sessions/one-shot'));
   const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents'));
   const { createProject } = await import('../../../core-services').then(() => import('../../../core/projects'));

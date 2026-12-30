@@ -69,7 +69,7 @@ test('feedback HTTP API: routes, validation, runs cancellation and cycle lifecyc
   await import('../../core-services');
   const { createProject } = await import('../../core/projects');
   const agents = await import('../../core/agents');
-  const host = await import('../../core/agents/sessions/host');
+  const host = await import("../../core/agents/index");
   const sessions = await import('../../core/agents/sessions/sessions');
   const feedbackRepo = await import('../../infrastructure/db/repositories/feedback');
   const { feedbackRouter } = await import('../../api/http/routes/feedback');

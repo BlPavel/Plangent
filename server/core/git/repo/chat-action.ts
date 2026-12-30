@@ -11,7 +11,8 @@ import {
 } from './operations';
 
 export async function prepareChatGitAction(session: AgentSession, args: Record<string, unknown>) {
-  if (getProject(session.project_id)?.kind !== 'project' || !['chat', 'task-chat', 'errand'].includes(session.role) || session.metadata.mr_private || session.metadata.branch_review) throw new Error('Git actions are unavailable for this session');
+  const projectId = session.project_id;
+  if (!projectId || getProject(projectId)?.kind !== 'project' || !['chat', 'task-chat', 'errand'].includes(session.role) || session.metadata.mr_private || session.metadata.branch_review) throw new Error('Git actions are unavailable for this session');
   const action = args.action;
   const actions = ['commit', 'amend', 'squash', 'stage', 'unstage', 'branch', 'switch', 'fetch', 'pull', 'push', 'stash', 'discard', 'merge', 'rebase', 'cherry-pick', 'revert', 'reset', 'conflict', 'tag'];
   if (typeof action !== 'string' || !actions.includes(action)) throw new Error('Invalid Git action');
@@ -86,13 +87,13 @@ export async function prepareChatGitAction(session: AgentSession, args: Record<s
     title: `Git: ${JSON.stringify(args)}`,
     execute: async (signal: AbortSignal, onProgress?: (event: { operationId: string; state?: 'started' | 'finished'; output?: string }) => void) => {
       signal.throwIfAborted();
-      if (getProject(session.project_id)?.kind !== 'project' || await rootForSession(session) !== root) throw new Error('Git workspace changed while awaiting approval');
-      return executeGitOperation({ projectId: session.project_id, root, signal, onProgress }, async (repo, options) => {
+      if (getProject(projectId)?.kind !== 'project' || await rootForSession(session) !== root) throw new Error('Git workspace changed while awaiting approval');
+      return executeGitOperation({ projectId, root, signal, onProgress }, async (repo, options) => {
         const message = () => ({ title: required('title'), body: typeof args.body === 'string' ? args.body : '', includeDescription: typeof args.body === 'string' && !!args.body });
         switch (action) {
-          case 'commit': return commit(repo, message(), () => effectiveGitSettings(session.project_id).values, options, false, paths());
-          case 'amend': return amend(repo, args.title !== undefined ? message() : null, () => effectiveGitSettings(session.project_id).values, options, false, args.paths !== undefined ? paths() : undefined);
-          case 'squash': return squashCommits(repo, Number(args.count), message(), () => effectiveGitSettings(session.project_id).values, options, false);
+          case 'commit': return commit(repo, message(), () => effectiveGitSettings(projectId).values, options, false, paths());
+          case 'amend': return amend(repo, args.title !== undefined ? message() : null, () => effectiveGitSettings(projectId).values, options, false, args.paths !== undefined ? paths() : undefined);
+          case 'squash': return squashCommits(repo, Number(args.count), message(), () => effectiveGitSettings(projectId).values, options, false);
           case 'stage': return stage(repo, paths(), options);
           case 'unstage': return unstage(repo, paths(), options);
           case 'branch': {

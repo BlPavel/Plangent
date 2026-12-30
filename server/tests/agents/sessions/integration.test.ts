@@ -10,7 +10,7 @@ test('stdio ACP lifecycle persists coalesced messages, serializes queue, resolve
   process.env.PLANGENT_DATA_DIR = temp;
   const { getDb } = await import('../../../infrastructure/db/schema');
   const repository = await import('../../../core-services').then(() => import('../../../core/agents/sessions/sessions'));
-  const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/host'));
+  const host = await import('../../../core-services').then(() => import("../../../core/agents/index"));
   const { editQueued } = await import('../../../core/agents/sessions/prompt-queue');
   const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents'));
   const { createProject } = await import('../../../core-services').then(() => import('../../../core/projects'));

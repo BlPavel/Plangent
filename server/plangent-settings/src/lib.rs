@@ -30,13 +30,15 @@ pub use api::Settings;
 pub use models::{
     AgentChoice, AgentChoiceInput, AgentInput, AgentPatch, AgentPreset, AgentProxySettings,
     AgentPurpose, AgentRecord, AgentUpdateOutcome, AppSetting, CodeReviewSkillSelection,
-    DeletedAgentRecord, ExplicitAgentOverride, GitSettings, InstructionLevel,
-    InstructionTextSource, InstructionTextState, LibraryAvailability, LibraryItemFilter,
-    LibraryItemRecord, LibraryItemType, LibraryItemWithContent, LibraryOrigin, LibraryScope,
-    MaterialReviewSkillType, PartialGitSettings, ProxyConnection, ResolvedGitSettings,
-    ResolvedInstructionText, ResolvedLibraryItem, ResolvedRestrictionRule, ResolvedReviewSkill,
-    RestrictionAction, RestrictionMatchMode, RestrictionRuleInput, RestrictionRuleKind,
-    RestrictionRuleOverrides, RestrictionRuleRecord, RestrictionScope, ReviewSkillSummary,
+    DeletedAgentRecord, ExplicitAgentOverride, FeedbackAgentSelection, FeedbackSettingKey,
+    FeedbackSettingSource, FeedbackSettings, FeedbackSettingsPatch, FeedbackSettingsScope,
+    FeedbackSettingsState, GitSettings, InstructionLevel, InstructionTextSource,
+    InstructionTextState, LibraryAvailability, LibraryItemFilter, LibraryItemRecord,
+    LibraryItemType, LibraryItemWithContent, LibraryOrigin, LibraryScope, MaterialReviewSkillType,
+    PartialGitSettings, ProxyConnection, ResolvedGitSettings, ResolvedInstructionText,
+    ResolvedLibraryItem, ResolvedRestrictionRule, ResolvedReviewSkill, RestrictionAction,
+    RestrictionMatchMode, RestrictionRuleInput, RestrictionRuleKind, RestrictionRuleOverrides,
+    RestrictionRuleRecord, RestrictionScope, ReviewSkillSummary, SaveFeedbackSettingsInput,
     SavedAgentProxy, SettingSource, SettingsError, SettingsResult, WorkspacePort,
 };
 pub use repositories::{AgentsRepository, InstructionsRepository};

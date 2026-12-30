@@ -75,6 +75,21 @@ pub enum PermissionPolicy {
     AllowAll,
 }
 
+/// Write restrictions scoped to the session working folder.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WriteScopeRule {
+    /// Standard policy and folder-scope checks apply.
+    #[default]
+    Standard,
+    /// Writes are allowed only inside the session root (for example,
+    /// `code-fixer`).
+    RootOnly,
+    /// Writes are allowed only inside the session root; delete/move and shell
+    /// file writes are refused (for example, `conflict-resolver`).
+    RootOnlyNoDeleteMove,
+}
+
 /// Folders available to a session.
 ///
 /// `root` is the session working folder (the workspace root for glob
@@ -96,6 +111,10 @@ pub struct FolderScope {
     /// refused instead of asked.
     #[serde(default)]
     pub restrict_writes: bool,
+    /// Whether reads and searches outside `[root, writable..., read_only...]`
+    /// are refused instead of allowed.
+    #[serde(default)]
+    pub restrict_reads: bool,
 }
 
 /// Normalized permission request data extracted from an ACP tool call.
@@ -145,6 +164,9 @@ pub struct EvaluatePermissionRequest {
     /// `scope.writable[0]`) is used for resolving command paths.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
+    /// Effective write scope restriction; falls back to the legacy `role`.
+    #[serde(default)]
+    pub write_scope: Option<WriteScopeRule>,
 }
 
 /// Kind of filesystem operation evaluated by [`EvaluateFsRequest`].
@@ -176,6 +198,9 @@ pub struct EvaluateFsRequest {
     /// Effective restriction rules for the session project.
     #[serde(default)]
     pub rules: Vec<RestrictionRule>,
+    /// Effective write scope restriction; falls back to the legacy `role`.
+    #[serde(default)]
+    pub write_scope: Option<WriteScopeRule>,
 }
 
 /// Outcome of a permission evaluation.
@@ -437,6 +462,59 @@ mod tests {
             serde_json::to_string(&DecisionReasonKind::ShellRoutingRedirect).unwrap(),
             "\"shell_routing_redirect\""
         );
+        assert_eq!(
+            serde_json::to_string(&WriteScopeRule::Standard).unwrap(),
+            "\"standard\""
+        );
+        assert_eq!(
+            serde_json::to_string(&WriteScopeRule::RootOnly).unwrap(),
+            "\"root_only\""
+        );
+        assert_eq!(
+            serde_json::to_string(&WriteScopeRule::RootOnlyNoDeleteMove).unwrap(),
+            "\"root_only_no_delete_move\""
+        );
+    }
+
+    #[test]
+    fn restrict_reads_and_write_scope_default_when_omitted() {
+        let request: EvaluatePermissionRequest = serde_json::from_str(
+            r#"{
+                "policy": "allow-all",
+                "tool_call": { "kind": "read", "raw_input": {} },
+                "scope": { "writable": ["C:/repo"] }
+            }"#,
+        )
+        .expect("minimal request");
+        let scope = request.scope.expect("scope");
+        assert!(!scope.restrict_reads);
+        assert_eq!(request.write_scope, None);
+
+        let request: EvaluatePermissionRequest = serde_json::from_str(
+            r#"{
+                "policy": "allow-all",
+                "tool_call": { "kind": "read", "raw_input": {} },
+                "scope": { "writable": [], "restrict_reads": true },
+                "write_scope": "root_only_no_delete_move"
+            }"#,
+        )
+        .expect("request with new fields");
+        assert!(request.scope.expect("scope").restrict_reads);
+        assert_eq!(
+            request.write_scope,
+            Some(WriteScopeRule::RootOnlyNoDeleteMove)
+        );
+
+        let fs: EvaluateFsRequest = serde_json::from_str(
+            r#"{
+                "policy": "read-only",
+                "operation": "read",
+                "path": "README.md"
+            }"#,
+        )
+        .expect("minimal fs request");
+        assert_eq!(fs.scope, None);
+        assert_eq!(fs.write_scope, None);
     }
 
     #[test]

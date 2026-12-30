@@ -15,3 +15,4 @@ export {
   cancelMultitaskFinish,
 } from './finish/multitask';
 export { configureDependencies as configureGitDependencies } from './dependencies';
+export { configureGitChatContexts } from './chat-contexts';

@@ -23,15 +23,15 @@ settings.configureSettingsDependencies({
   addEvent: agents.addEvent,
 });
 
-agents.configureAgentsDependencies({
-  preparation,
-  tasks,
-  workspaces,
-  librarianSectionBriefing: work.librarianSectionBriefing,
-  feedback: {
-    onSessionTurnStarted: feedback.recordTaskActivity,
-    onDeveloperMessage: feedback.captureDeveloperMessage,
-  },
+agents.configureAgentContexts({ workspaces });
+agents.registerChatContext('restriction-librarian', settings.createRestrictionChatContext({
+  ...agents.chatContextHelpers,
+  taskReferenceQuery: preparation.taskReferenceQuery,
+}));
+git.configureGitChatContexts({ taskReferenceQuery: preparation.taskReferenceQuery });
+agents.subscribeChatEvents(event => {
+  if (event.kind === 'thinking') feedback.recordChatThinking(event.session_id);
+  else if (event.kind === 'developer_message') feedback.captureChatDeveloperMessage(event);
 });
 agents.configureWorkCompletion({
   completeAgentWork: work.completeAgentWork,

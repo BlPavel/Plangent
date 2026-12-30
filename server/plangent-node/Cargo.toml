@@ -20,7 +20,9 @@ napi = { version = "3", default-features = false, features = ["napi8", "async", 
 napi-derive = "3"
 plangent-agent-instructions = { path = "../plangent-agent-instructions" }
 plangent-agents = { path = "../plangent-agents" }
+plangent-assistant = { path = "../plangent-assistant" }
 plangent-builtins = { path = "../plangent-builtins" }
+plangent-chat = { path = "../plangent-chat" }
 plangent-commands = { path = "../plangent-commands" }
 plangent-files = { path = "../plangent-files" }
 plangent-git = { path = "../plangent-git" }
@@ -35,6 +37,8 @@ rusqlite = { version = "0.43", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
 tempfile = "3"

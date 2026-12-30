@@ -17,7 +17,7 @@ export function rootForTask(taskId: string): string {
 export async function rootForSession(session: AgentSession): Promise<string> {
   if (session.metadata.preparation_pending) throw new DomainError('Подготовка поручения не завершена. Повторите подготовку.', 409);
   if (session.metadata.mr_private) return (await Promise.resolve(moduleDependencies.review).then(module => module.branch)).reviewWorkspace(session.id);
-  const project = getProject(session.project_id);
+  const project = session.project_id ? getProject(session.project_id) : null;
   if (!project) throw new DomainError('Project not found', 404);
   if (!session.task_id) return rootForWorkspace(project.id, session.metadata.workspace_id);
   if (getTask(session.task_id)?.project_id !== project.id) throw new DomainError('Task not found', 404);
@@ -39,7 +39,7 @@ export function assertTaskWorkspaceReady(taskId: string): void {
   if (workspace && workspace.status !== 'ready') throw new DomainError(workspace.error || 'Workspace is not ready', 409);
 }
 export async function writableRootsForSession(session: AgentSession): Promise<string[]> {
-  const project = getProject(session.project_id);
+  const project = session.project_id ? getProject(session.project_id) : null;
   if (!project) throw new DomainError('Project not found', 404);
   const root = await rootForSession(session);
   if (session.metadata.mr_private) return [];

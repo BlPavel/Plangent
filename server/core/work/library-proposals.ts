@@ -121,10 +121,10 @@ function notify(proposal: LibraryProposal): LibraryProposal {
  * may select one of its child projects; the selection must pass the membership check.
  */
 export function libraryProjectForSession(
-  session: { project_id: string; role?: string; metadata?: Record<string, unknown> },
+  session: { project_id: string | null; role?: string; metadata?: Record<string, unknown> },
   requestedProjectId?: unknown,
 ): Project {
-  const sessionProject = getProject(session.project_id);
+  const sessionProject = session.project_id ? getProject(session.project_id) : null;
   if (!sessionProject || sessionProject.kind === 'source') {
     throw new Error('A librarian or feedback analyzer project session is required');
   }
@@ -143,7 +143,7 @@ export function libraryProjectForSession(
 }
 
 export function proposeLibraryChange(sessionId: string, input: ProposalInput): LibraryProposal {
-  const session = getSession(sessionId), project = getProject(session.project_id);
+  const session = getSession(sessionId), project = session.project_id ? getProject(session.project_id) : null;
   const feedbackAnalyzer = session.role === 'feedback-analyzer';
   if ((session.role !== 'librarian' && !feedbackAnalyzer) || !project || project.kind === 'source') {
     throw new Error('A librarian or feedback analyzer project session is required');

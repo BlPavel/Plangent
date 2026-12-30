@@ -28,7 +28,6 @@ import { SecretVaultError } from '../secrets';
 import { ensureNativeRuntime } from '../native/runtime';
 import { loadNativeAddon } from '../native/addon';
 import type {
-  NativeAgentHostCallbacks,
   NativeAgents,
   NativeCallResult,
   NativeError,
@@ -99,18 +98,6 @@ export interface TurnOutcome {
 }
 
 export interface SessionPatchInput extends Partial<Omit<AgentSession, 'id' | 'project_id' | 'created_at' | 'updated_at'>> {}
-
-export interface HostCallbacks {
-  onSessionEvent(payload: { sessionId: string; event: SessionEvent }): void;
-  onSessionUpdated(payload: { session: AgentSession }): void;
-  onTurnSignal(payload: { sessionId: string; signal: unknown }): void;
-  onStreamDelta(payload: { sessionId: string; kind: string; text: string }): void;
-  onQueueChanged(payload: { sessionId: string }): void;
-  authorizePermission(payload: unknown): Promise<unknown>;
-  authorizeFs(payload: unknown): Promise<unknown>;
-  followUp(payload: unknown): Promise<unknown>;
-  prepareQueuedPrompt(payload: { sessionId: string; content: string }): Promise<Record<string, unknown> | null>;
-}
 
 let instance: NativeAgents | undefined;
 
@@ -186,28 +173,14 @@ export function agentCliPath(current = ''): string {
 }
 
 // ---------------------------------------------------------------------------
-// Lifecycle and host callbacks
+// Lifecycle
 
 export function initSessions(): void {
   decode<null>(agentsRuntime().initSessions());
 }
 
-export function configureHostCallbacks(callbacks: HostCallbacks): void {
-  const nativeCallbacks: NativeAgentHostCallbacks = {
-    onSessionEvent: json => callbacks.onSessionEvent(JSON.parse(json)),
-    onSessionUpdated: json => callbacks.onSessionUpdated(JSON.parse(json)),
-    onTurnSignal: json => {
-      callbacks.onTurnSignal(JSON.parse(json));
-      return true;
-    },
-    onStreamDelta: json => callbacks.onStreamDelta(JSON.parse(json)),
-    onQueueChanged: json => callbacks.onQueueChanged(JSON.parse(json)),
-    authorizePermission: json => callbacks.authorizePermission(JSON.parse(json)).then(value => JSON.stringify(value)),
-    authorizeFs: json => callbacks.authorizeFs(JSON.parse(json)).then(value => JSON.stringify(value)),
-    followUp: json => callbacks.followUp(JSON.parse(json)).then(value => JSON.stringify(value)),
-    prepareQueuedPrompt: json => callbacks.prepareQueuedPrompt(JSON.parse(json)).then(value => JSON.stringify(value)),
-  };
-  decode<null>(agentsRuntime().configureHostCallbacks(nativeCallbacks));
+export function hasVerifiedToolInterception(agentId: string): boolean {
+  return decode<boolean>(agentsRuntime().hasVerifiedToolInterception(agentId));
 }
 
 export async function shutdown(): Promise<void> {

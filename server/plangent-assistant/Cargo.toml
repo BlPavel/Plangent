@@ -1,0 +1,33 @@
+[package]
+name = "plangent-assistant"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Plangent Assistant domain module: help, inspection, settings proposals and chat context"
+
+[lints]
+workspace = true
+
+[dependencies]
+plangent-agents = { path = "../plangent-agents" }
+plangent-chat = { path = "../plangent-chat" }
+plangent-commands = { path = "../plangent-commands" }
+plangent-integrations = { path = "../plangent-integrations" }
+plangent-platform = { path = "../plangent-platform" }
+plangent-projects = { path = "../plangent-projects" }
+plangent-settings = { path = "../plangent-settings" }
+plangent-utils = { path = "../plangent-utils" }
+async-trait = "0.1"
+rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+thiserror = "2"
+tokio-util = { version = "0.7", features = ["rt"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+plangent-git = { path = "../plangent-git" }
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }

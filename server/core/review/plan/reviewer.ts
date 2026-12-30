@@ -58,7 +58,7 @@ export const PROTOCOL = [
   'When the developer discusses a card with you, you get a message with its id. Call get_plan_review_brief to read the thread, then answer only in that card with answer_plan_remark. Be honest: keep the remark with evidence, refine it, or say it was wrong.',
 ];
 export function reviewerScope(session: AgentSession) {
-  if (session.role !== 'plan-reviewer' || !session.task_id || typeof session.metadata.plan_review_id !== 'string') throw new DomainError('Not a plan reviewer', 403);
+  if (session.role !== 'plan-reviewer' || !session.task_id || !session.project_id || typeof session.metadata.plan_review_id !== 'string') throw new DomainError('Not a plan reviewer', 403);
   const detail = planReviews().detail(session.project_id, session.task_id, session.metadata.plan_review_id);
   if (detail.review.session_id !== session.id || session.policy !== 'read-only') throw new DomainError('Review session mismatch', 403);
   assertUnfrozen(session.task_id);
@@ -66,7 +66,7 @@ export function reviewerScope(session: AgentSession) {
 }
 export function brief(session: AgentSession) {
   const detail = reviewerScope(session);
-  const { task, project } = reviewTask(session.project_id, session.task_id!);
+  const { task, project } = reviewTask(session.project_id!, session.task_id!);
   const target = detail.review.target;
   const history = planReviews().list(project.id, task.id, target).filter(r => r.id !== detail.review.id)
     .map(r => planReviews().detail(project.id, task.id, r.id));
@@ -97,21 +97,21 @@ export function reviewerOutput(session: AgentSession, name: string, input: Recor
   if (name === 'revise') {
     const card = remarks.find(r => r.id === input.id);
     if (!card || card.status !== 'discussing') throw new DomainError('Only a card being discussed can be rewritten', 409);
-    return service.revise(session.project_id, session.task_id!, review.id, card.id, input);
+    return service.revise(session.project_id!, session.task_id!, review.id, card.id, input);
   }
   if (name === 'answer') {
     const card = remarks.find(r => r.id === input.id);
     if (!card || card.status !== 'discussing') throw new DomainError('Card is not being discussed with the reviewer', 409);
-    const result = service.addMessage(session.project_id, session.task_id!, review.id, card.id, 'reviewer', input.text);
-    const remaining = service.detail(session.project_id, session.task_id!, review.id).remarks.some(r =>
+    const result = service.addMessage(session.project_id!, session.task_id!, review.id, card.id, 'reviewer', input.text);
+    const remaining = service.detail(session.project_id!, session.task_id!, review.id).remarks.some(r =>
       r.status === 'discussing' && r.messages.at(-1)?.author === 'developer' && r.messages.at(-1)?.sent);
     if (!remaining) markAgentWorkFinished(session.id);
     return result;
   }
-  if (name === 'add') return service.addRemark(session.project_id, session.task_id!, review.id, input);
-  service.setOverview(session.project_id, session.task_id!, review.id, input);
+  if (name === 'add') return service.addRemark(session.project_id!, session.task_id!, review.id, input);
+  service.setOverview(session.project_id!, session.task_id!, review.id, input);
   markAgentWorkFinished(session.id);
-  const completed = service.setStatus(session.project_id, session.task_id!, review.id, 'completed');
+  const completed = service.setStatus(session.project_id!, session.task_id!, review.id, 'completed');
   const fresh = getSession(session.id);
   const autoFix = fresh.metadata.plan_review_auto_fix as Parameters<typeof runPlanReviewAutoFix>[1];
   if (autoFix?.enabled) {
@@ -130,7 +130,7 @@ export const waitingForReviewer = (remarks: (PlanRemark & { messages: PlanMessag
 
 export async function stopReviewer(session: AgentSession) {
   const reviewId = session.metadata.plan_review_id;
-  if (session.role !== 'plan-reviewer' || !session.task_id || typeof reviewId !== 'string') throw new DomainError('Not a plan reviewer', 403);
+  if (session.role !== 'plan-reviewer' || !session.task_id || !session.project_id || typeof reviewId !== 'string') throw new DomainError('Not a plan reviewer', 403);
   const service = planReviews();
   const detail = service.detail(session.project_id, session.task_id, reviewId);
   if (detail.review.session_id !== session.id) throw new DomainError('Review session mismatch', 403);
@@ -139,7 +139,7 @@ export async function stopReviewer(session: AgentSession) {
     return busy ? [{ id: session.id, status: getSession(session.id).status, booting }] : [];
   };
   const stopped = await stopReviewTurns(active, cancelSession, closeSession);
-  if (stopped.length) service.requeueUnanswered(session.project_id, session.task_id, reviewId);
+  if (stopped.length) service.requeueUnanswered(session.project_id!, session.task_id, reviewId);
   await stopPlanReviewAutoFix(reviewId);
   const current = getSession(session.id);
   updateSession(session.id, {

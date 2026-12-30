@@ -1,4 +1,4 @@
-import { agentPreferences } from '../../../core/agents';
+import { agentPreferences, chatProfileForSession } from '../../../core/agents';
 import { typedRoutes } from '../typed-route';
 import { Router } from 'express';
 import type { ContentBlock } from '../../../models/acp';
@@ -25,12 +25,13 @@ agentSessionsRouterRoutes.json('POST /api/agent-sessions', async (req, res) => {
     if (librarySection !== undefined && (role !== 'librarian' || typeof librarySection !== 'string' || !librarySection.trim() || librarySection.length > 100)) return res.status(400).json({ error: 'Invalid library section' });
     if (libraryScope !== undefined && (role !== 'librarian' || !['global', 'project'].includes(libraryScope))) return res.status(400).json({ error: 'Invalid library scope' });
     if (role !== 'chat' && role !== 'librarian' && role !== 'code-fixer') return res.status(400).json({ error: 'Invalid session role' });
-    if (role === 'code-fixer' && getProject(project_id)?.kind !== 'project') return res.status(400).json({ error: 'Choose a project for the code fixer' });
-    if (role === 'librarian' && getProject(project_id)?.kind === 'source') return res.status(400).json({ error: 'Choose a project or group for the librarian' });
+    if (project_id !== null && project_id !== undefined && typeof project_id !== 'string') return res.status(400).json({ error: 'Invalid project' });
+    if (role === 'code-fixer' && (project_id == null || getProject(project_id)?.kind !== 'project')) return res.status(400).json({ error: 'Choose a project for the code fixer' });
+    if (role === 'librarian' && project_id != null && getProject(project_id)?.kind === 'source') return res.status(400).json({ error: 'Choose a project or group for the librarian' });
     const workspaceId = req.body.workspace_id ?? req.body.workspace;
     if (workspaceId !== undefined) rootForWorkspace(project_id, workspaceId);
     const policy = role === 'librarian' ? 'read-only' : ['ask', 'allow-edits', 'allow-all', 'read-only'].includes(req.body.policy ?? '') ? req.body.policy! : 'ask';
-    if (!getProject(project_id) || !getAgent(agent_id)) return res.status(400).json({ error: 'Проект или агент не найден' });
+    if (project_id == null || typeof project_id !== 'string' || !getProject(project_id) || !getAgent(agent_id)) return res.status(400).json({ error: 'Проект или агент не найден' });
     // No pick (the agent's options were not loaded yet) → the default from the agent's settings.
     const session = createAgentSession({ project_id, agent_id, model: model || getAgent(agent_id)!.model, role, policy, metadata: { ...(workspaceId ? { workspace_id: workspaceId } : {}), ...(libraryScope ? { library_scope: libraryScope } : {}), ...(librarySection ? { library_section: librarySection } : {}), ...agentPreferences(mode, config) } });
     res.status(201).json(session);
@@ -56,9 +57,9 @@ agentSessionsRouterRoutes.json('POST /api/agent-sessions/:id/:action', async (re
         const content: ContentBlock[] = req.body.content ?? [{ type: 'text', text: req.body.text ?? '' }];
         if (!Array.isArray(content) || !content.length || JSON.stringify(content).length > 20_000_000 ||
             content.some(c => !c || !['text', 'image', 'resource', 'resource_link'].includes(c.type))) throw new Error('Некорректное сообщение');
-        if (req.body.gitForTurn === true && (!['chat', 'task-chat', 'errand'].includes(session.role) || getProject(session.project_id)?.kind !== 'project')) throw new Error('Git permission is unavailable for this session');
+        if (req.body.gitForTurn === true && (!['chat', 'task-chat', 'errand'].includes(session.role) || getProject(session.project_id ?? '')?.kind !== 'project')) throw new Error('Git permission is unavailable for this session');
         if (session.role === 'queue-orchestrator' && session.task_id) {
-          const briefing = orchestratorBriefing(session.task_id, session.project_id);
+          const briefing = orchestratorBriefing(session.task_id, session.project_id ?? '');
           if (briefing !== session.metadata.briefing) updateSession(id, { metadata: { ...session.metadata, briefing, briefed: false } });
         }
         await runAgentWork(id, content, req.body.gitForTurn === true, { fromDeveloper: true }); break;
@@ -73,7 +74,7 @@ agentSessionsRouterRoutes.json('POST /api/agent-sessions/:id/:action', async (re
       case 'retry': await closeSession(id); await runAgentWork(id); break;
       case 'permission': answerPermission(id, req.body.permissionId ?? '', req.body.optionId ?? ''); break;
       case 'agent':
-        if (!['errand', 'queue-orchestrator'].includes(session.role) || typeof req.body.agent_id !== 'string') throw new Error('Агента можно сменить только в чате поручения или оркестратора очереди');
+        if (!chatProfileForSession(session).allow_agent_switch || typeof req.body.agent_id !== 'string') throw new Error('Агента можно сменить только в чате поручения или оркестратора очереди');
         await switchAgent(id, req.body.agent_id); break;
       case 'model': await setModel(id, req.body.model ?? ''); break;
       case 'mode': await setMode(id, String(req.body.mode)); break;

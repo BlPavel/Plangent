@@ -37,6 +37,17 @@ impl AgentInstructions {
         active_agents: &[AgentLayoutDescriptor],
         only_roots: Option<&[PathBuf]>,
     ) -> AgentInstructionsResult<Vec<FileBackupEntry>> {
+        self.unsync_item_files_with_backups(item, active_agents, only_roots)
+    }
+
+    /// Удаляет файлы элемента на диске и возвращает резервные копии всех
+    /// удаляемых и редактируемых файлов для общего журнала отката транзакции.
+    pub fn unsync_item_files_with_backups(
+        &self,
+        item: &InstructionExportItem,
+        active_agents: &[AgentLayoutDescriptor],
+        only_roots: Option<&[PathBuf]>,
+    ) -> AgentInstructionsResult<Vec<FileBackupEntry>> {
         syncer::unsync_item_files(item, active_agents, only_roots)
     }
 

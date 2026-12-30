@@ -10,12 +10,14 @@
 #![forbid(unsafe_code)]
 
 pub mod agents;
+pub mod assistant;
 pub mod connections;
 pub mod error;
 pub mod instructions;
 pub mod projects;
 
 pub use agents::AgentWorkflows;
+pub use assistant::{ApplySettingsProposalOutcome, AssistantWorkflows, SettingsChangedArea};
 pub use connections::ConnectionWorkflows;
 pub use error::{WorkflowError, WorkflowResult};
 pub use instructions::{

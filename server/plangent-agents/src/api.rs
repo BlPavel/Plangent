@@ -125,6 +125,16 @@ impl Agents {
         self.runtime.list_sessions(project_id)
     }
 
+    /// Lists sessions of one application role, newest first.
+    pub fn list_sessions_by_role(&self, role: &str) -> AgentsResult<Vec<AgentSessionRecord>> {
+        self.runtime.list_sessions_by_role(role)
+    }
+
+    /// Whether the agent's adapter supports verified tool interception.
+    pub fn has_verified_tool_interception(&self, agent_id: &str) -> AgentsResult<bool> {
+        self.runtime.has_verified_tool_interception(agent_id)
+    }
+
     /// Lists sessions of one task in a project.
     pub fn list_task_sessions(
         &self,

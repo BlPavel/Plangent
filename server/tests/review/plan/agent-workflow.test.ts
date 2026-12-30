@@ -11,7 +11,7 @@ test('reviewer MCP and planner delivery preserve scoped cards, decisions, histor
   process.env.PLANGENT_DATA_DIR = root;
   const { getDb } = await import('../../../infrastructure/db/schema');
   const sessions = await import('../../../core-services').then(() => import('../../../core/agents/sessions/sessions'));
-  const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/host'));
+  const host = await import('../../../core-services').then(() => import("../../../core/agents/index"));
   const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents'));
   const { createProject, updateProject } = await import('../../../core-services').then(() => import('../../../core/projects'));
   const { createTask } = await import('../../../core-services').then(() => import('../../../core/tasks'));

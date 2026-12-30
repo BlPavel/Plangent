@@ -48,9 +48,9 @@ use super::guard::{
 use super::hooks::{
     cleanup_antigravity_state, codex_hook_action, configure_antigravity_hook,
     configure_claude_hook, configure_codex_hook, configure_opencode_permissions,
-    configure_qwen_hook, native_tool_hook_command, uses_antigravity_adapter, uses_claude_adapter,
-    uses_codex_adapter, uses_opencode_adapter, uses_qwen_adapter, CodexHookAction, HookSettings,
-    NativeToolHook,
+    configure_qwen_hook, has_verified_tool_interception, native_tool_hook_command,
+    uses_antigravity_adapter, uses_claude_adapter, uses_codex_adapter, uses_opencode_adapter,
+    uses_qwen_adapter, CodexHookAction, HookSettings, NativeToolHook,
 };
 use super::idle::{should_release_idle, IdleBlockers};
 use super::session_modes::is_bypass_mode;
@@ -817,6 +817,20 @@ impl SessionsRuntime {
         project_id: Option<&str>,
     ) -> AgentsResult<Vec<AgentSessionRecord>> {
         self.inner.repository.list_sessions(project_id)
+    }
+
+    pub(crate) fn list_sessions_by_role(
+        &self,
+        role: &str,
+    ) -> AgentsResult<Vec<AgentSessionRecord>> {
+        self.inner.repository.list_sessions_by_role(role)
+    }
+
+    pub(crate) fn has_verified_tool_interception(&self, agent_id: &str) -> AgentsResult<bool> {
+        let Some(config) = get_agent_config(self.inner.settings.as_ref(), agent_id)? else {
+            return Ok(false);
+        };
+        Ok(has_verified_tool_interception(&config))
     }
 
     pub(crate) fn list_task_sessions(

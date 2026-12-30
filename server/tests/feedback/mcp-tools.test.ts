@@ -16,7 +16,7 @@ test('feedback MCP roles, extraction, digest and analyzer proposals', async (t) 
   await import('../../core-services');
   const { createProject } = await import('../../core/projects');
   const agents = await import('../../core/agents');
-  const host = await import('../../core/agents/sessions/host');
+  const host = await import("../../core/agents/index");
   const sessions = await import('../../core/agents/sessions/sessions');
   const feedback = await import('../../core/feedback');
   const feedbackRepo = await import('../../infrastructure/db/repositories/feedback');
@@ -24,7 +24,7 @@ test('feedback MCP roles, extraction, digest and analyzer proposals', async (t) 
   const library = await import('../../core/settings');
   const { allowed, callTool } = await import('../../api/mcp/server');
   const { tools } = await import('../../api/mcp/tools');
-  const { sessionIdlePolicy, COMPLETED_WORK_IDLE_MS, CHAT_IDLE_MS } = await import('../../core/agents/sessions/idle-policy');
+  const { sessionIdlePolicy, COMPLETED_WORK_IDLE_MS, CHAT_IDLE_MS } = await import("../../core/agents/index");
 
   sessions.initSessions();
   host.configureSessionHost({ mcp: () => [] });

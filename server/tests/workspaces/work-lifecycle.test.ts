@@ -27,7 +27,7 @@ test('work lifecycle, default viewing, recovery and notifications', async t => {
   const { workEntry, workAttention } = await import('../../core-services').then(() => import('../../core/work'));
   const { initWorkEvents } = await import('../../core-services').then(() => import('../../core/work/events'));
   const { onBroadcast } = await import('../../core-services').then(() => import('../../core/shared/events'));
-  const { sessionSignals } = await import('../../core-services').then(() => import('../../core/agents/sessions/host'));
+  const { sessionSignals } = await import('../../core-services').then(() => import("../../core/agents/index"));
   const { completeAgentWork, getSession } = await import('../../core-services').then(() => import('../../core/agents'));
   const { recoverWorkspaces } = await import('../../core-services').then(() => import('../../core/workspaces/recovery'));
   const { setViewing, viewing } = await import('../../core-services').then(() => import('../../core/workspaces/viewing'));

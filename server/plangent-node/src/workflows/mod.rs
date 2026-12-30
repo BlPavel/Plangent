@@ -26,7 +26,7 @@ use crate::bridge::{NativeCallResult, ProgressFunction};
 use crate::integrations::vault::{NativeExternalVaultCallbacks, SyncJsVault};
 use crate::projects::docs_hooks::{
     output_callback, prevalidate_docs_config, CloneOperations, JsDocsHooksBridge, NativeDocsHooks,
-    PrevalidatedDocsHooks,
+    PrevalidatedDocsHooks, ThreadsafeDocsHooks,
 };
 use crate::runtime::current_runtime;
 use crate::settings::SavedAgentProxyDto;
@@ -545,6 +545,36 @@ impl WorkflowsModule {
                 .sync_workspace_instructions(&project_id, Path::new(&root))
                 .map(|()| Value::Null),
         )
+    }
+
+    /// Applies a pending Assistant settings proposal inside one transaction.
+    #[napi]
+    pub fn apply_settings_proposal(
+        &self,
+        env: Env,
+        proposal_id: String,
+        docs_hooks: NativeDocsHooks,
+    ) -> napi::Result<AsyncBlock<NativeCallResult>> {
+        let hooks = match ThreadsafeDocsHooks::new(docs_hooks, env) {
+            Ok(hooks) => hooks,
+            Err(message) => {
+                return AsyncBlockBuilder::new(async move {
+                    Ok(NativeCallResult::failure("validation", message, 400))
+                })
+                .build(&env)
+            }
+        };
+        let Some(runtime) = current_runtime() else {
+            return AsyncBlockBuilder::new(async move { Ok(workflows_failure()) }).build(&env);
+        };
+        let workflows = runtime.assistant_workflows();
+        let future = async move {
+            let result = workflows
+                .apply_settings_proposal(&proposal_id, &hooks)
+                .await;
+            Ok(NativeCallResult::workflows(result))
+        };
+        AsyncBlockBuilder::new(future).build(&env)
     }
 
     /// Removes every `plangent-*` file of one agent layout.

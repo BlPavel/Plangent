@@ -63,7 +63,7 @@ test('multitask stale tracking, approval guards and manual synchronization', asy
     const workspaces = await import('../../core/workspaces');
     const execution = await import('../../core/execution');
     const workSync = await import('../../core/work/multitask-sync');
-    const host = await import('../../core/agents/sessions/host');
+    const host = await import("../../core/agents/index");
     const { onBroadcast } = await import('../../core/shared');
     const { createReviewService } = await import('../../core/review/code/reviews');
     const { createCodeReviewRepository } = await import('../../infrastructure/db/repositories/review/code/service-repository');

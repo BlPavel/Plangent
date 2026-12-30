@@ -8,7 +8,7 @@ import { buildDeterministicHandoffSummary } from './handoff';
 /** What get_step_context returns to an executor: its steps and the materials they link to. */
 export async function stepContextFor(session: AgentSession) {
   const task = session.task_id ? getTask(session.task_id) : null;
-  const project = getProject(session.project_id);
+  const project = session.project_id ? getProject(session.project_id) : null;
   if (!task || !project) throw new Error('Task not found');
   if (task.parent_task_id) {
     // A multitask child keeps its own task/workspace for execution, while its plan,

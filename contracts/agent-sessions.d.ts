@@ -1,7 +1,7 @@
 import type { RestrictionAction, RestrictionKind, RestrictionProposal, RestrictionProposalResolution } from "./settings";
 export interface ChatSession {
     id: string;
-    project_id: string;
+    project_id: string | null;
     task_id: string | null;
     agent_id: string;
     model: string;
@@ -54,6 +54,8 @@ export interface ChatPayload {
     note?: string;
     /** propose_library_change: the proposal the card shows. */
     proposal_id?: string;
+    /** propose_settings_change: the settings proposal the card shows. */
+    settings_proposal_id?: string;
     restrictionProposal?: RestrictionProposal;
     restrictionResolution?: RestrictionProposalResolution;
     /** The user message also carried Plangent's hidden briefing. */
@@ -141,10 +143,11 @@ export type IterativeSessionRole =
     | 'iterative-consolidator';
 export interface AgentSession {
     id: string;
-    project_id: string;
+    /** null for global chats (for example the Plangent Assistant). */
+    project_id: string | null;
     task_id: string | null;
     step_ids: string[];
-    role: 'errand' | 'task-chat' | 'task-reviewer' | 'plan-reviewer' | 'chat' | 'analyst' | 'material-author' | 'planner' | 'executor' | 'librarian' | 'code-fixer' | 'committer' | 'conflict-resolver' | 'queue-orchestrator' | IterativeSessionRole | 'feedback-extractor' | 'feedback-analyzer';
+    role: 'errand' | 'task-chat' | 'task-reviewer' | 'plan-reviewer' | 'chat' | 'analyst' | 'material-author' | 'planner' | 'executor' | 'librarian' | 'code-fixer' | 'committer' | 'conflict-resolver' | 'queue-orchestrator' | IterativeSessionRole | 'feedback-extractor' | 'feedback-analyzer' | 'assistant';
     agent_id: string;
     model: string;
     acp_session_id: string | null;

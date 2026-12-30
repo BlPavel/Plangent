@@ -26,6 +26,8 @@ function docsHooks(): NativeDocsHooks {
   };
 }
 
+export { isDocsSyncRunning };
+
 export function listProjects(kind?: ProjectKind): Project[] {
   return adapter.listProjects(kind);
 }

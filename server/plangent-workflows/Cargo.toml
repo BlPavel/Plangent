@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 plangent-agent-instructions = { path = "../plangent-agent-instructions" }
 plangent-agents = { path = "../plangent-agents" }
+plangent-assistant = { path = "../plangent-assistant" }
 plangent-integrations = { path = "../plangent-integrations" }
 plangent-platform = { path = "../plangent-platform" }
 plangent-projects = { path = "../plangent-projects" }
@@ -22,7 +23,9 @@ serde_json = "1"
 thiserror = "2"
 
 [dev-dependencies]
+plangent-chat = { path = "../plangent-chat" }
+plangent-commands = { path = "../plangent-commands" }
 plangent-git = { path = "../plangent-git" }
 rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
 tempfile = "3"
-tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "net", "io-util", "time"] }
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "net", "io-util", "time", "sync"] }

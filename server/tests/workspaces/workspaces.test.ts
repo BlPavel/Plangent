@@ -51,7 +51,7 @@ test('workspace lifecycle, preparation, roots, permissions and library', async t
   const workspaces = await import('../../core-services').then(() => import('../../core/workspaces/index'));
   const { prepareWorkspace, runSetupCommand, copyWorkspaceFiles } = await import('../../core-services').then(() => import('../../core/workspaces/prepare'));
   const { createSession, initSessions } = await import('../../core-services').then(() => import('../../core/agents/sessions/sessions'));
-  const { permissionDecision } = await import('../../core-services').then(() => import('../../core/agents/sessions/permissions'));
+  const { permissionDecision } = await import('../../core-services').then(() => import("../support/permissions"));
   const { validateGitSettings } = await import('../../core-services').then(() => import('../../core/settings/git-settings'));
   initSessions();
   let n = 0;

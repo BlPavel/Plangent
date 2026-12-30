@@ -658,7 +658,7 @@ export async function reportConflictFile(session: AgentSession, args: Record<str
   conflictRecords.saveReport(resolution.id, step, file, outcome, text.slice(0, 20000));
   addMessage(resolution.id, step, file, 'agent', outcome, text);
   conflictRecords.clearResolutionError(resolution.id);
-  changed(session.project_id, workspaceOf(resolution));
+  changed(session.project_id ?? '', workspaceOf(resolution));
   return { saved: true, path: file, outcome };
 }
 

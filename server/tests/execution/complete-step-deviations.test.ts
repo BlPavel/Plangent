@@ -21,7 +21,7 @@ test('complete_step stores executor deviations atomically and the orchestrator r
   const { callTool, allowed } = await import('../../api/mcp/server');
   const { isPlangentToolCall } = await import('../../api/mcp/plangent-tools');
   const { agentSessionsRouter } = await import('../../api/http/routes/agent-sessions');
-  const { idleTimeout, COMPLETED_WORK_IDLE_MS, CHAT_IDLE_MS } = await import('../../core/agents/sessions/idle-policy');
+  const { idleTimeout, COMPLETED_WORK_IDLE_MS, CHAT_IDLE_MS } = await import("../../core/agents/index");
   agents.initSessions();
   agents.configureSessionHost({ mcp: () => [] });
   let server: ReturnType<ReturnType<typeof express>['listen']> | undefined;

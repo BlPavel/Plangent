@@ -37,7 +37,7 @@ test('agent sessions enforce plangent-commands restrictions across permissions, 
   const previousViteToken = process.env.VITE_PLANGENT_UI_TOKEN;
   await import('../../../core-services');
   const api = await import('../../../core/agents');
-  const host = await import('../../../core/agents/sessions/host');
+  const host = await import("../../../core/agents/index");
   const repository = await import('../../../core/agents/sessions/sessions');
   const { createProject } = await import('../../../core/projects');
   const settings = await import('../../../core/settings');

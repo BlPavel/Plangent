@@ -10,6 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{MutexGuard, OnceLock, PoisonError};
 
+use plangent_platform::db::sqlite::SqliteTransaction;
 use plangent_utils::slugify::slugify;
 use regex::Regex;
 use serde_json::{json, Value};
@@ -30,9 +31,40 @@ pub fn list_projects(ctx: &Context<'_>, kind: Option<ProjectKind>) -> ProjectsRe
     ctx.repo.list(kind)
 }
 
+/// All projects, groups or sources from an active transaction, ordered by name.
+pub fn list_projects_in_tx(
+    ctx: &Context<'_>,
+    tx: &SqliteTransaction<'_>,
+) -> ProjectsResult<Vec<Project>> {
+    ctx.repo.list_in_tx(tx)
+}
+
 /// One project by identifier.
 pub fn get_project(ctx: &Context<'_>, id: &str) -> ProjectsResult<Option<Project>> {
     ctx.repo.get(id)
+}
+
+/// One project by identifier from an active transaction.
+pub fn get_project_in_tx(
+    ctx: &Context<'_>,
+    tx: &SqliteTransaction<'_>,
+    id: &str,
+) -> ProjectsResult<Option<Project>> {
+    ctx.repo.get_in_tx(tx, id)
+}
+
+/// Groups whose generated `README.md` is affected by a project update.
+pub fn affected_groups_for_update(before: &Project, after: &Project) -> BTreeSet<String> {
+    let mut groups = BTreeSet::new();
+    for group in [before.group_id.as_deref(), after.group_id.as_deref()] {
+        if let Some(group_id) = group.filter(|value| !value.is_empty()) {
+            groups.insert(group_id.to_string());
+        }
+    }
+    if after.kind == ProjectKind::Group && !after.id.is_empty() {
+        groups.insert(after.id.clone());
+    }
+    groups
 }
 
 /// One project or source by `@key`.
@@ -172,6 +204,115 @@ pub fn create_project(
     ctx.repo
         .get(&id)?
         .ok_or_else(|| ProjectError::internal("created project disappeared"))
+}
+
+/// Updates an existing project strictly inside the supplied transaction.
+///
+/// Filesystem side effects (`README.md`) are owned by the workflow after
+/// commit; every read and write goes through `tx` without acquiring the
+/// SQLite database mutex again.
+pub fn update_project_in_tx(
+    ctx: &Context<'_>,
+    tx: &SqliteTransaction<'_>,
+    id: &str,
+    input: &Value,
+    git_settings: Option<&Value>,
+    docs_hooks: &dyn DocsSourceHooks,
+) -> ProjectsResult<Option<Project>> {
+    let Some(current) = ctx.repo.get_in_tx(tx, id)? else {
+        return Ok(None);
+    };
+    validate_source_visibility(current.kind, input)?;
+    if docs_hooks.is_sync_running(id)? {
+        return Err(ProjectError::validation(
+            "Cancel sync before changing the source",
+        ));
+    }
+    let settings = docs_settings_in_tx(ctx, tx, input, Some(&current), docs_hooks)?;
+    let git = git_data(ctx, input, Some(&current), git_settings)?;
+    let name = required_name(input, Some(&current.name))?;
+
+    let group_id = merged_string(input, "group_id", current.group_id.clone());
+    let icon = merged_string(input, "icon", Some(current.icon.clone())).unwrap_or_default();
+    let description =
+        merged_string(input, "description", Some(current.description.clone())).unwrap_or_default();
+    let default_agent_id =
+        merged_string(input, "default_agent_id", current.default_agent_id.clone());
+    let config = match input.get("config") {
+        Some(Value::Null) | None => current.config.clone(),
+        Some(value) => value.clone(),
+    };
+    let hide_from_git = match input.get("hide_from_git") {
+        Some(Value::Bool(value)) => *value,
+        Some(Value::Null) => false,
+        Some(_) => true,
+        None => current.hide_from_git,
+    };
+
+    let mut repo_path = current.repo_path.clone();
+    if input
+        .get("repo_path")
+        .is_some_and(|value| value.as_str().is_some())
+    {
+        repo_path = input["repo_path"].as_str().unwrap_or_default().to_string();
+    }
+    if settings.source_type == SourceType::Docs {
+        repo_path = path_text(&source_folder(ctx.data_dir, id)?);
+    }
+    if current.kind == ProjectKind::Group {
+        repo_path = current.repo_path.clone();
+    }
+
+    let key = if current.kind == ProjectKind::Group {
+        None
+    } else {
+        let key = match input.get("key") {
+            Some(Value::String(value)) => value.trim().to_string(),
+            Some(_) => String::new(),
+            None => current.key.clone().unwrap_or_default(),
+        };
+        check_key_in_tx(ctx, tx, &key, Some(id))?;
+        if repo_path != current.repo_path {
+            check_path_in_tx(ctx, tx, current.kind, &repo_path, Some(id))?;
+        }
+        Some(key)
+    };
+    if group_id.as_deref() == Some(id) {
+        return Err(ProjectError::validation(
+            "Группа не может входить в саму себя",
+        ));
+    }
+    check_group_in_tx(ctx, tx, group_id.as_deref(), current.kind)?;
+    let previous_group = current
+        .group_id
+        .as_deref()
+        .filter(|value| !value.is_empty());
+    let next_group = group_id.as_deref().filter(|value| !value.is_empty());
+    if previous_group != next_group {
+        ensure_no_active_multitasks_in_tx(ctx, tx, id, "Нельзя перенести проект в другую группу")?;
+    }
+
+    let record = UpdateProjectRecord {
+        name,
+        key,
+        repo_path,
+        group_id: group_id.clone(),
+        icon,
+        description,
+        default_agent_id,
+        config,
+        hide_from_git,
+        clone_url: git.clone_url,
+        host_project_path: git.host_project_path,
+        git_settings: git.settings,
+        source_type: settings.source_type,
+        connection_id: settings.connection_id,
+        docs_config: settings.config,
+        docs_selection: settings.selection,
+    };
+    ensure_connection_in_tx(ctx, tx, record.connection_id.as_deref())?;
+    ctx.repo.update_in_tx(tx, id, &record)?;
+    ctx.repo.get_in_tx(tx, id)
 }
 
 /// Updates an existing project; `None` when the identifier is unknown.
@@ -348,7 +489,7 @@ pub fn delete_project(
 /// Verifies inside `tx` that a referenced integration connection exists.
 pub(crate) fn ensure_connection_in_tx(
     ctx: &Context<'_>,
-    tx: &mut plangent_platform::db::sqlite::SqliteTransaction<'_>,
+    tx: &SqliteTransaction<'_>,
     connection_id: Option<&str>,
 ) -> ProjectsResult<()> {
     let Some(connection_id) = connection_id.filter(|value| !value.is_empty()) else {
@@ -375,6 +516,22 @@ fn ensure_no_active_multitasks(
     action: &str,
 ) -> ProjectsResult<()> {
     let active = ctx.active_tasks.active_multitasks_for_project(project_id)?;
+    active_multitask_conflict(active, action)
+}
+
+fn ensure_no_active_multitasks_in_tx(
+    ctx: &Context<'_>,
+    tx: &SqliteTransaction<'_>,
+    project_id: &str,
+    action: &str,
+) -> ProjectsResult<()> {
+    let active = ctx
+        .active_tasks
+        .active_multitasks_for_project_in_tx(tx, project_id)?;
+    active_multitask_conflict(active, action)
+}
+
+fn active_multitask_conflict(active: Vec<(String, String)>, action: &str) -> ProjectsResult<()> {
     if active.is_empty() {
         return Ok(());
     }
@@ -595,6 +752,28 @@ pub(crate) fn check_key(
     Ok(())
 }
 
+fn check_key_in_tx(
+    ctx: &Context<'_>,
+    tx: &SqliteTransaction<'_>,
+    key: &str,
+    except_id: Option<&str>,
+) -> ProjectsResult<()> {
+    if !key_pattern().is_match(key) {
+        return Err(ProjectError::validation(
+            "Ключ: латиница в нижнем регистре, цифры, «-», «.» и «_»",
+        ));
+    }
+    if let Some(taken) = ctx.repo.get_by_key_in_tx(tx, key)? {
+        if Some(taken.id.as_str()) != except_id {
+            return Err(ProjectError::validation(format!(
+                "Ключ «{key}» уже занят: {}",
+                taken.name
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn unique_key(ctx: &Context<'_>, base: &str) -> ProjectsResult<String> {
     let mut key = base.to_string();
     let mut suffix = 2;
@@ -637,6 +816,39 @@ pub(crate) fn check_path(
     Ok(())
 }
 
+fn check_path_in_tx(
+    ctx: &Context<'_>,
+    tx: &SqliteTransaction<'_>,
+    kind: ProjectKind,
+    repo_path: &str,
+    except_id: Option<&str>,
+) -> ProjectsResult<()> {
+    if kind == ProjectKind::Group {
+        return Ok(());
+    }
+    let resolved = canonical_for_compare(repo_path)?;
+    let twin = ctx.repo.list_in_tx(tx)?.into_iter().find(|project| {
+        Some(project.id.as_str()) != except_id
+            && project.kind != ProjectKind::Group
+            && canonical_for_compare(&project.repo_path)
+                .map(|candidate| candidate == resolved)
+                .unwrap_or(false)
+    });
+    if let Some(twin) = twin {
+        let key = twin.key.as_deref().unwrap_or_default();
+        let message = if twin.kind == ProjectKind::Source {
+            format!("Эта папка уже добавлена как справочник @{key}")
+        } else {
+            format!(
+                "Эта папка уже добавлена как проект «{}» — ссылайтесь на неё как @{key}",
+                twin.name
+            )
+        };
+        return Err(ProjectError::validation(message));
+    }
+    Ok(())
+}
+
 pub(crate) fn check_group(
     ctx: &Context<'_>,
     group_id: Option<&str>,
@@ -651,6 +863,26 @@ pub(crate) fn check_group(
         ));
     }
     if ctx.repo.get(group_id)?.map(|group| group.kind) != Some(ProjectKind::Group) {
+        return Err(ProjectError::validation("Группа не найдена"));
+    }
+    Ok(())
+}
+
+fn check_group_in_tx(
+    ctx: &Context<'_>,
+    tx: &SqliteTransaction<'_>,
+    group_id: Option<&str>,
+    kind: ProjectKind,
+) -> ProjectsResult<()> {
+    let Some(group_id) = group_id.filter(|value| !value.is_empty()) else {
+        return Ok(());
+    };
+    if kind != ProjectKind::Project {
+        return Err(ProjectError::validation(
+            "В группу можно добавить только проект",
+        ));
+    }
+    if ctx.repo.get_in_tx(tx, group_id)?.map(|group| group.kind) != Some(ProjectKind::Group) {
         return Err(ProjectError::validation("Группа не найдена"));
     }
     Ok(())
@@ -725,6 +957,44 @@ pub(crate) fn docs_settings(
     current: Option<&Project>,
     docs_hooks: &dyn DocsSourceHooks,
 ) -> ProjectsResult<DocsSettings> {
+    docs_settings_with(input, current, docs_hooks, &mut |connection| {
+        ctx.integrations
+            .require_connection(connection)
+            .map(|_| ())
+            .map_err(integration_to_project)
+    })
+}
+
+fn docs_settings_in_tx(
+    ctx: &Context<'_>,
+    tx: &SqliteTransaction<'_>,
+    input: &Value,
+    current: Option<&Project>,
+    docs_hooks: &dyn DocsSourceHooks,
+) -> ProjectsResult<DocsSettings> {
+    docs_settings_with(input, current, docs_hooks, &mut |connection| {
+        let exists = ctx
+            .integrations
+            .connection_exists_in_tx(tx, connection)
+            .map_err(integration_to_project)?;
+        if exists {
+            Ok(())
+        } else {
+            Err(ProjectError::Integration {
+                code: "not_found".to_string(),
+                message: "Not found".to_string(),
+                status: 404,
+            })
+        }
+    })
+}
+
+fn docs_settings_with(
+    input: &Value,
+    current: Option<&Project>,
+    docs_hooks: &dyn DocsSourceHooks,
+    ensure_connection: &mut dyn FnMut(&str) -> ProjectsResult<()>,
+) -> ProjectsResult<DocsSettings> {
     let source_type = match input.get("source_type") {
         Some(Value::String(value)) => value
             .parse()
@@ -750,10 +1020,7 @@ pub(crate) fn docs_settings(
             }
         };
         if let Some(connection) = connection.as_deref().filter(|value| !value.is_empty()) {
-            ctx.integrations
-                .require_connection(connection)
-                .map(|_| ())
-                .map_err(integration_to_project)?;
+            ensure_connection(connection)?;
         }
         return Ok(DocsSettings {
             source_type,
@@ -783,10 +1050,7 @@ pub(crate) fn docs_settings(
     }
     .filter(|value| !value.is_empty())
     .ok_or_else(|| ProjectError::validation("Choose a connection"))?;
-    ctx.integrations
-        .require_connection(&connection)
-        .map(|_| ())
-        .map_err(integration_to_project)?;
+    ensure_connection(&connection)?;
 
     let config_input = match input.get("docs_config") {
         Some(Value::Null) | None => current

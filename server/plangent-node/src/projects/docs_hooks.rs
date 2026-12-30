@@ -25,6 +25,7 @@ use plangent_projects::repositories::{CancellationToken, DocsSourceHooks};
 use serde_json::Value;
 
 use crate::bridge::ProgressFunction;
+use crate::chat::SyncJsCallback;
 
 /// Synchronous callbacks of the Node.js `docs-sources` engine.
 ///
@@ -119,6 +120,44 @@ pub fn prevalidate_docs_config(
     let validated: Value = serde_json::from_str(&validated)
         .map_err(|error| ProjectError::validation(error.to_string()))?;
     Ok(Some(validated))
+}
+
+/// Thread-safe docs hooks for asynchronous Tokio tasks.
+///
+/// Calls are queued to the Node.js thread through weak threadsafe callbacks,
+/// so the bridge can be held by a `Send` future without touching JavaScript
+/// from a worker thread directly.
+pub struct ThreadsafeDocsHooks {
+    is_sync_running: SyncJsCallback<bool>,
+    validate_config: SyncJsCallback<String>,
+}
+
+impl ThreadsafeDocsHooks {
+    /// Wraps callbacks passed to an asynchronous N-API method.
+    pub fn new(hooks: NativeDocsHooks, env: Env) -> Result<Self, String> {
+        Ok(Self {
+            is_sync_running: SyncJsCallback::new(hooks.is_sync_running, env)?,
+            validate_config: SyncJsCallback::new(hooks.validate_config, env)?,
+        })
+    }
+}
+
+impl DocsSourceHooks for ThreadsafeDocsHooks {
+    fn is_sync_running(&self, project_id: &str) -> ProjectsResult<bool> {
+        self.is_sync_running
+            .call(project_id.to_owned())
+            .map_err(ProjectError::validation)
+    }
+
+    fn validate_config(&self, value: &Value) -> ProjectsResult<Value> {
+        let json = serde_json::to_string(value).map_err(ProjectError::from)?;
+        let validated = self
+            .validate_config
+            .call(json)
+            .map_err(ProjectError::validation)?;
+        serde_json::from_str(&validated)
+            .map_err(|error| ProjectError::validation(error.to_string()))
+    }
 }
 
 /// A docs hooks implementation carrying an already validated configuration.

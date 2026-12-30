@@ -132,6 +132,14 @@ impl ActiveTasksCounter for StubActiveTasks {
             .cloned()
             .unwrap_or_default())
     }
+
+    fn active_multitasks_for_project_in_tx(
+        &self,
+        _tx: &plangent_platform::db::sqlite::SqliteTransaction<'_>,
+        project_id: &str,
+    ) -> ProjectsResult<Vec<(String, String)>> {
+        self.active_multitasks_for_project(project_id)
+    }
 }
 
 /// Runs a Git CLI command in `cwd`, panicking on failure.

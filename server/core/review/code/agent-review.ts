@@ -148,9 +148,9 @@ async function scoped(session: AgentSession) {
   if (fresh.role !== 'task-reviewer' || fresh.policy !== 'read-only' || !fresh.metadata.code_review
     || !fresh.metadata.task_review_active || fresh.project_id !== session.project_id) throw new DomainError('No active code review', 403);
   const workspaceId = fresh.metadata.workspace_id as string | undefined;
-  const root = rootForWorkspace(fresh.project_id, workspaceId);
+  const root = rootForWorkspace(fresh.project_id!, workspaceId);
   const service = reviews(workspaceId);
-  const detail = await service.detail(fresh.project_id, String(fresh.metadata.code_review_id));
+  const detail = await service.detail(fresh.project_id!, String(fresh.metadata.code_review_id));
   if (detail.read_only || !detail.rounds.some(round => round.id === fresh.metadata.task_review_round && round.session_id === fresh.id))
     throw new DomainError('Review changed; restart the review', 409);
   const now = await repositoryInfo(root);
@@ -161,11 +161,11 @@ async function scoped(session: AgentSession) {
 
 export async function codeReviewBrief(session: AgentSession) {
   const { fresh, detail } = await scoped(session);
-  return { protocol, instruction: resolveMrReviewInstruction(fresh.project_id), skill: fresh.metadata.task_review_skill, developer_context: fresh.metadata.task_review_context ?? null,
+  return { protocol, instruction: resolveMrReviewInstruction(fresh.project_id!), skill: fresh.metadata.task_review_skill, developer_context: fresh.metadata.task_review_context ?? null,
     range: { ...(fresh.metadata.code_review_range as object), captured_at: fresh.created_at, repository: fresh.metadata.task_review_repository },
     changes: fresh.metadata.task_review_changes,
     rounds: detail.rounds,
-    previous_reports: listSessions(fresh.project_id).filter(s => detail.rounds.some(round => round.session_id === s.id))
+    previous_reports: listSessions(fresh.project_id!).filter(s => detail.rounds.some(round => round.session_id === s.id))
       .map(s => ({ id: s.id, status: s.status, summary: s.reason })),
     existing_review: { review: detail.review, items: detail.items, messages: detail.messages } };
 }
@@ -180,7 +180,7 @@ export async function addCodeRemark(session: AgentSession, input: Record<string,
     const plain = (text: string | null) => text?.replace(/\r\n/g, '\n') ?? null;
     if (plain(captured) !== plain(current)) throw new DomainError('Файл изменился после запуска ревью; запустите проверку заново', 409);
   }
-  const result = await service.addAgentDraft(fresh.project_id, undefined, {
+  const result = await service.addAgentDraft(fresh.project_id!, undefined, {
     scope: input.scope as 'line' | 'file' | 'general', kind: input.kind as 'fix' | 'question', text: input.text as string,
     file: input.file as string | undefined, line_start: input.line_start as number | undefined, line_end: input.line_end as number | undefined,
   }, { reviewId: String(fresh.metadata.code_review_id), roundId: String(fresh.metadata.task_review_round), sessionId: fresh.id });

@@ -2,6 +2,7 @@
 
 use plangent_agent_instructions::AgentInstructionsError;
 use plangent_agents::models::AgentsError;
+use plangent_assistant::AssistantError;
 use plangent_integrations::IntegrationError;
 use plangent_platform::db::DbError;
 use plangent_projects::models::ProjectError;
@@ -150,6 +151,7 @@ impl From<ProjectError> for WorkflowError {
                 domain("reuse_existing", message, 409, None, None)
             }
             ProjectError::Conflict { message } => Self::Conflict { message },
+            ProjectError::NotFound { message } => Self::NotFound { message },
             ProjectError::Cancelled => domain("cancelled", error.to_string(), 499, None, None),
             ProjectError::Git {
                 code,
@@ -273,6 +275,35 @@ impl From<DbError> for WorkflowError {
     fn from(error: DbError) -> Self {
         Self::Internal {
             message: error.to_string(),
+        }
+    }
+}
+
+impl From<AssistantError> for WorkflowError {
+    fn from(error: AssistantError) -> Self {
+        match error {
+            AssistantError::Validation { message } => Self::Validation { message },
+            AssistantError::NotFound { message } => Self::NotFound { message },
+            AssistantError::Forbidden { message } => Self::Domain {
+                code: "forbidden".to_string(),
+                message,
+                status: 403,
+                output: None,
+                details: None,
+            },
+            AssistantError::Conflict { message } => Self::Conflict { message },
+            AssistantError::Domain {
+                code,
+                message,
+                status,
+            } => Self::Domain {
+                code,
+                message,
+                status,
+                output: None,
+                details: None,
+            },
+            AssistantError::Internal { message } => Self::Internal { message },
         }
     }
 }

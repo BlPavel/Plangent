@@ -19,8 +19,7 @@ test('preparation settings and interview: live MCP instructions, role access, ou
   const { createTask } = await import('../../../core-services').then(() => import('../../../core/tasks'));
   const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents'));
   const { initSessions, createSession, history, updateSession, addEvent } = await import('../../../core-services').then(() => import('../../../core/agents/sessions/sessions'));
-  const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/host'));
-  const { commandPrompt, sessionCommands } = await import('../../../core-services').then(() => import('../../../core/agents/sessions/commands'));
+  const host = await import('../../../core-services').then(() => import("../../../core/agents/index"));
   const { interviewGuide, interviewPending, DEFAULT_INTERVIEW_INSTRUCTION } = await import('../../../core-services').then(() => import('../../../core/preparation'));
   const { libraryRouter } = await import('../../../core-services').then(() => import('../../../api/http/routes/library'));
   const { mcpRouter, sessionMcpConfig, allowed } = await import('../../../core-services').then(() => import('../../../api/mcp/server'));
@@ -70,13 +69,10 @@ test('preparation settings and interview: live MCP instructions, role access, ou
     assert.ok(!allowed(executor).includes('get_interview_guide'));
     const denied = await call(executor, 'get_interview_guide');
     assert.ok(denied.error || denied.result?.isError);
-    assert.deepEqual(sessionCommands(executor), []);
-    assert.equal(sessionCommands(qa)[0].source, 'plangent');
+    assert.deepEqual(host.chatProfileForSession(executor).slash_commands, []);
+    assert.equal(host.chatProfileForSession(qa).slash_commands[0].name, 'interview');
+    assert.equal(host.chatProfileForSession(qa).slash_commands[0].allow_agent_namespace_bypass, true);
     const original = [{ type: 'text' as const, text: '/interview что-то' }];
-    assert.deepEqual(commandPrompt(executor, original), original);
-    assert.deepEqual(commandPrompt(architect, [{ type: 'text', text: '/agent:interview native' }]), [{ type: 'text', text: '/interview native' }]);
-    assert.deepEqual(commandPrompt(architect, [{ type: 'text', text: 'mention /interview later' }]), [{ type: 'text', text: 'mention /interview later' }]);
-    assert.deepEqual(commandPrompt(architect, [{ type: 'text', text: '/interviewer' }]), [{ type: 'text', text: '/interviewer' }]);
 
     const round = { round: 1, total_rounds: 2, topic: 'Данные', upcoming: ['Проверки'], questions: [{ id: 'items', text: 'Формат элементов?', options: [{ label: 'Массив { id, text }', detail: 'Стабильные ключи', recommended: true }, { label: 'Массив строк' }] }] };
     assert.deepEqual(await read(qa, 'ask_interview_questions', round), { shown: true, next: 'End your turn now. The developer’s answers arrive as the next message. Do not do the requested work before the interview ends.' });

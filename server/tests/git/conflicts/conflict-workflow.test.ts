@@ -12,7 +12,7 @@ test('conflict cards: threads, failed outcome, sides, auto apply, error retry, r
   process.env.PLANGENT_DATA_DIR = path.join(root, 'data');
   const { getDb } = await import('../../../infrastructure/db/schema');
   const sessions = await import('../../../core-services').then(() => import('../../../core/agents/sessions/sessions'));
-  const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/host'));
+  const host = await import('../../../core-services').then(() => import("../../../core/agents/index"));
   const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents'));
   const { createProject, updateProject } = await import('../../../core-services').then(() => import('../../../core/projects'));
   const { gitOperation } = await import('../../../infrastructure/git/operations');

@@ -1,11 +1,11 @@
 import '../../../core-services';
 import test from 'node:test';
-import { configureApplicationTools } from '../../../core/agents/sessions/permissions';
+import { configureApplicationTools } from "../../support/permissions";
 import { isPlangentToolCall } from '../../../api/mcp/plangent-tools';
 configureApplicationTools(isPlangentToolCall);
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { commandBriefing, permissionDecision, type RestrictionRule } from '../../../core/agents/sessions/permissions';
+import { commandBriefing, permissionDecision, type RestrictionRule } from "../../support/permissions";
 import type { RequestPermissionRequest } from '../../../models/acp';
 const request = (kind: string, title: string): RequestPermissionRequest => ({ sessionId: 's', options: [], toolCall: { toolCallId: 't', kind: kind as 'execute', title } });
 const rule = (

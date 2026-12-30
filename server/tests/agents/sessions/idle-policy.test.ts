@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CHAT_IDLE_MS, COMPLETED_WORK_IDLE_MS } from '../../../core/agents/sessions/idle-policy';
+import { CHAT_IDLE_MS, COMPLETED_WORK_IDLE_MS } from "../../../core/agents/index";
 
 test('idle processes stop after the turn, resume with load, and restart unsupported adapters with a notice', async () => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'plangent-idle-'));
   process.env.PLANGENT_DATA_DIR = temp;
   const api = await import('../../../core-services').then(() => import('../../../core/agents/index'));
-  const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/host'));
+  const host = await import('../../../core-services').then(() => import("../../../core/agents/index"));
   const { getDb } = await import('../../../infrastructure/db/schema');
   const { createProject } = await import('../../../core-services').then(() => import('../../../core/projects'));
   const { enqueue, editQueued } = await import('../../../core-services').then(() => import('../../../core/agents/sessions/prompt-queue'));

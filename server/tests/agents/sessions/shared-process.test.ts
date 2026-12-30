@@ -4,7 +4,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { CHAT_IDLE_MS } from '../../../core/agents/sessions/idle-policy';
 
 test('shared chat lifecycle isolates permissions, idle release, close during a turn and restoration', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'plangent-shared-'));
@@ -15,7 +14,8 @@ test('shared chat lifecycle isolates permissions, idle release, close during a t
   fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({ bin: 'index.cjs' }));
   fs.writeFileSync(path.join(pkg, 'index.cjs'), `import(${JSON.stringify(pathToFileURL(path.resolve('server/tests/support/mock-shared-acp-agent.mjs')).href)});`);
   const api = await import('../../../core-services').then(() => import('../../../core/agents'));
-  const host = await import('../../../core/agents/sessions/host');
+  const { CHAT_IDLE_MS } = api;
+  const host = await import("../../../core/agents/index");
   const { getDb } = await import('../../../infrastructure/db/schema');
   const { createProject } = await import('../../../core/projects');
   api.initSessions();
@@ -42,7 +42,7 @@ test('shared chat lifecycle isolates permissions, idle release, close during a t
     assert.ok(text(first.id).includes(first.id));
     assert.ok(!text(first.id).includes(second.id), 'MCP configuration stays with its own chat');
     host.stopIdleSessions(Date.now() + CHAT_IDLE_MS + 100);
-    assert.equal(host.snapshot(first.id).streaming, null);
+    await until(() => host.snapshot(first.id).streaming === null);
     assert.notEqual(host.snapshot(second.id).streaming, null, 'pending permission keeps sibling alive');
     const resumed = await host.startSession(first.id);
     assert.equal(resumed.process.pid, b.process.pid);

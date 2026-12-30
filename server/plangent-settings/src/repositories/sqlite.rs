@@ -137,35 +137,72 @@ impl SqliteSettingsRepository {
     }
 }
 
+fn read_setting_conn(conn: &rusqlite::Connection, key: &str) -> SettingsResult<Option<AppSetting>> {
+    let row = conn
+        .query_row(
+            "SELECT value, updated_at FROM app_settings WHERE key = ?1",
+            params![key],
+            |row| {
+                Ok(AppSetting {
+                    value: row.get(0)?,
+                    updated_at: Some(row.get(1)?),
+                })
+            },
+        )
+        .optional()?;
+    Ok(row)
+}
+
+fn write_setting_conn(conn: &rusqlite::Connection, key: &str, value: &str) -> SettingsResult<()> {
+    conn.execute(
+        "INSERT INTO app_settings (key, value, updated_at) VALUES (?1, ?2, datetime('now')) \
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+        params![key, value],
+    )?;
+    Ok(())
+}
+
+fn delete_setting_conn(conn: &rusqlite::Connection, key: &str) -> SettingsResult<bool> {
+    let changed = conn.execute("DELETE FROM app_settings WHERE key = ?1", params![key])?;
+    Ok(changed > 0)
+}
+
 impl SettingsRepository for SqliteSettingsRepository {
     fn read(&self, key: &str) -> SettingsResult<Option<AppSetting>> {
-        Ok(self.db.with_connection(|conn| {
-            let row = conn
-                .query_row(
-                    "SELECT value, updated_at FROM app_settings WHERE key = ?1",
-                    params![key],
-                    |row| {
-                        Ok(AppSetting {
-                            value: row.get(0)?,
-                            updated_at: Some(row.get(1)?),
-                        })
-                    },
-                )
-                .optional()?;
-            Ok(row)
-        })?)
+        self.db
+            .with_connection(|conn| Ok(read_setting_conn(conn, key)))?
     }
 
     fn write(&self, key: &str, value: &str) -> SettingsResult<()> {
-        self.db.with_connection(|conn| {
-            conn.execute(
-                "INSERT INTO app_settings (key, value, updated_at) VALUES (?1, ?2, datetime('now')) \
-                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-                params![key, value],
-            )?;
-            Ok(())
-        })?;
+        self.db
+            .with_connection(|conn| Ok(write_setting_conn(conn, key, value)))??;
         Ok(())
+    }
+
+    fn delete(&self, key: &str) -> SettingsResult<bool> {
+        self.db
+            .with_connection(|conn| Ok(delete_setting_conn(conn, key)))?
+    }
+
+    fn read_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        key: &str,
+    ) -> SettingsResult<Option<AppSetting>> {
+        read_setting_conn(tx.conn(), key)
+    }
+
+    fn write_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        key: &str,
+        value: &str,
+    ) -> SettingsResult<()> {
+        write_setting_conn(tx.conn(), key, value)
+    }
+
+    fn delete_in_tx(&self, tx: &SqliteTransaction<'_>, key: &str) -> SettingsResult<bool> {
+        delete_setting_conn(tx.conn(), key)
     }
 }
 
@@ -517,45 +554,140 @@ fn collect_raw_agents(conn: &rusqlite::Connection, sql: &str) -> DbResult<Vec<Ra
     Ok(rows)
 }
 
+fn list_agent_records_conn(
+    conn: &rusqlite::Connection,
+    active_only: bool,
+) -> SettingsResult<Vec<AgentRecord>> {
+    let filter = if active_only { " AND active = 1" } else { "" };
+    let sql = format!(
+        "SELECT {AGENT_COLUMNS} FROM agents WHERE deleted_at IS NULL{filter} \
+         ORDER BY created_at ASC, rowid ASC"
+    );
+    let rows = collect_raw_agents(conn, &sql).map_err(SettingsError::from)?;
+    rows.into_iter().map(RawAgent::into_record).collect()
+}
+
+fn list_all_agent_records_conn(conn: &rusqlite::Connection) -> SettingsResult<Vec<AgentRecord>> {
+    let sql = format!("SELECT {AGENT_COLUMNS} FROM agents ORDER BY created_at ASC, rowid ASC");
+    let rows = collect_raw_agents(conn, &sql).map_err(SettingsError::from)?;
+    rows.into_iter().map(RawAgent::into_record).collect()
+}
+
+fn get_agent_record_conn(
+    conn: &rusqlite::Connection,
+    id: &str,
+) -> SettingsResult<Option<AgentRecord>> {
+    let raw = conn
+        .query_row(
+            &format!("SELECT {AGENT_COLUMNS} FROM agents WHERE id = ?1 AND deleted_at IS NULL"),
+            params![id],
+            RawAgent::from_row,
+        )
+        .optional()
+        .map_err(SettingsError::from)?;
+    raw.map(RawAgent::into_record).transpose()
+}
+
+fn update_agent_record_conn(
+    conn: &rusqlite::Connection,
+    id: &str,
+    patch: &AgentPatch,
+) -> SettingsResult<Option<AgentRecord>> {
+    let Some(current) = get_agent_record_conn(conn, id)? else {
+        return Ok(None);
+    };
+    let name = patch.name.clone().unwrap_or(current.name);
+    let acp_command = patch.acp_command.clone().unwrap_or(current.acp_command);
+    let acp_args = patch.acp_args.clone().unwrap_or(current.acp_args);
+    let env = patch.env.clone().unwrap_or(current.env);
+    let use_proxy = patch.use_proxy.unwrap_or(current.use_proxy);
+    let command = patch.command.clone().unwrap_or(current.command);
+    let update_command = patch
+        .update_command
+        .clone()
+        .unwrap_or(current.update_command);
+    let layout_profile = match &patch.layout_profile {
+        Some(value) => value.clone(),
+        None => current.layout_profile,
+    };
+    let model = patch.model.clone().unwrap_or(current.model);
+    let reasoning_effort = patch
+        .reasoning_effort
+        .clone()
+        .unwrap_or(current.reasoning_effort);
+    let active = patch.active.unwrap_or(current.active);
+    let args_json = serde_json::to_string(&acp_args).map_err(|error| SettingsError::Internal {
+        message: error.to_string(),
+    })?;
+    let env_json = serde_json::to_string(&env).map_err(|error| SettingsError::Internal {
+        message: error.to_string(),
+    })?;
+    let layout_json = serialize_layout(&layout_profile)?;
+    let changed = conn
+        .execute(
+            "UPDATE agents SET name = ?2, acp_command = ?3, acp_args = ?4, env = ?5, \
+             command = ?6, update_command = ?7, layout_profile = ?8, model = ?9, \
+             reasoning_effort = ?10, active = ?11, use_proxy = ?12 \
+             WHERE id = ?1 AND deleted_at IS NULL",
+            params![
+                id,
+                name,
+                acp_command,
+                args_json,
+                env_json,
+                command,
+                update_command,
+                layout_json.as_deref(),
+                model,
+                reasoning_effort,
+                i64::from(active),
+                i64::from(use_proxy),
+            ],
+        )
+        .map_err(|error| map_agent_db_error(DbError::from(error)))?;
+    if changed == 0 {
+        return Ok(None);
+    }
+    get_agent_record_conn(conn, id)
+}
+
 impl AgentsRepository for SqliteSettingsRepository {
     fn list(&self, active_only: bool) -> SettingsResult<Vec<AgentRecord>> {
-        let filter = if active_only { " AND active = 1" } else { "" };
-        let sql = format!(
-            "SELECT {AGENT_COLUMNS} FROM agents WHERE deleted_at IS NULL{filter} \
-             ORDER BY created_at ASC, rowid ASC"
-        );
-        let rows = self
-            .db
-            .with_connection(|conn| collect_raw_agents(conn, &sql))
-            .map_err(SettingsError::from)?;
-        rows.into_iter().map(RawAgent::into_record).collect()
+        self.db
+            .with_connection(|conn| Ok(list_agent_records_conn(conn, active_only)))?
+    }
+
+    fn list_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        active_only: bool,
+    ) -> SettingsResult<Vec<AgentRecord>> {
+        list_agent_records_conn(tx.conn(), active_only)
     }
 
     fn list_all_including_deleted(&self) -> SettingsResult<Vec<AgentRecord>> {
-        let sql = format!("SELECT {AGENT_COLUMNS} FROM agents ORDER BY created_at ASC, rowid ASC");
-        let rows = self
-            .db
-            .with_connection(|conn| collect_raw_agents(conn, &sql))
-            .map_err(SettingsError::from)?;
-        rows.into_iter().map(RawAgent::into_record).collect()
+        self.db
+            .with_connection(|conn| Ok(list_all_agent_records_conn(conn)))?
+    }
+
+    fn list_all_including_deleted_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+    ) -> SettingsResult<Vec<AgentRecord>> {
+        list_all_agent_records_conn(tx.conn())
     }
 
     fn get(&self, id: &str) -> SettingsResult<Option<AgentRecord>> {
-        let raw = self
-            .db
-            .with_connection(|conn| {
-                Ok(conn
-                    .query_row(
-                        &format!(
-                            "SELECT {AGENT_COLUMNS} FROM agents WHERE id = ?1 AND deleted_at IS NULL"
-                        ),
-                        params![id],
-                        RawAgent::from_row,
-                    )
-                    .optional()?)
-            })
-            .map_err(SettingsError::from)?;
-        raw.map(RawAgent::into_record).transpose()
+        self.db
+            .with_connection(|conn| Ok(get_agent_record_conn(conn, id)))?
+    }
+
+    fn get_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        id: &str,
+    ) -> SettingsResult<Option<AgentRecord>> {
+        get_agent_record_conn(tx.conn(), id)
     }
 
     fn create(&self, input: &AgentInput) -> SettingsResult<AgentRecord> {
@@ -599,66 +731,17 @@ impl AgentsRepository for SqliteSettingsRepository {
     }
 
     fn update(&self, id: &str, patch: &AgentPatch) -> SettingsResult<Option<AgentRecord>> {
-        let Some(current) = AgentsRepository::get(self, id)? else {
-            return Ok(None);
-        };
-        let name = patch.name.clone().unwrap_or(current.name);
-        let acp_command = patch.acp_command.clone().unwrap_or(current.acp_command);
-        let acp_args = patch.acp_args.clone().unwrap_or(current.acp_args);
-        let env = patch.env.clone().unwrap_or(current.env);
-        let use_proxy = patch.use_proxy.unwrap_or(current.use_proxy);
-        let command = patch.command.clone().unwrap_or(current.command);
-        let update_command = patch
-            .update_command
-            .clone()
-            .unwrap_or(current.update_command);
-        let layout_profile = match &patch.layout_profile {
-            Some(value) => value.clone(),
-            None => current.layout_profile,
-        };
-        let model = patch.model.clone().unwrap_or(current.model);
-        let reasoning_effort = patch
-            .reasoning_effort
-            .clone()
-            .unwrap_or(current.reasoning_effort);
-        let active = patch.active.unwrap_or(current.active);
-        let args_json =
-            serde_json::to_string(&acp_args).map_err(|error| SettingsError::Internal {
-                message: error.to_string(),
-            })?;
-        let env_json = serde_json::to_string(&env).map_err(|error| SettingsError::Internal {
-            message: error.to_string(),
-        })?;
-        let layout_json = serialize_layout(&layout_profile)?;
-        let changed = self
-            .db
-            .with_connection(|conn| {
-                Ok(conn.execute(
-                    "UPDATE agents SET name = ?2, acp_command = ?3, acp_args = ?4, env = ?5, \
-                     command = ?6, update_command = ?7, layout_profile = ?8, model = ?9, \
-                     reasoning_effort = ?10, active = ?11, use_proxy = ?12 \
-                     WHERE id = ?1 AND deleted_at IS NULL",
-                    params![
-                        id,
-                        name,
-                        acp_command,
-                        args_json,
-                        env_json,
-                        command,
-                        update_command,
-                        layout_json.as_deref(),
-                        model,
-                        reasoning_effort,
-                        i64::from(active),
-                        i64::from(use_proxy),
-                    ],
-                )?)
-            })
-            .map_err(map_agent_db_error)?;
-        if changed == 0 {
-            return Ok(None);
-        }
-        AgentsRepository::get(self, id)
+        self.db
+            .with_connection(|conn| Ok(update_agent_record_conn(conn, id, patch)))?
+    }
+
+    fn update_in_tx(
+        &self,
+        tx: &SqliteTransaction<'_>,
+        id: &str,
+        patch: &AgentPatch,
+    ) -> SettingsResult<Option<AgentRecord>> {
+        update_agent_record_conn(tx.conn(), id, patch)
     }
 
     fn soft_delete(&self, id: &str) -> SettingsResult<Option<AgentRecord>> {
@@ -1489,8 +1572,8 @@ mod tests {
         let error =
             RestrictionRulesRepository::update(&repo, &missing).expect_err("missing update");
         assert!(matches!(error, SettingsError::NotFound { .. }));
-        assert!(!repo.delete("missing").expect("delete missing"));
-        assert!(repo.delete("rule").expect("delete"));
+        assert!(!RestrictionRulesRepository::delete(&repo, "missing").expect("delete missing"));
+        assert!(RestrictionRulesRepository::delete(&repo, "rule").expect("delete"));
         assert_eq!(
             RestrictionRulesRepository::get(&repo, "rule").unwrap(),
             None

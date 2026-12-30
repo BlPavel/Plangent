@@ -11,6 +11,8 @@ use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi::{Result, Status};
 use plangent_agent_instructions::AgentInstructionsError;
 use plangent_agents::{AgentsError, AgentsResult};
+use plangent_assistant::{AssistantError, AssistantResult};
+use plangent_chat::{ChatError, ChatResult};
 use plangent_commands::{CommandsError, CommandsResult};
 use plangent_files::{ContentSearchEvent, FilesError, FilesResult, ReadBytesOutcome};
 use plangent_git::{GitContext, GitError, IndexStages};
@@ -622,6 +624,56 @@ impl NativeCallResult {
         }
     }
 
+    /// Encodes an assistant result as a successful JSON payload or a typed error.
+    pub fn assistant<T: serde::Serialize>(result: AssistantResult<T>) -> Self {
+        match result {
+            Ok(value) => match serde_json::to_string(&value) {
+                Ok(json) => Self {
+                    ok: true,
+                    error: None,
+                    json: Some(json),
+                    bytes: None,
+                },
+                Err(error) => Self::failure(
+                    "internal",
+                    format!("Could not serialize the assistant result: {error}"),
+                    500,
+                ),
+            },
+            Err(error) => Self {
+                ok: false,
+                error: Some(error.into()),
+                json: None,
+                bytes: None,
+            },
+        }
+    }
+
+    /// Encodes a chat result as a successful JSON payload or a typed error.
+    pub fn chat<T: serde::Serialize>(result: ChatResult<T>) -> Self {
+        match result {
+            Ok(value) => match serde_json::to_string(&value) {
+                Ok(json) => Self {
+                    ok: true,
+                    error: None,
+                    json: Some(json),
+                    bytes: None,
+                },
+                Err(error) => Self::failure(
+                    "internal",
+                    format!("Could not serialize the chat result: {error}"),
+                    500,
+                ),
+            },
+            Err(error) => Self {
+                ok: false,
+                error: Some(error.into()),
+                json: None,
+                bytes: None,
+            },
+        }
+    }
+
     /// Encodes a projects result as a successful JSON payload or a typed error.
     pub fn projects<T: serde::Serialize>(result: ProjectsResult<T>) -> Self {
         match result {
@@ -759,6 +811,32 @@ impl NativeCallResult {
             }),
             json: None,
             bytes: None,
+        }
+    }
+}
+
+/// An assistant failure that crossed the Node boundary.
+impl From<AssistantError> for NativeError {
+    fn from(error: AssistantError) -> Self {
+        Self {
+            code: error.code().to_owned(),
+            message: error.to_string(),
+            output: None,
+            status: u32::from(error.status()),
+            details: None,
+        }
+    }
+}
+
+/// A chat failure that crossed the Node boundary.
+impl From<ChatError> for NativeError {
+    fn from(error: ChatError) -> Self {
+        Self {
+            code: error.code().to_owned(),
+            message: error.to_string(),
+            output: None,
+            status: u32::from(error.status()),
+            details: None,
         }
     }
 }

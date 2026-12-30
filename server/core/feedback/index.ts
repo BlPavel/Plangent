@@ -42,6 +42,7 @@ export * from './retention';
 export * from './capture';
 export * from './prompts';
 export * from './pipeline';
+import './chat-contexts';
 
 const FEEDBACK_STAGES: readonly FeedbackStage[] = ['architecture', 'planning', 'implementation', 'review', 'qa'];
 const SEVERITIES: readonly FeedbackSeverity[] = ['blocker', 'major', 'minor'];
@@ -159,6 +160,7 @@ export function feedbackScopeForSession(session: Pick<AgentSession, 'project_id'
   if ((scope === 'project' || scope === 'group') && typeof scopeId === 'string' && scopeId.trim()) {
     return { scope, scopeId: scopeId.trim() };
   }
+  if (!session.project_id) throw new DomainError('Feedback is unavailable for a global session', 400);
   const project = getProject(session.project_id);
   if (project?.kind === 'group') return { scope: 'group', scopeId: project.id };
   return { scope: 'project', scopeId: session.project_id };

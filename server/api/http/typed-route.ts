@@ -17,6 +17,11 @@ export type JsonResponse<K extends EndpointKey> = BaseResponse & {
   end(): void;
 };
 export type JsonHandler<K extends EndpointKey> = (req: ContractRequest<K>, res: JsonResponse<K>, next: NextFunction) => unknown;
+export type RouteMiddleware = (req: Request, res: Response, next: NextFunction) => unknown;
+type JsonRegistrar = {
+  <K extends Keys<'json'>>(key: K, handler: JsonHandler<K>): void;
+  <K extends Keys<'json'>>(key: K, middleware: RouteMiddleware, handler: JsonHandler<K>): void;
+};
 type FileResponse = BaseResponse & {
   status(code: number): FileResponse;
   send(bytes: Uint8Array | string): void;
@@ -38,19 +43,30 @@ type EmptyResponse = BaseResponse & {
 
 /** The mount is supplied once; keys always use full paths from the contract. */
 export function typedRoutes(router: Router, mount: string) {
-  function register(key: EndpointKey, handler: (req: Request, res: Response, next: NextFunction) => unknown) {
+  function register(
+    key: EndpointKey,
+    handler: (req: Request, res: Response, next: NextFunction) => unknown,
+    middleware: RouteMiddleware[] = [],
+  ) {
     const space = key.indexOf(' '), method = key.slice(0, space).toLowerCase() as 'get' | 'post' | 'put' | 'patch' | 'delete';
     const path = key.slice(space + 1);
     if (mount && path !== mount && !path.startsWith(mount + '/')) throw new Error(`Endpoint ${key} is outside ${mount}`);
-    router[method](path.slice(mount.length) || '/', (req, res, next) => {
+    router[method](path.slice(mount.length) || '/', ...middleware, (req, res, next) => {
       // Express 4 does not forward rejected handler promises itself.
       try { Promise.resolve(handler(req, res, next)).catch(next); } catch (error) { next(error); }
     });
   }
+  const json = (<K extends Keys<'json'>>(
+    key: K,
+    middlewareOrHandler: RouteMiddleware | JsonHandler<K>,
+    maybeHandler?: JsonHandler<K>,
+  ): void => {
+    const middleware = maybeHandler ? [middlewareOrHandler as RouteMiddleware] : [];
+    const handler = (maybeHandler ?? middlewareOrHandler) as JsonHandler<K>;
+    register(key, handler as unknown as (req: Request, res: Response, next: NextFunction) => unknown, middleware);
+  }) as JsonRegistrar;
   return {
-    json<K extends Keys<'json'>>(key: K, handler: JsonHandler<K>): void {
-      register(key, handler as unknown as (req: Request, res: Response, next: NextFunction) => unknown);
-    },
+    json,
     empty<K extends Keys<'empty'>>(key: K, handler: (req: ContractRequest<K>, res: EmptyResponse, next: NextFunction) => unknown): void {
       register(key, handler as unknown as (req: Request, res: Response, next: NextFunction) => unknown);
     },

@@ -104,7 +104,7 @@ function recipientTarget(session: AgentSession): ReviewTarget {
   throw new DomainError('Not a recipient of review cards', 403);
 }
 function batch(session: AgentSession) {
-  if (!session.task_id) throw new DomainError('Not a recipient of review cards', 403);
+  if (!session.task_id || !session.project_id) throw new DomainError('Not a recipient of review cards', 403);
   const target = recipientTarget(session);
   const data = session.metadata.plan_review_batch as { review_id?: unknown; ids?: unknown } | undefined;
   if (!data || typeof data.review_id !== 'string' || !Array.isArray(data.ids)) throw new DomainError('No plan review batch', 409);
@@ -126,6 +126,6 @@ export function reply(session: AgentSession, input: Record<string, unknown>) {
   const detail = batch(session);
   if (!detail.assigned.some(r => r.id === input.id && ['sent', 'applied', 'answered'].includes(r.status))) throw new DomainError('Card is not assigned to this session', 403);
   const response = parseReply(input);
-  return planReviews().addMessage(session.project_id, session.task_id!, detail.review.id, String(input.id), 'planner',
+  return planReviews().addMessage(session.project_id!, session.task_id!, detail.review.id, String(input.id), 'planner',
     response.kind + ': ' + response.text);
 }

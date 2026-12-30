@@ -34,6 +34,13 @@ pub enum ProjectError {
         /// Human-readable description, including active multitask keys.
         message: String,
     },
+    /// A requested project, group or repository link does not exist
+    /// (HTTP 404, `not_found`).
+    #[error("{message}")]
+    NotFound {
+        /// Human-readable description.
+        message: String,
+    },
     /// A clone was cancelled through its cancellation token.
     #[error("Операция отменена")]
     Cancelled,
@@ -74,6 +81,7 @@ impl ProjectError {
             Self::Validation { .. } => "validation",
             Self::ExistingClone { .. } => "reuse_existing",
             Self::Conflict { .. } => "conflict",
+            Self::NotFound { .. } => "not_found",
             Self::Cancelled => "cancelled",
             Self::Git { code, .. } => code,
             Self::Integration { code, .. } => code,
@@ -87,6 +95,7 @@ impl ProjectError {
             Self::Validation { .. } => 400,
             Self::ExistingClone { .. } => 409,
             Self::Conflict { .. } => 409,
+            Self::NotFound { .. } => 404,
             Self::Cancelled => 499,
             Self::Git { status, .. } => *status,
             Self::Integration { status, .. } => *status,
@@ -105,6 +114,13 @@ impl ProjectError {
     /// Shortcut for a validation error.
     pub fn validation(message: impl Into<String>) -> Self {
         Self::Validation {
+            message: message.into(),
+        }
+    }
+
+    /// Shortcut for a missing resource error.
+    pub fn not_found(message: impl Into<String>) -> Self {
+        Self::NotFound {
             message: message.into(),
         }
     }
@@ -162,6 +178,13 @@ mod tests {
                 },
                 "conflict",
                 409,
+            ),
+            (
+                ProjectError::NotFound {
+                    message: "missing".into(),
+                },
+                "not_found",
+                404,
             ),
             (ProjectError::Cancelled, "cancelled", 499),
             (

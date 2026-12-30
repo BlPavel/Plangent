@@ -11,10 +11,11 @@ use serde_json::Value;
 
 use crate::api::Settings;
 use crate::models::{
-    AgentPatch, AgentUpdateOutcome, DeletedAgentRecord, LibraryItemFilter,
-    LibraryItemMutationOutcome, LibraryItemRemovalOutcome, LibraryItemType, LibraryItemWithContent,
-    LibraryScope, ResolvedInstructionText, ResolvedLibraryItemWithContent, SaveLibraryItemInput,
-    SavedAgentProxy, SettingsResult,
+    AgentPatch, AgentRecord, AgentUpdateOutcome, AppSetting, DeletedAgentRecord,
+    FeedbackSettingsScope, FeedbackSettingsState, LibraryItemFilter, LibraryItemMutationOutcome,
+    LibraryItemRemovalOutcome, LibraryItemType, LibraryItemWithContent, LibraryScope,
+    PartialGitSettings, ResolvedInstructionText, ResolvedLibraryItemWithContent,
+    SaveFeedbackSettingsInput, SaveLibraryItemInput, SavedAgentProxy, SettingsResult,
 };
 use crate::services;
 
@@ -147,4 +148,138 @@ pub fn set_library_override_in_tx(
 ) -> SettingsResult<LibraryItemWithContent> {
     let repo = settings.instructions_repository();
     services::instructions::set_library_override(repo, tx, item_id, agent_type, content)
+}
+
+// App settings and Git settings inside an active transaction -----------------
+
+/// Reads a generic app setting inside `tx`; absent reads as empty.
+pub fn read_setting_in_tx(
+    settings: &Settings,
+    tx: &SqliteTransaction<'_>,
+    key: &str,
+) -> SettingsResult<AppSetting> {
+    services::app_settings::read_setting_in_tx(settings.settings_repository(), tx, key)
+}
+
+/// Validates and writes a generic app setting inside `tx`.
+pub fn write_setting_in_tx(
+    settings: &Settings,
+    tx: &SqliteTransaction<'_>,
+    key: &str,
+    value: &str,
+) -> SettingsResult<()> {
+    services::app_settings::write_setting_in_tx(settings.settings_repository(), tx, key, value)
+}
+
+/// App-wide Git settings read inside `tx`.
+pub fn global_git_settings_in_tx(
+    settings: &Settings,
+    tx: &SqliteTransaction<'_>,
+) -> SettingsResult<PartialGitSettings> {
+    services::git_settings::global_git_settings_in_tx(settings.settings_repository(), tx)
+}
+
+/// Validates and stores the app-wide Git settings inside `tx`.
+pub fn save_global_git_settings_in_tx(
+    settings: &Settings,
+    tx: &SqliteTransaction<'_>,
+    value: &Value,
+) -> SettingsResult<PartialGitSettings> {
+    services::git_settings::save_global_git_settings_in_tx(
+        settings.settings_repository(),
+        tx,
+        value,
+    )
+}
+
+// Feedback settings inside an active transaction ----------------------------
+
+/// Effective feedback settings read inside `tx`.
+pub fn get_feedback_settings_in_tx(
+    settings: &Settings,
+    tx: &SqliteTransaction<'_>,
+    scope: FeedbackSettingsScope,
+    scope_id: Option<&str>,
+) -> SettingsResult<FeedbackSettingsState> {
+    let repo = settings.settings_repository();
+    let instructions = settings.instructions_repository();
+    let lookup_group = |id: &str| -> SettingsResult<Option<Option<String>>> {
+        Ok(instructions
+            .project_info_in_tx(tx, id)?
+            .map(|project| project.group_id))
+    };
+    services::feedback_settings::get_feedback_settings_in_tx(
+        repo,
+        tx,
+        &lookup_group,
+        scope,
+        scope_id,
+    )
+}
+
+/// Validates and saves feedback settings inside `tx`.
+pub fn save_feedback_settings_in_tx(
+    settings: &Settings,
+    tx: &SqliteTransaction<'_>,
+    scope: FeedbackSettingsScope,
+    scope_id: Option<&str>,
+    input: SaveFeedbackSettingsInput,
+) -> SettingsResult<FeedbackSettingsState> {
+    let repo = settings.settings_repository();
+    let instructions = settings.instructions_repository();
+    let agents = settings.agents_repository();
+    let lookup_group = |id: &str| -> SettingsResult<Option<Option<String>>> {
+        Ok(instructions
+            .project_info_in_tx(tx, id)?
+            .map(|project| project.group_id))
+    };
+    let lookup_agent =
+        |id: &str| -> SettingsResult<bool> { Ok(agents.get_in_tx(tx, id)?.is_some()) };
+    services::feedback_settings::save_feedback_settings_in_tx(
+        repo,
+        tx,
+        &lookup_group,
+        &lookup_agent,
+        scope,
+        scope_id,
+        input,
+    )
+}
+
+// Agent catalog inside an active transaction ---------------------------------
+
+/// Reads one non-deleted agent inside `tx`.
+pub fn get_agent_in_tx(
+    settings: &Settings,
+    tx: &SqliteTransaction<'_>,
+    id: &str,
+) -> SettingsResult<Option<AgentRecord>> {
+    services::agents::get_agent_in_tx(settings.agents_repository(), tx, id)
+}
+
+/// Lists non-deleted agents inside `tx`.
+pub fn list_agents_in_tx(
+    settings: &Settings,
+    tx: &SqliteTransaction<'_>,
+    active_only: bool,
+) -> SettingsResult<Vec<AgentRecord>> {
+    services::agents::list_agents_in_tx(settings.agents_repository(), tx, active_only)
+}
+
+/// Lists every agent row including soft-deleted records inside `tx`.
+pub fn list_all_agents_in_tx(
+    settings: &Settings,
+    tx: &SqliteTransaction<'_>,
+) -> SettingsResult<Vec<AgentRecord>> {
+    services::agents::list_all_agents_in_tx(settings.agents_repository(), tx)
+}
+
+/// Validates and updates an agent inside `tx`.
+pub fn update_agent_in_tx(
+    settings: &Settings,
+    tx: &SqliteTransaction<'_>,
+    id: &str,
+    patch: &AgentPatch,
+) -> SettingsResult<Option<AgentUpdateOutcome>> {
+    services::agents::update_agent_in_tx(settings.agents_repository(), tx, id, patch.clone())
 }

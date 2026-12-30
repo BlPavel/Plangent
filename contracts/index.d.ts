@@ -9,6 +9,7 @@ export type * from './multitasks';
 export type * from './library';
 export type * from './integrations';
 export type * from './agent-sessions';
+export type * from './assistant';
 export type * from './code';
 export type * from './git';
 export type * from './code-reviews';

@@ -17,10 +17,10 @@ test('librarian HTTP and MCP workflow keeps files read-only and briefs the first
   initializeAgentPresets();
   const { getDb } = await import('../../../infrastructure/db/schema');
   const sessions = await import('../../../core-services').then(() => import('../../../core/agents/sessions/sessions'));
-  const host = await import('../../../core-services').then(() => import('../../../core/agents/sessions/host'));
+  const host = await import('../../../core-services').then(() => import("../../../core/agents/index"));
   const { createAgent } = await import('../../../core-services').then(() => import('../../../core/agents'));
   const { createProject } = await import('../../../core-services').then(() => import('../../../core/projects'));
-  const { permissionDecision } = await import('../../../core-services').then(() => import('../../../core/agents/sessions/permissions'));
+  const { permissionDecision } = await import('../../../core-services').then(() => import("../../support/permissions"));
   const { isPlangentToolCall } = await import('../../../core-services').then(() => import('../../../api/mcp/plangent-tools'));
   const { mcpRouter, sessionMcpConfig, allowed } = await import('../../../core-services').then(() => import('../../../api/mcp/server'));
   const { libraryRouter } = await import('../../../core-services').then(() => import('../../../api/http/routes/library'));

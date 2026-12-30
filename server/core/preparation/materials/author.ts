@@ -22,7 +22,7 @@ function describe(type: MaterialType, taskId: string) {
 /** What get_material returns. Remembers the version read so that submit_material can detect a manual edit in between. */
 export function materialToolContext(session: AgentSession): Record<string, unknown> {
   const { type, taskId } = authorContext(session);
-  const task = getTask(taskId), project = getProject(session.project_id);
+  const task = getTask(taskId), project = session.project_id ? getProject(session.project_id) : null;
   if (!task || !project) throw new Error('Task not found');
   const kind = MATERIAL_KINDS[type];
   const current = describe(type, taskId);

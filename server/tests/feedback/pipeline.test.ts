@@ -63,7 +63,7 @@ test('feedback pipeline: runs, cancellation, extraction modes, conflicts and rec
   await import('../../core-services');
   const { createProject } = await import('../../core/projects');
   const agents = await import('../../core/agents');
-  const host = await import('../../core/agents/sessions/host');
+  const host = await import("../../core/agents/index");
   const sessions = await import('../../core/agents/sessions/sessions');
   const feedback = await import('../../core/feedback');
   const feedbackRepo = await import('../../infrastructure/db/repositories/feedback');

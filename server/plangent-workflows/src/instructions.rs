@@ -128,7 +128,7 @@ pub trait LibraryProposalBridge: Send + Sync {
 
 /// Warning about a partial `.git/info/exclude` update after a successful
 /// SQLite commit.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExcludeSyncWarning {
     /// Repository whose exclude file could not be updated.
     pub repo_root: PathBuf,
@@ -176,6 +176,12 @@ pub struct InstructionWorkflows {
 pub(crate) struct SyncAllPlan {
     targets: Vec<ProjectExcludeTarget>,
     agents: Vec<AgentLayoutDescriptor>,
+}
+
+/// Plan of post-commit `.git/info/exclude` updates after a project regroup.
+pub(crate) struct RegroupExcludePlan {
+    pub targets: Vec<ProjectExcludeTarget>,
+    pub active_agents: Vec<AgentLayoutDescriptor>,
 }
 
 struct Environment {
@@ -1093,6 +1099,85 @@ impl InstructionWorkflows {
         self.cleanup_agent_layout_locked(layout)
     }
 
+    /// Unsyncs files inherited from the old group and syncs files inherited
+    /// from the new group for one project, recording every touched file in
+    /// `backups`.
+    fn resync_group_items(
+        &self,
+        environment: &Environment,
+        all_items: &[LibraryItemWithContent],
+        before: &Project,
+        after: &Project,
+        backups: &mut Vec<FileBackupEntry>,
+    ) -> WorkflowResult<Vec<ProjectExcludeTarget>> {
+        let after_group_ids: BTreeSet<String> = all_items
+            .iter()
+            .filter(|item| origin_for(&item.item, after) == Some(LibraryOrigin::Group))
+            .map(|item| item.id.clone())
+            .collect();
+        let after_roots = project_roots(after, environment);
+        for item in all_items {
+            if origin_for(&item.item, before) != Some(LibraryOrigin::Group) {
+                continue;
+            }
+            if after_group_ids.contains(&item.id) {
+                continue;
+            }
+            if let Some(export) =
+                export_instruction_item(item, environment, &environment.active_agents)
+            {
+                let entries = self.instructions.unsync_item_files_with_backups(
+                    &export,
+                    &environment.active_agents,
+                    Some(&after_roots),
+                )?;
+                backups.extend(entries);
+            }
+        }
+        let mut exclude_targets = Vec::new();
+        let main_items: Vec<LibraryItemRecord> = all_items
+            .iter()
+            .filter(|item| item.item.item_type == LibraryItemType::Main && item.item.enabled)
+            .map(|item| item.item.clone())
+            .collect();
+        for item in all_items {
+            if !item.enabled || origin_for(&item.item, after) != Some(LibraryOrigin::Group) {
+                continue;
+            }
+            if let Some(export) =
+                export_instruction_item(item, environment, &environment.active_agents)
+            {
+                let entries = self
+                    .instructions
+                    .sync_items_files(std::slice::from_ref(&export), &environment.active_agents)?;
+                backups.extend(entries);
+                exclude_targets.extend(exclude_targets_for_item(
+                    &item.item,
+                    environment,
+                    &main_items,
+                ));
+            }
+        }
+        Ok(exclude_targets)
+    }
+
+    /// Captures active worktree roots of the projects before a SQLite
+    /// transaction is opened.
+    pub(crate) fn snapshot_workspace_roots(
+        &self,
+        project_ids: &[String],
+    ) -> WorkflowResult<BTreeMap<String, Vec<PathBuf>>> {
+        let mut roots = BTreeMap::new();
+        for project_id in project_ids {
+            if roots.contains_key(project_id) {
+                continue;
+            }
+            let entries = self.workspaces.list_workspace_roots(project_id)?;
+            roots.insert(project_id.clone(), entries);
+        }
+        Ok(roots)
+    }
+
     /// Resynchronizes group-inherited instruction files when a project moves
     /// from one group to another.
     pub async fn resync_after_regroup(
@@ -1107,54 +1192,28 @@ impl InstructionWorkflows {
             let _guard = self.lock_write();
             let environment = self.prepare_environment()?;
             let all_items = self.read_all_items()?;
-            let after_group_ids: BTreeSet<String> = all_items
-                .iter()
-                .filter(|item| origin_for(&item.item, after) == Some(LibraryOrigin::Group))
-                .map(|item| item.id.clone())
-                .collect();
-            let after_roots = project_roots(after, &environment);
-            for item in &all_items {
-                if origin_for(&item.item, before) != Some(LibraryOrigin::Group) {
-                    continue;
+            let mut backups = Vec::new();
+            let targets = match self.resync_group_items(
+                &environment,
+                &all_items,
+                before,
+                after,
+                &mut backups,
+            ) {
+                Ok(targets) => targets,
+                Err(error) => {
+                    if !backups.is_empty() {
+                        if let Err(rollback) = self.rollback_backups(&backups) {
+                            return Err(WorkflowError::RollbackFailed {
+                                original: Box::new(error),
+                                rollback: rollback.to_string(),
+                            });
+                        }
+                    }
+                    return Err(error);
                 }
-                if after_group_ids.contains(&item.id) {
-                    continue;
-                }
-                if let Some(export) =
-                    export_instruction_item(item, &environment, &environment.active_agents)
-                {
-                    self.instructions.unsync_item_files(
-                        &export,
-                        &environment.active_agents,
-                        Some(&after_roots),
-                    )?;
-                }
-            }
-            let mut exclude_targets = Vec::new();
-            let main_items: Vec<LibraryItemRecord> = all_items
-                .iter()
-                .filter(|item| item.item.item_type == LibraryItemType::Main && item.item.enabled)
-                .map(|item| item.item.clone())
-                .collect();
-            for item in &all_items {
-                if !item.enabled || origin_for(&item.item, after) != Some(LibraryOrigin::Group) {
-                    continue;
-                }
-                if let Some(export) =
-                    export_instruction_item(item, &environment, &environment.active_agents)
-                {
-                    let _backups = self.instructions.sync_items_files(
-                        std::slice::from_ref(&export),
-                        &environment.active_agents,
-                    )?;
-                    exclude_targets.extend(exclude_targets_for_item(
-                        &item.item,
-                        &environment,
-                        &main_items,
-                    ));
-                }
-            }
-            (exclude_targets, environment.active_agents)
+            };
+            (targets, environment.active_agents)
         };
         if !exclude_targets.is_empty() {
             let _warnings = self
@@ -1162,5 +1221,68 @@ impl InstructionWorkflows {
                 .await;
         }
         Ok(())
+    }
+
+    /// Resynchronizes group-inherited instruction files strictly inside the
+    /// supplied transaction. The caller holds `write_guard` and passes the
+    /// worktree-root snapshot captured before opening the transaction; every
+    /// touched file is recorded in `backups`.
+    pub(crate) fn resync_after_regroup_in_tx(
+        &self,
+        write_guard: &MutexGuard<'_, ()>,
+        tx: &mut SqliteTransaction<'_>,
+        before: &Project,
+        after: &Project,
+        roots_by_project: &BTreeMap<String, Vec<PathBuf>>,
+        backups: &mut Vec<FileBackupEntry>,
+    ) -> WorkflowResult<RegroupExcludePlan> {
+        let _ = write_guard;
+        if before.group_id == after.group_id {
+            return Ok(RegroupExcludePlan {
+                targets: Vec::new(),
+                active_agents: Vec::new(),
+            });
+        }
+        let projects = plangent_projects::unchecked::list_projects_in_tx(&self.projects, &*tx)?;
+        let active_agents: Vec<AgentLayoutDescriptor> =
+            unchecked::list_agents_in_tx(&self.settings, &*tx, true)?
+                .iter()
+                .map(layout_descriptor)
+                .collect();
+        let all_agents: Vec<AgentLayoutDescriptor> =
+            unchecked::list_all_agents_in_tx(&self.settings, &*tx)?
+                .iter()
+                .map(layout_descriptor)
+                .collect();
+        let all_items = unchecked::list_library_items_with_content_in_tx(
+            &self.settings,
+            tx,
+            LibraryItemFilter::default(),
+        )?;
+        let environment = Environment {
+            projects,
+            roots_by_project: roots_by_project.clone(),
+            active_agents,
+            all_agents,
+        };
+        let targets = self.resync_group_items(&environment, &all_items, before, after, backups)?;
+        Ok(RegroupExcludePlan {
+            targets,
+            active_agents: environment.active_agents,
+        })
+    }
+
+    /// Best-effort `.git/info/exclude` synchronization after a committed regroup.
+    pub(crate) async fn sync_regroup_excludes(
+        &self,
+        plan: &RegroupExcludePlan,
+    ) -> Vec<ExcludeSyncWarning> {
+        self.sync_exclude_targets(&plan.targets, &plan.active_agents)
+            .await
+    }
+
+    /// Restores files recorded in a workflow-wide backup journal.
+    pub(crate) fn rollback_backups(&self, backups: &[FileBackupEntry]) -> WorkflowResult<()> {
+        Ok(self.instructions.rollback_files(backups)?)
     }
 }

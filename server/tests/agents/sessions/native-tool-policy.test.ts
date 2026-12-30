@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { describeNativeTool } from '../../../core/agents/sessions/native-tool-policy';
-import { evaluateSessionPermission, type RestrictionRule } from '../../../core/agents/sessions/permissions';
+import { evaluateSessionPermission, type RestrictionRule } from "../../support/permissions";
 
 const root = path.resolve('repo');
 const scope = { root, writable: [root] };

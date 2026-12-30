@@ -156,7 +156,7 @@ export type NativeVaultConfig =
 /** Shared database/vault lifecycle of the Rust database domains. */
 export interface NativeRuntime {
   /** Opens the already migrated `db_path` and stores the managed `data_dir`. */
-  open(dbPath: string, dataDir: string): NativeCallResult;
+  open(dbPath: string, dataDir: string, helpDir?: string | null): NativeCallResult;
   /** Releases the SQLite file handle; idempotent. */
   close(): void;
   /** Applies the active secret vault configuration and rebuilds the domains. */
@@ -169,6 +169,12 @@ export type NativeRuntimeConstructor = new () => NativeRuntime;
 export interface NativeSettings {
   readSetting(key: string): NativeCallResult;
   writeSetting(key: string, value: string): NativeCallResult;
+  getFeedbackSettings(scope: string, scopeId?: string | null): NativeCallResult;
+  saveFeedbackSettings(
+    scope: string,
+    scopeId: string | null | undefined,
+    inputJson: string,
+  ): NativeCallResult;
 
   agentPresets(): NativeCallResult;
   initializeAgentPresets(): NativeCallResult;
@@ -273,6 +279,7 @@ export interface NativeWorkflows {
   syncWorkspaceInstructions(projectId: string, root: string): NativeCallResult;
   cleanupAgentLayout(layoutJson: string): NativeCallResult;
   resyncAfterRegroup(beforeJson: string, afterJson: string): Promise<NativeCallResult>;
+  applySettingsProposal(proposalId: string, docsHooks: NativeDocsHooks): Promise<NativeCallResult>;
 }
 
 export type NativeWorkflowsConstructor = new () => NativeWorkflows;
@@ -313,6 +320,7 @@ export interface NativeAgents {
   shutdown(): Promise<NativeCallResult>;
   startSession(sessionId: string, contextJson: string): Promise<NativeCallResult>;
   sessionLive(sessionId: string): boolean;
+  hasVerifiedToolInterception(agentId: string): NativeCallResult;
   stopIdleSessions(nowMs?: number | null): Promise<NativeCallResult>;
 
   createSession(inputJson: string): NativeCallResult;
@@ -367,6 +375,99 @@ export interface NativeAgents {
 
 export type NativeAgentsConstructor = new () => NativeAgents;
 
+/** Callbacks of one Node.js chat context registered in `NativeChat`. */
+export interface NativeChatContext {
+  /** Serialized session JSON → serialized profile JSON. */
+  resolveProfile(sessionJson: string): string;
+  /** Serialized session/request JSON → Promise of serialized dynamic context JSON. */
+  prepareTurn(payloadJson: string): Promise<string>;
+  /** Serialized session JSON → Promise of serialized command context JSON. */
+  prepareCommand(payloadJson: string): Promise<string>;
+}
+
+/** Process-wide chat bridge configuration. */
+export interface NativeChatConfigure {
+  onChatEvent(payloadJson: string): void;
+  isApplicationTool(payloadJson: string): boolean;
+  resolveContextKey(sessionJson: string): string;
+  clientVersion: string;
+  nativeToolHookUrl: string;
+}
+
+/** Chat section of the addon: the Rust `NativeChat` class. */
+export interface NativeChat {
+  configure(options: NativeChatConfigure): NativeCallResult;
+  setConfig(clientVersion: string, nativeToolHookUrl: string): NativeCallResult;
+  registerContext(key: string, context: NativeChatContext): NativeCallResult;
+
+  createSession(inputJson: string): NativeCallResult;
+  updateSession(id: string, patchJson: string, notify: boolean): NativeCallResult;
+  updateAgentTitle(id: string, title: string): NativeCallResult;
+  deleteSession(id: string): Promise<NativeCallResult>;
+  startSession(id: string): Promise<NativeCallResult>;
+  sendPrompt(id: string, contentJson: string, optionsJson: string): Promise<NativeCallResult>;
+  cancelSession(id: string): Promise<NativeCallResult>;
+  closeSession(id: string): Promise<NativeCallResult>;
+  switchAgent(id: string, agentId: string): Promise<NativeCallResult>;
+  enableExecution(id: string, policy: string): Promise<NativeCallResult>;
+  setModel(id: string, model: string): Promise<NativeCallResult>;
+  setMode(id: string, mode: string): Promise<NativeCallResult>;
+  setConfigOption(id: string, configId: string, value: string): Promise<NativeCallResult>;
+  answerPermission(id: string, permissionId: string, optionId: string): NativeCallResult;
+  rejectedRestrictionRule(id: string, ruleId: string): NativeCallResult;
+
+  authorizeGitAction(id: string, title: string, operationId: string): Promise<NativeCallResult>;
+  checkNativeTool(
+    id: string,
+    bearerToken: string,
+    inputJson: string,
+    operationId: string,
+  ): Promise<NativeCallResult>;
+  checkNativeToolByRequest(
+    bearerToken: string,
+    inputJson: string,
+    operationId: string,
+  ): Promise<NativeCallResult>;
+  runSessionCommand(id: string, inputJson: string, operationId: string): Promise<NativeCallResult>;
+  readSessionCommandOutput(id: string, queryJson: string): NativeCallResult;
+
+  snapshot(id: string): NativeCallResult;
+  availability(id: string): NativeCallResult;
+  turnActive(id: string): boolean;
+  isLive(id: string): boolean;
+  waitForTurnEnd(id: string): Promise<NativeCallResult>;
+  stopIdleSessions(nowMs?: number | null): Promise<NativeCallResult>;
+  shutdown(): Promise<NativeCallResult>;
+
+  beginOperation(): string;
+  cancelOperation(operationId: string): boolean;
+  finishOperation(operationId: string): void;
+}
+
+export type NativeChatConstructor = new () => NativeChat;
+
+/** Process-wide MCP configuration callback of the Assistant chat context. */
+export interface NativeAssistantConfigure {
+  /** Receives `{ session, http }` JSON and returns the MCP servers JSON array. */
+  mcpConfig(payloadJson: string): string;
+}
+
+/** Assistant section of the addon: the Rust `NativeAssistant` class. */
+export interface NativeAssistant {
+  configure(options: NativeAssistantConfigure): NativeCallResult;
+  listSessions(): NativeCallResult;
+  createSession(inputJson: string): NativeCallResult;
+  listHelpTopics(): NativeCallResult;
+  readHelpTopic(topic: string): NativeCallResult;
+  getOverview(): NativeCallResult;
+  getTargetSettings(scope: string, targetId?: string | null): NativeCallResult;
+  listProposals(sessionId?: string | null): NativeCallResult;
+  createProposal(sessionId: string, inputJson: string): NativeCallResult;
+  rejectProposal(id: string): NativeCallResult;
+}
+
+export type NativeAssistantConstructor = new () => NativeAssistant;
+
 /** Commands section of the addon: the Rust `NativeCommands` class. */
 export interface NativeCommands {
   autoSlotLimit(): number;
@@ -403,6 +504,12 @@ export interface NativeProjects {
   writableRoots(projectJson: string): NativeCallResult;
   readOnlyRoots(): NativeCallResult;
   mentionedReferences(projectJson: string, text: string): NativeCallResult;
+
+  listGroupRepoLinks(groupId: string): NativeCallResult;
+  getGroupRepoLink(linkId: string): NativeCallResult;
+  createGroupRepoLink(groupId: string, inputJson: string): NativeCallResult;
+  updateGroupRepoLink(groupId: string, linkId: string, patchJson: string): NativeCallResult;
+  deleteGroupRepoLink(groupId: string, linkId: string): NativeCallResult;
 
   inspectProjectGit(root: string): Promise<NativeCallResult>;
 }
@@ -508,6 +615,8 @@ export interface NativeAddonBinding<GitConstructor extends new () => unknown = n
   NativeSettings: NativeSettingsConstructor;
   NativeProjects: NativeProjectsConstructor;
   NativeAgents: NativeAgentsConstructor;
+  NativeChat: NativeChatConstructor;
+  NativeAssistant: NativeAssistantConstructor;
   NativeAgentInstructions: NativeAgentInstructionsConstructor;
   NativeWorkflows: NativeWorkflowsConstructor;
 }
