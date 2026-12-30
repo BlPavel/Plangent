@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "overview": "overview.md",
+  "topics": [
+    {
+      "slug": "overview",
+      "title": "Обзорная карта Plangent",
+      "file": "overview.md",
+      "summary": "Сущности Plangent, иерархия настроек global → group → project и основные сценарии работы.",
+      "keywords": ["обзор", "сущности", "наследование", "сценарии", "карта"]
+    },
+    {
+      "slug": "projects-and-groups",
+      "title": "Проекты, группы и справочники",
+      "file": "projects-and-groups.md",
+      "summary": "Проект, группа, справочник (source): поля, @key-ссылки, состав группы, окружение проекта и подключения.",
+      "keywords": ["проект", "группа", "справочник", "source", "@key", "extra_env", "подключения", "описание"]
+    },
+    {
+      "slug": "multitasks-and-repo-links",
+      "title": "Мультизадачи и связки репозиториев",
+      "file": "multitasks-and-repo-links.md",
+      "summary": "Работа между репозиториями группы: мультизадача, дочерние задачи, связки upstream → target, copy_files и хуки.",
+      "keywords": ["мультизадача", "multitask", "repo-links", "связки", "upstream", "target", "copy_files", "хуки"]
+    },
+    {
+      "slug": "git-and-workspaces",
+      "title": "Git и рабочие места",
+      "file": "git-and-workspaces.md",
+      "summary": "Рабочие копии (worktree), подготовка, ветки, коммиты, завершение работы, merge request и конфликты.",
+      "keywords": ["git", "workspace", "worktree", "ветки", "коммиты", "MR", "merge request", "конфликты", "finish"]
+    },
+    {
+      "slug": "agents-and-roles",
+      "title": "Агенты, роли и прокси",
+      "file": "agents-and-roles.md",
+      "summary": "Каталог агентов, пресеты, политики разрешений, роли чатов и ручная настройка глобального прокси.",
+      "keywords": ["агент", "роль", "ACP", "политика", "разрешения", "use_proxy", "прокси", "env"]
+    },
+    {
+      "slug": "queue-and-orchestrator",
+      "title": "Очередь и оркестратор",
+      "file": "queue-and-orchestrator.md",
+      "summary": "Шаги очереди, исполнитель, оркестратор очереди, отклонения и авто-ревью после очереди.",
+      "keywords": ["очередь", "queue", "оркестратор", "orchestrator", "исполнитель", "executor", "отклонения", "deviation"]
+    },
+    {
+      "slug": "iterative-tasks",
+      "title": "Итеративные задачи",
+      "file": "iterative-tasks.md",
+      "summary": "Цикл исследования, направлений, итераций, проверок и отчёта итеративной задачи.",
+      "keywords": ["итеративная задача", "iterative", "направления", "проверки", "отчёт", "research"]
+    },
+    {
+      "slug": "reviews-and-autofix",
+      "title": "Ревью и авто-исправление",
+      "file": "reviews-and-autofix.md",
+      "summary": "Ревью кода, задач, плана, архитектуры, QA и веток; авто-ревью и авто-исправление замечаний.",
+      "keywords": ["ревью", "review", "авто-ревью", "auto_review", "авто-фикс", "auto-fix", "fixer", "QA", "план"]
+    },
+    {
+      "slug": "feedback",
+      "title": "Замечания (feedback)",
+      "file": "feedback.md",
+      "summary": "Сбор замечаний, карточки, циклы, разбор и анализ, сравнение «Было → Стало» и настройки feedback_settings.",
+      "keywords": ["замечания", "feedback", "цикл", "разбор", "анализ", "карточки", "capture_enabled"]
+    },
+    {
+      "slug": "restrictions",
+      "title": "Ограничения агентов",
+      "file": "restrictions.md",
+      "summary": "Правила command/read_file/write_file: действие, шаблоны, наследование, исключения, отделение и безопасность.",
+      "keywords": ["ограничения", "restrictions", "deny", "ask", "правила", "glob", "regex", "безопасность"]
+    },
+    {
+      "slug": "library-overview",
+      "title": "Библиотека инструкций и скиллов",
+      "file": "library-overview.md",
+      "summary": "Скиллы, команды, инструкции, шаблоны и ревью-скиллы: уровни, наследование, библиотекарь, предложения и раскладка файлов.",
+      "keywords": ["библиотека", "library", "скиллы", "skills", "инструкции", "шаблоны", "библиотекарь", "librarian"]
+    },
+    {
+      "slug": "settings-reference",
+      "title": "Справочник всех настроек",
+      "file": "settings-reference.md",
+      "summary": "Полное описание настроек app_settings, git_settings, feedback_settings, projects, group_repo_links, agents и restrictions, включая ручную настройку прокси.",
+      "keywords": ["настройки", "справочник", "git_settings", "app_settings", "feedback_settings", "agents", "restrictions", "прокси"]
+    }
+  ]
+}

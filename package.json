@@ -125,6 +125,10 @@
         "to": "data"
       },
       {
+        "from": "help",
+        "to": "help"
+      },
+      {
         "from": "server/native/plangent-node.node",
         "to": "native/plangent-node.node"
       }
